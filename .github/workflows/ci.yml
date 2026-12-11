@@ -36,15 +36,20 @@ jobs:
             printf 'STOCKIFY_SMOKE_EMAIL=ci-admin@example.test\n'
             printf 'STOCKIFY_SMOKE_PASSWORD=%s\n' "$(openssl rand -hex 24)"
           } >> "$GITHUB_ENV"
-      - run: docker compose up -d --build
+      - run: docker compose up --build --wait --wait-timeout 180
       - run: curl -fsS --retry 20 --retry-connrefused --retry-delay 2 http://127.0.0.1:8080/q/health/ready
+      - name: Check the web interface and its API connection
+        run: |
+          curl -fsS http://127.0.0.1:3000/ -o "$RUNNER_TEMP/stockify.html"
+          grep -q 'id="__nuxt"' "$RUNNER_TEMP/stockify.html"
+          curl -fsS http://127.0.0.1:3000/backend/q/health/ready | jq -e '.status == "UP"'
       - run: sh backend/scripts/check-catalog-migration.sh
       - run: node backend/scripts/smoke-test.mjs
       - run: python3 backend/scripts/check-catalog-exchange.py
       - run: |
           sh backend/scripts/backup.sh "$RUNNER_TEMP/stockify-ci.dump"
           sh backend/scripts/restore-check.sh "$RUNNER_TEMP/stockify-ci.dump" stockify_restore_ci
-      - run: docker compose logs backend db
+      - run: docker compose logs frontend backend db
         if: failure()
       - run: docker compose down -v
         if: always()

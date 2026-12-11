@@ -4,7 +4,7 @@ Quarkus 3.40.2 mit Java 25, PostgreSQL 17 und Flyway. Das Backend verwaltet getr
 
 ## Start und Konfiguration
 
-Im Projektordner `docker compose up -d --build` ausführen. Flyway migriert die Datenbank. Das benannte Volume `stockify_data` hält die Daten zwischen Containerstarts. Bei einer neuen Installation erhält das erste Konto die Rolle `ADMIN` und ein eigenes leeres Depot. Weitere Registrierungen erhalten `USER` und je ein eigenes leeres Depot. Bestehende Konten öffnen bei der Anmeldung ihr zugeordnetes Depot.
+Der [Compose-Schnellstart](../README.md#mit-docker-compose-starten) startet die gesamte Anwendung. Für die lokale Frontend-Entwicklung genügen `docker compose up -d --build db backend` und der [Nuxt-Entwicklungsserver](../docs/entwicklung.md). Flyway migriert die Datenbank. Das benannte Volume `stockify_data` hält die Daten zwischen Containerstarts. Bei einer neuen Installation erhält das erste Konto die Rolle `ADMIN` und ein eigenes leeres Depot. Weitere Registrierungen erhalten `USER` und je ein eigenes leeres Depot. Bestehende Konten öffnen bei der Anmeldung ihr zugeordnetes Depot.
 
 - [Swagger UI](http://127.0.0.1:8080/q/swagger-ui/) und [OpenAPI](http://127.0.0.1:8080/q/openapi)
 - [Bereitschaftsprüfung](http://127.0.0.1:8080/q/health/ready) mit Datenbankprüfung

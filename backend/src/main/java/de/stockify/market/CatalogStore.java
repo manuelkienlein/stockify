@@ -155,11 +155,16 @@ public class CatalogStore {
             if (create)
                 market.createInstrument(instrument);
             Long previousIssuer;
-            try (var lock = query(connection, "SELECT kind,issuer_id FROM instrument WHERE id=? FOR UPDATE", id);
+            String previousIssuerName;
+            try (var lock = query(connection, """
+                SELECT i.kind,i.issuer_id,o.name FROM instrument i
+                LEFT JOIN organization o ON o.id=i.issuer_id WHERE i.id=? FOR UPDATE OF i
+                """, id);
                 var row = lock.executeQuery()) {
                 if (!row.next())
                     throw ApiProblem.notFound("Instrument does not exist.");
                 previousIssuer = row.getObject(2, Long.class);
+                previousIssuerName = row.getString(3);
                 if (!row.getString(1).equals(instrument.kind().name())) {
                     update(connection, "UPDATE instrument SET kind=? WHERE id=?", instrument.kind().name(), id);
                 }
@@ -169,6 +174,9 @@ public class CatalogStore {
             if (industry != null)
                 update(connection, "INSERT INTO industry(name) VALUES (?) ON CONFLICT DO NOTHING", industry);
             String cik = profile.secCik() == null || profile.secCik().isBlank() ? null : SecEdgarClient.cik(profile.secCik());
+            if (issuer == null && cik != null) {
+                issuer = previousIssuerName == null ? instrument.name() : previousIssuerName;
+            }
             Long organization = null;
             if (issuer != null) {
                 try (var statement = query(connection, """
@@ -189,7 +197,7 @@ public class CatalogStore {
                             clean(profile.companyDescription(), 8000), clean(profile.issuerCountry(), 80), profile.secCik()==null, cik, organization);
                     }
                 }
-            } else if (cik != null || industry != null || clean(profile.companyDescription(), 8000) != null || clean(profile.issuerCountry(), 80) != null) {
+            } else if (industry != null || clean(profile.companyDescription(), 8000) != null || clean(profile.issuerCountry(), 80) != null) {
                 throw ApiProblem.badRequest("Name the organization for its company profile.");
             }
             update(connection,

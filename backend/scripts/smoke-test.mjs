@@ -139,6 +139,17 @@ await request(catalogPath, { method: 'POST', status: 204, body: {
   description: 'Shared profile', providerSymbol: 'SMOKE.US', quoteCurrency: 'EUR', syncEnabled: false,
 } })
 assert.equal((await request(catalogPath)).secCik, '0000000123')
+const cikOnlyStock = { id: `cik-only-${suffix}`, symbol: 'CIKONLY', name: `Stock with CIK only ${suffix}`, kind: 'STOCK', currency: 'USD' }
+const cikOnlyPath = '/api/v1/catalog/instruments/' + cikOnlyStock.id
+await request('/api/v1/instruments', { method: 'POST', status: 201, body: cikOnlyStock })
+await request(cikOnlyPath, { method: 'PUT', status: 204, body: { instrument: cikOnlyStock, secCik: '456' } })
+const cikOnlyProfile = await request(cikOnlyPath)
+assert.equal(cikOnlyProfile.issuer, cikOnlyStock.name)
+assert.equal(cikOnlyProfile.secCik, '0000000456')
+await request(cikOnlyPath, { method: 'PUT', status: 204, body: {
+  instrument: { ...cikOnlyStock, name: `Renamed ${cikOnlyStock.name}` }, issuer: '', secCik: '456',
+} })
+assert.equal((await request(cikOnlyPath)).issuer, cikOnlyStock.name)
 await request(catalogPath + '/valuations', { method: 'POST', status: 204, body: { date: '2024-06-03', source: 'MANUAL', peTtm: '14.5' } })
 const preview = await request(`${importsPath}/preview`, importRequest)
 assert.deepEqual(preview, { added: bookingCount, duplicates: 0, conflicts: 0, batchId: null, conflictReferences: [], pending: 0, pendingId: null })

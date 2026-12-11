@@ -58,7 +58,16 @@ seed = io.BytesIO()
 with zipfile.ZipFile(seed, "w") as archive:
     archive.writestr("catalog.csv", csv_file.encode())
 assert upload(seed.getvalue())["instruments"]["added"] == 1
-assert upload(seed.getvalue())["instruments"]["existing"] == 1
+finder_zip = io.BytesIO()
+with zipfile.ZipFile(finder_zip, "w") as archive:
+    archive.writestr("stockify-v1/", b"")
+    archive.writestr("__MACOSX/._stockify-v1", b"Finder metadata")
+    archive.writestr("stockify-v1/catalog.csv", csv_file.encode())
+    archive.writestr("__MACOSX/stockify-v1/._catalog.csv", b"Finder metadata")
+    archive.writestr("stockify-v1/.DS_Store", b"Finder metadata")
+    archive.writestr("stockify-v1/._catalog.csv", b"AppleDouble sidecar")
+assert upload(finder_zip.getvalue())["instruments"]["existing"] == 1
+assert "Unbekannte Datei im Stockify-ZIP" in upload(pack({"stockify-v1/unknown.csv": [["unknown"]]}), 400)["detail"]
 tables = export_zip([local])
 catalog = tables["stockify-v1/catalog.csv"]
 assert len(catalog) == 2 and catalog[1][catalog[0].index("name")] == "Welt; ETF"

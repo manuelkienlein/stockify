@@ -139,6 +139,9 @@ public class CatalogExchange {
                 String name = entry.getName();
                 if (entry.isDirectory() && name.equals("stockify-v1/")) continue;
                 String filename = name.startsWith("stockify-v1/") ? name.substring("stockify-v1/".length()) : name;
+                // Finder stores resource forks in this reserved directory or beside the original file.
+                if (name.startsWith("__MACOSX/") || filename.equals(".DS_Store")
+                        || (filename.startsWith("._") && !filename.contains("/"))) continue;
                 var part = CatalogExchangeData.forFile(filename);
                 if (!seen.add(filename)) throw ApiProblem.badRequest("Doppelter ZIP-Eintrag: " + name);
                 if (entry.getSize() > budget.left) throw ApiProblem.badRequest("Das ZIP ist entpackt zu groß.");

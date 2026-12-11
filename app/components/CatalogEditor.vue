@@ -54,7 +54,7 @@ async function submit(kind: 'profile' | 'sync') {
     if (kind === 'profile') {
       await api(path.value, { method: props.id ? 'PUT' : 'POST', body: { ...profile.value, syncFundamentals: profile.value.instrument.kind === 'STOCK' && profile.value.syncFundamentals, expenseRatio: String(profile.value.expenseRatio ?? '').trim() || null } })
     }
-    savedCik.value = profile.value.secCik
+    if (props.id) await loadProfile()
     saved.value = 'Gespeichert.'
     if (!props.id) await navigateTo('/admin/katalog/' + encodeURIComponent(profile.value.instrument.id) + '/bearbeiten')
   } catch (e) { issue.value = catalogError(e) } finally { busy.value = false }
@@ -88,6 +88,7 @@ async function submit(kind: 'profile' | 'sync') {
         <UButton type="button" variant="link" @click="loadOrganizations">Erneut laden</UButton>
       </p>
       <p>Die Angaben gelten für alle Instrumente derselben Gesellschaft.</p>
+      <p v-if="profile.instrument.kind === 'STOCK' && profile.secCik && !profile.issuer">Ohne eingetragenen Gesellschaftsnamen verwendet Stockify beim Speichern den Namen des Instruments oder die zuvor zugeordnete Gesellschaft.</p>
       <fieldset :disabled="busy">
         <label>Name der Gesellschaft<input v-model.trim="profile.issuer" list="catalog-organizations" @change="selectIssuer"></label>
         <datalist id="catalog-organizations"><option v-for="o in organizations" :key="o.name" :value="o.name" /></datalist>

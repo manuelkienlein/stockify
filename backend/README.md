@@ -140,3 +140,18 @@ STOCKIFY_SMOKE_EMAIL=ci-admin@example.test STOCKIFY_SMOKE_PASSWORD=stockify-smok
 ```
 
 Der API-Test legt separate Depots mit synthetischen Testbuchungen an. Der enthaltene GitHub-Actions-Workflow führt Frontend- und Backend-Prüfungen, Docker-Smoke-Test und Wiederherstellungsprobe in einer temporären Umgebung aus.
+
+## Katalog zwischen Instanzen übertragen
+
+Unter **Admin → Import & Export** exportiert eine leere Auswahl den gesamten Katalog. Markierte Zeilen begrenzen den Export. Als ZIP-Inhalt sind Katalogdaten (Instrumente, Emittenten und Fondsprofile), Tageskurse sowie Berichte mit historischen Bewertungen auswählbar. Private Buchungen, Sitzungen, Nutzer und Abrufkonfigurationen sind vom Export ausgeschlossen.
+
+Eigene CSV-Dateien verwenden UTF-8 und eine Kopfzeile mit mindestens `id,name,kind,symbol,currency`. Komma und Semikolon sind als Trennzeichen zulässig, Dezimalzahlen verwenden den Punkt. Gültige Typen sind STOCK, ETF, BOND_ETF, FUND, ETC und CRYPTO. Beispiel:
+
+```csv
+id;name;kind;symbol;currency;issuer;benchmark
+beispiel-etf;Beispiel Welt-ETF;ETF;BWET;EUR;Beispiel Fonds AG;Weltindex
+```
+
+Der Import ordnet Instrumente über ISIN und Katalog-ID zu, ergänzt leere Profilfelder und fügt fehlende Beobachtungen hinzu. Bei identischen Kursschlüsseln (Instrument, Handelsplatz, Symbol, Währung, Quelle und Datum) gilt der lokale Datensatz. Widersprüchliche Instrumentenidentitäten brechen den gesamten Import ab. Die Zusammenfassung zählt vorhandene Instrumente auch dann als vorhanden, wenn Profilfelder ergänzt wurden. Ein ZIP kann jede Teilmenge von `catalog.csv`, `prices.csv`, `reports.csv` und `valuations.csv` enthalten. Die Dateien liegen direkt im ZIP oder unter `stockify-v1/`. Ohne Katalogdatei müssen referenzierte Instrumenten-IDs und Emittenten lokal vorhanden sein. Für den ersten Austausch zwischen Instanzen empfiehlt sich der Export mit Katalogdaten, damit die Zuordnung auch über die ISIN funktioniert.
+
+Große Kurshistorien teilt der Export an Datensatzgrenzen in Dateien von rund 64 MiB mit eigener Kopfzeile auf (`prices.csv`, `prices-0002.csv` usw.). Pro ZIP sind bis zu 512 MiB komprimiert und insgesamt 4 GiB entpackt zulässig. Ein vorgeschalteter Reverse Proxy muss die Uploadgröße ebenfalls zulassen.

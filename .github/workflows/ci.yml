@@ -40,6 +40,7 @@ jobs:
       - run: curl -fsS --retry 20 --retry-connrefused --retry-delay 2 http://127.0.0.1:8080/q/health/ready
       - run: sh backend/scripts/check-catalog-migration.sh
       - run: node backend/scripts/smoke-test.mjs
+      - run: python3 backend/scripts/check-catalog-exchange.py
       - run: |
           sh backend/scripts/backup.sh "$RUNNER_TEMP/stockify-ci.dump"
           sh backend/scripts/restore-check.sh "$RUNNER_TEMP/stockify-ci.dump" stockify_restore_ci

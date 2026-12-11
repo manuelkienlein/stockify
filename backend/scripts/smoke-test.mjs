@@ -468,6 +468,7 @@ await request(memberTransactions, {
 })
 await request(`${memberPath}/watchlist/${instrumentId}`, { method: 'PUT', status: 204, session: memberSession })
 assert.deepEqual(await request(`${memberPath}/watchlist`, { session: memberSession }), [instrumentId])
+await request('/api/v1/catalog/exchange/export/zip', { method: 'POST', body: { ids: [] }, session: memberSession, status: 403 })
 assert.deepEqual(await request(watchlistPath), [])
 assert.equal((await request(transactionsPath)).total, bookingCount + 1)
 

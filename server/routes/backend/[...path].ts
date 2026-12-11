@@ -6,5 +6,5 @@ export default defineEventHandler((event) => {
   if (!target.pathname.startsWith('/api/v1/') && target.pathname !== '/q/health/ready') {
     throw createError({ statusCode: 404 })
   }
-  return proxyRequest(event, target.toString())
+  return proxyRequest(event, target.toString(), { streamRequest: target.pathname === '/api/v1/catalog/exchange/import/zip' })
 })

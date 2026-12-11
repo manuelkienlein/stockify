@@ -1,31 +1,10 @@
 <script setup lang="ts">
-import { stockifyApi } from '~/utils/stockify-api'
-import { catalogError } from '~/utils/catalog'
-import type { Asset } from '~/utils/portfolio-data'
-
 useSeoMeta({ title: 'Instrumentenkatalog verwalten | Stockify' })
-const { apiBase } = usePortfolio()
-const api = stockifyApi(apiBase)
-const items = shallowRef<Asset[]>([])
-const loading = ref(true)
-const error = ref('')
-const search = ref('')
-const visible = computed(() => {
-  const term = search.value.trim().toLocaleLowerCase('de')
-  return items.value.filter(item => [item.name, item.symbol, item.isin, item.category].some(value => value.toLocaleLowerCase('de').includes(term)))
-})
+const { items, loading, error, search, visible, load } = useAdminCatalogList()
 const editPath = (id: string) => '/admin/katalog/' + encodeURIComponent(id) + '/bearbeiten'
 function openInstrument(id: string) {
   return navigateTo(editPath(id))
 }
-async function load() {
-  error.value = ''
-  loading.value = true
-  try { items.value = await api.catalog() }
-  catch (e) { error.value = catalogError(e) }
-  finally { loading.value = false }
-}
-onMounted(load)
 </script>
 
 <template>

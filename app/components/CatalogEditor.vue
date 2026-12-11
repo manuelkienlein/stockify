@@ -99,7 +99,7 @@ async function submit(kind: 'profile' | 'sync') {
       <template v-if="fund">
         <h3>Fondsprofil</h3>
         <fieldset :disabled="busy">
-          <label>Referenzindex<input v-model.trim="profile.benchmark"></label>
+          <label>Abgebildeter Index (optional)<input v-model.trim="profile.benchmark" maxlength="200" placeholder="z. B. MSCI World"></label>
           <label>Laufende Kosten (% p. a.)<input v-model="profile.expenseRatio" type="number" step="0.00001" min="0" max="100"></label>
           <label>Ertragsverwendung<select v-model="profile.distribution"><option value="">Unbekannt</option>
             <option value="DISTRIBUTING">Ausschüttend</option><option value="ACCUMULATING">Thesaurierend</option></select></label>

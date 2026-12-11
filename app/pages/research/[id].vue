@@ -2,8 +2,9 @@
 import type { EChartsOption } from 'echarts'
 import { longDate, money, numberFormat, percent, tone } from '~/utils/format'
 import { buildHoldingHistory } from '~/utils/investment-performance'
-import { chartDate, researchColors as colors, selectPeriod, type Period } from '~/utils/research'
+import { chartDate, chartPercent, formatPercentagePoints, relativeReturn, researchColors as colors, selectPeriod, type Period } from '~/utils/research'
 import { fetchMarketQuotes, type MarketQuotes } from '~/utils/research-backend'
+import { comparePricePerformance } from '~/utils/research-comparison'
 
 const route = useRoute()
 const { catalogAssets: assets, positions, transactions, watchlist, toggleWatchlist, apiBase } = usePortfolio()
@@ -55,8 +56,45 @@ const quoteChange = computed(() => {
   return latestMarketQuote.value && previous ? (latestMarketQuote.value.close / previous - 1) * 100 : undefined
 })
 const quotes = computed(() => selectPeriod(allQuotes.value, period.value))
+const comparisonId = ref<string>()
+const comparisonOptions = computed(() => assets.value.filter(item => item.id !== marketInstrument.value).map(item => {
+  const identifiers = [...new Set([item.symbol, item.isin].filter(Boolean))]
+  return { value: item.id, label: [item.name, ...identifiers].join(' · ') }
+}))
+const comparisonAsset = computed(() => assets.value.find(item => item.id === comparisonId.value && item.id !== marketInstrument.value))
+const comparisonQuotes = shallowRef<MarketQuotes | null>(null)
+const comparisonStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
+
+watch(marketInstrument, () => { comparisonId.value = undefined })
+watch(comparisonAsset, async (instrument, _, onCleanup) => {
+  comparisonQuotes.value = null
+  comparisonStatus.value = instrument ? 'loading' : 'idle'
+  if (!instrument || import.meta.server) return
+
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const result = await fetchMarketQuotes(apiBase, instrument.id, controller.signal, instrument.currency, instrument.valuationSource, instrument.priceCurrency || 'EUR')
+    if (controller.signal.aborted) return
+    comparisonQuotes.value = result
+    comparisonStatus.value = 'ready'
+  } catch {
+    if (!controller.signal.aborted) comparisonStatus.value = 'error'
+  }
+})
+
+const comparisonPoints = computed(() => comparePricePerformance(quotes.value, comparisonQuotes.value?.points ?? []))
+const comparisonVisible = computed(() => comparisonPoints.value.length >= 2)
+const comparisonStart = computed(() => comparisonPoints.value[0])
+const comparisonEnd = computed(() => comparisonPoints.value.at(-1))
+const comparisonCurrency = computed(() => comparisonQuotes.value?.currency)
+const displayedQuotes = computed(() => {
+  if (!comparisonVisible.value) return quotes.value
+  const commonDates = new Set(comparisonPoints.value.map(point => point.date))
+  return quotes.value.filter(quote => commonDates.has(quote.date))
+})
 const canShowCandles = computed(() => quotes.value.some(quote => quote.hasOhlc))
-const canShowVolume = computed(() => quotes.value.some(quote => quote.hasVolume))
+const canShowVolume = computed(() => displayedQuotes.value.some(quote => quote.hasVolume))
 const assetTransactions = computed(() => transactions.value.filter(item => item.assetId === marketInstrument.value))
 const canShowHoldings = computed(() => assetTransactions.value.some(item =>
   (item.type === 'buy' || item.type === 'sell' || item.type === 'split') && Boolean(item.quantity),
@@ -70,19 +108,20 @@ const priceGrid = computed(() => ({
   bottom: volumeVisible.value ? 119 : 34,
 }))
 const annualQuotes = computed(() => selectPeriod(allQuotes.value, '1Y'))
-const chartDates = computed(() => quotes.value.map(point => point.date))
+const chartDates = computed(() => displayedQuotes.value.map(point => point.date))
 const selectedRange = computed<readonly [number, number] | undefined>(() => {
   if (!startDate.value || !endDate.value) return undefined
   const first = startDate.value < endDate.value ? startDate.value : endDate.value
   const last = first === startDate.value ? endDate.value : startDate.value
   const dates = chartDates.value
-  if (first < (dates[0] ?? '') || last > (dates.at(-1) ?? '')) return undefined
+  if (!comparisonVisible.value && (first < (dates[0] ?? '') || last > (dates.at(-1) ?? ''))) return undefined
 
   const start = dates.findIndex(date => date >= first)
   const end = dates.findLastIndex(date => date <= last)
   return start >= 0 && end >= start ? [start, end] : undefined
 })
 const measuredRange = computed(() => {
+  if (comparisonVisible.value) return undefined
   const range = dragRange.value ?? selectedRange.value
   if (!range) return undefined
   const first = quotes.value[range[0]]
@@ -91,6 +130,18 @@ const measuredRange = computed(() => {
 
   const difference = last.close - first.close
   return { first, last, difference, change: (difference / first.close) * 100 }
+})
+const measuredComparison = computed(() => {
+  if (!comparisonVisible.value) return undefined
+  const range = dragRange.value ?? selectedRange.value
+  if (!range) return undefined
+  const first = comparisonPoints.value[range[0]]
+  const last = comparisonPoints.value[range[1]]
+  if (!first || !last) return undefined
+
+  const primaryReturnPct = relativeReturn(last.primaryReturnPct, first.primaryReturnPct)
+  const comparisonReturnPct = relativeReturn(last.comparisonReturnPct, first.comparisonReturnPct)
+  return { first, last, primaryReturnPct, comparisonReturnPct }
 })
 
 function selectRange(range: readonly [number, number]) {
@@ -114,10 +165,10 @@ function orderDates() {
   }
 }
 
-watch([period, () => asset.value?.id], clearSelection)
+watch([period, marketInstrument], clearSelection)
 
 const inChart = computed(() => new Set(chartDates.value))
-const trades = computed(() => quoteCurrency.value === 'EUR' ? assetTransactions.value.filter(item =>
+const trades = computed(() => !comparisonVisible.value && quoteCurrency.value === 'EUR' ? assetTransactions.value.filter(item =>
   (item.type === 'buy' || item.type === 'sell') && inChart.value.has(item.date),
 ) : [])
 const annualLow = computed(() => annualQuotes.value.reduce((low, quote) => Math.min(low, quote.low), Infinity))
@@ -148,9 +199,10 @@ const currencyFormatter = (value: unknown) => typeof value === 'number' ? quoteM
 const compactVolume = new Intl.NumberFormat('de-DE', { notation: 'compact', maximumFractionDigits: 1 })
 const compactHoldings = new Intl.NumberFormat('de-DE', { notation: 'compact', maximumSignificantDigits: 4 })
 const holdingQuantity = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 10 })
+const comparisonLineColor = '#3469ad'
 
 const chartOptions = computed<EChartsOption>(() => {
-  const prices = quotes.value
+  const prices = displayedQuotes.value
   const dates = chartDates.value
   const commonAxis = {
     type: 'category' as const, data: dates,
@@ -160,7 +212,22 @@ const chartOptions = computed<EChartsOption>(() => {
   const series: NonNullable<EChartsOption['series']> = []
   const instrument = marketInstrument.value
 
-  if (mode.value === 'candle' && canShowCandles.value) {
+  if (comparisonVisible.value) {
+    series.push({
+      type: 'line', name: asset.value?.name, showSymbol: false,
+      data: comparisonPoints.value.map(point => point.primaryReturnPct),
+      lineStyle: { color: colors.portfolio, width: 2.4 },
+      itemStyle: { color: colors.portfolio },
+      tooltip: { valueFormatter: chartPercent },
+      markLine: { silent: true, symbol: 'none', label: { show: false }, lineStyle: { color: colors.label, opacity: .45 }, data: [{ yAxis: 0 }] },
+    }, {
+      type: 'line', name: comparisonAsset.value?.name, showSymbol: false,
+      data: comparisonPoints.value.map(point => point.comparisonReturnPct),
+      lineStyle: { color: comparisonLineColor, width: 2.4, type: 'dashed' },
+      itemStyle: { color: comparisonLineColor },
+      tooltip: { valueFormatter: chartPercent },
+    })
+  } else if (mode.value === 'candle' && canShowCandles.value) {
     series.push({
       type: 'candlestick', name: 'Kurs', data: prices.map(quote => quote.hasOhlc ? [quote.open, quote.close, quote.low, quote.high] : [null, null, null, null]),
       dimensions: ['Eröffnung', 'Schluss', 'Tief', 'Hoch'],
@@ -196,7 +263,7 @@ const chartOptions = computed<EChartsOption>(() => {
     })
   }
 
-  if (showAverage.value) {
+  if (!comparisonVisible.value && showAverage.value) {
     series.push({
       type: 'line', name: 'Gleitender Ø · 20 Datenpunkte',
       data: dates.map(date => movingAverages.value.get(date) ?? null), showSymbol: false, connectNulls: false,
@@ -245,7 +312,7 @@ const chartOptions = computed<EChartsOption>(() => {
     yAxis: [
       {
         type: 'value', position: 'left', scale: true,
-        axisLabel: { color: colors.label, formatter: value => quoteMoney(value, 0) },
+        axisLabel: { color: colors.label, formatter: value => comparisonVisible.value ? chartPercent(value) : quoteMoney(value, 0) },
         splitLine: { lineStyle: { color: colors.grid, type: 'dashed' } },
       },
       ...(holdingsVisible.value ? [{
@@ -306,7 +373,7 @@ const chartOptions = computed<EChartsOption>(() => {
         </div>
 
         <div v-if="quotes.length" class="quote-tools">
-          <div v-if="canShowCandles" class="quote-modes" role="group" aria-label="Diagrammtyp">
+          <div v-if="!comparisonVisible && canShowCandles" class="quote-modes" role="group" aria-label="Diagrammtyp">
             <button type="button" :aria-pressed="mode === 'line'" @click="mode = 'line'">
               <UIcon name="i-lucide-chart-line" /> Linie
             </button>
@@ -317,14 +384,45 @@ const chartOptions = computed<EChartsOption>(() => {
           <div class="quote-checks">
             <UCheckbox v-if="canShowHoldings" v-model="showHoldings" label="Bestand" />
             <UCheckbox v-if="canShowVolume" v-model="showVolume" label="Volumen" />
-            <UCheckbox v-model="showAverage" label="Gleitender Ø (20)" />
+            <UCheckbox v-if="!comparisonVisible" v-model="showAverage" label="Gleitender Ø (20)" />
           </div>
-          <span v-if="quotes.length > 1" class="quote-period-change" :class="tone(chartChange)">{{ percent(chartChange, 2, true) }} <span>im Zeitraum</span></span>
+          <span v-if="!comparisonVisible && quotes.length > 1" class="quote-period-change" :class="tone(chartChange)">{{ percent(chartChange, 2, true) }} <span>im Zeitraum</span></span>
         </div>
 
+        <div v-if="quotes.length > 1 && comparisonOptions.length" class="comparison-tools">
+          <USelectMenu
+            v-model="comparisonId" :items="comparisonOptions" value-key="value"
+            :search-input="{ placeholder: 'Name, Ticker oder ISIN' }"
+            placeholder="Wertpapier vergleichen" aria-label="Vergleichswertpapier wählen"
+            icon="i-lucide-git-compare-arrows" class="comparison-select"
+          >
+            <template #empty>Kein Wertpapier gefunden.</template>
+          </USelectMenu>
+          <UButton v-if="comparisonId" variant="ghost" color="neutral" size="sm" icon="i-lucide-x" @click="comparisonId = undefined">
+            Vergleich entfernen
+          </UButton>
+        </div>
+        <template v-if="comparisonAsset">
+          <p v-if="comparisonStatus === 'loading'" class="comparison-note" role="status">Vergleichskurse werden geladen …</p>
+          <p v-else-if="comparisonStatus === 'error'" class="comparison-note" role="status">Die Vergleichskurse konnten nicht geladen werden.</p>
+          <p v-else-if="comparisonStatus === 'ready' && !comparisonVisible" class="comparison-note" role="status">
+            {{ comparisonQuotes ? 'Für den gewählten Zeitraum liegen weniger als zwei gemeinsame Kurstage vor.' : 'Für dieses Vergleichswertpapier sind keine historischen Kurse hinterlegt.' }}
+          </p>
+          <div v-else-if="comparisonVisible && comparisonStart && comparisonEnd" class="comparison-summary" aria-live="polite">
+            <div class="comparison-legend">
+              <span><i class="comparison-swatch" aria-hidden="true" />{{ asset.name }} <small v-if="comparisonCurrency !== quoteCurrency">{{ quoteCurrency }}</small> <strong :class="tone(comparisonEnd.primaryReturnPct)">{{ percent(comparisonEnd.primaryReturnPct, 2, true) }}</strong></span>
+              <span><i class="comparison-swatch comparison-swatch-alternate" aria-hidden="true" />{{ comparisonAsset.name }} <small v-if="comparisonCurrency !== quoteCurrency">{{ comparisonCurrency }}</small> <strong :class="tone(comparisonEnd.comparisonReturnPct)">{{ percent(comparisonEnd.comparisonReturnPct, 2, true) }}</strong></span>
+            </div>
+            <p class="comparison-note">
+              {{ longDate(comparisonStart.date) }} bis {{ longDate(comparisonEnd.date) }} · Kursentwicklung ab 0 % ohne Ausschüttungen
+              <template v-if="comparisonCurrency !== quoteCurrency"> · ohne Währungsumrechnung</template>
+            </p>
+          </div>
+        </template>
+
         <EChart
-          v-if="quotes.length" :option="chartOptions" :height="374"
-          :label="holdingsVisible ? `Kursverlauf und Bestand von ${asset.name} mit separater Stückzahlachse` : `Kursverlauf von ${asset.name}`"
+          v-if="quotes.length" :key="comparisonVisible ? 'comparison' : 'price'" :option="chartOptions" :height="374"
+          :label="comparisonVisible ? `Kursentwicklung von ${asset.name} und ${comparisonAsset?.name} in Prozent` : holdingsVisible ? `Kursverlauf und Bestand von ${asset.name} mit separater Stückzahlachse` : `Kursverlauf von ${asset.name}`"
           :category-count="chartDates.length" :selected-range="selectedRange"
           :style="{ '--range-top': `${priceGrid.top}px`, '--range-bottom': `${priceGrid.bottom}px` }"
           @select-range="selectRange" @preview-range="setDragRange"
@@ -342,7 +440,13 @@ const chartOptions = computed<EChartsOption>(() => {
               @click="clearSelection"
             >Auswahl löschen</UButton>
           </div>
-          <div v-if="measuredRange" class="range-results">
+          <div v-if="measuredComparison && comparisonAsset" class="range-results">
+            <span>{{ asset.name }} <strong :class="tone(measuredComparison.primaryReturnPct)">{{ percent(measuredComparison.primaryReturnPct, 2, true) }}</strong></span>
+            <span>{{ comparisonAsset.name }} <strong :class="tone(measuredComparison.comparisonReturnPct)">{{ percent(measuredComparison.comparisonReturnPct, 2, true) }}</strong></span>
+            <span>{{ formatPercentagePoints(measuredComparison.primaryReturnPct - measuredComparison.comparisonReturnPct) }} <small>Differenz für {{ asset.name }}</small></span>
+            <small class="measured-dates">{{ longDate(measuredComparison.first.date) }} bis {{ longDate(measuredComparison.last.date) }}</small>
+          </div>
+          <div v-else-if="measuredRange" class="range-results">
             <span class="range-change" :class="tone(measuredRange.difference)">
               {{ percent(measuredRange.change, 2, true) }} <small>relative Kursänderung</small>
             </span>
@@ -355,9 +459,12 @@ const chartOptions = computed<EChartsOption>(() => {
             </span>
             <small class="measured-dates">{{ longDate(measuredRange.first.date) }} bis {{ longDate(measuredRange.last.date) }}</small>
           </div>
-          <p v-else class="range-hint">Ziehe im Kurschart von einem Tag zum anderen oder wähle beide Daten aus.</p>
+          <p v-else class="range-hint">Ziehe im Chart von einem Tag zum anderen oder wähle beide Daten aus.</p>
           <p role="status" class="sr-only">
-            <template v-if="!dragRange && measuredRange">Kursänderung {{ percent(measuredRange.change, 2, true) }} von {{ longDate(measuredRange.first.date) }} bis {{ longDate(measuredRange.last.date) }}.</template>
+            <template v-if="!dragRange && measuredComparison && comparisonAsset">
+              {{ asset.name }} {{ percent(measuredComparison.primaryReturnPct, 2, true) }}, {{ comparisonAsset.name }} {{ percent(measuredComparison.comparisonReturnPct, 2, true) }}, von {{ longDate(measuredComparison.first.date) }} bis {{ longDate(measuredComparison.last.date) }}.
+            </template>
+            <template v-else-if="!dragRange && measuredRange">Kursänderung {{ percent(measuredRange.change, 2, true) }} von {{ longDate(measuredRange.first.date) }} bis {{ longDate(measuredRange.last.date) }}.</template>
           </p>
           <div class="range-fields">
             <label>
@@ -368,7 +475,7 @@ const chartOptions = computed<EChartsOption>(() => {
               <span>Enddatum</span>
               <input v-model="endDate" :min="chartDates[0]" :max="chartDates.at(-1)" type="date" @change="orderDates" />
             </label>
-            <small v-if="startDate && endDate && !measuredRange">Für diese Daten sind im angezeigten Zeitraum keine Kurse verfügbar.</small>
+            <small v-if="startDate && endDate && !measuredRange && !measuredComparison">Für diese Daten sind im angezeigten Zeitraum keine Kurse verfügbar.</small>
           </div>
         </section>
       </section>
@@ -451,6 +558,16 @@ const chartOptions = computed<EChartsOption>(() => {
 .quote-modes { gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: #f7f8fb; }
 .quote-modes button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; color: var(--muted); font-size: .78rem; font-weight: 650; border-radius: 6px; }
 .quote-modes button[aria-pressed="true"] { color: var(--primary); background: white; box-shadow: 0 1px 3px #15213a18; }
+.comparison-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; padding: 6px 0; }
+.comparison-select { width: min(100%, 340px); }
+.comparison-summary { display: grid; gap: 4px; padding: 5px 0; }
+.comparison-legend { display: flex; flex-wrap: wrap; column-gap: 16px; row-gap: 6px; color: var(--ink); font-size: .82rem; }
+.comparison-legend span { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.comparison-legend small { color: var(--muted); font-size: .75rem; }
+.comparison-legend strong { font-variant-numeric: tabular-nums; }
+.comparison-swatch { display: inline-block; flex: 0 0 14px; align-self: center; border-top: 2px solid #6548ec; }
+.comparison-swatch-alternate { border-color: #3469ad; border-top-style: dashed; }
+.comparison-note { color: var(--muted); font-size: .79rem; }
 .range-measure { margin: 6px 0; padding: 12px 13px; border: 1px solid #eae5fb; border-radius: 9px; background: #f9f8ff; }
 .range-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 26px; }
 .range-heading h2 { display: flex; align-items: center; gap: .43rem; color: var(--ink); font-size: .88rem; font-weight: 680; }

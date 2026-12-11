@@ -19,7 +19,7 @@ const fields = computed(() => {
   const p = profile.value
   return p ? [
     ['Emittent', p.issuer], ['Branche', p.industry], ['Sitzland', p.issuerCountry],
-    ['Unternehmen', p.companyDescription], ['Referenzindex', p.benchmark],
+    ['Unternehmen', p.companyDescription], ['Abgebildeter Index', p.benchmark],
     ['Laufende Kosten', p.expenseRatio == null ? null : numberFormat(Number(p.expenseRatio), 3) + ' % p. a.'],
     ['Ertragsverwendung', p.distribution === 'ACCUMULATING' ? 'Thesaurierend' : p.distribution === 'DISTRIBUTING' ? 'Ausschüttend' : ''],
     ['Replikation', p.replication],

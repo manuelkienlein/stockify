@@ -38,7 +38,7 @@ public final class ApiProblem extends RuntimeException {
         return new ApiProblem(502, "Bad Gateway", detail);
     }
 
-    int status() {
+    public int status() {
         return status;
     }
 

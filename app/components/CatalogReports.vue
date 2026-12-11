@@ -4,7 +4,7 @@ import { companyMetrics, financialValue, type CompanyMetric } from '~/utils/comp
 import { choices } from '~/utils/catalog-options'
 import { fetchFinancialSeries, type FinancialPeriod } from '~/utils/research-backend'
 
-const props = defineProps<{ id: string; instrumentCurrency: string }>()
+const props = defineProps<{ id: string; instrumentCurrency: string; issuerCik?: string | null }>()
 const { apiBase } = usePortfolio()
 const api = catalogClient(apiBase)
 const issue = ref('')
@@ -19,7 +19,11 @@ const currency = ref(props.instrumentCurrency)
 const reportsBusy = ref(false)
 const reportsError = ref('')
 const reports = ref<FinancialPeriod[]>([])
-const knownCik = computed(() => reports.value.find(row => /^SEC\.\d{10}$/.test(row.source))?.source.slice(4))
+const knownCik = computed(() => {
+  if (props.issuerCik) return props.issuerCik
+  const identifiers = new Set(reports.value.filter(row => /^SEC\.\d{10}$/.test(row.source)).map(row => row.source.slice(4)))
+  return identifiers.size === 1 ? [...identifiers][0] : undefined
+})
 function reportKey(row: FinancialPeriod) {
   return JSON.stringify([row.fiscalYear, row.fiscalPeriod, row.currency, row.source])
 }

@@ -10,6 +10,7 @@ const toast = useToast()
 const { assets, backendStatus, initializeBackend, checkBackend, refreshBackend, resetPortfolio, serverSummary } = usePortfolio()
 const searchOpen = ref(false)
 const menuOpen = ref(false)
+const accountMenuOpen = ref(false)
 const search = ref('')
 const signingOut = ref(false)
 let healthTimer: number | undefined
@@ -29,6 +30,7 @@ const groups = computed(() => [
   ] },
   ...(auth.user.value?.role === 'ADMIN' ? [{ title: 'ADMIN', items: [
     { title: 'Instrumentenkatalog', path: '/admin/katalog', icon: 'i-lucide-library' },
+    { title: 'Datenabrufe', path: '/admin/datenabrufe', icon: 'i-lucide-refresh-cw' },
     { title: 'Zuordnungen & Freigaben', path: '/admin/freigaben', icon: 'i-lucide-list-checks' },
   ] }] : []),
 ])
@@ -54,7 +56,7 @@ function handleShortcut(event: KeyboardEvent) {
     event.preventDefault()
     openSearch()
   }
-  if (event.key === 'Escape') menuOpen.value = false
+  if (event.key === 'Escape' && !accountMenuOpen.value) menuOpen.value = false
 }
 
 function checkVisibleBackend() {
@@ -132,11 +134,17 @@ watch(backendStatus, (status) => { if (status !== 'ready') searchOpen.value = fa
         </div>
       </nav>
 
-      <div class="sidebar-foot">
-        <div class="depot-panel">
-          <UIcon name="i-lucide-wallet" class="depot-panel-icon" />
-          <div><strong>Trade Republic</strong><small>PostgreSQL · EUR</small></div>
-        </div>
+      <div v-if="auth.user.value" class="sidebar-foot">
+        <UDropdownMenu v-model:open="accountMenuOpen" :items="accountItems" :content="{ side: 'top', align: 'start' }" :portal="false">
+          <button type="button" class="account-trigger">
+            <UIcon name="i-lucide-circle-user-round" class="account-icon" />
+            <span class="account-details">
+              <strong>{{ auth.user.value.email }}</strong>
+              <small>{{ auth.user.value.role === 'ADMIN' ? 'Administrator' : 'Benutzer' }}</small>
+            </span>
+            <UIcon name="i-lucide-chevrons-up-down" class="account-chevron" />
+          </button>
+        </UDropdownMenu>
       </div>
     </aside>
 
@@ -155,9 +163,6 @@ watch(backendStatus, (status) => { if (status !== 'ready') searchOpen.value = fa
           <div v-if="serverSummary" class="market-date" title="Stand der Depotbewertung in EUR">
             <span /> {{ longDate(serverSummary.asOf) }}
           </div>
-          <UDropdownMenu v-if="auth.user.value" :items="accountItems" :content="{ align: 'end' }">
-            <UButton color="neutral" variant="ghost" icon="i-lucide-circle-user-round" aria-label="Benutzerkonto" />
-          </UDropdownMenu>
         </div>
       </header>
 
@@ -202,10 +207,16 @@ watch(backendStatus, (status) => { if (status !== 'ready') searchOpen.value = fa
 .nav-item:hover { background: #f5f6fa; color: var(--ink); }
 .nav-item--active, .nav-item--active:hover { background: #eeeaff; color: #5d43d9; font-weight: 650; }
 .sidebar-foot { margin-top: auto; padding: 14px; }
-.depot-panel { display: flex; gap: 10px; align-items: center; background: #f8f7ff; border: 1px solid #eeebfd; border-radius: 9px; padding: 11px 10px; }
-.depot-panel-icon { font-size: 17px; color: var(--primary); }
-.sidebar-foot strong, .search-result strong { display: block; font-size: 13px; font-weight: 650; }
-.sidebar-foot small, .search-result small { color: var(--muted); font-size: 12px; display: block; }
+.account-trigger { display: flex; gap: 10px; align-items: center; width: 100%; background: #f8f7ff; border: 1px solid #eeebfd; border-radius: 9px; padding: 11px 10px; text-align: left; cursor: pointer; }
+.account-trigger:hover, .account-trigger[data-state='open'] { background: #eeeaff; }
+.account-trigger:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.account-icon, .account-chevron { flex: none; font-size: 17px; }
+.account-icon { color: var(--primary); }
+.account-chevron { color: var(--muted); }
+.account-details { flex: 1; min-width: 0; }
+.account-details strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-details strong, .search-result strong { display: block; font-size: 13px; font-weight: 650; }
+.account-details small, .search-result small { color: var(--muted); font-size: 12px; display: block; }
 .work-area { margin-left: var(--sidebar-width); }
 .topbar { background: #fffffffc; border-bottom: 1px solid var(--line); height: var(--topbar-height); display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 30px; }
 .topbar-start, .topbar-actions, .breadcrumbs { display: flex; align-items: center; }
@@ -231,8 +242,8 @@ watch(backendStatus, (status) => { if (status !== 'ready') searchOpen.value = fa
   .main-content { padding-inline: 22px; }
 }
 @media (max-width: 760px) {
-  .sidebar { transform: translateX(-100%); transition: transform .18s ease; width: 230px; }
-  .sidebar--open { transform: translateX(0); }
+  .sidebar { visibility: hidden; transform: translateX(-100%); transition: transform .18s ease, visibility .18s; width: 230px; }
+  .sidebar--open { visibility: visible; transform: translateX(0); }
   .nav-backdrop { position: fixed; inset: 0; background: #15192d66; z-index: 19; width: 100%; }
   .work-area { margin-left: 0; }
   .workspace { --topbar-height: 57px; }

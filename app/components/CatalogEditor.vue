@@ -5,10 +5,12 @@ const props = defineProps<{ id?: string }>()
 const { apiBase } = usePortfolio()
 const api = catalogClient(apiBase)
 const profile = ref(blankProfile())
-interface Organization { name: string; industry: string; description: string; country: string }
+const savedCik = ref<string | null>(null)
+interface Organization { name: string; industry: string; description: string; country: string; secCik: string | null }
 const organizations = ref<Organization[]>([])
 function selectIssuer() {
   const match = organizations.value.find(item => item.name === profile.value.issuer)
+  profile.value.secCik = match?.secCik ?? ''
   if (match) Object.assign(profile.value, { industry: match.industry, issuerCountry: match.country, companyDescription: match.description })
 }
 const manualPriceOpen = ref(false)
@@ -34,6 +36,7 @@ async function loadProfile() {
   issue.value = ''
   try {
     if (props.id) profile.value = await api<CatalogProfile>('/api/v1/catalog/instruments/' + encodeURIComponent(props.id))
+    savedCik.value = profile.value.secCik
     ready.value = true
   } catch (e) { issue.value = catalogError(e) } finally { loading.value = false }
 }
@@ -51,6 +54,7 @@ async function submit(kind: 'profile' | 'sync') {
     if (kind === 'profile') {
       await api(path.value, { method: props.id ? 'PUT' : 'POST', body: { ...profile.value, syncFundamentals: profile.value.instrument.kind === 'STOCK' && profile.value.syncFundamentals, expenseRatio: String(profile.value.expenseRatio ?? '').trim() || null } })
     }
+    savedCik.value = profile.value.secCik
     saved.value = 'Gespeichert.'
     if (!props.id) await navigateTo('/admin/katalog/' + encodeURIComponent(profile.value.instrument.id) + '/bearbeiten')
   } catch (e) { issue.value = catalogError(e) } finally { busy.value = false }
@@ -88,6 +92,7 @@ async function submit(kind: 'profile' | 'sync') {
         <label>Name der Gesellschaft<input v-model.trim="profile.issuer" list="catalog-organizations" @change="selectIssuer"></label>
         <datalist id="catalog-organizations"><option v-for="o in organizations" :key="o.name" :value="o.name" /></datalist>
         <label>Branche<select v-model="profile.industry"><option value="">Bitte wählen</option><option v-for="item in industries" :key="item">{{ item }}</option></select></label>
+        <label v-if="profile.instrument.kind === 'STOCK'">SEC-CIK des Unternehmens (optional)<input v-model.trim="profile.secCik" inputmode="numeric" pattern="[0-9]{1,10}" maxlength="10" placeholder="z. B. 0001000184"></label>
         <label>Sitzland<select v-model="profile.issuerCountry"><option value="">Bitte wählen</option><option v-for="item in countries" :key="item">{{ item }}</option></select></label>
         <label>Unternehmensbeschreibung<textarea v-model="profile.companyDescription" rows="3" /></label>
       </fieldset>
@@ -116,7 +121,7 @@ async function submit(kind: 'profile' | 'sync') {
       <UButton class="mt-2" variant="outline" @click="manualPriceOpen = true">Kurs eintragen</UButton>
       <ResearchManualPrice v-model:open="manualPriceOpen" :asset="profile.instrument" :api-base="apiBase" />
     </section>
-    <CatalogReports v-if="ready && id && profile.instrument.kind === 'STOCK'" :key="id" :id="id" :instrument-currency="profile.instrument.currency" />
+    <CatalogReports v-if="ready && id && profile.instrument.kind === 'STOCK'" :key="id" :id="id" :instrument-currency="profile.instrument.currency" :issuer-cik="savedCik" />
   </div>
 </template>
 <style scoped>

@@ -44,6 +44,8 @@ Unter **Admin → Instrumentenkatalog** öffnen Admins ein Instrument aus der Ta
 
 Unter **Unternehmensberichte → Berichte per API laden** können Admins die verfügbaren Zahlen von SEC EDGAR oder EODHD prüfen und ausgewählte Berichte speichern. Die Zugangseinstellungen stehen im [Backend-README](backend/README.md#unternehmensberichte-per-api-importieren).
 
+Unter **Admin → Datenabrufe** sehen Admins je Instrument den letzten gespeicherten Kurs, die EODHD-Zuordnung und die letzten Berichtsperioden. Sie können Kurs- oder Berichtsabrufe einzeln oder für eine Auswahl starten. Die Seite zeigt Fortschritt, Ergebnis und das verbleibende EODHD-Kontingent. [Kontingent einstellen](backend/README.md#eodhd-kontingent)
+
 Manuelle Kurse werden nach der Migration V7 zentral gepflegt. Frühere manuelle Werte bleiben archiviert. Unter **Admin → Zuordnungen & Freigaben** kann ein Admin je Instrument, Währung und Tag einen Wert übernehmen. Bis zur Freigabe greift die Depotbewertung auf die übrigen verfügbaren Markt- und Buchungskurse zurück.
 
 ## Trade Republic regelmäßig importieren

@@ -55,14 +55,19 @@ public class MarketSyncResource {
             content = @Content(schema = @Schema(implementation = MarketSync.Run.class)))
     @APIResponse(responseCode = "502", description = "The market data provider request failed",
             content = @Content(schema = @Schema(implementation = MarketSync.Run.class)))
+    @APIResponse(responseCode = "429", description = "The market data quota has been reached",
+            content = @Content(schema = @Schema(implementation = MarketSync.Run.class)))
     public Response run(@PathParam("instrumentId") String instrumentId,
                         @HeaderParam(HttpHeaders.AUTHORIZATION) String authorization, @Context UriInfo uri,
                         MarketSync.Request request) {
         requireSyncKey(authorization, uri);
         var result = sync.run(MarketValidation.instrumentId(instrumentId),
                 request == null ? new MarketSync.Request(null, null, false) : request);
-        int status = result.state() == MarketSync.State.FAILED
-                ? (result.failure().code().equals("STORAGE_ERROR") ? 500 : 502) : 200;
+        int status = result.state() != MarketSync.State.FAILED ? 200 : switch (result.failure().code()) {
+            case "RATE_LIMITED", "MINUTE_LIMIT" -> 429;
+            case "STORAGE_ERROR" -> 500;
+            default -> 502;
+        };
         return Response.status(status).entity(result).header(HttpHeaders.CACHE_CONTROL, "no-store").build();
     }
 

@@ -67,7 +67,11 @@ public class MarketSync {
     }
 
     boolean manualEnabled() {
-        return !token.isEmpty() && syncKey.length > 0;
+        return pricesEnabled() && syncKey.length > 0;
+    }
+
+    boolean pricesEnabled() {
+        return !token.isEmpty();
     }
 
     boolean authorized(String authorization) {
@@ -87,6 +91,13 @@ public class MarketSync {
         if (token.isEmpty()) throw ApiProblem.conflict("Für den Kursabruf fehlt der EODHD-API-Token.");
         var mapping = mapping(id);
         return run(id, new Request(null, null, mapping.fundamentals()), mapping);
+    }
+
+    Run runPrices(String id) {
+        if (!pricesEnabled()) throw ApiProblem.conflict("Für den Kursabruf fehlt der EODHD-API-Token.");
+        var profile = catalog.profile(id);
+        if (profile.providerSymbol() == null) throw ApiProblem.conflict("Für dieses Instrument fehlt ein EODHD-Symbol.");
+        return run(id, new Request(null, null, false), providerMapping(profile.providerSymbol(), profile.quoteCurrency(), false));
     }
 
     Run run(String id, Request request) {
@@ -166,7 +177,7 @@ public class MarketSync {
                 }
                 if (failure != null) {
                     LOG.warnf("Scheduled market sync for instrument %s: %s (%s)", id, failure.code(), failure.dataset());
-                    if (failure.code().equals("RATE_LIMITED") || failure.code().equals("INTERRUPTED")
+                    if (failure.code().equals("RATE_LIMITED") || failure.code().equals("MINUTE_LIMIT") || failure.code().equals("INTERRUPTED")
                             || (failure.code().equals("ACCESS_DENIED") && failure.dataset().equals("PRICES"))) {
                         break;
                     }

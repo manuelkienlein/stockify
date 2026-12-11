@@ -38,6 +38,7 @@ class SecEdgarClient {
     private Map<String, String> tickers = Map.of();
     private Instant tickersExpire = Instant.EPOCH;
     private long lastRequest;
+    private volatile Instant pausedUntil = Instant.EPOCH;
 
     @Inject
     SecEdgarClient(ObjectMapper mapper, @ConfigProperty(name = "stockify.market.sec-contact") Optional<String> contact) {
@@ -101,7 +102,10 @@ class SecEdgarClient {
             return switch (response.statusCode()) {
                 case 200 -> json.readTree(response.body());
                 case 404 -> throw ApiProblem.notFound("Die SEC hat für dieses Unternehmen keine Daten gefunden.");
-                case 429 -> throw ApiProblem.tooManyRequests("Das SEC-Abruflimit ist erreicht. Bitte später erneut versuchen.");
+                case 403, 429 -> {
+                    pausedUntil = Instant.now().plusSeconds(60);
+                    throw ApiProblem.tooManyRequests("SEC EDGAR hat den Abruf vorübergehend begrenzt. Bitte später erneut versuchen.");
+                }
                 default -> throw ApiProblem.badGateway("SEC EDGAR antwortet mit HTTP " + response.statusCode() + ".");
             };
         } catch (InterruptedException exception) {
@@ -113,6 +117,7 @@ class SecEdgarClient {
     }
 
     private synchronized void reserveRequest() throws InterruptedException {
+        if (Instant.now().isBefore(pausedUntil)) throw ApiProblem.tooManyRequests("SEC EDGAR hat den Abruf vorübergehend begrenzt. Bitte später erneut versuchen.");
         long remaining = Duration.ofMillis(150).toNanos() - (System.nanoTime() - lastRequest);
         if (lastRequest != 0 && remaining > 0) Thread.sleep(Duration.ofNanos(remaining));
         lastRequest = System.nanoTime();

@@ -36,6 +36,7 @@ Alle fachlichen Endpunkte beginnen mit `/api/v1`. Nach Anmeldung oder Registrier
 | `GET`, `POST /instruments/{id}/fundamentals` | Jahres- und Quartalskennzahlen lesen oder als Admin speichern |
 | `POST /instruments/{id}/fundamentals/import-preview` | Unternehmenszahlen vom Anbieter abrufen und als Admin prüfen |
 | `POST /instruments/{id}/fundamentals/import` | Als Admin ausgewählte Berichte aus der Vorschau speichern |
+| `GET /admin/market-data`, `GET`, `POST /admin/market-data/run` | Als Admin Datenstand prüfen, Sammelabruf starten und verfolgen |
 | `GET`, `POST /instruments/{id}/market-sync` | Status und manueller EODHD-Abgleich für konfigurierte Instrumente |
 | `GET /portfolios/{portfolioId}/watchlist` | Beobachtete Instrumente abrufen |
 | `PUT`, `DELETE /portfolios/{portfolioId}/watchlist/{instrumentId}` | Instrument auf die Watchlist setzen oder entfernen |
@@ -48,7 +49,7 @@ Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa
 - `ledger_entry` ist die Quelle für den Buchungsbestand, mit stabiler Sequenz, Buchungsdatum, optionaler Uhrzeit, Referenz, Quelle und Importherkunft. Das Löschen markiert den Datensatz als ausgebucht.
 - `import_batch` protokolliert jeden abgeschlossenen Import. Ein Import prüft Referenzen beim Speichern erneut und legt neue Buchungen in einer Transaktion an. Ein widersprüchlicher Trade sperrt auch seine zugehörige Steuerbuchung im selben Importlauf.
 - `market_price` speichert eine Beobachtung je Feed und Tag. Die Notierung bestimmt Handelsplatz und Währung. `watchlist` verbindet Depots mit beobachteten Instrumenten.
-- `instrument_fundamentals` speichert unter anderem Umsatz, Ergebnis, EPS und Free Cashflow je Instrument, Geschäftsjahr, Periode, Quelle und Berichtswährung. Das KGV ist ein dimensionsloser Faktor und EPS wird je Aktie angegeben.
+- `financial_report` speichert unter anderem Umsatz, Ergebnis, EPS und Free Cashflow je Instrument, Geschäftsjahr, Periode, Quelle und Berichtswährung. Das KGV ist ein dimensionsloser Faktor und EPS wird je Aktie angegeben.
 - Für die Stichtagsansicht verwendet die Portfolio-Logik den jüngsten verfügbaren EUR-Marktkurs oder Buchungskurs. Die Position liefert Bewertungsquelle und Datum. Bei fehlendem Anfangsbestand bleiben Gesamtwert und unbekannte Einstandswerte offen. Belegte Teilergebnisse sind weiterhin abrufbar.
 - Manuelle Kurse werden mit Quelle `MANUAL` gespeichert. Je Instrument, Datum und Währung gilt der jeweils zuletzt gespeicherte manuelle Kurs. Ein optionaler Zeitpunkt wird als Offset-Zeitstempel übergeben, etwa `2026-03-02T18:20:00+01:00`. Die Tagesbewertung verwendet das übergebene Kalenderdatum.
 - Der Bewertungsverlauf verwendet EUR-Schlusskurse, die höchstens vier Kalendertage alt sind. Cash und externe Geldflüsse werden aus dem Journal ermittelt. Auf eine Bewertungslücke folgen wieder darstellbare Depotwerte, während die durchgehende Renditekette und ihr Drawdown offen bleiben. Der Jahresvergleich verwendet den Schlusswert des Vorjahres als Basis.
@@ -56,7 +57,7 @@ Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa
 
 ### Gemeinsame Fachdaten und SQL
 
-`organization` verbindet Anteilsklassen und emittierende Gesellschaften, `industry` enthält die Branche und `fund_profile` die fondsspezifischen Eigenschaften. Bei zugeordneten Aktien schreibt die Berichts-API die Unternehmenswerte nach `company_financials`. EPS und periodenbezogene Altwerte bleiben am Instrument. Die Sicht `reported_fundamentals` führt diese Werte für die Detailseite zusammen. Ein historisches TTM-KGV wird mit tatsächlichem Bewertungsdatum und Quelle in `instrument_valuation` gespeichert. Der bestehende EODHD-Abruf importiert Jahreszahlen. Die Berichts-API liefert zusätzlich das rückblickende Jahres-KGV aus positivem Jahres-EPS und dem letzten gleichwährenden Schlusskurs innerhalb einer Woche vor oder am Periodenende.
+`organization` verbindet Anteilsklassen und emittierende Gesellschaften, `industry` enthält die Branche und `fund_profile` die fondsspezifischen Eigenschaften. In `financial_report` gehört jede Zeile genau einer Gesellschaft oder einem Instrument. Pro Eigentümer bilden Geschäftsjahr, Periode, Quelle und Währung den fachlichen Schlüssel. Bei zugeordneten Aktien nutzen alle Anteilsklassen dieselben absoluten Unternehmenswerte. EPS, Buchwert und Dividende je Aktie sowie bisher je Instrument gepflegte Verhältniskennzahlen bleiben der jeweiligen Aktie zugeordnet. Aktien ohne Emittent führen zunächst alle Werte selbst. Die Sicht `reported_fundamentals` führt diese Werte für die Detailseite zusammen. Kurse folgen der Kette `instrument → market_listing → market_price_feed → market_price`. Die Tabelle `legacy_manual_price` erhält die vor der Umstellung erfassten Kurse für die bestehende Admin-Prüfung. Ein historisches TTM-KGV wird mit tatsächlichem Bewertungsdatum und Quelle in `instrument_valuation` gespeichert. Der bestehende EODHD-Abruf importiert Jahreszahlen. Die Berichts-API liefert zusätzlich das rückblickende Jahres-KGV aus positivem Jahres-EPS und dem letzten gleichwährenden Schlusskurs innerhalb einer Woche vor oder am Periodenende.
 
 Die SQL-Funktion vergleicht die Beobachtungen an zwei exakten Stichtagen. Der letzte Parameter wählt gehandelte Schlusskurse (`false`) oder anbieterbereinigte Schlusskurse (`true`). Beide Beobachtungen müssen aus demselben Feed stammen. Bei mehreren vollständigen Reihen hat der konfigurierte Feed Vorrang. Altkurse ohne Bereinigungswert bleiben bei bereinigten Vergleichen außen vor.
 
@@ -84,6 +85,23 @@ SEC-Quartale folgen dem Geschäftsjahr des Emittenten. Wenn das einzelne Quartal
 
 SEC-Berichte können den Buchwert je Aktie aus Eigenkapital und ausstehenden Stammaktien zum gleichen Stichtag ergänzen. Unter **Bewertung, Wachstum und Margen** zeigt die Berichtsmaske berechnete Kennzahlen an. Gespeicherte Eingaben haben in Research Vorrang. Wer wieder die Berechnung verwenden möchte, leert das Feld und speichert den Bericht.
 
+## Datenabrufe im Admin-Bereich
+
+Unter **Admin → Datenabrufe** lassen sich Tageskurse von EODHD und Unternehmensberichte von SEC EDGAR oder EODHD getrennt starten. Eine Auswahl kann aus einzelnen Instrumenten oder allen sichtbaren, zugeordneten Instrumenten bestehen. Der Abruf speichert Anbieterwerte direkt und läuft auch beim Verlassen der Seite weiter. Die Statusansicht zeigt den letzten Lauf des aktiven Backends. Ein Backend-Neustart beendet laufende Abrufe. Bereits gespeicherte Kurse und Berichte bleiben erhalten.
+
+Ein EODHD-Symbol genügt für den manuellen Kursabruf. Der Zeitplan wird in den Instrument-Stammdaten separat aktiviert. Für SEC EDGAR verwendet der Sammelabruf eine eindeutige CIK aus bereits gespeicherten Berichten oder sucht die CIK eines US-Instruments anhand des Tickers. Für andere SEC-Emittenten zuerst einmal einen Bericht mit der CIK über den Einzelimport speichern.
+
+### EODHD-Kontingent
+
+Setze die Werte passend zu deinem Tarif in der lokalen `.env` und starte das Backend mit der aktualisierten Konfiguration. Stockify verwendet ein gemeinsames PostgreSQL-Kontingent für Einzelabrufe, Sammelabrufe und den Zeitplan. So geht der Verbrauch beim Neustart nicht verloren. Andere Anwendungen mit demselben API-Konto sind in diesem Zähler nicht enthalten. Bei einer Tarifgrenze von EODHD pausiert Stockify weitere Abrufe. [EODHD-Tarifgrenzen und Kosten](https://eodhd.com/financial-apis/api-limits)
+
+| Variable | Standard | Bedeutung |
+|---|---:|---|
+| `STOCKIFY_MARKET_EODHD_DAILY_CALLS` | 20 | Lokale API-Aufrufe pro UTC-Tag. Ein Tageskursabruf kostet 1, ein Berichtabruf 10. |
+| `STOCKIFY_MARKET_EODHD_REQUESTS_PER_MINUTE` | 20 | Lokale HTTP-Anfragen in einem gleitenden Zeitfenster von 60 Sekunden. |
+
+Der Sammelabruf wartet am lokalen Minutenlimit und setzt seine Arbeit fort. Am Tageslimit endet der Lauf mit den bis dahin gespeicherten Ergebnissen. Offene Instrumente lassen sich für einen neuen Abruf auswählen. SEC EDGAR arbeitet mit einem eigenen Mindestabstand zwischen Anfragen. [SEC-Zugangsregeln](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
+
 ## Optionaler EODHD-Abgleich
 
 Hinterlege die Umgebungseinstellungen lokal. Depotbuchungen bleiben in PostgreSQL. EODHD erhält die konfigurierten Anbietersymbole und Datumsbereiche zur Abfrage von Tageskursen und Finanzberichten.
@@ -93,6 +111,7 @@ Hinterlege die Umgebungseinstellungen lokal. Depotbuchungen bleiben in PostgreSQ
 | `STOCKIFY_MARKET_EODHD_API_TOKEN` | API-Token des gewählten EODHD-Zugangs |
 | `STOCKIFY_MARKET_SYNC_KEY` | Eigener Schlüssel für den manuellen Abgleich über `Authorization: Bearer …` |
 | `STOCKIFY_MARKET_SYNC_MAPPINGS` | Initialwerte für bestehende Instrumente beim Start. In der Admin-Oberfläche lassen sich Feeds aktivieren und deaktivieren. Kommagetrennte Zuordnungen wie `aapl=AAPL.US:USD:fundamentals` für die vorhandene interne ID `aapl` |
+| `STOCKIFY_MARKET_SEC_REPORT_CRON` | Optionaler SEC-Zeitplan in UTC (Standard `off`). Verwendet die CIK aus den Unternehmensstammdaten, auch ohne Kursfeed. Erfolgreich gespeicherte Berichte werden frühestens nach sieben Tagen erneut angefordert. Der letzte Import je Instrument und Quelle steht in `financial_report_import`. |
 | `STOCKIFY_MARKET_SYNC_CRON` | Quarkus-Cron-Ausdruck in UTC, beispielsweise `0 30 22 * * ?`. Standard ist täglich 22:30 UTC. `off` deaktiviert automatische Abfragen. |
 
 Verwende die tatsächliche Handelswährung der Anbieterreihe. Für Pence ist `GBX` möglich. Der Abgleich speichert die gehandelten Kurse im Original. Fremdwährungskurse erscheinen in Research. Für Depotwerte in EUR braucht Stockify eine EUR-Notierung. Währungsumrechnung und realer Benchmark oder Verbraucherpreisindex sind bislang nicht angebunden.

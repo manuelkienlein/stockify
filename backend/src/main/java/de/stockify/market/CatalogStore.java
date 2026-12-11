@@ -22,7 +22,7 @@ public class CatalogStore {
 
     public record Profile(InstrumentInput instrument, String description, String issuer, String industry, String companyDescription,
         String issuerCountry, String benchmark, BigDecimal expenseRatio, String distribution, String replication, String providerSymbol,
-        String quoteCurrency, boolean syncEnabled, boolean syncFundamentals) {
+        String quoteCurrency, boolean syncEnabled, boolean syncFundamentals, String secCik) {
     }
 
     public record Valuation(LocalDate date, String source, BigDecimal peTtm) {
@@ -33,6 +33,12 @@ public class CatalogStore {
 
     public record LegacyPrice(long id, String instrumentId, LocalDate date, String currency, BigDecimal close) {
     }
+
+    record MarketData(String id, String name, String symbol, String isin, InstrumentKind kind, String providerSymbol,
+                      String providerCurrency, boolean scheduled, Quote latestQuote, LocalDate latestProviderQuote,
+                      LocalDate latestAnnualReport, LocalDate latestQuarterlyReport, String secCik, boolean ambiguousSecCik, java.time.Instant lastReportImport) {}
+
+    record Quote(LocalDate date, String close, String currency, String source) {}
 
     static PreparedStatement query(Connection connection, String sql, Object... args) throws SQLException {
         var statement = connection.prepareStatement(sql);
@@ -63,28 +69,79 @@ public class CatalogStore {
         }
     }
 
-    public record Organization(String name, String industry, String description, String country) {
+    public record Organization(String name, String industry, String description, String country, String secCik) {
     }
 
     public List<Organization> organizations() {
-        return rows("SELECT name,industry_name,description,country FROM organization ORDER BY name", row -> new Organization(row.getString(1),
-            row.getString(2), row.getString(3), row.getString(4)));
+        return rows("SELECT name,industry_name,description,country,sec_cik FROM organization ORDER BY name", row -> new Organization(row.getString(1),
+            row.getString(2), row.getString(3), row.getString(4), row.getString(5)));
     }
 
     public Profile profile(String id) {
         return rows("""
-            SELECT i.*,o.name issuer,o.industry_name,o.description company_description,o.country issuer_country,
+            SELECT i.*,o.sec_cik,o.name issuer,o.industry_name,o.description company_description,o.country issuer_country,
                    fp.benchmark,fp.expense_ratio_pct,fp.distribution,fp.replication,substr(f.source,7) provider_symbol,
                    l.currency quote_currency,s.enabled,s.fundamentals
             FROM instrument i LEFT JOIN organization o ON o.id=i.issuer_id
             LEFT JOIN fund_profile fp ON fp.instrument_id=i.id LEFT JOIN instrument_sync s ON s.instrument_id=i.id
-            LEFT JOIN price_feed f ON f.id=s.feed_id LEFT JOIN listing l ON l.id=f.listing_id WHERE i.id=?
+            LEFT JOIN market_price_feed f ON f.id=s.feed_id LEFT JOIN market_listing l ON l.id=f.listing_id WHERE i.id=?
             """, row -> new Profile(new InstrumentInput(id, row.getString("isin"), row.getString("symbol"), row.getString("name"),
                 InstrumentKind.valueOf(row.getString("kind")), row.getString("currency"), row.getString("sector"), row.getString("country")),
                 row.getString("description"), row.getString("issuer"), row.getString("industry_name"), row.getString("company_description"),
                 row.getString("issuer_country"), row.getString("benchmark"), row.getBigDecimal("expense_ratio_pct"), row.getString("distribution"),
                 row.getString("replication"), row.getString("provider_symbol"), row.getString("quote_currency"), row.getBoolean("enabled"),
-                row.getBoolean("fundamentals")), id).stream().findFirst().orElseThrow(() -> ApiProblem.notFound("Instrument does not exist."));
+                row.getBoolean("fundamentals"), row.getString("sec_cik")), id).stream().findFirst().orElseThrow(() -> ApiProblem.notFound("Instrument does not exist."));
+    }
+
+    List<String> dueSecReports() {
+        return rows("""
+            SELECT i.id FROM instrument i JOIN organization o ON o.id=i.issuer_id
+            LEFT JOIN financial_report_import r ON r.instrument_id=i.id AND r.source=('SEC.' || o.sec_cik)
+            WHERE i.kind='STOCK' AND o.sec_cik IS NOT NULL
+              AND (r.last_imported_at IS NULL OR r.last_imported_at < now() - interval '7 days')
+            ORDER BY r.last_imported_at NULLS FIRST, i.id
+            """, row -> row.getString(1));
+    }
+
+    List<MarketData> marketData() {
+        return rows("""
+            SELECT i.id,i.name,i.symbol,i.isin,i.kind,substr(feed.source,7) provider_symbol,l.currency provider_currency,s.enabled,
+                   (SELECT max(last_imported_at) FROM financial_report_import WHERE instrument_id=i.id) last_import,
+                   o.sec_cik,latest.quote_date,latest.close_price,latest.currency quote_currency,latest.source quote_source,
+                   mapped.quote_date provider_date,reports.annual,reports.quarterly,reports.sec_count,reports.sec_source
+            FROM instrument i LEFT JOIN organization o ON o.id=i.issuer_id
+            LEFT JOIN instrument_sync s ON s.instrument_id=i.id
+            LEFT JOIN market_price_feed feed ON feed.id=s.feed_id LEFT JOIN market_listing l ON l.id=feed.listing_id
+            LEFT JOIN LATERAL (
+                SELECT quote_date,close_price,currency,source FROM instrument_price
+                WHERE instrument_id=i.id AND quote_date<=current_date
+                ORDER BY quote_date DESC,(feed_id=s.feed_id) DESC NULLS LAST,feed_id LIMIT 1
+            ) latest ON true
+            LEFT JOIN LATERAL (
+                SELECT quote_date FROM market_price WHERE feed_id=s.feed_id AND quote_date<=current_date
+                ORDER BY quote_date DESC LIMIT 1
+            ) mapped ON true
+            LEFT JOIN LATERAL (
+                SELECT max(period_end) FILTER (WHERE fiscal_period='FY') annual,
+                       max(period_end) FILTER (WHERE fiscal_period<>'FY') quarterly,
+                       count(DISTINCT source) FILTER (WHERE source ~ '^SEC[.][0-9]{10}$') sec_count,
+                       min(source) FILTER (WHERE source ~ '^SEC[.][0-9]{10}$') sec_source
+                FROM reported_fundamentals WHERE instrument_id=i.id AND i.kind='STOCK'
+            ) reports ON true
+            ORDER BY lower(i.name),i.id
+            """, row -> {
+            var date = row.getObject("quote_date", LocalDate.class);
+            var quote = date == null ? null : new Quote(date, MarketStore.decimalText(row.getBigDecimal("close_price")),
+                    row.getString("quote_currency"), row.getString("quote_source"));
+            long secCount = row.getLong("sec_count");
+            return new MarketData(row.getString("id"), row.getString("name"), row.getString("symbol"), row.getString("isin"),
+                    InstrumentKind.valueOf(row.getString("kind")), row.getString("provider_symbol"), row.getString("provider_currency"),
+                    row.getBoolean("enabled"), quote, row.getObject("provider_date", LocalDate.class),
+                    row.getObject("annual", LocalDate.class), row.getObject("quarterly", LocalDate.class),
+                    row.getString("sec_cik") != null ? row.getString("sec_cik") : secCount == 1 ? row.getString("sec_source").substring(4) : null,
+                    row.getString("sec_cik") == null && secCount > 1,
+                    row.getTimestamp("last_import") == null ? null : row.getTimestamp("last_import").toInstant());
+        });
     }
 
     @Transactional
@@ -111,22 +168,28 @@ public class CatalogStore {
             String industry = clean(profile.industry(), 100);
             if (industry != null)
                 update(connection, "INSERT INTO industry(name) VALUES (?) ON CONFLICT DO NOTHING", industry);
+            String cik = profile.secCik() == null || profile.secCik().isBlank() ? null : SecEdgarClient.cik(profile.secCik());
             Long organization = null;
             if (issuer != null) {
                 try (var statement = query(connection, """
-                    INSERT INTO organization(name,industry_name,description,country) VALUES (?,?,?,?)
+                    INSERT INTO organization(name,industry_name,description,country,sec_cik) VALUES (?,?,?,?,?)
                     ON CONFLICT(name) DO UPDATE SET name=excluded.name
-                    RETURNING id
-                    """, issuer, industry, clean(profile.companyDescription(), 8000), clean(profile.issuerCountry(), 80));
+                    RETURNING id,sec_cik
+                    """, issuer, industry, clean(profile.companyDescription(), 8000), clean(profile.issuerCountry(), 80), cik);
                     var row = statement.executeQuery()) {
                     row.next();
                     organization = row.getLong(1);
+                    if (!organization.equals(previousIssuer) && cik != null) {
+                        String storedCik = row.getString("sec_cik");
+                        if (storedCik == null) update(connection, "UPDATE organization SET sec_cik=? WHERE id=?", cik, organization);
+                        else if (!storedCik.equals(cik)) throw ApiProblem.conflict("Für dieses Unternehmen ist bereits eine andere SEC-CIK hinterlegt.");
+                    }
                     if (organization.equals(previousIssuer)) {
-                        update(connection, "UPDATE organization SET industry_name=?,description=?,country=? WHERE id=?", industry,
-                            clean(profile.companyDescription(), 8000), clean(profile.issuerCountry(), 80), organization);
+                        update(connection, "UPDATE organization SET industry_name=?,description=?,country=?,sec_cik=CASE WHEN ? THEN sec_cik ELSE ? END WHERE id=?", industry,
+                            clean(profile.companyDescription(), 8000), clean(profile.issuerCountry(), 80), profile.secCik()==null, cik, organization);
                     }
                 }
-            } else if (industry != null || clean(profile.companyDescription(), 8000) != null || clean(profile.issuerCountry(), 80) != null) {
+            } else if (cik != null || industry != null || clean(profile.companyDescription(), 8000) != null || clean(profile.issuerCountry(), 80) != null) {
                 throw ApiProblem.badRequest("Name the organization for its company profile.");
             }
             update(connection,
@@ -194,7 +257,7 @@ public class CatalogStore {
         var result = new LinkedHashMap<String, MarketSync.Mapping>();
         var mappings = rows("""
             SELECT s.instrument_id,substr(f.source,7),l.currency,s.fundamentals
-            FROM instrument_sync s JOIN price_feed f ON f.id=s.feed_id JOIN listing l ON l.id=f.listing_id WHERE s.enabled ORDER BY s.instrument_id
+            FROM instrument_sync s JOIN market_price_feed f ON f.id=s.feed_id JOIN market_listing l ON l.id=f.listing_id WHERE s.enabled ORDER BY s.instrument_id
             """, row -> Map.entry(row.getString(1), new MarketSync.Mapping(row.getString(2), row.getString(3), row.getBoolean(4))));
         mappings.forEach(entry -> result.put(entry.getKey(), entry.getValue()));
         return result;

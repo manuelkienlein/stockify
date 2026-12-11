@@ -19,7 +19,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -44,23 +47,25 @@ class EodhdClient {
             .followRedirects(HttpClient.Redirect.NEVER).build();
     private final ObjectReader json;
     private final URI origin;
+    private final EodhdQuota quota;
 
     @Inject
-    EodhdClient(ObjectMapper mapper,
+    EodhdClient(ObjectMapper mapper, EodhdQuota quota,
                 @ConfigProperty(name = "stockify.market.eodhd-base-url", defaultValue = "https://eodhd.com") String baseUrl) {
         this.json = mapper.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
                 .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.origin = providerOrigin(baseUrl);
+        this.quota = quota;
     }
 
     List<PriceInput> prices(String token, MarketSync.Mapping mapping, LocalDate from, LocalDate to) {
         JsonNode data = request("/api/eod/" + mapping.symbol(),
-                "&period=d&order=a&from=" + from + "&to=" + to, token);
+                "&period=d&order=a&from=" + from + "&to=" + to, token, EodhdQuota.PRICES_COST);
         return parsePrices(data, mapping.source(), mapping.currency(), from, to);
     }
 
     List<FundamentalsInput> fundamentals(String token, MarketSync.Mapping mapping, LocalDate through) {
-        JsonNode data = request("/api/v1.1/fundamentals/" + mapping.symbol(), "&filter=Financials", token);
+        JsonNode data = request("/api/v1.1/fundamentals/" + mapping.symbol(), "&filter=Financials", token, EodhdQuota.FUNDAMENTALS_COST);
         return parseFundamentals(data, through);
     }
 
@@ -69,10 +74,11 @@ class EodhdClient {
         http.shutdownNow();
     }
 
-    private JsonNode request(String path, String query, String token) {
+    private JsonNode request(String path, String query, String token, int cost) {
         URI uri = origin.resolve(path + "?fmt=json&api_token=" + URLEncoder.encode(token, StandardCharsets.UTF_8) + query);
         HttpRequest request = HttpRequest.newBuilder(uri).timeout(REQUEST_TIMEOUT)
                 .header("Accept", "application/json").GET().build();
+        quota.reserve(cost);
         try {
             var response = http.send(request, _ ->
                     HttpResponse.BodySubscribers.limiting(HttpResponse.BodySubscribers.ofByteArray(), MAX_RESPONSE_BYTES));
@@ -81,7 +87,7 @@ class EodhdClient {
                 throw switch (status) {
                     case 401, 403 -> new ProviderError("ACCESS_DENIED", "EODHD rejected the token or endpoint access.");
                     case 404 -> new ProviderError("SYMBOL_NOT_FOUND", "EODHD did not find the configured symbol.");
-                    case 429 -> new ProviderError("RATE_LIMITED", "EODHD rate limit reached.");
+                    case 402, 429 -> rateLimited(response);
                     default -> new ProviderError("UPSTREAM_HTTP_ERROR", "EODHD returned HTTP " + status + ".");
                 };
             }
@@ -95,6 +101,25 @@ class EodhdClient {
             // The request URI contains the provider token. Keep exception text out of responses and logs.
             throw new ProviderError("UPSTREAM_UNAVAILABLE", "Could not read the EODHD response.");
         }
+    }
+
+    private ProviderError rateLimited(HttpResponse<?> response) {
+        Instant now = Instant.now();
+        Instant retryAt = response.statusCode() == 402 ? EodhdQuota.resetAt(now.toEpochMilli())
+                : retryAt(response.headers().firstValue("Retry-After").orElse(""), now);
+        quota.blockUntil(retryAt);
+        return new ProviderError("RATE_LIMITED", "EODHD hat das Abruflimit erreicht. Bitte später erneut versuchen.");
+    }
+
+    private static Instant retryAt(String header, Instant now) {
+        try {
+            if (header.matches("[0-9]{1,9}")) return now.plusSeconds(Math.max(1, Long.parseLong(header)));
+            var value = ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+            if (value.isAfter(now)) return value;
+        } catch (DateTimeParseException ignored) {
+            // EODHD may reply without a Retry-After header.
+        }
+        return now.plusSeconds(60);
     }
 
     static URI providerOrigin(String value) {

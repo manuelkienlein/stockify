@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,40 +44,59 @@ class FundamentalsImport {
     ImportPreview preview(String id, ImportRequest request) {
         if (request == null || request.provider == null) throw ApiProblem.badRequest("Bitte eine Datenquelle auswählen.");
         var profile = stockProfile(id);
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        String source;
-        String issuer;
-        List<FundamentalsInput> periods;
-        if (request.provider == Provider.SEC) {
-            String cik = request.cik == null || request.cik.isBlank() ? sec.lookup(usTicker(profile)) : SecEdgarClient.cik(request.cik);
-            var company = sec.reports(cik, today);
-            source = "SEC." + cik;
-            issuer = company.name();
-            periods = company.periods();
-        } else {
-            if (eodhdToken.isEmpty() || profile.providerSymbol() == null) {
-                throw ApiProblem.conflict("Für EODHD sind ein API-Token und ein gespeichertes EODHD-Symbol erforderlich.");
-            }
-            var mapping = MarketSync.providerMapping(profile.providerSymbol(), profile.quoteCurrency(), true);
-            source = mapping.source();
-            issuer = profile.issuer() == null ? profile.instrument().name() : profile.issuer();
-            try {
-                periods = eodhd.fundamentals(eodhdToken, mapping, today);
-            } catch (EodhdClient.ProviderError error) {
-                throw switch (error.code()) {
-                    case "ACCESS_DENIED" -> ApiProblem.conflict("EODHD verweigert den Zugriff. Prüfe den API-Token und den Zugang zu Fundamentaldaten.");
-                    case "SYMBOL_NOT_FOUND" -> ApiProblem.notFound("EODHD kennt das gespeicherte Symbol nicht.");
-                    case "RATE_LIMITED" -> ApiProblem.tooManyRequests("Das EODHD-Abruflimit ist erreicht. Bitte später erneut versuchen.");
-                    default -> ApiProblem.badGateway("Der Abruf der EODHD-Unternehmensberichte ist fehlgeschlagen.");
-                };
-            }
+        Download download;
+        try {
+            download = download(profile, request.provider, request.cik, new HashMap<>());
+        } catch (EodhdClient.ProviderError error) {
+            throw switch (error.code()) {
+                case "ACCESS_DENIED" -> ApiProblem.conflict("EODHD verweigert den Zugriff. Prüfe den API-Token und den Zugang zu Fundamentaldaten.");
+                case "SYMBOL_NOT_FOUND" -> ApiProblem.notFound("EODHD kennt das gespeicherte Symbol nicht.");
+                case "RATE_LIMITED", "MINUTE_LIMIT" -> ApiProblem.tooManyRequests(error.getMessage());
+                default -> ApiProblem.badGateway("Der Abruf der EODHD-Unternehmensberichte ist fehlgeschlagen.");
+            };
         }
-        if (periods.isEmpty()) throw ApiProblem.notFound("Die Quelle hat für dieses Instrument keine importierbaren Berichtsperioden geliefert.");
-        periods = periods.stream().sorted(Comparator.comparing(FundamentalsInput::periodEnd).reversed()
+        if (download.periods.isEmpty()) throw ApiProblem.notFound("Die Quelle hat für dieses Instrument keine importierbaren Berichtsperioden geliefert.");
+        var periods = download.periods.stream().sorted(Comparator.comparing(FundamentalsInput::periodEnd).reversed()
                 .thenComparing(FundamentalsInput::fiscalPeriod).thenComparing(FundamentalsInput::currency)).toList();
-        var preview = new ImportPreview(UUID.randomUUID().toString(), source, issuer, periods);
+        var preview = new ImportPreview(UUID.randomUUID().toString(), download.source, download.issuer, periods);
         remember(new CachedPreview(profile, preview, Instant.now().plus(PREVIEW_LIFETIME)));
         return preview;
+    }
+
+    boolean secEnabled() {
+        return sec.enabled();
+    }
+
+    int importReports(CatalogStore.MarketData instrument, Provider provider, Map<String, SecEdgarClient.CompanyReports> companies) {
+        var profile = stockProfile(instrument.id());
+        if (provider == Provider.SEC && (!java.util.Objects.equals(instrument.isin(), profile.instrument().isin())
+                || !instrument.symbol().equals(profile.instrument().symbol())
+                || (profile.secCik() != null && !profile.secCik().equals(instrument.secCik())))) {
+            throw ApiProblem.conflict("Die Zuordnung wurde seit dem Start geändert. Bitte den Abruf erneut starten.");
+        }
+        var download = download(profile, provider, instrument.secCik(), companies);
+        return download.periods.isEmpty() ? 0
+                : store.importPeriods(instrument.id(), new FundamentalsBatchInput(download.source, download.periods)).upserted();
+    }
+
+    private Download download(CatalogStore.Profile profile, Provider provider, String cik, Map<String, SecEdgarClient.CompanyReports> companies) {
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        if (provider == Provider.SEC) {
+            String ticker = usTicker(profile.instrument().isin(), profile.instrument().symbol(), profile.providerSymbol());
+            String identifier = cik == null || cik.isBlank() ? profile.secCik() : cik;
+            String companyId = identifier == null ? lookupCik(ticker) : SecEdgarClient.cik(identifier);
+            if (profile.secCik() != null && !profile.secCik().equals(companyId)) {
+                throw ApiProblem.conflict("Die SEC-CIK passt nicht zum gespeicherten Unternehmen. Prüfe die Unternehmensstammdaten.");
+            }
+            var company = companies.computeIfAbsent(companyId, key -> sec.reports(key, today));
+            return new Download("SEC." + companyId, company.name(), company.periods());
+        }
+        if (eodhdToken.isEmpty() || profile.providerSymbol() == null) {
+            throw ApiProblem.conflict("Für EODHD sind ein API-Token und ein gespeichertes EODHD-Symbol erforderlich.");
+        }
+        var mapping = MarketSync.providerMapping(profile.providerSymbol(), profile.quoteCurrency(), true);
+        String issuer = profile.issuer() == null ? profile.instrument().name() : profile.issuer();
+        return new Download(mapping.source(), issuer, eodhd.fundamentals(eodhdToken, mapping, today));
     }
 
     FundamentalsBatchResult save(String id, ImportSelection request) {
@@ -100,19 +120,22 @@ class FundamentalsImport {
         return profile;
     }
 
-    private static String usTicker(CatalogStore.Profile profile) {
-        if (profile.instrument().isin() != null && profile.instrument().isin().startsWith("US")) {
-            String providerSymbol = profile.providerSymbol();
+    static String usTicker(String isin, String symbol, String providerSymbol) {
+        if (isin != null && isin.startsWith("US")) {
             if (providerSymbol != null && providerSymbol.endsWith(".US")) return providerSymbol.substring(0, providerSymbol.length() - 3);
-            String symbol = profile.instrument().symbol();
             if (symbol != null && !symbol.isBlank()) return symbol;
         }
-        throw ApiProblem.badRequest("Gib die SEC-CIK des Unternehmens ein. Die automatische Suche benötigt eine US-ISIN und einen Ticker.");
+        return null;
+    }
+
+    private String lookupCik(String ticker) {
+        if (ticker == null) throw ApiProblem.badRequest("Gib die SEC-CIK des Unternehmens ein. Die automatische Suche benötigt eine US-ISIN und einen Ticker.");
+        return sec.lookup(ticker);
     }
 
     private static InstrumentIdentity identity(CatalogStore.Profile profile) {
         var instrument = profile.instrument();
-        return new InstrumentIdentity(instrument.id(), instrument.isin(), instrument.symbol(), instrument.name(), profile.issuer(), profile.providerSymbol());
+        return new InstrumentIdentity(instrument.id(), instrument.isin(), instrument.symbol(), instrument.name(), profile.issuer(), profile.providerSymbol(), profile.secCik());
     }
 
     private synchronized void remember(CachedPreview cached) {
@@ -140,6 +163,7 @@ class FundamentalsImport {
             return new PeriodKey(period.fiscalYear(), period.fiscalPeriod(), period.currency());
         }
     }
-    private record InstrumentIdentity(String id, String isin, String symbol, String name, String issuer, String providerSymbol) {}
+    private record InstrumentIdentity(String id, String isin, String symbol, String name, String issuer, String providerSymbol, String secCik) {}
+    private record Download(String source, String issuer, List<FundamentalsInput> periods) {}
     private record CachedPreview(CatalogStore.Profile profile, ImportPreview preview, Instant expiresAt) {}
 }

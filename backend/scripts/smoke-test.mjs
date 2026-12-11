@@ -66,6 +66,7 @@ const transactionsPath = `${portfolioPath}/transactions`
 const importsPath = `${portfolioPath}/imports`
 const pricesPath = `/api/v1/instruments/${instrumentId}/prices`
 const fundamentalsPath = `/api/v1/instruments/${instrumentId}/fundamentals`
+const marketDataPath = '/api/v1/admin/market-data'
 const watchlistPath = `${portfolioPath}/watchlist`
 const summaryPath = `${portfolioPath}/summary?asOf=2024-12-31`
 
@@ -74,6 +75,7 @@ assert.equal(readiness.status, 'UP')
 await request(`${authPath}/me`, { status: 401, session: null })
 await request(portfolioCollection, { status: 401, session: null })
 await request(transactionsPath, { status: 401, session: null })
+await request(marketDataPath, { status: 401, session: null })
 
 const existingAdmin = await request(`${authPath}/login`, {
   method: 'POST', body: credentials, status: [200, 401], session: null, withHeaders: true,
@@ -133,9 +135,10 @@ assert.equal((await request(importsPath, deferredRequest)).pendingId, deferred.p
 assert.equal((await request(transactionsPath)).total, 0)
 const catalogPath = '/api/v1/catalog/instruments/' + instrumentId
 await request(catalogPath, { method: 'POST', status: 204, body: {
-  instrument: importBody.instruments[0], issuer: 'Smoke issuer ' + suffix, industry: 'Test',
+  instrument: importBody.instruments[0], issuer: 'Smoke issuer ' + suffix, industry: 'Test', secCik: '123',
   description: 'Shared profile', providerSymbol: 'SMOKE.US', quoteCurrency: 'EUR', syncEnabled: false,
 } })
+assert.equal((await request(catalogPath)).secCik, '0000000123')
 await request(catalogPath + '/valuations', { method: 'POST', status: 204, body: { date: '2024-06-03', source: 'MANUAL', peTtm: '14.5' } })
 const preview = await request(`${importsPath}/preview`, importRequest)
 assert.deepEqual(preview, { added: bookingCount, duplicates: 0, conflicts: 0, batchId: null, conflictReferences: [], pending: 0, pendingId: null })
@@ -263,6 +266,19 @@ assertDecimals(edited.items[0], { eps: '2.75', revenue: '12500.75', bookValuePer
 assertDecimals(edited.items[1], { eps: annualFundamentals.eps })
 const importSelection = { previewId: 'expired', periods: [{ fiscalYear: 2024, fiscalPeriod: 'FY', currency: 'USD' }] }
 await request(fundamentalsPath + '/import', { method: 'POST', body: importSelection, status: 409 })
+const dataOverview = await request(marketDataPath)
+const dataStock = dataOverview.instruments.find(row => row.instrument.id === instrumentId)
+assert.deepEqual(dataStock.availableModes, ['PRICES', 'SEC_REPORTS', 'EODHD_REPORTS'])
+assert.equal(dataStock.instrument.secCik, '0000000123')
+assert.equal(dataStock.instrument.providerSymbol, 'SMOKE.US')
+assert.equal(dataStock.instrument.scheduled, false)
+assert.equal(dataStock.instrument.latestProviderQuote, null)
+assert.equal(dataStock.instrument.latestQuote.source, 'MANUAL')
+assert.equal(dataStock.instrument.latestAnnualReport, '2024-12-31')
+assert.equal(dataStock.instrument.latestQuarterlyReport, '2024-06-04')
+assert.equal(dataOverview.eodhd.pricesCost, 1)
+assert.equal(dataOverview.eodhd.fundamentalsCost, 10)
+await request(marketDataPath + '/run', { method: 'POST', body: { mode: 'PRICES', instrumentIds: [] }, status: 400 })
 console.log('Fiscal periods, currency filtering and exact fundamentals passed')
 
 const report = await request(`${portfolioPath}/reports/2024`)
@@ -463,6 +479,9 @@ await request(fundamentalsPath + '/import-preview', {
   method: 'POST', body: { provider: 'SEC', cik: '320193' }, status: 403, session: memberSession,
 })
 await request(fundamentalsPath + '/import', { method: 'POST', body: importSelection, status: 403, session: memberSession })
+await request(marketDataPath, { status: 403, session: memberSession })
+await request(marketDataPath + '/run', { status: 403, session: memberSession })
+await request(marketDataPath + '/run', { method: 'POST', body: { mode: 'PRICES', instrumentIds: [instrumentId] }, status: 403, session: memberSession })
 await request('/api/v1/instruments', {
   method: 'POST', status: 403, session: memberSession,
   body: { id: `smoke-denied-${suffix}`, symbol: 'DENIED', name: 'Blocked test instrument', kind: 'STOCK', currency: 'EUR' },

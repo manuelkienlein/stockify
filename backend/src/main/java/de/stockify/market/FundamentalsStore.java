@@ -109,14 +109,14 @@ public class FundamentalsStore {
         String source = MarketValidation.source(batch.source());
         List<FundamentalsInput> periods = validatePeriods(batch.periods());
         String sql = """
-                INSERT INTO instrument_fundamentals (instrument_id, fiscal_year, fiscal_period, period_end, source, currency,
+                INSERT INTO financial_report (instrument_id, fiscal_year, fiscal_period, period_end, source, currency,
                                                      revenue, operating_income, net_income, eps, pe, total_assets, free_cash_flow, published_on, book_value_per_share, dividend_per_share,
                                                      revenue_growth, operating_margin, net_margin, free_cash_flow_margin, price_book, dividend_yield)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (instrument_id, fiscal_year, fiscal_period, source, currency) DO UPDATE
                 SET period_end = EXCLUDED.period_end, published_on = %s, %s
-                """.formatted(updatedPublication("instrument_fundamentals", importReport),
-                updatedMetrics("instrument_fundamentals", importReport, "revenue", "operating_income", "net_income",
+                """.formatted(updatedPublication("financial_report", importReport),
+                updatedMetrics("financial_report", importReport, "revenue", "operating_income", "net_income",
                 "eps", "total_assets", "free_cash_flow", "book_value_per_share", "dividend_per_share"));
         if (!importReport) {
             sql += """
@@ -128,29 +128,29 @@ public class FundamentalsStore {
         try (Connection connection = dataSource.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
             requireInstrument(connection, id);
             Long issuer;
-            try (var lock=CatalogStore.query(connection,"SELECT CASE WHEN kind='STOCK' THEN issuer_id END FROM instrument WHERE id=? FOR SHARE",id);
+            try (var lock=CatalogStore.query(connection,"SELECT CASE WHEN kind='STOCK' THEN issuer_id END FROM instrument WHERE id=? FOR UPDATE",id);
                  var row=lock.executeQuery()) { row.next(); issuer=row.getObject(1,Long.class); }
             for (FundamentalsInput period : periods) {
                 if (issuer!=null) {
                     boolean hasCompanyFigures = period.revenue()!=null || period.operatingIncome()!=null || period.netIncome()!=null
                         || period.totalAssets()!=null || period.freeCashFlow()!=null;
                     if (hasCompanyFigures) CatalogStore.update(connection,"""
-                        INSERT INTO company_financials (organization_id,fiscal_year,fiscal_period,period_end,published_on,source,currency,
+                        INSERT INTO financial_report (organization_id,fiscal_year,fiscal_period,period_end,published_on,source,currency,
                             revenue,operating_income,net_income,total_assets,free_cash_flow) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                         ON CONFLICT(organization_id,fiscal_year,fiscal_period,source,currency) DO UPDATE SET
                             period_end=excluded.period_end,published_on=%s,
                             %s
-                        """.formatted(updatedPublication("company_financials", !replaceReport),
-                            updatedMetrics("company_financials", importReport, "revenue", "operating_income", "net_income",
+                        """.formatted(updatedPublication("financial_report", !replaceReport),
+                            updatedMetrics("financial_report", importReport, "revenue", "operating_income", "net_income",
                             "total_assets", "free_cash_flow")),issuer,period.fiscalYear(),period.fiscalPeriod().name(),period.periodEnd(),period.publishedOn(),
                         source,period.currency(),period.revenue(),period.operatingIncome(),period.netIncome(),period.totalAssets(),period.freeCashFlow());
                     else if (replaceReport) CatalogStore.update(connection,"""
-                        DELETE FROM company_financials WHERE organization_id=? AND fiscal_year=? AND fiscal_period=? AND source=? AND currency=?
+                        DELETE FROM financial_report WHERE organization_id=? AND fiscal_year=? AND fiscal_period=? AND source=? AND currency=?
                         """,issuer,period.fiscalYear(),period.fiscalPeriod().name(),source,period.currency());
                     if (period.eps()==null && period.pe()==null && period.bookValuePerShare()==null && period.dividendPerShare()==null
                             && !hasReportedRatios(period)) {
                         if (importReport) continue;
-                        CatalogStore.update(connection,"DELETE FROM instrument_fundamentals WHERE instrument_id=? AND fiscal_year=? AND fiscal_period=? AND source=? AND currency=?",
+                        CatalogStore.update(connection,"DELETE FROM financial_report WHERE instrument_id=? AND fiscal_year=? AND fiscal_period=? AND source=? AND currency=?",
                             id,period.fiscalYear(),period.fiscalPeriod().name(),source,period.currency());
                         continue;
                     }
@@ -181,6 +181,10 @@ public class FundamentalsStore {
                 statement.addBatch();
             }
             statement.executeBatch();
+            if (importReport) CatalogStore.update(connection,"""
+                    INSERT INTO financial_report_import(instrument_id,source,last_imported_at) VALUES (?,?,now())
+                    ON CONFLICT(instrument_id,source) DO UPDATE SET last_imported_at=excluded.last_imported_at
+                    """,id,source);
             return new FundamentalsBatchResult(periods.size());
         } catch (SQLException exception) {
             throw new IllegalStateException("Fundamentals update failed.", exception);

@@ -3,6 +3,7 @@ export interface CatalogProfile {
   description: string
   issuer: string
   industry: string
+  secCik: string | null
   issuerCountry: string
   companyDescription: string
   benchmark: string
@@ -20,7 +21,7 @@ export interface LegacyPrice { id: number; instrumentId: string; date: string; c
 export function blankProfile(): CatalogProfile {
   return {
     instrument: { id: '', isin: '', symbol: '', name: '', kind: 'STOCK', currency: 'EUR', sector: '', country: '' },
-    description: '', issuer: '', industry: '', issuerCountry: '', companyDescription: '', benchmark: '',
+    description: '', issuer: '', industry: '', secCik: '', issuerCountry: '', companyDescription: '', benchmark: '',
     expenseRatio: null, distribution: '', replication: '', providerSymbol: '', quoteCurrency: 'EUR',
     syncEnabled: false, syncFundamentals: false,
   }

@@ -1,0 +1,4 @@
+"datetime","date","account_type","category","type","asset_class","name","symbol","shares","price","amount","fee","tax","currency","original_amount","original_currency","fx_rate","description","transaction_id","counterparty_name","counterparty_iban","payment_reference","mcc_code"
+"2026-03-01T10:00:00.000000Z","2026-03-01","DEFAULT","CASH","TRANSFER_INBOUND","","","","","","250","","","EUR","","","","Synthetische Einzahlung","fixture-1","","","",""
+"2026-03-02T10:00:00.000000Z","2026-03-02","DEFAULT","TRADING","BUY","STOCK","Fiktive Aktie","DE0007164600","2","50","-100","-1","-2.50","EUR","","","","Synthetischer Kauf","fixture-2","","","",""
+"2026-03-09T10:00:00.000000Z","2026-03-09","DEFAULT","CASH","TAX_OPTIMIZATION","","","","","","0","","1.30","EUR","","","","Synthetische Steuererstattung","fixture-3","","","",""

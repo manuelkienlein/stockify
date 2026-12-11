@@ -1,0 +1,248 @@
+<script setup lang="ts">
+import type { DropdownMenuItem } from '@nuxt/ui'
+import { authReturnPath } from '~/utils/auth-navigation'
+import { longDate } from '~/utils/format'
+
+const route = useRoute()
+const auth = useAuth()
+const adminPage = computed(() => route.path.startsWith('/admin/'))
+const toast = useToast()
+const { assets, backendStatus, initializeBackend, checkBackend, refreshBackend, resetPortfolio, serverSummary } = usePortfolio()
+const searchOpen = ref(false)
+const menuOpen = ref(false)
+const search = ref('')
+const signingOut = ref(false)
+let healthTimer: number | undefined
+
+const groups = computed(() => [
+  { title: 'PORTFOLIO', items: [
+    { title: 'Übersicht', path: '/', icon: 'i-lucide-layout-dashboard' },
+    { title: 'Positionen', path: '/portfolio', icon: 'i-lucide-wallet' },
+    { title: 'Transaktionen', path: '/transaktionen', icon: 'i-lucide-arrow-left-right' },
+    { title: 'Steuern', path: '/steuern', icon: 'i-lucide-receipt-text' },
+  ] },
+  { title: 'ANALYSE', items: [
+    { title: 'Performance', path: '/analyse', icon: 'i-lucide-chart-no-axes-combined' },
+    { title: 'Jahresberichte', path: '/jahresberichte', icon: 'i-lucide-calendar-range' },
+    { title: 'Research', path: '/research', icon: 'i-lucide-search' },
+    { title: 'Watchlist', path: '/watchlist', icon: 'i-lucide-bookmark' },
+  ] },
+  ...(auth.user.value?.role === 'ADMIN' ? [{ title: 'ADMIN', items: [
+    { title: 'Instrumentenkatalog', path: '/admin/katalog', icon: 'i-lucide-library' },
+    { title: 'Zuordnungen & Freigaben', path: '/admin/freigaben', icon: 'i-lucide-list-checks' },
+  ] }] : []),
+])
+
+function isActive(path: string) {
+  return path === '/' ? route.path === '/' : route.path === path || route.path.startsWith(`${path}/`)
+}
+
+const current = computed(() => groups.value.flatMap(group => group.items).find(item => isActive(item.path)))
+const searchResults = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  return assets.value.filter(asset => [asset.name, asset.symbol, asset.isin].some(value => value.toLowerCase().includes(query))).slice(0, 7)
+})
+
+function openSearch() {
+  if (backendStatus.value !== 'ready') return
+  search.value = ''
+  searchOpen.value = true
+}
+
+function handleShortcut(event: KeyboardEvent) {
+  if (backendStatus.value === 'ready' && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    openSearch()
+  }
+  if (event.key === 'Escape') menuOpen.value = false
+}
+
+function checkVisibleBackend() {
+  if (document.hidden) return
+  if (adminPage.value) void auth.checkSession(true)
+  else void checkBackend()
+}
+
+async function signOut() {
+  if (signingOut.value) return
+  signingOut.value = true
+  try {
+    await auth.logOut()
+  } catch {
+    toast.add({ title: 'Abmelden fehlgeschlagen', description: 'Prüfe die Verbindung zum Backend.', color: 'error' })
+  } finally {
+    signingOut.value = false
+  }
+}
+
+const accountItems = computed<DropdownMenuItem[][]>(() => [
+  [
+    { type: 'label', label: auth.user.value?.email },
+    { type: 'label', label: auth.user.value?.role === 'ADMIN' ? 'Administrator' : 'Benutzer' },
+  ],
+  [{ label: 'Abmelden', icon: 'i-lucide-log-out', disabled: signingOut.value, onSelect: signOut }],
+])
+
+if (import.meta.client) {
+  watch([() => auth.user.value?.id, adminPage], ([id, admin]) => {
+    if (id) {
+      if (!admin) void initializeBackend()
+    } else {
+      resetPortfolio()
+      void navigateTo({ path: '/login', query: { redirect: authReturnPath(route.fullPath) } }, { replace: true })
+    }
+  }, { immediate: true })
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleShortcut)
+  window.addEventListener('focus', checkVisibleBackend)
+  document.addEventListener('visibilitychange', checkVisibleBackend)
+  healthTimer = window.setInterval(checkVisibleBackend, 10_000)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleShortcut)
+  window.removeEventListener('focus', checkVisibleBackend)
+  document.removeEventListener('visibilitychange', checkVisibleBackend)
+  window.clearInterval(healthTimer)
+})
+watch(() => route.fullPath, () => { menuOpen.value = false; searchOpen.value = false })
+watch(backendStatus, (status) => { if (status !== 'ready') searchOpen.value = false })
+</script>
+
+<template>
+  <div class="workspace">
+    <button v-if="menuOpen" class="nav-backdrop" aria-label="Menü schließen" @click="menuOpen = false" />
+    <aside id="workspace-navigation" class="sidebar" :class="{ 'sidebar--open': menuOpen }">
+      <NuxtLink class="brand" to="/" aria-label="Stockify – Übersicht">
+        <span class="brand-mark"><UIcon name="i-lucide-chart-no-axes-combined" /></span>
+        <span>Stockify</span>
+      </NuxtLink>
+
+      <nav class="nav-groups" aria-label="Hauptnavigation">
+        <div v-for="group in groups" :key="group.title" class="nav-group">
+          <div class="nav-title">{{ group.title }}</div>
+          <NuxtLink
+            v-for="item in group.items" :key="item.path" :to="item.path"
+            class="nav-item" :class="{ 'nav-item--active': isActive(item.path) }"
+            :aria-current="isActive(item.path) ? 'page' : undefined"
+          >
+            <UIcon :name="item.icon" class="nav-icon" />{{ item.title }}
+          </NuxtLink>
+        </div>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="depot-panel">
+          <UIcon name="i-lucide-wallet" class="depot-panel-icon" />
+          <div><strong>Trade Republic</strong><small>PostgreSQL · EUR</small></div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="work-area">
+      <header class="topbar">
+        <div class="topbar-start">
+          <UButton class="mobile-menu" icon="i-lucide-menu" variant="ghost" color="neutral" aria-label="Menü öffnen" aria-controls="workspace-navigation" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen" />
+          <div class="breadcrumbs" aria-label="Aktueller Bereich">
+            <span>Arbeitsbereich</span><UIcon name="i-lucide-chevron-right" /><strong>{{ current?.title ?? 'Stockify' }}</strong>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button v-if="backendStatus === 'ready'" type="button" class="search-trigger" aria-label="Wertpapier suchen" @click="openSearch">
+            <UIcon name="i-lucide-search" /><span>Wertpapier suchen</span><kbd>⌘ K</kbd>
+          </button>
+          <div v-if="serverSummary" class="market-date" title="Stand der Depotbewertung in EUR">
+            <span /> {{ longDate(serverSummary.asOf) }}
+          </div>
+          <UDropdownMenu v-if="auth.user.value" :items="accountItems" :content="{ align: 'end' }">
+            <UButton color="neutral" variant="ghost" icon="i-lucide-circle-user-round" aria-label="Benutzerkonto" />
+          </UDropdownMenu>
+        </div>
+      </header>
+
+      <main class="main-content" id="main-content">
+        <slot v-if="adminPage ? auth.user.value?.role === 'ADMIN' : backendStatus === 'ready'" />
+        <UAlert v-else-if="backendStatus === 'error'" color="error" variant="subtle" icon="i-lucide-circle-alert" title="Das Depot ist nicht erreichbar">
+          <template #description>
+            <p>Starte das Stockify-Backend, um dein Trade-Republic-Depot zu öffnen.</p>
+            <UButton class="mt-2" size="sm" color="neutral" variant="outline" label="Erneut laden" @click="refreshBackend" />
+          </template>
+        </UAlert>
+        <UAlert v-else color="neutral" variant="subtle" icon="i-lucide-loader-circle" description="Depot wird geladen …" />
+      </main>
+    </div>
+
+    <UModal v-if="backendStatus === 'ready'" v-model:open="searchOpen" title="Wertpapier suchen" description="Nach Name, Ticker oder ISIN suchen.">
+      <template #body>
+        <UInput v-model="search" autofocus icon="i-lucide-search" type="search" size="lg" placeholder="Name, Ticker oder ISIN" aria-label="Wertpapier suchen" class="w-full" />
+        <div class="search-results">
+          <NuxtLink v-for="asset in searchResults" :key="asset.id" :to="`/research/${asset.id}`" class="search-result" @click="searchOpen = false">
+            <span class="symbol-tile" :style="{ '--asset-color': asset.color }">{{ asset.initials }}</span>
+            <span><strong>{{ asset.name }}</strong><small>{{ asset.symbol }} · {{ asset.isin }}</small></span>
+            <UIcon name="i-lucide-chevron-right" class="result-icon" />
+          </NuxtLink>
+          <p v-if="!searchResults.length" class="empty-state">Keine passenden Wertpapiere.</p>
+        </div>
+      </template>
+    </UModal>
+  </div>
+</template>
+
+<style scoped>
+.workspace { --sidebar-width: 230px; --topbar-height: 65px; min-height: 100dvh; }
+.sidebar { position: fixed; inset: 0 auto 0 0; width: var(--sidebar-width); z-index: 20; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: white; }
+.brand { display: flex; gap: 11px; align-items: center; padding: 21px 24px; font-size: 22px; font-weight: 760; letter-spacing: -.075em; width: fit-content; }
+.brand-mark { width: 35px; height: 35px; display: grid; place-items: center; border-radius: 10px; background: linear-gradient(145deg, #7a61f5, #5937ed); color: white; font-size: 21px; box-shadow: 0 3px 7px #6245ef27; }
+.nav-groups { overflow-y: auto; padding: 25px 14px; display: grid; gap: 28px; }
+.nav-group { display: grid; gap: 4px; }
+.nav-title { color: #788295; padding: 0 11px 6px; font-size: 11px; font-weight: 700; letter-spacing: .095em; }
+.nav-item { display: flex; align-items: center; gap: 11px; min-height: 42px; border-radius: 8px; padding: 7px 11px; color: #546176; font-size: 14px; font-weight: 530; }
+.nav-icon { font-size: 17px; flex: none; }
+.nav-item:hover { background: #f5f6fa; color: var(--ink); }
+.nav-item--active, .nav-item--active:hover { background: #eeeaff; color: #5d43d9; font-weight: 650; }
+.sidebar-foot { margin-top: auto; padding: 14px; }
+.depot-panel { display: flex; gap: 10px; align-items: center; background: #f8f7ff; border: 1px solid #eeebfd; border-radius: 9px; padding: 11px 10px; }
+.depot-panel-icon { font-size: 17px; color: var(--primary); }
+.sidebar-foot strong, .search-result strong { display: block; font-size: 13px; font-weight: 650; }
+.sidebar-foot small, .search-result small { color: var(--muted); font-size: 12px; display: block; }
+.work-area { margin-left: var(--sidebar-width); }
+.topbar { background: #fffffffc; border-bottom: 1px solid var(--line); height: var(--topbar-height); display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 30px; }
+.topbar-start, .topbar-actions, .breadcrumbs { display: flex; align-items: center; }
+.breadcrumbs { white-space: nowrap; gap: 10px; font-size: 13px; color: var(--muted); }
+.breadcrumbs strong { color: var(--ink); font-weight: 600; }
+.breadcrumbs [class*='iconify'] { color: #8b95a6; }
+.topbar-actions { gap: 18px; }
+.search-trigger { display: flex; gap: 8px; align-items: center; min-height: 35px; padding: 0 9px; background: #f8f9fc; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.search-trigger:hover { border-color: #bfb2f8; }
+.search-trigger kbd { border: 1px solid #e8eaf0; background: white; border-radius: 4px; font-family: inherit; margin-left: 12px; padding: 1px 5px; font-size: 11px; }
+.market-date { display: flex; align-items: center; gap: 7px; color: var(--muted); white-space: nowrap; font-size: 12px; }
+.market-date span { width: 7px; height: 7px; border-radius: 50%; background: #2cb491; }
+.main-content { max-width: 1600px; margin: auto; padding: 29px 30px 42px; min-width: 0; }
+.mobile-menu { display: none; }
+.search-results { margin-top: 10px; }
+.search-result { border-radius: 8px; display: flex; gap: 10px; align-items: center; padding: 9px; }
+.search-result:hover { background: var(--canvas); }
+.result-icon { color: var(--muted); margin-left: auto; }
+
+@media (max-width: 1100px) {
+  .workspace { --sidebar-width: 195px; }
+  .topbar { padding: 0 22px; }
+  .main-content { padding-inline: 22px; }
+}
+@media (max-width: 760px) {
+  .sidebar { transform: translateX(-100%); transition: transform .18s ease; width: 230px; }
+  .sidebar--open { transform: translateX(0); }
+  .nav-backdrop { position: fixed; inset: 0; background: #15192d66; z-index: 19; width: 100%; }
+  .work-area { margin-left: 0; }
+  .workspace { --topbar-height: 57px; }
+  .topbar { padding: 0 14px; }
+  .topbar-start { gap: 5px; }
+  .mobile-menu { display: inline-flex; }
+  .topbar-actions { gap: 6px; }
+  .main-content { padding: 21px 15px 32px; }
+  .breadcrumbs > span, .breadcrumbs > :nth-child(2), .market-date, .search-trigger kbd { display: none; }
+}
+@media (max-width: 500px) { .search-trigger span:not(.iconify) { display: none; } }
+@media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
+</style>

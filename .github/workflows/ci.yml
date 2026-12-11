@@ -1,0 +1,49 @@
+name: Stockify checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+      - run: mvn -B -ntp -f backend/pom.xml verify
+      - name: Configure isolated test accounts
+        run: |
+          {
+            printf 'STOCKIFY_SMOKE_EMAIL=ci-admin@example.test\n'
+            printf 'STOCKIFY_SMOKE_PASSWORD=%s\n' "$(openssl rand -hex 24)"
+          } >> "$GITHUB_ENV"
+      - run: docker compose up -d --build
+      - run: curl -fsS --retry 20 --retry-connrefused --retry-delay 2 http://127.0.0.1:8080/q/health/ready
+      - run: sh backend/scripts/check-catalog-migration.sh
+      - run: node backend/scripts/smoke-test.mjs
+      - run: |
+          sh backend/scripts/backup.sh "$RUNNER_TEMP/stockify-ci.dump"
+          sh backend/scripts/restore-check.sh "$RUNNER_TEMP/stockify-ci.dump" stockify_restore_ci
+      - run: docker compose logs backend db
+        if: failure()
+      - run: docker compose down -v
+        if: always()

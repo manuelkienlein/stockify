@@ -1,0 +1,238 @@
+package de.stockify.market;
+
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
+import de.stockify.shared.ApiProblem;
+import jakarta.annotation.PreDestroy;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static de.stockify.market.MarketModels.FiscalPeriod.FY;
+import static de.stockify.market.MarketModels.FundamentalsInput;
+import static de.stockify.market.MarketModels.PriceBatchInput;
+import static de.stockify.market.MarketModels.PriceInput;
+
+@ApplicationScoped
+class EodhdClient {
+    private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "[::1]");
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
+    private static final long MAX_RESPONSE_BYTES = 8L * 1024 * 1024;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+            .followRedirects(HttpClient.Redirect.NEVER).build();
+    private final ObjectReader json;
+    private final URI origin;
+
+    @Inject
+    EodhdClient(ObjectMapper mapper,
+                @ConfigProperty(name = "stockify.market.eodhd-base-url", defaultValue = "https://eodhd.com") String baseUrl) {
+        this.json = mapper.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        this.origin = providerOrigin(baseUrl);
+    }
+
+    List<PriceInput> prices(String token, MarketSync.Mapping mapping, LocalDate from, LocalDate to) {
+        JsonNode data = request("/api/eod/" + mapping.symbol(),
+                "&period=d&order=a&from=" + from + "&to=" + to, token);
+        return parsePrices(data, mapping.source(), mapping.currency(), from, to);
+    }
+
+    List<FundamentalsInput> fundamentals(String token, MarketSync.Mapping mapping, LocalDate through) {
+        JsonNode data = request("/api/v1.1/fundamentals/" + mapping.symbol(), "&filter=Financials", token);
+        return parseFundamentals(data, through);
+    }
+
+    @PreDestroy
+    void stop() {
+        http.shutdownNow();
+    }
+
+    private JsonNode request(String path, String query, String token) {
+        URI uri = origin.resolve(path + "?fmt=json&api_token=" + URLEncoder.encode(token, StandardCharsets.UTF_8) + query);
+        HttpRequest request = HttpRequest.newBuilder(uri).timeout(REQUEST_TIMEOUT)
+                .header("Accept", "application/json").GET().build();
+        try {
+            var response = http.send(request, _ ->
+                    HttpResponse.BodySubscribers.limiting(HttpResponse.BodySubscribers.ofByteArray(), MAX_RESPONSE_BYTES));
+            int status = response.statusCode();
+            if (status != 200) {
+                throw switch (status) {
+                    case 401, 403 -> new ProviderError("ACCESS_DENIED", "EODHD rejected the token or endpoint access.");
+                    case 404 -> new ProviderError("SYMBOL_NOT_FOUND", "EODHD did not find the configured symbol.");
+                    case 429 -> new ProviderError("RATE_LIMITED", "EODHD rate limit reached.");
+                    default -> new ProviderError("UPSTREAM_HTTP_ERROR", "EODHD returned HTTP " + status + ".");
+                };
+            }
+            return json.readTree(response.body());
+        } catch (com.fasterxml.jackson.core.JacksonException exception) {
+            throw invalidData();
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new ProviderError("INTERRUPTED", "Market sync was interrupted.");
+        } catch (IOException exception) {
+            // The request URI contains the provider token. Keep exception text out of responses and logs.
+            throw new ProviderError("UPSTREAM_UNAVAILABLE", "Could not read the EODHD response.");
+        }
+    }
+
+    static URI providerOrigin(String value) {
+        URI uri;
+        try {
+            uri = URI.create(value.strip());
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalStateException("Invalid EODHD base URL.");
+        }
+        String host = uri.getHost();
+        boolean official = "https".equals(uri.getScheme()) && "eodhd.com".equals(host) && uri.getPort() == -1;
+        boolean local = "http".equals(uri.getScheme()) && host != null && LOOPBACK.contains(host) && uri.getPort() <= 65535;
+        if ((!official && !local) || uri.getRawUserInfo() != null || uri.getRawQuery() != null
+                || uri.getRawFragment() != null || (!uri.getRawPath().isEmpty() && !uri.getRawPath().equals("/"))) {
+            throw new IllegalStateException("EODHD base URL must be https://eodhd.com or an HTTP loopback origin for tests.");
+        }
+        return uri;
+    }
+
+    static List<PriceInput> parsePrices(JsonNode data, String source, String currency, LocalDate from, LocalDate to) {
+        if (data == null || !data.isArray() || data.size() > 730) {
+            throw invalidData();
+        }
+        if (data.isEmpty()) {
+            return List.of();
+        }
+        List<PriceInput> prices = new ArrayList<>();
+        for (JsonNode row : data) {
+            LocalDate date = date(row.path("date").asText());
+            if (date.isBefore(from) || date.isAfter(to)) {
+                throw invalidData();
+            }
+            prices.add(new PriceInput(date, decimal(row.path("open")), decimal(row.path("high")),
+                    decimal(row.path("low")), decimal(row.path("close")), decimal(row.path("volume")),null,decimal(row.path("adjusted_close"))));
+        }
+        try {
+            return MarketValidation.priceBatch(new PriceBatchInput(source, currency, prices)).prices();
+        } catch (ApiProblem exception) {
+            throw invalidData();
+        }
+    }
+
+    static List<FundamentalsInput> parseFundamentals(JsonNode data, LocalDate through) {
+        if (data == null || !data.isObject()) {
+            throw invalidData();
+        }
+        JsonNode financials = data.has("Financials") ? data.path("Financials") : data;
+        if (!financials.isObject() || (!financials.isEmpty() && !financials.has("Income_Statement")
+                && !financials.has("Balance_Sheet") && !financials.has("Cash_Flow"))) {
+            throw invalidData();
+        }
+        Map<Period, EnumMap<AnnualMetric, BigDecimal>> periods = new HashMap<>();
+        for (AnnualMetric metric : AnnualMetric.values()) {
+            JsonNode statement = financials.path(metric.statement);
+            JsonNode annual = statement.path("yearly");
+            if (annual.isMissingNode() || annual.isNull()) continue;
+            if (!annual.isObject() && !(annual.isArray() && annual.isEmpty())) throw invalidData();
+            for (var entry : annual.properties()) {
+                JsonNode row = entry.getValue();
+                LocalDate date = date(entry.getKey());
+                if (date.isAfter(through) || date.isBefore(through.minusYears(20))) continue;
+                BigDecimal value = decimal(row.path(metric.field));
+                if (value == null) continue;
+                String currency;
+                try {
+                    currency = MarketValidation.currency(row.path("currency_symbol").asText(statement.path("currency_symbol").asText()));
+                } catch (ApiProblem exception) {
+                    throw invalidData();
+                }
+                periods.computeIfAbsent(new Period(date, currency), _ -> new EnumMap<>(AnnualMetric.class)).put(metric, value);
+            }
+        }
+        Set<YearCurrency> selected = new HashSet<>();
+        return periods.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey(Comparator.comparing(Period::date).reversed().thenComparing(Period::currency)))
+                .filter(row -> selected.add(new YearCurrency(row.getKey().date().getYear(), row.getKey().currency())))
+                .map(row -> toFundamentals(row.getKey(), row.getValue()))
+                .toList();
+    }
+
+    private static FundamentalsInput toFundamentals(Period period, Map<AnnualMetric, BigDecimal> values) {
+        return new FundamentalsInput(period.date(), period.date().getYear(), FY, period.currency(),
+                values.get(AnnualMetric.REVENUE), values.get(AnnualMetric.OPERATING_INCOME), values.get(AnnualMetric.NET_INCOME),
+                null, null, values.get(AnnualMetric.ASSETS), values.get(AnnualMetric.FREE_CASH_FLOW));
+    }
+
+    private static LocalDate date(String value) {
+        try {
+            return LocalDate.parse(value);
+        } catch (DateTimeParseException exception) {
+            throw invalidData();
+        }
+    }
+
+    private static BigDecimal decimal(JsonNode node) {
+        if (node.isMissingNode() || node.isNull()) return null;
+        try {
+            if (node.isNumber()) return node.decimalValue();
+            if (node.isTextual() && node.textValue().length() <= 80) return new BigDecimal(node.textValue());
+        } catch (NumberFormatException exception) {
+            throw invalidData();
+        }
+        throw invalidData();
+    }
+
+    private static ProviderError invalidData() {
+        return new ProviderError("INVALID_UPSTREAM_DATA", "EODHD returned an unexpected or invalid data format.");
+    }
+
+    private enum AnnualMetric {
+        REVENUE("Income_Statement", "totalRevenue"),
+        OPERATING_INCOME("Income_Statement", "operatingIncome"),
+        NET_INCOME("Income_Statement", "netIncome"),
+        ASSETS("Balance_Sheet", "totalAssets"),
+        FREE_CASH_FLOW("Cash_Flow", "freeCashFlow");
+
+        private final String statement;
+        private final String field;
+
+        AnnualMetric(String statement, String field) {
+            this.statement = statement;
+            this.field = field;
+        }
+    }
+
+    private record Period(LocalDate date, String currency) {}
+    private record YearCurrency(int year, String currency) {}
+
+    static final class ProviderError extends RuntimeException {
+        private final String code;
+
+        ProviderError(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+
+        String code() {
+            return code;
+        }
+    }
+}

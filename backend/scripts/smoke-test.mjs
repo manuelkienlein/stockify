@@ -1,0 +1,507 @@
+import assert from 'node:assert/strict'
+import { randomBytes, randomUUID } from 'node:crypto'
+
+const baseUrl = new URL(process.env.STOCKIFY_API_URL ?? `http://127.0.0.1:${process.env.STOCKIFY_API_PORT ?? '8080'}`)
+assert.ok(
+  baseUrl.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(baseUrl.hostname) &&
+  !baseUrl.username && !baseUrl.password,
+  'Use a local HTTP endpoint for the Stockify smoke test',
+)
+
+const credentials = { email: process.env.STOCKIFY_SMOKE_EMAIL, password: process.env.STOCKIFY_SMOKE_PASSWORD }
+assert.ok(credentials.email && credentials.password, 'Set STOCKIFY_SMOKE_EMAIL and STOCKIFY_SMOKE_PASSWORD for a disposable database.')
+
+const authPath = '/api/v1/auth'
+const portfolioCollection = '/api/v1/portfolios'
+let adminSession
+
+async function request(path, {
+  method = 'GET', body, status = 200, contentType, session = adminSession, csrf = true, withHeaders = false,
+} = {}) {
+  const headers = {}
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (csrf && method !== 'GET') headers['X-Stockify-Request'] = '1'
+  if (session) headers.Cookie = session
+  const response = await fetch(new URL(path, baseUrl), {
+    method, headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
+  })
+  const text = await response.text()
+  const expectedStatuses = Array.isArray(status) ? status : [status]
+  assert.ok(expectedStatuses.includes(response.status), `${method} ${path}: expected ${expectedStatuses.join(' or ')}, got ${response.status}`)
+  const receivedContentType = response.headers.get('content-type')?.split(';')[0]
+  if (contentType) {
+    assert.equal(receivedContentType, contentType, `${method} ${path}`)
+  }
+  let data
+  if (text) data = receivedContentType?.endsWith('json') ? JSON.parse(text) : text
+  return withHeaders ? { data, headers: response.headers, status: response.status } : data
+}
+
+function sessionCookie(headers) {
+  const cookie = headers.getSetCookie().find(value => value.startsWith('stockify_session='))
+  assert.ok(cookie?.split(';')[0].length > 'stockify_session='.length, 'Expected a Stockify session cookie')
+  assert.ok(/;\s*HttpOnly\b/i.test(cookie), 'Expected the session cookie to be HttpOnly')
+  assert.ok(/;\s*SameSite=(Lax|Strict)\b/i.test(cookie), 'Expected SameSite session isolation')
+  return cookie.split(';')[0]
+}
+
+function assertDecimals(value, expected) {
+  for (const [field, decimal] of Object.entries(expected)) {
+    const actual = value[field]
+    assert.equal(typeof actual, 'string', `${field} must be a decimal string`)
+    assert.match(actual, /^-?\d+(?:\.\d+)?$/, field)
+    const normalized = actual.includes('.') ? actual.replace(/0+$/, '').replace(/\.$/, '') : actual
+    assert.equal(normalized, decimal, field)
+  }
+}
+
+const suffix = randomUUID()
+const portfolioId = `smoke-${suffix}`
+const instrumentId = `smoke-stock-${suffix}`
+const portfolioPath = `/api/v1/portfolios/${portfolioId}`
+const transactionsPath = `${portfolioPath}/transactions`
+const importsPath = `${portfolioPath}/imports`
+const pricesPath = `/api/v1/instruments/${instrumentId}/prices`
+const fundamentalsPath = `/api/v1/instruments/${instrumentId}/fundamentals`
+const watchlistPath = `${portfolioPath}/watchlist`
+const summaryPath = `${portfolioPath}/summary?asOf=2024-12-31`
+
+const readiness = await request('/q/health/ready')
+assert.equal(readiness.status, 'UP')
+await request(`${authPath}/me`, { status: 401, session: null })
+await request(portfolioCollection, { status: 401, session: null })
+await request(transactionsPath, { status: 401, session: null })
+
+const existingAdmin = await request(`${authPath}/login`, {
+  method: 'POST', body: credentials, status: [200, 401], session: null, withHeaders: true,
+})
+const createdAdmin = existingAdmin.status === 401
+const adminAuthentication = createdAdmin
+  ? await request(`${authPath}/register`, {
+    method: 'POST', body: credentials, status: 201, session: null, withHeaders: true,
+  })
+  : existingAdmin
+assert.equal(adminAuthentication.data.role, 'ADMIN')
+adminSession = sessionCookie(adminAuthentication.headers)
+assert.deepEqual(await request(`${authPath}/me`), adminAuthentication.data)
+if (createdAdmin) {
+  const { portfolioId: homeId } = adminAuthentication.data
+  assert.match(homeId, /^depot-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/)
+  const homePath = `${portfolioCollection}/${homeId}`
+  const home = await request(homePath)
+  assert.equal(home.id, homeId)
+  assert.deepEqual((await request(portfolioCollection)).map(({ id }) => id), [homeId])
+  assert.equal((await request(`${homePath}/transactions`)).total, 0)
+  assert.deepEqual(await request(`${homePath}/watchlist`), [])
+  assertDecimals(await request(`${homePath}/summary`), { cash: '0', totalValue: '0' })
+  console.log('The first administrator receives an empty portfolio')
+}
+console.log('Anonymous access denied and administrator session established')
+
+const portfolio = await request('/api/v1/portfolios', {
+  method: 'POST', status: 201,
+  body: { id: portfolioId, name: `Smoke test ${suffix}`, baseCurrency: 'EUR' },
+})
+assert.equal(portfolio.id, portfolioId)
+assert.equal(portfolio.baseCurrency, 'EUR')
+assert.deepEqual(await request(portfolioPath), portfolio)
+console.log(`Readiness and portfolio creation passed (${portfolioId})`)
+
+const importBody = {
+  filename: 'synthetic-trade-republic.csv',
+  source: 'TRADE_REPUBLIC',
+  instruments: [{ id: instrumentId, symbol: 'SMOKE', name: `Smoke test stock ${suffix}`, kind: 'STOCK', currency: 'EUR' }],
+  transactions: [
+    { type: 'DEPOSIT', date: '2024-01-02', amount: '1000' },
+    { type: 'BUY', date: '2024-01-05', instrumentId, amount: '100', fee: '1', quantity: '10', unitPrice: '10' },
+    { type: 'BUY', date: '2024-02-05', instrumentId, amount: '100', fee: '2', quantity: '5', unitPrice: '20' },
+    { type: 'SELL', date: '2024-03-05', instrumentId, amount: '360', fee: '1', quantity: '12', unitPrice: '30' },
+    { type: 'DIVIDEND', date: '2024-05-05', instrumentId, amount: '10' },
+    { type: 'TAX', date: '2024-05-05', instrumentId, amount: '3' },
+  ].map((booking, index) => ({ ...booking, currency: 'EUR', externalReference: `smoke:${suffix}:${index}` })),
+}
+
+const bookingCount = importBody.transactions.length
+const importRequest = { method: 'POST', body: importBody }
+const deferredRequest = { method: 'POST', body: { ...importBody, transactions: importBody.transactions.filter(row => row.instrumentId) } }
+const deferred = await request(importsPath, deferredRequest)
+assert.equal(deferred.pending, bookingCount - 1)
+assert.equal((await request(importsPath, deferredRequest)).pendingId, deferred.pendingId)
+assert.equal((await request(transactionsPath)).total, 0)
+const catalogPath = '/api/v1/catalog/instruments/' + instrumentId
+await request(catalogPath, { method: 'POST', status: 204, body: {
+  instrument: importBody.instruments[0], issuer: 'Smoke issuer ' + suffix, industry: 'Test',
+  description: 'Shared profile', providerSymbol: 'SMOKE.US', quoteCurrency: 'EUR', syncEnabled: false,
+} })
+await request(catalogPath + '/valuations', { method: 'POST', status: 204, body: { date: '2024-06-03', source: 'MANUAL', peTtm: '14.5' } })
+const preview = await request(`${importsPath}/preview`, importRequest)
+assert.deepEqual(preview, { added: bookingCount, duplicates: 0, conflicts: 0, batchId: null, conflictReferences: [], pending: 0, pendingId: null })
+assert.equal((await request(transactionsPath)).total, 0)
+assert.deepEqual(await request(importsPath), [])
+
+const commits = await Promise.all([request(importsPath, importRequest), request(importsPath, importRequest)])
+const [initial, repeated] = commits.sort((first, second) => second.added - first.added)
+assert.equal(initial.added, bookingCount)
+assert.equal(initial.duplicates, 0)
+assert.equal(repeated.added, 0)
+assert.equal(repeated.duplicates, bookingCount)
+assert.ok(initial.batchId && repeated.batchId && initial.batchId !== repeated.batchId)
+for (const commit of commits) {
+  assert.equal(commit.conflicts, 0)
+  assert.deepEqual(commit.conflictReferences, [])
+}
+const batches = await request(importsPath)
+assert.deepEqual(new Set(batches.map(batch => batch.id)), new Set(commits.map(commit => commit.batchId)))
+const resumed = await request(portfolioPath + '/pending-imports/' + deferred.pendingId + '/resume', { method: 'POST' })
+assert.equal(resumed.duplicates, bookingCount - 1)
+assert.deepEqual(await request(portfolioPath + '/pending-imports'), [])
+const ledger = await request(transactionsPath)
+assert.equal(ledger.total, bookingCount)
+assert.equal(ledger.items.length, bookingCount)
+assert.deepEqual(new Set(ledger.items.map(item => item.externalReference)), new Set(importBody.transactions.map(item => item.externalReference)))
+console.log('Import preview and concurrent repeated commits passed')
+
+const priceUpdate = await request(pricesPath, {
+  method: 'POST',
+  body: { source: 'MANUAL', currency: 'EUR', prices: [{ date: '2024-06-03', close: '25' }, { date: '2025-01-02', close: '99' }] },
+})
+assert.equal(priceUpdate.upserted, 2)
+const prices = await request(`${pricesPath}?to=2024-12-31&currency=EUR`)
+assert.equal(prices.total, 1)
+assert.equal(prices.items[0].date, '2024-06-03')
+assertDecimals(prices.items[0], { close: '25' })
+assert.equal(prices.items[0].recordedAt, null)
+
+const timedDate = '2025-01-02'
+const timedPriceQuery = `${pricesPath}?from=${timedDate}&to=${timedDate}&currency=EUR&source=MANUAL`
+const timedPriceBody = (close, recordedAt, source = 'MANUAL') => ({
+  source, currency: 'EUR', prices: [{ date: timedDate, close, recordedAt }],
+})
+for (const [close, inputTime, utcTime] of [
+  ['100', '2025-01-02T00:15:00+01:00', '2025-01-01T23:15:00Z'],
+  ['101', '2025-01-02T18:20:00+01:00', '2025-01-02T17:20:00Z'],
+]) {
+  assert.equal((await request(pricesPath, { method: 'POST', body: timedPriceBody(close, inputTime) })).upserted, 1)
+  const updated = await request(timedPriceQuery)
+  assert.equal(updated.total, 1)
+  assert.equal(updated.items[0].date, timedDate)
+  assert.equal(updated.items[0].recordedAt, utcTime)
+  assertDecimals(updated.items[0], { close })
+}
+await request(pricesPath, { method: 'POST', body: timedPriceBody('103', '2025-01-03T00:15:00+01:00'), status: 400 })
+await request(pricesPath, { method: 'POST', body: timedPriceBody('103', '2025-01-02T18:20:00+01:00', 'EODHD.TEST.US'), status: 400 })
+assert.equal((await request(timedPriceQuery)).items[0].close, '101')
+console.log('Manual price timestamp normalization, validation and replacement passed')
+
+await request(pricesPath, {
+  method: 'POST',
+  body: { source: 'EODHD.TEST.US', currency: 'EUR', prices: [{ date: '2024-06-03', close: '27' }] },
+})
+const summary = await request(summaryPath)
+assert.equal(summary.currency, 'EUR')
+assert.equal(summary.asOf, '2024-12-31')
+assert.equal(summary.valuationComplete, true)
+assert.equal(summary.realizedProfitComplete, true)
+assertDecimals(summary, {
+  cash: '1163', marketValue: '75', totalValue: '1238', netContributions: '1000',
+  realizedProfit: '217.2', unrealizedProfit: '13.8', dividends: '10', taxPaid: '3', fees: '4',
+})
+assert.deepEqual(summary.warnings, [])
+assert.equal(summary.positions.length, 1)
+const [position] = summary.positions
+assert.equal(position.instrumentId, instrumentId)
+assertDecimals(position, { quantity: '3', costBasis: '61.2', realizedProfit: '217.2', unrealizedProfit: '13.8' })
+assert.equal(position.valuation.date, '2024-06-03')
+assert.equal(position.valuation.kind, 'MARKET')
+assert.equal(position.valuation.source, 'MANUAL')
+assertDecimals(position.valuation, { price: '25' })
+console.log('Persisted price history and FIFO portfolio summary passed')
+
+const annualFundamentals = {
+  periodEnd: '2024-12-31', fiscalYear: 2024, fiscalPeriod: 'FY', currency: 'USD',
+  revenue: '12500.75', netIncome: '-125.85', eps: '-0.123456789012345678', bookValuePerShare: '16', dividendPerShare: '1.2',
+}
+assert.equal((await request(fundamentalsPath, {
+  method: 'POST', body: { source: 'MANUAL', periods: [annualFundamentals] },
+})).upserted, 1)
+const fundamentals = await request(`${fundamentalsPath}?from=2024-01-01&to=2024-12-31&currency=USD&source=MANUAL`)
+assert.equal(fundamentals.total, 1)
+assert.equal(fundamentals.items[0].fiscalPeriod, 'FY')
+assert.equal(fundamentals.items[0].source, 'MANUAL')
+assertDecimals(fundamentals.items[0], { revenue: '12500.75', netIncome: '-125.85', eps: '-0.123456789012345678' })
+assert.equal((await request(`${fundamentalsPath}?currency=EUR`)).total, 0)
+const bookReport = { fiscalYear: 2024, fiscalPeriod: 'Q2', periodEnd: '2024-06-04', currency: 'EUR', bookValuePerShare: '10' }
+await request(fundamentalsPath, { method: 'POST', body: { source: 'MANUAL', periods: [bookReport] } })
+const bookQuarter = await request(fundamentalsPath + '?currency=EUR&source=MANUAL')
+assert.equal(bookQuarter.total, 1)
+assertDecimals(bookQuarter.items[0], { bookValuePerShare: '10', periodEndClose: '25' })
+assert.equal(bookQuarter.items[0].yearEndPe, null)
+
+const reportedRatios = { priceBook: '2.25', pe: '15', dividendYield: '0', operatingMargin: '-8.5',
+  netMargin: '-4.25', freeCashFlowMargin: '3', revenueGrowth: '-2' }
+const ratioPeriod = { fiscalYear: 2022, fiscalPeriod: 'FY', periodEnd: '2022-12-31', currency: 'USD' }
+const ratioBatch = { source: 'MANUAL', periods: [{ ...ratioPeriod, ...reportedRatios }] }
+await request(fundamentalsPath, { method: 'POST', body: ratioBatch })
+const ratioQuery = fundamentalsPath + '?source=MANUAL&currency=USD&to=2022-12-31'
+assertDecimals((await request(ratioQuery)).items[0], reportedRatios)
+await request(fundamentalsPath, { method: 'PUT', body: { ...ratioBatch, periods: [{ ...ratioPeriod, priceBook: '3.5' }] } })
+const revisedRatios = (await request(ratioQuery)).items[0]
+assertDecimals(revisedRatios, { priceBook: '3.5' })
+assert.equal(revisedRatios.dividendYield, null)
+const priorAnnual = { ...annualFundamentals, fiscalYear: 2023, periodEnd: '2023-09-30' }
+const providerReports = { source: 'EODHD.TEST', periods: [priorAnnual, annualFundamentals] }
+await request(fundamentalsPath, { method: 'POST', body: providerReports })
+const correction = { source: providerReports.source, periods: [{ ...priorAnnual, eps: '2.75' }] }
+await request(fundamentalsPath, { method: 'PUT', body: correction })
+const edited = await request(fundamentalsPath + '?source=EODHD.TEST&currency=USD')
+assert.equal(edited.total, 2)
+assert.equal(edited.items[0].periodEnd, '2023-09-30')
+assertDecimals(edited.items[0], { eps: '2.75', revenue: '12500.75', bookValuePerShare: '16', dividendPerShare: '1.2' })
+assertDecimals(edited.items[1], { eps: annualFundamentals.eps })
+const importSelection = { previewId: 'expired', periods: [{ fiscalYear: 2024, fiscalPeriod: 'FY', currency: 'USD' }] }
+await request(fundamentalsPath + '/import', { method: 'POST', body: importSelection, status: 409 })
+console.log('Fiscal periods, currency filtering and exact fundamentals passed')
+
+const report = await request(`${portfolioPath}/reports/2024`)
+assert.equal(report.year, 2024)
+assert.equal(report.through, '2024-12-31')
+assert.equal(report.completeYear, true)
+assert.equal(report.realizedProfitComplete, true)
+assertDecimals(report, { openingCash: '0', closingCash: '1163' })
+assertDecimals(report.totals, { netCashChange: '1163', realizedProfit: '217.2', dividends: '10', taxPaid: '3', fees: '4' })
+assert.equal(report.totals.transactionCount, bookingCount)
+assert.equal(report.totals.tradeCount, 3)
+assert.equal(report.months.length, 12)
+assert.equal(report.months[2].month, 3)
+assertDecimals(report.months[2].totals, { realizedProfit: '217.2', netCashChange: '359' })
+assert.equal(report.realizedTrades.length, 1)
+assert.equal(report.realizedTrades[0].transactionId, ledger.items.find(item => item.type === 'SELL').id)
+assertDecimals(report.realizedTrades[0], { quantity: '12', proceeds: '359', cost: '141.8', profit: '217.2' })
+console.log('Annual report and monthly FIFO realization passed')
+
+const manualBody = { type: 'INTEREST', date: '2024-12-30', amount: '2.50', currency: 'EUR' }
+const invalid = await request(transactionsPath, {
+  method: 'POST', status: 400, contentType: 'application/problem+json',
+  body: { ...manualBody, amount: '100000000000000000000' },
+})
+assert.equal(invalid.status, 400)
+assert.equal(invalid.type, 'about:blank')
+assert.equal(invalid.instance, transactionsPath)
+assert.match(invalid.detail, /precision/i)
+console.log('Invalid decimal problem response passed')
+
+assert.deepEqual(await request(watchlistPath), [])
+for (const method of ['PUT', 'PUT']) await request(`${watchlistPath}/${instrumentId}`, { method, status: 204 })
+assert.deepEqual(await request(watchlistPath), [instrumentId])
+await request(`${watchlistPath}/${instrumentId}`, { method: 'DELETE', status: 204 })
+assert.deepEqual(await request(watchlistPath), [])
+console.log('Idempotent watchlist additions and removal passed')
+
+const manual = await request(transactionsPath, { method: 'POST', status: 201, body: manualBody })
+assert.equal(manual.source, 'MANUAL')
+assertDecimals(manual, { amount: '2.5' })
+const transactionPath = `${transactionsPath}/${manual.id}`
+assert.deepEqual(await request(transactionPath), manual)
+assertDecimals(await request(summaryPath), { cash: '1165.5', interest: '2.5' })
+await request(transactionPath, { method: 'DELETE', status: 204 })
+const missing = await request(transactionPath, { status: 404, contentType: 'application/problem+json' })
+assert.equal(missing.status, 404)
+assert.equal((await request(transactionsPath)).total, bookingCount)
+assertDecimals(await request(summaryPath), { cash: '1163', interest: '0' })
+console.log('Manual booking and void passed')
+
+const existingBuy = importBody.transactions[1]
+const conflictingTrade = { ...existingBuy, amount: '101' }
+const attachedTax = {
+  type: 'TAX', date: conflictingTrade.date, amount: '1', currency: 'EUR', instrumentId,
+  externalReference: `${conflictingTrade.externalReference}:tax`,
+}
+const newDeposit = { ...importBody.transactions[0], amount: '5', externalReference: `smoke:${suffix}:overlap` }
+const overlap = { ...importBody, transactions: [conflictingTrade, attachedTax, newDeposit] }
+const overlapResult = await request(importsPath, { method: 'POST', body: overlap })
+assert.equal(overlapResult.added, 1)
+assert.equal(overlapResult.conflicts, 2)
+assert.deepEqual(overlapResult.conflictReferences, [conflictingTrade.externalReference])
+assert.equal((await request(transactionsPath)).total, bookingCount + 1)
+assert.equal((await request(`${transactionsPath}?type=TAX`)).total, 1)
+console.log('Overlapping import quarantined the conflicting trade and its tax booking')
+
+const roundTripPortfolioId = `smoke-roundtrip-${suffix}`
+const roundTripPath = `/api/v1/portfolios/${roundTripPortfolioId}`
+await request('/api/v1/portfolios', {
+  method: 'POST', status: 201,
+  body: { id: roundTripPortfolioId, name: `CSV round-trip ${suffix}`, baseCurrency: 'EUR' },
+})
+const roundTripImports = `${roundTripPath}/imports`
+const roundTripTransactions = `${roundTripPath}/transactions`
+const roundTripDate = '2024-03-08'
+const brokerReference = `tr:default:${suffix}`
+const nativeBooking = { date: roundTripDate, type: 'DEPOSIT', amount: '15', currency: 'EUR', externalReference: brokerReference }
+const nativeTax = { ...nativeBooking, type: 'TAX', amount: '1', externalReference: `${brokerReference}:tax` }
+assert.equal((await request(roundTripImports, {
+  method: 'POST', body: { filename: 'synthetic-native.csv', source: 'TRADE_REPUBLIC', transactions: [nativeBooking, nativeTax] },
+})).added, 2)
+
+const preciseAmount = '23.000000000000000001'
+const note = 'Erste Zeile\nZweite\tZeile'
+const preciseManual = await request(roundTripTransactions, {
+  method: 'POST', status: 201,
+  body: { date: roundTripDate, type: 'DEPOSIT', amount: preciseAmount, currency: 'EUR', note },
+})
+assertDecimals(preciseManual, { amount: preciseAmount })
+assert.equal(preciseManual.note, note)
+const originalBookings = (await request(roundTripTransactions)).items
+const exportedRows = originalBookings.map(({ id, type, date, timestamp, amount, fee, currency, note, externalReference }) =>
+  ({ existingEntryId: id, date, timestamp, type, amount, fee, currency, note, externalReference }))
+const mixedExport = { filename: 'synthetic-mixed-export.csv', source: 'CSV', transactions: exportedRows }
+const mixedPreview = await request(`${roundTripImports}/preview`, { method: 'POST', body: mixedExport })
+assert.deepEqual([mixedPreview.added, mixedPreview.duplicates, mixedPreview.conflicts], [0, 3, 0])
+const mixedCommit = await request(roundTripImports, { method: 'POST', body: mixedExport })
+assert.deepEqual([mixedCommit.added, mixedCommit.duplicates, mixedCommit.conflicts], [0, 3, 0])
+
+const legacyMixed = { ...mixedExport, transactions: [nativeBooking, nativeTax] }
+const legacyPreview = await request(`${roundTripImports}/preview`, { method: 'POST', body: legacyMixed })
+assert.deepEqual([legacyPreview.added, legacyPreview.duplicates, legacyPreview.conflicts], [0, 2, 0])
+
+const changedExport = {
+  ...mixedExport,
+  transactions: exportedRows.map(row => row.existingEntryId === preciseManual.id
+    ? { ...row, amount: '23.000000000000000002' } : row),
+}
+const changedCommit = await request(roundTripImports, { method: 'POST', body: changedExport })
+assert.deepEqual([changedCommit.added, changedCommit.duplicates, changedCommit.conflicts], [0, 2, 1])
+assert.deepEqual((await request(roundTripTransactions)).items, originalBookings)
+console.log('Mixed CSV round-trip, legacy references, exact amounts and multiline notes passed')
+
+const daily = await request(`${portfolioPath}/history?from=2024-06-03&to=2024-06-09`)
+assert.equal(daily.points.length, 7)
+assert.equal(daily.points[0].complete, true)
+assertDecimals(daily.points[0], { cash: '1168', netContributions: '1005', marketValue: '75', value: '1243', returnPct: '0' })
+assert.equal(daily.points[4].complete, true)
+assert.equal(daily.points[5].complete, false)
+assert.equal(daily.points[5].value, null)
+assert.equal(daily.points[5].marketValue, null)
+assertDecimals(daily.points[5], { cash: '1168', netContributions: '1005' })
+assert.equal(daily.points[6].returnPct, null)
+assert.ok(daily.warnings.some(warning => warning.code === 'STALE_MARKET_PRICE'))
+assert.equal(daily.statistics.incompleteDays, 2)
+assert.equal(daily.statistics.returnPct, null)
+assert.equal(daily.statistics.closingValue, null)
+assertDecimals(daily.statistics, { openingValue: '1243', netFlows: '0' })
+
+const incompleteId = `partial-${suffix}`
+const incompletePath = `/api/v1/portfolios/${incompleteId}`
+await request('/api/v1/portfolios', { method: 'POST', status: 201, body: { id: incompleteId, name: 'Incomplete history', baseCurrency: 'EUR' } })
+await request(`${incompletePath}/imports`, {
+  method: 'POST', body: { source: 'TRADE_REPUBLIC', filename: 'synthetic-partial.csv', transactions: [
+    { type: 'SELL', date: '2024-06-03', instrumentId, amount: '200', quantity: '2', unitPrice: '100', externalReference: `tr:partial:${suffix}-1` },
+    { type: 'BUY', date: '2024-06-04', instrumentId, amount: '120', quantity: '2', unitPrice: '60', externalReference: `tr:partial:${suffix}-2` },
+  ] },
+})
+const incomplete = await request(`${incompletePath}/summary?asOf=2024-06-04`)
+assert.equal(incomplete.valuationComplete, false)
+assert.equal(incomplete.realizedProfitComplete, false)
+assert.equal(incomplete.totalValue, null)
+assertDecimals(incomplete, { realizedProfit: '0', cash: '80' })
+assertDecimals(incomplete.positions[0], { quantity: '2' })
+assert.equal(incomplete.positions[0].costBasis, null)
+assert.deepEqual(incomplete.assetResults[0].openLots, [])
+assert.deepEqual(incomplete.realizedTrades, [])
+console.log('Daily valuation gaps and incomplete opening positions passed')
+
+const secondCredentials = {
+  email: `stockify-smoke-${suffix}@example.test`,
+  password: randomBytes(24).toString('base64url'),
+}
+const secondAuthentication = await request(`${authPath}/register`, {
+  method: 'POST', body: secondCredentials, status: 201, session: null, withHeaders: true,
+})
+const member = secondAuthentication.data
+const memberSession = sessionCookie(secondAuthentication.headers)
+assert.equal(member.role, 'USER')
+assert.notEqual(member.id, adminAuthentication.data.id)
+assert.notEqual(member.portfolioId, adminAuthentication.data.portfolioId)
+assert.deepEqual(await request(`${authPath}/me`, { session: memberSession }), member)
+const memberPath = `${portfolioCollection}/${member.portfolioId}`
+const memberTransactions = `${memberPath}/transactions`
+assert.deepEqual((await request(portfolioCollection, { session: memberSession })).map(item => item.id), [member.portfolioId])
+assert.ok(!(await request(portfolioCollection)).some(item => item.id === member.portfolioId), 'An admin must also see only their own portfolios')
+assert.equal((await request(memberTransactions, { session: memberSession })).total, 0)
+
+const denied = [403, 404]
+await Promise.all([
+  request(memberTransactions, { status: denied }),
+  ...[portfolioPath, transactionsPath, transactionPath, importsPath, summaryPath, `${portfolioPath}/reports`,
+    `${portfolioPath}/reports/2024`, `${portfolioPath}/history?from=2024-06-03&to=2024-06-09`,
+    watchlistPath,
+  ].map(path => request(path, { status: denied, session: memberSession })),
+  request(transactionsPath, { method: 'POST', body: manualBody, status: denied, session: memberSession }),
+  request(`${watchlistPath}/${instrumentId}`, { method: 'PUT', status: denied, session: memberSession }),
+])
+
+const memberDeposit = { type: 'DEPOSIT', date: '2024-06-01', amount: '17', currency: 'EUR' }
+await request(memberTransactions, { method: 'POST', body: memberDeposit, status: 403, session: memberSession, csrf: false })
+const savedDeposit = await request(memberTransactions, { method: 'POST', body: memberDeposit, status: 201, session: memberSession })
+await request(`${memberTransactions}/${savedDeposit.id}`, { method: 'DELETE', status: denied })
+await request(memberTransactions, {
+  method: 'POST', status: 201, session: memberSession,
+  body: { type: 'BUY', date: '2024-06-01', amount: '5', quantity: '1', unitPrice: '5', currency: 'EUR', instrumentId },
+})
+await request(`${memberPath}/watchlist/${instrumentId}`, { method: 'PUT', status: 204, session: memberSession })
+assert.deepEqual(await request(`${memberPath}/watchlist`, { session: memberSession }), [instrumentId])
+assert.deepEqual(await request(watchlistPath), [])
+assert.equal((await request(transactionsPath)).total, bookingCount + 1)
+
+await request(fundamentalsPath, { method: 'PUT', body: correction, status: 403, session: memberSession })
+await request(fundamentalsPath, {
+  method: 'POST', body: { source: 'MANUAL', periods: [annualFundamentals] }, status: 403, session: memberSession,
+})
+await request(fundamentalsPath + '/import-preview', {
+  method: 'POST', body: { provider: 'SEC', cik: '320193' }, status: 403, session: memberSession,
+})
+await request(fundamentalsPath + '/import', { method: 'POST', body: importSelection, status: 403, session: memberSession })
+await request('/api/v1/instruments', {
+  method: 'POST', status: 403, session: memberSession,
+  body: { id: `smoke-denied-${suffix}`, symbol: 'DENIED', name: 'Blocked test instrument', kind: 'STOCK', currency: 'EUR' },
+})
+await request(pricesPath, {
+  method: 'POST', status: 403, session: memberSession,
+  body: { source: 'QA.CHART', currency: 'EUR', prices: [{ date: '2024-06-03', close: '150' }] },
+})
+const scopedPriceQuery = `${pricesPath}?from=2024-06-03&to=2024-06-03&currency=EUR&source=MANUAL`
+assert.equal((await request(catalogPath, { session: memberSession })).industry, 'Test')
+assert.equal((await request(catalogPath + '/valuations', { session: memberSession }))[0].peTtm, '14.5')
+assert.equal((await request(scopedPriceQuery, { session: memberSession })).total, 1)
+await request(pricesPath, {
+  method: 'POST', session: memberSession, status: 403,
+  body: { source: 'MANUAL', currency: 'EUR', prices: [{ date: '2024-06-03', close: '79' }] },
+})
+assertDecimals((await request(scopedPriceQuery, { session: memberSession })).items[0], { close: '25' })
+assertDecimals((await request(scopedPriceQuery)).items[0], { close: '25' })
+assertDecimals(await request(`${memberPath}/summary?asOf=2024-06-04`, { session: memberSession }), { cash: '12', marketValue: '25' })
+assertDecimals(await request(summaryPath), { marketValue: '75' })
+await request(catalogPath + '/valuations', { method: 'POST', status: 204, body: { date: timedDate, source: 'MANUAL', peTtm: '11' } })
+const comparison = await request(memberPath + '/stock-comparison?from=2024-06-03&to=' + timedDate + '&source=MANUAL', { session: memberSession })
+assert.equal(comparison.length, 1)
+assert.equal(comparison[0].instrumentId, instrumentId)
+assertDecimals(comparison[0], { peBefore: '14.5', peAfter: '11', closeBefore: '25', closeAfter: '101' })
+await request(catalogPath + '/valuations', { method: 'POST', status: 403, session: memberSession,
+  body: { date: timedDate, source: 'MANUAL', peTtm: '20' } })
+console.log('Roles, private ledger and watchlist, shared prices and portfolio P/E comparison passed')
+
+await request(`${authPath}/logout`, { method: 'POST', status: [200, 204], session: memberSession })
+await request(`${authPath}/me`, { status: 401, session: memberSession })
+await request(memberTransactions, { status: 401, session: memberSession })
+const login = await request(`${authPath}/login`, {
+  method: 'POST', body: secondCredentials, session: null, withHeaders: true,
+})
+assert.deepEqual(login.data, member)
+const newSession = sessionCookie(login.headers)
+assert.equal(newSession === memberSession, false, 'Login must issue a new session token')
+assert.deepEqual(await request(`${authPath}/me`, { session: newSession }), member)
+await request(`${authPath}/logout`, { method: 'POST', status: [200, 204], session: newSession })
+await request(`${authPath}/logout`, { method: 'POST', status: [200, 204] })
+console.log('Logout revoked the session and login issued a new token')

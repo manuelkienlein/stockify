@@ -1,0 +1,4 @@
+Datum;Typ;Wertpapier;Stückzahl;Kurs;Betrag;Gebühr;Währung;Notiz;Referenz
+2026-11-27;Einzahlung;;;;1250,00;0,00;EUR;Beispiel für einen Zahlungseingang;CSV-DEMO-001
+2026-11-27;Kauf;US0378331005;2;209,25;418,50;1,00;EUR;Beispiel für einen Kauf;CSV-DEMO-002
+2026-11-30;Dividende;US0378331005;;;0,46;0,00;EUR;Beispiel für eine Ausschüttung;CSV-DEMO-003

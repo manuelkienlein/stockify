@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { longDate, money, numberFormat, percent, tone } from '~/utils/format'
-import { decimalNumber, type ApiAnnualComparison } from '~/utils/portfolio-api-model'
+import { longDate, money, numberFormat, percent, tone } from '~/shared/utils/format'
+import { decimalNumber, type ApiAnnualComparison } from '~/features/portfolio/api/portfolio-api-model'
 
 const route = useRoute()
 const { backendRevision, readAnnualComparison } = usePortfolio()
@@ -8,21 +8,25 @@ const comparison = shallowRef<ApiAnnualComparison[]>([])
 const comparisonStatus = ref<'loading' | 'ready' | 'error'>('loading')
 const comparisonRetry = ref(0)
 
-watch([backendRevision, comparisonRetry], async (_, __, onCleanup) => {
-  const request = new AbortController()
-  onCleanup(() => request.abort())
-  comparisonStatus.value = 'loading'
-  try {
-    const result = await readAnnualComparison(request.signal)
-    if (request.signal.aborted) return
-    comparison.value = result
-    comparisonStatus.value = 'ready'
-  } catch {
-    if (!request.signal.aborted) comparisonStatus.value = 'error'
-  }
-}, { immediate: true })
+watch(
+  [backendRevision, comparisonRetry],
+  async (_, __, onCleanup) => {
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    comparisonStatus.value = 'loading'
+    try {
+      const result = await readAnnualComparison(request.signal)
+      if (request.signal.aborted) return
+      comparison.value = result
+      comparisonStatus.value = 'ready'
+    } catch {
+      if (!request.signal.aborted) comparisonStatus.value = 'error'
+    }
+  },
+  { immediate: true },
+)
 
-const years = computed(() => comparison.value.map(row => ({ value: row.year, label: String(row.year) })))
+const years = computed(() => comparison.value.map((row) => ({ value: row.year, label: String(row.year) })))
 
 function reportLocation(year: number) {
   return { query: { ...route.query, jahr: String(year) }, hash: '#jahresdetail' }
@@ -31,31 +35,50 @@ function reportLocation(year: number) {
 const selectedYear = computed<number | undefined>({
   get() {
     const requested = Number(typeof route.query.jahr === 'string' ? route.query.jahr : NaN)
-    return comparison.value.some(row => row.year === requested) ? requested : undefined
+    return comparison.value.some((row) => row.year === requested) ? requested : undefined
   },
   set(year) {
     if (year !== undefined) void navigateTo(reportLocation(year), { replace: true })
   },
 })
 
-useSeoMeta({ title: () => selectedYear.value ? `Jahresbericht ${selectedYear.value} | Stockify` : 'Jahresberichte | Stockify' })
+useSeoMeta({
+  title: () => (selectedYear.value ? `Jahresbericht ${selectedYear.value} | Stockify` : 'Jahresberichte | Stockify'),
+})
 
 const { report: backendReport, status: reportStatus, reload } = useAnnualPortfolioReport(selectedYear)
 const bookingMetrics = computed(() => {
   const annual = backendReport.value
   if (!annual) return []
   const totals = annual.totals
-  const priceProfit = decimalNumber(comparison.value.find(row => row.year === annual.year)?.priceProfit ?? null)
+  const priceProfit = decimalNumber(comparison.value.find((row) => row.year === annual.year)?.priceProfit ?? null)
   return [
     { label: 'Einzahlungen', value: money(Number(totals.deposits)), detail: 'Zugänge zum Verrechnungskonto' },
     { label: 'Auszahlungen', value: money(Number(totals.withdrawals)), detail: 'Abgänge vom Verrechnungskonto' },
-    { label: 'Kursgewinn/-verlust', value: signedMoney(priceProfit), detail: 'Kurswirkung vor Gebühren und Steuern', tone: tone(priceProfit) },
-    { label: 'Realisierter Ertrag', value: money(Number(totals.realizedProfit)), detail: annual.realizedProfitComplete ? 'FIFO vor Steuern' : 'Belegter Anteil · Historie unvollständig' },
-    { label: 'Dividenden und Zinsen', value: money(Number(totals.dividends) + Number(totals.interest)), detail: 'Gebuchte Erträge' },
+    {
+      label: 'Kursgewinn/-verlust',
+      value: signedMoney(priceProfit),
+      detail: 'Kurswirkung vor Gebühren und Steuern',
+      tone: tone(priceProfit),
+    },
+    {
+      label: 'Realisierter Ertrag',
+      value: money(Number(totals.realizedProfit)),
+      detail: annual.realizedProfitComplete ? 'FIFO vor Steuern' : 'Belegter Anteil · Historie unvollständig',
+    },
+    {
+      label: 'Dividenden und Zinsen',
+      value: money(Number(totals.dividends) + Number(totals.interest)),
+      detail: 'Gebuchte Erträge',
+    },
     { label: 'Steuerabzüge', value: money(Number(totals.taxPaid)), detail: 'Laut Transaktionsbuch' },
     { label: 'Steuererstattungen', value: money(Number(totals.taxRefunded)), detail: 'Laut Transaktionsbuch' },
     { label: 'Gebühren', value: money(Number(totals.fees)), detail: 'Handel und sonstige Kosten' },
-    { label: 'Buchungen', value: numberFormat(totals.transactionCount, 0), detail: 'Inklusive separater Steuerbuchungen' },
+    {
+      label: 'Buchungen',
+      value: numberFormat(totals.transactionCount, 0),
+      detail: 'Inklusive separater Steuerbuchungen',
+    },
   ]
 })
 
@@ -81,11 +104,19 @@ function printReport() {
       <header class="surface-heading">
         <div>
           <h2 id="annual-comparison-heading">Jahresvergleich</h2>
-          <p>Der Kurserfolg zeigt realisierte und offene Kursbewegungen vor Gebühren und Steuern. Zinsen und Dividenden stehen im Detailbericht.</p>
+          <p>
+            Der Kurserfolg zeigt realisierte und offene Kursbewegungen vor Gebühren und Steuern. Zinsen und Dividenden
+            stehen im Detailbericht.
+          </p>
         </div>
       </header>
       <p v-if="comparisonStatus === 'loading'" class="empty-state" role="status">Die Jahresübersicht wird geladen …</p>
-      <UAlert v-else-if="comparisonStatus === 'error'" color="warning" variant="subtle" title="Jahresübersicht konnte nicht geladen werden">
+      <UAlert
+        v-else-if="comparisonStatus === 'error'"
+        color="warning"
+        variant="subtle"
+        title="Jahresübersicht konnte nicht geladen werden"
+      >
         <template #actions>
           <UButton size="sm" color="neutral" variant="outline" @click="comparisonRetry++">Erneut laden</UButton>
         </template>
@@ -109,7 +140,8 @@ function printReport() {
               <tr v-for="row in comparison" :key="row.year" :class="{ 'is-selected': row.year === selectedYear }">
                 <th scope="row">
                   <NuxtLink
-                    :to="reportLocation(row.year)" :aria-label="`Jahresbericht ${row.year} öffnen`"
+                    :to="reportLocation(row.year)"
+                    :aria-label="`Jahresbericht ${row.year} öffnen`"
                     :aria-current="row.year === selectedYear ? 'true' : undefined"
                   >
                     {{ row.year }} <UIcon name="i-lucide-arrow-up-right" />
@@ -123,42 +155,84 @@ function printReport() {
                 </td>
                 <td class="numeric">{{ money(decimalNumber(row.deposits)) }}</td>
                 <td class="numeric">{{ money(decimalNumber(row.withdrawals)) }}</td>
-                <td class="numeric" :class="tone(decimalNumber(row.priceProfit))">{{ signedMoney(decimalNumber(row.priceProfit)) }}</td>
-                <td class="numeric" :class="tone(decimalNumber(row.returnPct))">{{ percent(decimalNumber(row.returnPct), 2, true) }}</td>
+                <td class="numeric" :class="tone(decimalNumber(row.priceProfit))">
+                  {{ signedMoney(decimalNumber(row.priceProfit)) }}
+                </td>
+                <td class="numeric" :class="tone(decimalNumber(row.returnPct))">
+                  {{ percent(decimalNumber(row.returnPct), 2, true) }}
+                </td>
                 <td class="numeric">
                   {{ money(decimalNumber(row.taxPaid)) }}
-                  <small v-if="Number(row.taxRefunded) > 0">{{ money(decimalNumber(row.taxRefunded)) }} erstattet</small>
+                  <small v-if="Number(row.taxRefunded) > 0"
+                    >{{ money(decimalNumber(row.taxRefunded)) }} erstattet</small
+                  >
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p v-if="comparison.some(row => row.closingValue == null || row.change == null || row.priceProfit == null || row.returnPct == null)" class="comparison-caption">
+        <p
+          v-if="
+            comparison.some(
+              (row) =>
+                row.closingValue == null || row.change == null || row.priceProfit == null || row.returnPct == null,
+            )
+          "
+          class="comparison-caption"
+        >
           Fehlende Kursdaten oder eine fehlende Ausgangsbasis lassen einzelne Kennzahlen offen.
         </p>
       </template>
       <div v-else class="empty-state">
         <p>Importiere einen Trade-Republic-Export, um einen Jahresbericht zu erstellen.</p>
-        <UButton to="/transaktionen?import=1" class="mt-3" color="neutral" variant="outline" icon="i-lucide-upload">CSV importieren</UButton>
+        <UButton to="/transaktionen?import=1" class="mt-3" color="neutral" variant="outline" icon="i-lucide-upload"
+          >CSV importieren</UButton
+        >
       </div>
     </section>
 
-    <section v-if="selectedYear !== undefined" id="jahresdetail" class="report-detail" aria-labelledby="annual-detail-heading">
+    <section
+      v-if="selectedYear !== undefined"
+      id="jahresdetail"
+      class="report-detail"
+      aria-labelledby="annual-detail-heading"
+    >
       <header class="surface-heading detail-heading">
         <h2 id="annual-detail-heading">Jahresbericht {{ selectedYear }}</h2>
         <div class="report-controls">
           <USelect v-model="selectedYear" :items="years" aria-label="Berichtsjahr" size="lg" />
-          <UButton type="button" size="lg" color="neutral" variant="outline" icon="i-lucide-printer" @click="printReport">Drucken</UButton>
+          <UButton
+            type="button"
+            size="lg"
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-printer"
+            @click="printReport"
+            >Drucken</UButton
+          >
         </div>
       </header>
       <PortfolioHistoryPanel :year="selectedYear" class="annual-history" />
-      <UAlert v-if="reportStatus === 'error'" color="warning" variant="subtle" title="Jahresauswertung konnte nicht geladen werden">
+      <UAlert
+        v-if="reportStatus === 'error'"
+        color="warning"
+        variant="subtle"
+        title="Jahresauswertung konnte nicht geladen werden"
+      >
         <template #actions>
           <UButton size="sm" color="neutral" variant="outline" @click="reload">Erneut laden</UButton>
         </template>
       </UAlert>
-      <UAlert v-else-if="backendReport && !backendReport.realizedProfitComplete" color="warning" variant="subtle" title="FIFO-Auswertung unvollständig" description="In den realisierten Ergebnissen erscheinen nur belegte Anschaffungskosten." />
-      <p v-if="reportStatus === 'loading'" class="surface empty-state" role="status">Die Jahresbuchungen werden geladen …</p>
+      <UAlert
+        v-else-if="backendReport && !backendReport.realizedProfitComplete"
+        color="warning"
+        variant="subtle"
+        title="FIFO-Auswertung unvollständig"
+        description="In den realisierten Ergebnissen erscheinen nur belegte Anschaffungskosten."
+      />
+      <p v-if="reportStatus === 'loading'" class="surface empty-state" role="status">
+        Die Jahresbuchungen werden geladen …
+      </p>
       <section v-if="backendReport" class="surface report-notes" aria-labelledby="broker-bookings-heading">
         <header class="surface-heading">
           <div>
@@ -180,36 +254,135 @@ function printReport() {
 </template>
 
 <style scoped>
-.annual-report-page { display: grid; gap: 18px; min-width: 0; }
-.report-heading { margin: 0; }
-.year-comparison { padding: 17px 19px; min-width: 0; }
-.comparison-scroll { overflow: auto; margin: 12px -1px 0; border: 1px solid var(--line); border-radius: 9px; }
-.comparison-scroll table { min-width: 920px; }
-.comparison-scroll tbody th { background: transparent; text-align: left; }
-.comparison-scroll .is-selected { background: #f8f6ff; }
-.comparison-scroll :is(td, th) { vertical-align: top; }
-.comparison-scroll th a { display: inline-flex; gap: 4px; align-items: center; color: var(--primary); font-size: .94rem; font-weight: 700; }
-.comparison-scroll th a:hover { text-decoration: underline; }
-.comparison-scroll small, .comparison-caption { display: block; color: var(--muted); font-size: .75rem; font-weight: 500; }
-.comparison-scroll small { margin-top: 2px; }
-.comparison-caption { margin-top: 9px; }
-.report-detail { display: grid; gap: 18px; min-width: 0; scroll-margin-top: 76px; }
-.detail-heading { flex-wrap: wrap; gap: 10px; }
-.report-controls { display: flex; flex: none; align-items: center; gap: 8px; }
-.annual-history { margin-block: 0; }
-.report-notes { padding: 17px 19px; }
-.year-insights { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
-.year-insights > div { display: grid; align-content: start; gap: 3px; border: 1px solid var(--line); padding: 10px; border-radius: 8px; }
-.year-insights dt { color: var(--muted); font-size: .8rem; font-weight: 600; }
-.year-insights dd { font-size: clamp(1.05rem, 2.4vw, 1.45rem); font-weight: 680; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
-.year-insights .metric-detail { color: var(--muted); font-size: .75rem; font-weight: 400; letter-spacing: normal; }
+.annual-report-page {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.report-heading {
+  margin: 0;
+}
+.year-comparison {
+  padding: 17px 19px;
+  min-width: 0;
+}
+.comparison-scroll {
+  overflow: auto;
+  margin: 12px -1px 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.comparison-scroll table {
+  min-width: 920px;
+}
+.comparison-scroll tbody th {
+  background: transparent;
+  text-align: left;
+}
+.comparison-scroll .is-selected {
+  background: #f8f6ff;
+}
+.comparison-scroll :is(td, th) {
+  vertical-align: top;
+}
+.comparison-scroll th a {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--primary);
+  font-size: 0.94rem;
+  font-weight: 700;
+}
+.comparison-scroll th a:hover {
+  text-decoration: underline;
+}
+.comparison-scroll small,
+.comparison-caption {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.comparison-scroll small {
+  margin-top: 2px;
+}
+.comparison-caption {
+  margin-top: 9px;
+}
+.report-detail {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  scroll-margin-top: 76px;
+}
+.detail-heading {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.report-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.annual-history {
+  margin-block: 0;
+}
+.report-notes {
+  padding: 17px 19px;
+}
+.year-insights {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.year-insights > div {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  border: 1px solid var(--line);
+  padding: 10px;
+  border-radius: 8px;
+}
+.year-insights dt {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.year-insights dd {
+  font-size: clamp(1.05rem, 2.4vw, 1.45rem);
+  font-weight: 680;
+  letter-spacing: -0.05em;
+  font-variant-numeric: tabular-nums;
+}
+.year-insights .metric-detail {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+  letter-spacing: normal;
+}
 @media (max-width: 790px) {
-  .year-insights { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .year-insights {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 @media print {
-  :global(.workspace .sidebar), :global(.workspace .topbar), .report-heading, .report-controls, .year-comparison { display: none !important; }
-  :global(.workspace .work-area) { margin: 0 !important; }
-  :global(.workspace .main-content) { padding: 0 !important; }
-  .surface { break-inside: avoid; }
+  :global(.workspace .sidebar),
+  :global(.workspace .topbar),
+  .report-heading,
+  .report-controls,
+  .year-comparison {
+    display: none !important;
+  }
+  :global(.workspace .work-area) {
+    margin: 0 !important;
+  }
+  :global(.workspace .main-content) {
+    padding: 0 !important;
+  }
+  .surface {
+    break-inside: avoid;
+  }
 }
 </style>

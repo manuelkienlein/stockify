@@ -2,7 +2,6 @@ package de.stockify.auth;
 
 import de.stockify.shared.ApiProblem;
 import jakarta.enterprise.context.RequestScoped;
-
 import java.util.UUID;
 
 @RequestScoped

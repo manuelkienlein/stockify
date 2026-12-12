@@ -1,10 +1,10 @@
 package de.stockify.ledger;
 
+import de.stockify.marketdata.MarketModels.InstrumentInput;
+import de.stockify.marketdata.MarketModels.InstrumentKind;
 import de.stockify.shared.ApiProblem;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-
-import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import javax.sql.DataSource;
 
 import static de.stockify.ledger.LedgerModels.*;
 
@@ -102,6 +103,30 @@ class LedgerRepository {
         }
     }
 
+    LedgerOverview overview(Connection connection, String portfolioId) throws SQLException {
+        String sql = """
+            SELECT count(*) AS total, min(booking_date) AS first_date,
+                   coalesce(sum(amount) FILTER (WHERE type = 'BUY'), 0) AS buys,
+                   coalesce(sum(amount) FILTER (WHERE type = 'SELL'), 0) AS sales,
+                   coalesce(sum(amount) FILTER (WHERE type IN ('DIVIDEND', 'INTEREST')), 0) AS income,
+                   coalesce(array_agg(DISTINCT booking_year ORDER BY booking_year DESC), '{}'::int[]) AS years,
+                   coalesce(array_agg(DISTINCT instrument_id::text ORDER BY instrument_id::text)
+                       FILTER (WHERE instrument_id IS NOT NULL), '{}'::text[]) AS instruments
+            FROM (SELECT booking_date, extract(year FROM booking_date)::int AS booking_year, instrument_id, type, amount
+                  FROM ledger_entry WHERE portfolio_id = ? AND voided_at IS NULL) active
+            """;
+        try (var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, portfolioId);
+            try (var rows = statement.executeQuery()) {
+                rows.next();
+                return new LedgerOverview(rows.getLong("total"), rows.getBigDecimal("buys"),
+                    rows.getBigDecimal("sales"), rows.getBigDecimal("income"), rows.getObject("first_date", LocalDate.class),
+                    List.of((Integer[]) rows.getArray("years").getArray()),
+                    List.of((String[]) rows.getArray("instruments").getArray()));
+            }
+        }
+    }
+
     EntryPage entries(Connection connection, String portfolioId, EntryFilter filter) throws SQLException {
         StringBuilder conditions = new StringBuilder(" WHERE portfolio_id = ? AND voided_at IS NULL");
         List<Object> parameters = new ArrayList<>();
@@ -110,15 +135,29 @@ class LedgerRepository {
         addFilter(conditions, parameters, " AND booking_date <= ?", filter.to());
         addFilter(conditions, parameters, " AND type = ?", filter.type() == null ? null : filter.type().name());
         addFilter(conditions, parameters, " AND instrument_id = ?", filter.instrumentId());
+        addFilter(conditions, parameters, """
+             AND strpos(lower(concat_ws(' ', instrument_id, note, external_reference,
+                 CASE WHEN source = 'MANUAL' THEN 'Manuell' WHEN external_reference LIKE 'tr:%'
+                      THEN 'Trade Republic' ELSE 'CSV' END,
+                 CASE type WHEN 'BUY' THEN 'Kauf' WHEN 'SELL' THEN 'Verkauf' WHEN 'DIVIDEND' THEN 'Dividende'
+                      WHEN 'INTEREST' THEN 'Zinsen' WHEN 'DEPOSIT' THEN 'Einzahlung' WHEN 'WITHDRAWAL' THEN 'Auszahlung'
+                      WHEN 'FEE' THEN 'Gebühr' WHEN 'TAX' THEN 'Steuer' WHEN 'TAX_REFUND' THEN 'Steuererstattung'
+                      WHEN 'SPLIT' THEN 'Aktiensplit' END,
+                 (SELECT concat_ws(' ', i.name, i.isin, i.symbol) FROM instrument i WHERE i.id = ledger_entry.instrument_id)
+             )), lower(?)) > 0
+            """, filter.query());
+        String order = filter.newestFirst()
+            ? "booking_date DESC, (corporate_action_id IS NULL) DESC, booked_at DESC NULLS FIRST, sequence DESC"
+            : "booking_date, (corporate_action_id IS NULL), booked_at NULLS LAST, sequence";
         String sql = """
-            WITH filtered AS (SELECT %s FROM ledger_entry %s)
+            WITH filtered AS (SELECT * FROM ledger_entry %s)
             SELECT page.*, result.total
             FROM (SELECT count(*) AS total FROM filtered) result
             LEFT JOIN LATERAL (
-                SELECT * FROM filtered ORDER BY booking_date, corporate_action_id IS NULL, booked_at NULLS LAST, sequence LIMIT ? OFFSET ?
+                SELECT %s FROM filtered ORDER BY %s LIMIT ? OFFSET ?
             ) page ON true
-            ORDER BY page.booking_date, page.corporate_action_id IS NULL, page.booked_at NULLS LAST, page.sequence
-            """.formatted(ENTRY_COLUMNS, conditions);
+            ORDER BY %s
+            """.formatted(conditions, ENTRY_COLUMNS, order, order);
         parameters.add(filter.limit());
         parameters.add(filter.offset());
         try (var statement = connection.prepareStatement(sql)) {
@@ -159,16 +198,21 @@ class LedgerRepository {
             (source = ? OR (source <> 'MANUAL'
                 AND (external_reference LIKE 'tr:%' OR external_reference LIKE 'stockify:%')))
             """;
+        String[] oldHashes = source == Source.CSV ? CsvReferences.legacyHashes(references) : new String[0];
+        String matches = oldHashes.length == 0 ? "external_reference = ANY (?)" :
+            "(external_reference = ANY (?) OR (external_reference LIKE 'csv:%' AND split_part(external_reference, ':', 2) = ANY (?)))";
         String sql = "SELECT " + ENTRY_COLUMNS + """
             FROM ledger_entry
-            WHERE portfolio_id = ? AND (%s) AND external_reference = ANY (?) AND voided_at IS NULL
+            WHERE portfolio_id = ? AND (%s) AND %s AND voided_at IS NULL
             ORDER BY (source = 'TRADE_REPUBLIC') DESC, sequence
-            """.formatted(sourceFilter);
+            """.formatted(sourceFilter, matches);
         var array = connection.createArrayOf("varchar", references.toArray());
+        var legacy = oldHashes.length == 0 ? null : connection.createArrayOf("varchar", oldHashes);
         try (var statement = connection.prepareStatement(sql)) {
             statement.setString(1, portfolioId);
             statement.setString(2, source.name());
             statement.setArray(3, array);
+            if (legacy != null) statement.setArray(4, legacy);
             try (var rows = statement.executeQuery()) {
                 Map<String, Entry> results = new HashMap<>();
                 while (rows.next()) {
@@ -179,6 +223,7 @@ class LedgerRepository {
             }
         } finally {
             array.free();
+            if (legacy != null) legacy.free();
         }
     }
 
@@ -261,20 +306,29 @@ class LedgerRepository {
         }
     }
 
-    record BrokerKey(String id,String name) {}
+    record BrokerKey(String id, String name) {}
 
-    Map<BrokerKey,String> brokerAliases(Connection c,Source source,Collection<String> ids) throws SQLException {
-        var result=new HashMap<BrokerKey,String>();
-        if (ids.isEmpty()) return result;
-        var array=c.createArrayOf("varchar",ids.toArray());
-        try(var s=c.prepareStatement("SELECT broker_id,broker_name,instrument_id FROM instrument_broker_alias WHERE source=? AND broker_id=ANY(?)")) {
-            s.setString(1,source.name());
-            s.setArray(2,array);
-            try(var r=s.executeQuery()) {
-                while(r.next()) result.put(new BrokerKey(r.getString(1),r.getString(2)),r.getString(3));
+    Map<BrokerKey, String> brokerAliases(Connection connection, Source source, Collection<String> ids) throws SQLException {
+        if (ids.isEmpty()) return Map.of();
+        String sql = """
+            SELECT broker_id, broker_name, instrument_id FROM instrument_broker_alias
+            WHERE source = ? AND broker_id = ANY (?)
+            """;
+        var array = connection.createArrayOf("varchar", ids.toArray());
+        try (var statement = connection.prepareStatement(sql)) {
+            statement.setString(1, source.name());
+            statement.setArray(2, array);
+            try (var rows = statement.executeQuery()) {
+                var result = new HashMap<BrokerKey, String>();
+                while (rows.next()) {
+                    var key = new BrokerKey(rows.getString("broker_id"), rows.getString("broker_name"));
+                    result.put(key, rows.getString("instrument_id"));
+                }
+                return result;
             }
-        } finally { array.free(); }
-        return result;
+        } finally {
+            array.free();
+        }
     }
 
     Map<String, InstrumentInput> instruments(Connection connection, Collection<String> ids, Collection<String> isins)
@@ -304,74 +358,6 @@ class LedgerRepository {
         } finally {
             idArray.free();
             isinArray.free();
-        }
-    }
-
-    UUID createBatch(Connection c, String portfolio, Source source, String filename, byte[] original) throws SQLException {
-        UUID id = UUID.randomUUID();
-        try (var stmt = c.prepareStatement("""
-                INSERT INTO import_batch(id,portfolio_id,source,filename,original_csv,status,inserted_count,duplicate_count,conflict_count)
-                VALUES (?,?,?,?,?,'UPLOADED',0,0,0)
-                """)) {
-            stmt.setObject(1,id);
-            stmt.setString(2,portfolio);
-            stmt.setString(3,source.name());
-            stmt.setString(4,filename);
-            stmt.setBytes(5,original);
-            stmt.executeUpdate();
-        }
-        return id;
-    }
-
-    void finishBatch(Connection c, String portfolio, UUID id, Source source, ImportResult result) throws SQLException {
-        try (var stmt = c.prepareStatement("""
-                UPDATE import_batch SET source=?, status=?, inserted_count=inserted_count+?,
-                    duplicate_count=duplicate_count+?, conflict_count=conflict_count+?,
-                    pending_payload=CASE WHEN ? THEN pending_payload ELSE NULL END WHERE portfolio_id=? AND id=?
-                """)) {
-            stmt.setString(1,source.name());
-            stmt.setString(2,result.pending()>0 ? "PENDING" : "COMPLETED");
-            stmt.setInt(3,result.added());
-            stmt.setInt(4,result.duplicates());
-            stmt.setInt(5,result.conflicts());
-            stmt.setBoolean(6,result.pending()>0);
-            stmt.setString(7,portfolio);
-            stmt.setObject(8,id);
-            stmt.executeUpdate();
-        }
-    }
-
-    void claimUpload(Connection c, String portfolio, UUID id, String filename) throws SQLException {
-        try (var stmt = c.prepareStatement("""
-                SELECT id FROM import_batch WHERE portfolio_id=? AND id=? AND filename=? AND status='UPLOADED' FOR UPDATE
-                """)) {
-            stmt.setString(1,portfolio);
-            stmt.setObject(2,id);
-            stmt.setString(3,filename);
-            try (var row=stmt.executeQuery()) {
-                if (!row.next()) throw de.stockify.shared.ApiProblem.conflict("Upload unbekannt oder bereits verarbeitet.");
-            }
-        }
-    }
-
-    List<ImportBatch> batches(Connection connection, String portfolioId, int limit, int offset) throws SQLException {
-        try (var statement = connection.prepareStatement("""
-            SELECT id, portfolio_id, source, filename, received_at, inserted_count, duplicate_count, conflict_count, status, original_csv IS NOT NULL AS has_original
-            FROM import_batch WHERE portfolio_id = ? ORDER BY received_at DESC, id LIMIT ? OFFSET ?
-            """)) {
-            statement.setString(1, portfolioId);
-            statement.setInt(2, limit);
-            statement.setInt(3, offset);
-            try (var rows = statement.executeQuery()) {
-                List<ImportBatch> result = new ArrayList<>();
-                while (rows.next()) {
-                    result.add(new ImportBatch(rows.getObject("id", UUID.class), rows.getString("portfolio_id"),
-                        Source.valueOf(rows.getString("source")), rows.getString("filename"),
-                        rows.getObject("received_at", OffsetDateTime.class), rows.getInt("inserted_count"),
-                        rows.getInt("duplicate_count"), rows.getInt("conflict_count"), rows.getString("status"), rows.getBoolean("has_original")));
-                }
-                return List.copyOf(result);
-            }
         }
     }
 

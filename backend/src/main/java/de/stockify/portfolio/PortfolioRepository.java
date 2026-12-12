@@ -1,10 +1,9 @@
 package de.stockify.portfolio;
 
+import de.stockify.ledger.LedgerModels.BookingType;
 import de.stockify.shared.ApiProblem;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-
-import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -16,10 +15,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import javax.sql.DataSource;
 
 import static de.stockify.portfolio.PortfolioEngine.Entry;
 import static de.stockify.portfolio.PortfolioEngine.Instrument;
-import static de.stockify.portfolio.PortfolioEngine.Type;
 import static de.stockify.portfolio.PortfolioViews.Valuation;
 
 @ApplicationScoped
@@ -131,7 +130,7 @@ class PortfolioRepository {
                             result.getString("symbol"), result.getString("name"), result.getString("kind"));
                     entries.add(new Entry(result.getObject("id", UUID.class), result.getLong("sequence"),
                             result.getObject("booking_date", LocalDate.class), result.getObject("booked_at", OffsetDateTime.class),
-                            Type.valueOf(result.getString("type")), result.getBigDecimal("amount"), result.getBigDecimal("fee"),
+                            BookingType.valueOf(result.getString("type")), result.getBigDecimal("amount"), result.getBigDecimal("fee"),
                             result.getBigDecimal("quantity"), result.getBigDecimal("unit_price"), result.getString("source"), instrument,
                             result.getBoolean("opening_split")));
                 }

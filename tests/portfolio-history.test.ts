@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { historyRange } from '../app/utils/portfolio-history.ts'
+import { historyRange } from '../app/features/portfolio/utils/portfolio-history.ts'
 
 test('rolling chart ranges keep the date or use the prior month end', () => {
   assert.deepEqual(historyRange('2025-03-31', 1, '2024-04-04'), { from: '2025-02-28', to: '2025-03-31' })

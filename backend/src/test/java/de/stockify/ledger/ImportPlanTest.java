@@ -1,14 +1,13 @@
 package de.stockify.ledger;
 
 import de.stockify.shared.ApiProblem;
-import org.junit.jupiter.api.Test;
-
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.Test;
 
 import static de.stockify.ledger.LedgerModels.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -98,6 +97,42 @@ class ImportPlanTest {
         assertThrows(ApiProblem.class, () -> LedgerValidation.portfolio(new PortfolioInput("broker", "Broker", "USD")));
         assertThrows(ApiProblem.class, () -> LedgerValidation.portfolio(new PortfolioInput("Upper", "Broker", "EUR")));
         assertThrows(ApiProblem.class, () -> LedgerValidation.entry(deposit("imp", "1E-19"), "EUR", true));
+    }
+
+    @Test
+    void exactReferencesRecognizeLegacySubsetsAndKeepDistinctValues() {
+        String hash = "a".repeat(64);
+        String old = "csv:" + hash + ":2";
+        String current = "csv:v2:" + hash + ":" + "b".repeat(64) + ":";
+        String other = "csv:v2:" + hash + ":" + "c".repeat(64) + ":1";
+        var existing = new java.util.HashMap<>(Map.of(old, deposit(old, "1.000000000000000001")));
+        var incoming = List.of(deposit(other, "1.000000000000000002"), deposit(current + 1, "1.000000000000000001"),
+                deposit(current + 2, "1.000000000000000001"));
+        assertArrayEquals(new String[]{hash}, CsvReferences.legacyHashes(List.of(other, current + 1, old)));
+        CsvReferences.includeLegacyMatches(existing, incoming);
+        var plan = ImportPlan.compare(Source.CSV, existing, Map.of(), incoming);
+        assertEquals(1, plan.duplicates());
+        assertEquals(0, plan.conflicts());
+        assertEquals(List.of(incoming.getFirst(), incoming.getLast()), plan.entries());
+    }
+
+    @Test
+    void derivesMissingTradeAmountWithHalfUpRounding() {
+        var trade = new EntryInput("alpha", LocalDate.of(2026, 3, 1), null, BookingType.BUY,
+                null, null, new BigDecimal("0.01005"), new BigDecimal("100"), "EUR", "reference", null);
+        assertEquals(new BigDecimal("1.01"), LedgerValidation.entry(trade, "EUR", false).amount());
+        assertEquals(new BigDecimal("1.01"), LedgerValidation.entry(trade, "EUR", true).amount());
+    }
+
+    @Test
+    void distinguishesLastDecimalAndIndependentBrokerReferences() {
+        var stored = deposit("tr:one", "1.000000000000000001");
+        var different = deposit("tr:one", "1.000000000000000002");
+        var separate = deposit("tr:two", "1.000000000000000001");
+        var result = ImportPlan.compare(Source.TRADE_REPUBLIC, Map.of("tr:one", stored), Map.of(),
+                List.of(different, tax("tr:one:tax", "0.1"), separate));
+        assertEquals(2, result.conflicts());
+        assertEquals(List.of(separate), result.entries());
     }
 
     private static EntryInput deposit(String reference, String amount) {

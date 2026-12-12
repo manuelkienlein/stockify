@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { comparePricePerformance } from '../app/utils/research-comparison.ts'
+import { comparePricePerformance } from '../app/features/research/utils/research-comparison.ts'
 
 test('comparison starts both instruments on their first shared close and uses only shared dates', () => {
   const primary = [

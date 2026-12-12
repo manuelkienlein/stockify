@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { authErrorStatus } from '~/composables/useAuth'
-import { authReturnPath } from '~/utils/auth-navigation'
+import { authErrorStatus } from '~/features/auth/composables/useAuth'
+import { authReturnPath } from '~/features/auth/utils/auth-navigation'
 
 definePageMeta({ layout: 'auth' })
 useSeoMeta({ title: 'Anmelden | Stockify' })
@@ -23,9 +23,12 @@ async function submit() {
     await navigateTo(redirect.value, { replace: true })
   } catch (error) {
     const status = authErrorStatus(error)
-    issue.value = status === 401 || status === 400 ? 'E-Mail-Adresse oder Passwort ist ungültig.'
-      : status === 429 ? 'Zu viele Anmeldeversuche. Versuche es in ein paar Minuten erneut.'
-        : 'Anmeldung fehlgeschlagen. Prüfe, ob das Backend läuft.'
+    issue.value =
+      status === 401 || status === 400
+        ? 'E-Mail-Adresse oder Passwort ist ungültig.'
+        : status === 429
+          ? 'Zu viele Anmeldeversuche. Versuche es in ein paar Minuten erneut.'
+          : 'Anmeldung fehlgeschlagen. Prüfe, ob das Backend läuft.'
   } finally {
     submitting.value = false
   }
@@ -37,16 +40,33 @@ async function submit() {
     <h1 class="text-xl font-bold mb-4">Anmelden</h1>
     <form class="grid gap-4" @submit.prevent="submit">
       <UFormField label="E-Mail-Adresse" name="email" required>
-        <UInput v-model="email" type="email" autocomplete="username" maxlength="254" autofocus required class="w-full" />
+        <UInput
+          v-model="email"
+          type="email"
+          autocomplete="username"
+          maxlength="254"
+          autofocus
+          required
+          class="w-full"
+        />
       </UFormField>
       <UFormField label="Passwort" name="password" required>
-        <UInput v-model="password" type="password" autocomplete="current-password" maxlength="128" required class="w-full" />
+        <UInput
+          v-model="password"
+          type="password"
+          autocomplete="current-password"
+          maxlength="128"
+          required
+          class="w-full"
+        />
       </UFormField>
       <UAlert v-if="issue" color="error" variant="subtle" :description="issue" role="alert" />
       <UButton type="submit" :loading="submitting" block>Anmelden</UButton>
     </form>
     <p class="mt-5 text-sm text-muted">
-      <NuxtLink :to="{ path: '/register', query: { redirect } }" class="font-semibold text-primary hover:underline">Konto erstellen</NuxtLink>
+      <NuxtLink :to="{ path: '/register', query: { redirect } }" class="font-semibold text-primary hover:underline"
+        >Konto erstellen</NuxtLink
+      >
     </p>
   </div>
 </template>

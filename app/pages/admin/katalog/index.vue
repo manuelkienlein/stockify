@@ -15,7 +15,13 @@ function openInstrument(id: string) {
     </header>
     <section class="surface catalog-list" aria-label="Alle Instrumente">
       <div class="list-tools">
-        <UInput v-model="search" type="search" icon="i-lucide-search" aria-label="Katalog durchsuchen" placeholder="Name, Symbol, ISIN oder Typ" />
+        <UInput
+          v-model="search"
+          type="search"
+          icon="i-lucide-search"
+          aria-label="Katalog durchsuchen"
+          placeholder="Name, Symbol, ISIN oder Typ"
+        />
         <span v-if="!loading && !error" class="text-muted">{{ visible.length }} Instrumente</span>
       </div>
       <p v-if="loading" class="empty-state" role="status">Instrumente werden geladen …</p>
@@ -25,20 +31,62 @@ function openInstrument(id: string) {
       </div>
       <div v-else-if="visible.length" class="table-scroll">
         <table class="data-table">
-          <thead><tr><th>Name</th><th>Typ</th><th>Symbol</th><th>ISIN</th><th>Währung</th></tr></thead>
-          <tbody><tr v-for="item in visible" :key="item.id" @click="openInstrument(item.id)">
-            <td><NuxtLink :to="editPath(item.id)" class="instrument-link" @click.stop>{{ item.name }}</NuxtLink></td>
-            <td>{{ item.category }}</td><td>{{ item.symbol }}</td><td>{{ item.isin || '–' }}</td><td>{{ item.currency }}</td>
-          </tr></tbody>
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Typ</th>
+              <th>Symbol</th>
+              <th>ISIN</th>
+              <th>Währung</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in visible" :key="item.id" @click="openInstrument(item.id)">
+              <td>
+                <NuxtLink :to="editPath(item.id)" class="instrument-link" @click.stop>{{ item.name }}</NuxtLink>
+              </td>
+              <td>{{ item.category }}</td>
+              <td>{{ item.symbol }}</td>
+              <td>{{ item.isin || '–' }}</td>
+              <td>{{ item.currency }}</td>
+            </tr>
+          </tbody>
         </table>
       </div>
-      <p v-else class="empty-state">{{ items.length ? 'Keine passenden Instrumente gefunden.' : 'Der Katalog enthält noch keine Instrumente.' }}</p>
+      <p v-else class="empty-state">
+        {{ items.length ? 'Keine passenden Instrumente gefunden.' : 'Der Katalog enthält noch keine Instrumente.' }}
+      </p>
     </section>
   </div>
 </template>
 
 <style scoped>
-.catalog-list{overflow:hidden}.list-tools{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1rem;flex-wrap:wrap}
-.table-scroll{overflow-x:auto}tbody tr{cursor:pointer}tbody tr:hover,tbody tr:focus-within{background:var(--canvas)}
-.instrument-link{display:block;font-weight:600}.instrument-link:focus-visible{outline:2px solid var(--primary)}
+.catalog-list {
+  overflow: hidden;
+}
+.list-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem;
+  flex-wrap: wrap;
+}
+.table-scroll {
+  overflow-x: auto;
+}
+tbody tr {
+  cursor: pointer;
+}
+tbody tr:hover,
+tbody tr:focus-within {
+  background: var(--canvas);
+}
+.instrument-link {
+  display: block;
+  font-weight: 600;
+}
+.instrument-link:focus-visible {
+  outline: 2px solid var(--primary);
+}
 </style>

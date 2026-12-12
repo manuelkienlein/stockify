@@ -8,13 +8,12 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
-import org.eclipse.microprofile.openapi.annotations.Operation;
-import org.eclipse.microprofile.openapi.annotations.tags.Tag;
-
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.List;
+import org.eclipse.microprofile.openapi.annotations.Operation;
+import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 
 @Path("/api/v1/portfolios/{portfolioId}")
 @Produces(MediaType.APPLICATION_JSON)
@@ -23,10 +22,10 @@ public class PortfolioReadResource {
     @Inject PortfolioRepository repository;
 
     @Inject de.stockify.auth.AccountContext account;
-    @Inject de.stockify.market.CatalogStore catalog;
+    @Inject de.stockify.catalog.ValuationRepository catalog;
 
     @GET @Path("/stock-comparison")
-    public List<de.stockify.market.CatalogStore.Comparison> compare(@PathParam("portfolioId") String portfolio,
+    public List<de.stockify.catalog.ValuationRepository.Comparison> compare(@PathParam("portfolioId") String portfolio,
             @QueryParam("from") String from,@QueryParam("to") String to,@QueryParam("source") String source,
             @QueryParam("adjusted") boolean adjusted) {
         return catalog.compare(account.ownerId(),portfolio,date(from,"from"),date(to,"to"),source,adjusted);

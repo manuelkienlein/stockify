@@ -16,11 +16,10 @@ import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
-import org.eclipse.microprofile.openapi.annotations.Operation;
-import org.eclipse.microprofile.openapi.annotations.tags.Tag;
-
 import java.util.List;
 import java.util.UUID;
+import org.eclipse.microprofile.openapi.annotations.Operation;
+import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 
 import static de.stockify.ledger.LedgerModels.*;
 
@@ -30,11 +29,15 @@ import static de.stockify.ledger.LedgerModels.*;
 @Tag(name = "Portfolio ledger")
 public class LedgerResource {
     private final LedgerService service;
-    @Inject AccountContext account;
-    @Inject PendingImports pending;
+    private final AccountContext account;
+    private final PendingImports pending;
+    private final TransactionImportService imports;
 
     @Inject
-    public LedgerResource(LedgerService service) {
+    public LedgerResource(LedgerService service, AccountContext account, PendingImports pending, TransactionImportService imports) {
+        this.account = account;
+        this.pending = pending;
+        this.imports = imports;
         this.service = service;
     }
 
@@ -59,15 +62,24 @@ public class LedgerResource {
     }
 
     @GET
+    @Path("/{portfolioId}/transactions/overview")
+    @Operation(summary = "Totals, years and instruments of active transactions")
+    public LedgerOverview overview(@PathParam("portfolioId") String portfolioId) {
+        return service.overview(portfolioId);
+    }
+
+    @GET
     @Path("/{portfolioId}/transactions")
     @Operation(summary = "List active transactions in booking order")
     public EntryPage entries(@PathParam("portfolioId") String portfolioId,
                             @QueryParam("from") String from, @QueryParam("to") String to,
                             @QueryParam("type") String type, @QueryParam("instrumentId") String instrumentId,
+                            @QueryParam("q") String query,
+                            @QueryParam("newestFirst") @DefaultValue("false") boolean newestFirst,
                             @QueryParam("limit") @DefaultValue("200") int limit,
                             @QueryParam("offset") @DefaultValue("0") int offset) {
         return service.entries(portfolioId, LedgerValidation.queryDate(from), LedgerValidation.queryDate(to),
-            bookingType(type), instrumentId, limit, offset);
+            bookingType(type), instrumentId, query, newestFirst, limit, offset);
     }
 
     @POST
@@ -124,7 +136,7 @@ public class LedgerResource {
     public List<ImportBatch> imports(@PathParam("portfolioId") String portfolioId,
                                     @QueryParam("limit") @DefaultValue("50") int limit,
                                     @QueryParam("offset") @DefaultValue("0") int offset) {
-        return service.imports(portfolioId, limit, offset);
+        return imports.imports(portfolioId, limit, offset);
     }
 
     public record Upload(UUID id) {}
@@ -136,31 +148,31 @@ public class LedgerResource {
         int limit = 10 * 1024 * 1024;
         byte[] bytes = file.readNBytes(limit + 1);
         if (bytes.length > limit) throw ApiProblem.badRequest("Die Datei darf maximal 10 MiB groß sein.");
-        return new Upload(service.archiveUpload(portfolio,filename,bytes));
+        return new Upload(imports.archiveUpload(portfolio,filename,bytes));
     }
 
     @POST
     @Path("/{portfolioId}/imports/preview")
     @Operation(summary = "Preview a batch of normalized bookings without changing the ledger")
     public ImportResult preview(@PathParam("portfolioId") String portfolioId, ImportInput input) {
-        return service.preview(portfolioId, input);
+        return imports.preview(portfolioId, input);
     }
 
     @POST
     @Path("/{portfolioId}/imports")
     @Operation(summary = "Atomically import normalized bookings and record the batch")
     public ImportResult commit(@PathParam("portfolioId") String portfolioId, ImportInput input) {
-        return service.commit(portfolioId, input);
+        return imports.commit(portfolioId, input);
     }
 
     @GET @Path("/{portfolioId}/pending-imports")
-    public List<PendingImports.Summary> pending(@PathParam("portfolioId") String portfolio) {
+    public List<PendingImports.PendingSummary> pending(@PathParam("portfolioId") String portfolio) {
         return pending.list(portfolio);
     }
 
     @POST @Path("/{portfolioId}/pending-imports/{id}/resume")
     public ImportResult resume(@PathParam("portfolioId") String portfolio, @PathParam("id") UUID id) {
-        return service.resume(portfolio,id);
+        return imports.resume(portfolio,id);
     }
 
     private static BookingType bookingType(String value) {

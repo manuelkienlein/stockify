@@ -27,6 +27,7 @@ public class AuthResource {
 
     public record Credentials(String email, String password) {}
 
+    @PublicSessionEndpoint
     @POST
     @Path("/register")
     public Response register(Credentials body, @CookieParam(COOKIE) String previousToken) {
@@ -34,6 +35,7 @@ public class AuthResource {
         return session(Response.Status.CREATED, accounts.register(body.email(), body.password(), previousToken));
     }
 
+    @PublicSessionEndpoint
     @POST
     @Path("/login")
     public Response login(Credentials body, @CookieParam(COOKIE) String previousToken) {
@@ -47,6 +49,7 @@ public class AuthResource {
         return account.user();
     }
 
+    @PublicSessionEndpoint
     @POST
     @Path("/logout")
     public Response logout(@CookieParam(COOKIE) String token) {

@@ -22,7 +22,8 @@ Alle fachlichen Endpunkte beginnen mit `/api/v1`. Nach Anmeldung oder Registrier
 | `GET /auth/me`, `POST /auth/logout` | Angemeldetes Konto lesen oder Sitzung beenden |
 | `GET`, `POST /portfolios` | Depots auflisten oder anlegen |
 | `GET /portfolios/{portfolioId}` | Depot und Basiswährung lesen |
-| `GET`, `POST /portfolios/{portfolioId}/transactions` | Buchungen filtern oder manuell erfassen |
+| `GET`, `POST /portfolios/{portfolioId}/transactions` | Buchungen filtern oder manuell erfassen. `GET` unterstützt `from`, `to`, `type`, `instrumentId`, `q`, `limit`, `offset` und `newestFirst` (Standard `false`). |
+| `GET /portfolios/{portfolioId}/transactions/overview` | Anzahl, Volumina, Erträge, früheste Buchung, Jahre und Instrument-IDs aller aktiven Buchungen im Depot |
 | `POST /portfolios/{portfolioId}/transactions/foreign` | Fremdwährungsbuchung mit Originalwerten und verbindlichem Abrechnungskurs anlegen |
 | `GET /portfolios/{portfolioId}/corporate-actions` | Splitvorschläge, Vorbestand, Zielbestand und Buchungsstatus lesen |
 | `POST /portfolios/{portfolioId}/corporate-actions/{actionId}/apply` | Split mit geprüftem Vorbestand buchen |
@@ -37,6 +38,7 @@ Alle fachlichen Endpunkte beginnen mit `/api/v1`. Nach Anmeldung oder Registrier
 | `GET /portfolios/{portfolioId}/reports` | Jahresvergleich mit Stichtagsvermögen, Wertänderung, Ein- und Auszahlungen, Kursgewinn/-verlust, Rendite und Steuern |
 | `GET /portfolios/{portfolioId}/reports/{year}` | Gebuchte Jahres- und Monatsergebnisse mit realisierten Trades |
 | `GET`, `POST /instruments` | Instrumente abfragen oder als Admin erfassen |
+| `POST /instruments/lookup` | Katalogeinträge für 1 bis 500 exakte IDs als JSON-Array lesen. Die Abfrage benötigt wie alle POST-Anfragen den Header `X-Stockify-Request: 1`. |
 | `GET /instruments/{id}` | Instrument lesen |
 | `GET`, `POST /instruments/{id}/prices` | Gemeinsame Kursreihen lesen. Mit `preferred=true` je Währung und Tag den bevorzugten Feed wählen. Admins können manuelle und Anbieterkurse speichern. |
 | `GET`, `POST`, `PUT /instruments/{id}/fundamentals` | Jahres- und Quartalskennzahlen lesen oder als Admin speichern |
@@ -54,6 +56,8 @@ Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa
 
 - `portfolio` bestimmt die Basiswährung. `instrument` verwaltet Stammdaten mit eindeutiger ISIN, soweit vorhanden.
 - `ledger_entry` ist die Quelle für den Buchungsbestand, mit stabiler Sequenz, Buchungsdatum, optionaler Uhrzeit, Referenz, Quelle und Importherkunft. Stornos erhalten den Datensatz mit `voided_at`, dem ausführenden Konto in `voided_by` und dem optionalen Grund in `void_reason`.
+- Bei Käufen und Verkäufen ohne übermittelten Bruttobetrag multipliziert das Backend Stückzahl und Stückpreis und rundet kaufmännisch auf Cent. Ein angegebener Abrechnungsbetrag behält seine Genauigkeit.
+- Für generische CSV-Zeilen ohne Referenz bildet der Client `csv:v2` aus dem bisherigen Hash, dem Hash der exakten Dezimalwerte und der laufenden Nummer einer identischen Zeile. Beim erneuten Import prüft das Backend alte Referenzen anhand der exakten Buchungswerte. Bestehende Referenzen bleiben gespeichert.
 - `import_batch` protokolliert jeden abgeschlossenen Import. Ein Fremdschlüssel bindet Buchungen an Depot, Import-ID und Quelle. Aktive Importreferenzen mit `tr:` und `stockify:` sind je Depot quellenübergreifend eindeutig. Ein Import prüft Referenzen beim Speichern erneut und legt neue Buchungen in einer Transaktion an. Ein widersprüchlicher Trade sperrt auch seine zugehörige Steuerbuchung im selben Importlauf.
 - `market_price` speichert eine Beobachtung je Feed und Tag. Die Notierung bestimmt Handelsplatz und Währung. `watchlist_entry` verbindet Depots mit beobachteten Instrumenten.
 - `financial_report` ist ab V18 die Exportsicht auf den wirksamen Berichtsstand. `reported_fundamentals` liefert die zusammengeführten Werte je Aktie. Das KGV ist ein dimensionsloser Faktor und EPS wird je Aktie angegeben.

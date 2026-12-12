@@ -1,7 +1,7 @@
 package de.stockify.ledger;
 
+import de.stockify.marketdata.MarketModels.InstrumentInput;
 import de.stockify.shared.ApiProblem;
-
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -62,10 +62,16 @@ final class LedgerValidation {
         LocalDate date = checkDate(input.date());
         BookingType type = input.type();
         String instrumentId = optionalIdentifier(input.instrumentId(), 96, "Instrument ID");
-        BigDecimal amount = decimal(input.amount(), "Amount", true);
         BigDecimal fee = input.fee() == null ? BigDecimal.ZERO : decimal(input.fee(), "Fee", true);
         BigDecimal quantity = decimal(input.quantity(), "Quantity", false);
         BigDecimal unitPrice = decimal(input.unitPrice(), "Unit price", false);
+        // Preserve reported gross amounts, including original foreign settlements.
+        BigDecimal gross = input.amount();
+        if (gross == null && (type == BookingType.BUY || type == BookingType.SELL)
+                && quantity != null && unitPrice != null) {
+            gross = quantity.multiply(unitPrice).setScale(2, java.math.RoundingMode.HALF_UP);
+        }
+        BigDecimal amount = decimal(gross, "Amount", true);
         String currency = input.currency() == null ? baseCurrency : currency(input.currency());
         OffsetDateTime timestamp = input.timestamp() == null ? null
             : input.timestamp().withOffsetSameInstant(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
@@ -157,6 +163,10 @@ final class LedgerValidation {
 
     static String optionalIdentifier(String value, int length, String name) {
         return value == null || value.isBlank() ? null : identifier(value, length, name);
+    }
+
+    static String searchTerm(String value) {
+        return text(value, 200, "Search term", false);
     }
 
     static LocalDate queryDate(String value) {

@@ -34,7 +34,9 @@ Der Browser spricht mit dem Nuxt-Server. Dieser leitet Anfragen unter `/backend`
 
 | Pfad | Inhalt |
 | --- | --- |
-| [app/](app/) | Seiten, Komponenten und Portfolioauswertungen der Nuxt-/Vue-Oberfläche |
+| [app/pages/](app/pages/) | Nuxt-Routen und Seiten |
+| [app/features/](app/features/) | Komponenten, API-Zugriffe und Logik je Fachbereich |
+| [app/shared/](app/shared/) | Gemeinsame Datentypen, HTTP-Client und generierte API-Modelle |
 | [server/](server/) | Serverseitige Weiterleitung von Nuxt zur API |
 | [backend/](backend/) | Java-API, Datenmodell, SQL-Migrationen und Betriebsskripte |
 | [public-assets/](public-assets/) | Öffentlich ausgelieferte Vorlagen und Beispieldaten |

@@ -1,10 +1,9 @@
 package de.stockify.ledger;
 
 import de.stockify.shared.ApiProblem;
-import org.junit.jupiter.api.Test;
-
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import org.junit.jupiter.api.Test;
 
 import static de.stockify.ledger.LedgerModels.*;
 import static org.junit.jupiter.api.Assertions.*;

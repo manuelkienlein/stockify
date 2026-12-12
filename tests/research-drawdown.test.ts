@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { drawdownInRange } from '../app/utils/research-drawdown.ts'
+import { drawdownInRange } from '../app/features/research/utils/research-drawdown.ts'
 
 const quotes = [
   { date: '2026-01-02', close: 200 },

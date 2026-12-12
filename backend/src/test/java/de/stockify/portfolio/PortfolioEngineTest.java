@@ -1,7 +1,6 @@
 package de.stockify.portfolio;
 
-import org.junit.jupiter.api.Test;
-
+import de.stockify.ledger.LedgerModels.BookingType;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -9,9 +8,10 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.Test;
 
+import static de.stockify.ledger.LedgerModels.BookingType.*;
 import static de.stockify.portfolio.PortfolioEngine.*;
-import static de.stockify.portfolio.PortfolioEngine.Type.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PortfolioEngineTest {
@@ -378,12 +378,54 @@ class PortfolioEngineTest {
         assertDecimal("22.5", sold.realizedProfit());
     }
 
+    @Test
+    void januaryFlowsAreNotPerformance() {
+        var entries = List.of(entry(1, "2025-12-31", DEPOSIT, "100", "0", null, null),
+                entry(2, "2026-01-01", DEPOSIT, "80", "0", null, null),
+                entry(3, "2026-01-31", WITHDRAWAL, "10", "0", null, null));
+        var year = PortfolioAnnualComparison.calculate(LocalDate.of(2026, 1, 31), entries, List.of())
+                .stream().filter(row -> row.year() == 2026).findFirst().orElseThrow();
+        assertDecimal("170", year.closingValue());
+        assertDecimal("70", year.netContributions());
+        assertDecimal("0", year.returnPct());
+        assertFalse(year.completeYear());
+    }
+
+    @Test
+    void fractionalPositionClosesWithoutLosingItsRealizedResult() {
+        var rows = List.of(entry(1, "2026-01-01", DEPOSIT, "1", "0", null, null),
+                entry(2, "2026-01-02", BUY, "1", "0", "0.0000000000001", "10000000000000"),
+                entry(3, "2026-01-03", SELL, "3", "0.1", "0.0000000000001", "30000000000000"));
+        var open = summarize("example", "EUR", LocalDate.of(2026, 1, 2), rows, Map.of());
+        assertDecimal("0.0000000000001", open.positions().getFirst().quantity());
+        assertDecimal("1", open.totalValue());
+        var closed = summarize("example", "EUR", LocalDate.of(2026, 1, 3), rows, Map.of());
+        assertTrue(closed.positions().isEmpty());
+        assertDecimal("1.9", closed.assetResults().getFirst().realizedProfit());
+        assertDecimal("1.9", closed.assetResults().getFirst().totalProfit());
+    }
+
+    @Test
+    void microsecondSplitAllocatesFifoCostsInBrokerOrder() {
+        var day = LocalDate.of(2026, 3, 16);
+        var rows = List.of(entry(1, day.toString(), BUY, "200", "1", "2", "100"),
+                entry(2, day.toString(), BUY, "240", "1", "3", "80"),
+                entry(3, day.toString(), SPLIT, "0", "0", "5", null),
+                entry(4, day.toString(), SELL, "300", "0", "5", "60")).reversed().stream()
+                .map(e -> new Entry(e.id(), 5 - e.sequence(), day, e.timestamp().plusNanos(100000 * e.sequence()),
+                        e.type(), e.amount(), e.fee(), e.quantity(), e.unitPrice(), e.source(), ACME)).toList();
+        var result = summarize("example", "EUR", day, rows, Map.of());
+        assertDecimal("5", result.positions().getFirst().quantity());
+        assertDecimal("200.8333", result.positions().getFirst().costBasis().setScale(4, RoundingMode.HALF_UP));
+        assertDecimal("58.8333", result.realizedProfit().setScale(4, RoundingMode.HALF_UP));
+    }
+
     private static PortfolioHistory.Quote quote(String date, String price) {
         return new PortfolioHistory.Quote(ACME.id(), new PortfolioViews.Valuation(new BigDecimal(price),
                 LocalDate.parse(date), "MARKET", "MANUAL", false));
     }
 
-    private static Entry entry(long sequence, String date, Type type, String amount, String fee, String quantity, String price) {
+    private static Entry entry(long sequence, String date, BookingType type, String amount, String fee, String quantity, String price) {
         Instrument instrument = switch (type) {
             case BUY, SELL, SPLIT, DIVIDEND -> ACME;
             default -> null;

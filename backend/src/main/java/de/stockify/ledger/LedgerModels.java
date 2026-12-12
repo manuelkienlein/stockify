@@ -1,10 +1,12 @@
 package de.stockify.ledger;
 
+import de.stockify.marketdata.MarketModels.InstrumentInput;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
+import org.eclipse.microprofile.openapi.annotations.media.Schema;
 
 public final class LedgerModels {
     private LedgerModels() {
@@ -18,18 +20,10 @@ public final class LedgerModels {
         MANUAL, TRADE_REPUBLIC, CSV
     }
 
-    public enum InstrumentKind {
-        STOCK, ETF, BOND_ETF, FUND, ETC, CRYPTO
-    }
-
     public record Portfolio(String id, String name, String baseCurrency, OffsetDateTime createdAt) {
     }
 
     public record PortfolioInput(String id, String name, String baseCurrency) {
-    }
-
-    public record InstrumentInput(String id, String isin, String symbol, String name, InstrumentKind kind,
-                                  String currency, String sector, String country) {
     }
 
     public record EntryInput(
@@ -45,17 +39,44 @@ public final class LedgerModels {
     }
 
     public record ForeignBooking(EntryInput booking, BigDecimal eurPerUnit) {}
-    public record Settlement(String currency, BigDecimal amount, BigDecimal fee, BigDecimal unitPrice,
-                             BigDecimal eurPerUnit) {}
-    public record Split(UUID actionId, String instrumentId, LocalDate exDate, int newUnits, int oldUnits,
-                        String source, String beforeUnits, String afterUnits, String state, UUID entryId) {}
+    public record Settlement(
+            String currency,
+            BigDecimal amount,
+            BigDecimal fee,
+            @Schema(nullable = true) BigDecimal unitPrice,
+            BigDecimal eurPerUnit) {}
+    public record Split(
+            UUID actionId,
+            String instrumentId,
+            LocalDate exDate,
+            int newUnits,
+            int oldUnits,
+            String source,
+            String beforeUnits,
+            String afterUnits,
+            String state,
+            @Schema(nullable = true) UUID entryId) {}
     public record ApplySplit(BigDecimal expectedUnits) {}
 
     public record Entry(
-        UUID id, long sequence, String portfolioId, String instrumentId, LocalDate date, OffsetDateTime timestamp,
-        BookingType type, BigDecimal amount, BigDecimal fee, BigDecimal quantity, BigDecimal unitPrice,
-        String currency, Source source, String externalReference, String note, UUID importBatchId, Settlement settlement, UUID corporateActionId
-    ) {
+            UUID id,
+            long sequence,
+            String portfolioId,
+            @Schema(nullable = true) String instrumentId,
+            LocalDate date,
+            @Schema(nullable = true) OffsetDateTime timestamp,
+            BookingType type,
+            BigDecimal amount,
+            BigDecimal fee,
+            @Schema(nullable = true) BigDecimal quantity,
+            @Schema(nullable = true) BigDecimal unitPrice,
+            String currency,
+            Source source,
+            @Schema(nullable = true) String externalReference,
+            @Schema(nullable = true) String note,
+            @Schema(nullable = true) UUID importBatchId,
+            @Schema(nullable = true) Settlement settlement,
+            @Schema(nullable = true) UUID corporateActionId) {
         EntryInput input() {
             return new EntryInput(instrumentId, date, timestamp, type, amount, fee, quantity, unitPrice,
                 currency, externalReference, note);
@@ -65,7 +86,17 @@ public final class LedgerModels {
     public record EntryPage(List<Entry> items, long total, int limit, int offset) {
     }
 
-    public record EntryFilter(LocalDate from, LocalDate to, BookingType type, String instrumentId, int limit, int offset) {
+    public record LedgerOverview(
+            long total,
+            BigDecimal buys,
+            BigDecimal sales,
+            BigDecimal income,
+            @Schema(nullable = true) LocalDate firstBookingDate,
+            List<Integer> years,
+            List<String> instrumentIds) {}
+
+    public record EntryFilter(LocalDate from, LocalDate to, BookingType type, String instrumentId,
+                              String query, boolean newestFirst, int limit, int offset) {
     }
 
     public record ImportInput(String filename, Source source, List<InstrumentInput> instruments,
@@ -75,7 +106,14 @@ public final class LedgerModels {
         }
     }
 
-    public record ImportResult(int added, int duplicates, int conflicts, UUID batchId, List<String> conflictReferences, int pending, UUID pendingId) {
+    public record ImportResult(
+            int added,
+            int duplicates,
+            int conflicts,
+            @Schema(nullable = true) UUID batchId,
+            List<String> conflictReferences,
+            int pending,
+            @Schema(nullable = true) UUID pendingId) {
     }
 
     public record ImportBatch(UUID id, String portfolioId, Source source, String filename, OffsetDateTime receivedAt,

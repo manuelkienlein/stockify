@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { authErrorStatus } from '~/composables/useAuth'
-import { authReturnPath } from '~/utils/auth-navigation'
+import { authErrorStatus } from '~/features/auth/composables/useAuth'
+import { authReturnPath } from '~/features/auth/utils/auth-navigation'
 
 definePageMeta({ layout: 'auth' })
 useSeoMeta({ title: 'Konto erstellen | Stockify' })
@@ -23,10 +23,14 @@ async function submit() {
     await navigateTo(redirect.value, { replace: true })
   } catch (error) {
     const status = authErrorStatus(error)
-    issue.value = status === 409 ? 'Die E-Mail-Adresse ist bereits registriert.'
-      : status === 429 ? 'Zu viele Versuche. Versuche es in ein paar Minuten erneut.'
-        : status === 400 ? 'Prüfe E-Mail-Adresse und Passwort.'
-          : 'Konto konnte nicht erstellt werden. Prüfe, ob das Backend läuft.'
+    issue.value =
+      status === 409
+        ? 'Die E-Mail-Adresse ist bereits registriert.'
+        : status === 429
+          ? 'Zu viele Versuche. Versuche es in ein paar Minuten erneut.'
+          : status === 400
+            ? 'Prüfe E-Mail-Adresse und Passwort.'
+            : 'Konto konnte nicht erstellt werden. Prüfe, ob das Backend läuft.'
   } finally {
     submitting.value = false
   }
@@ -41,13 +45,23 @@ async function submit() {
         <UInput v-model="email" type="email" autocomplete="username" maxlength="254" required class="w-full" />
       </UFormField>
       <UFormField label="Passwort" name="password" hint="Mindestens 12 Zeichen" required>
-        <UInput v-model="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required class="w-full" />
+        <UInput
+          v-model="password"
+          type="password"
+          autocomplete="new-password"
+          minlength="12"
+          maxlength="128"
+          required
+          class="w-full"
+        />
       </UFormField>
       <UAlert v-if="issue" color="error" variant="subtle" :description="issue" role="alert" />
       <UButton type="submit" :loading="submitting" block>Konto erstellen</UButton>
     </form>
     <p class="mt-5 text-sm text-muted">
-      <NuxtLink :to="{ path: '/login', query: { redirect } }" class="font-semibold text-primary hover:underline">Zur Anmeldung</NuxtLink>
+      <NuxtLink :to="{ path: '/login', query: { redirect } }" class="font-semibold text-primary hover:underline"
+        >Zur Anmeldung</NuxtLink
+      >
     </p>
   </div>
 </template>

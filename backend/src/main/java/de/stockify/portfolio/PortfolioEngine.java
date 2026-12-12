@@ -1,5 +1,6 @@
 package de.stockify.portfolio;
 
+import de.stockify.ledger.LedgerModels.BookingType;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.time.LocalDate;
@@ -19,21 +20,19 @@ import static java.math.BigDecimal.ZERO;
 
 final class PortfolioEngine {
     private static final MathContext DIVISION = MathContext.DECIMAL128;
-    private static final EnumSet<Type> TRADES = EnumSet.of(Type.BUY, Type.SELL);
+    private static final EnumSet<BookingType> TRADES = EnumSet.of(BookingType.BUY, BookingType.SELL);
     private static final Comparator<Entry> CHRONOLOGICAL = Comparator.comparing(Entry::date)
             .thenComparing(entry -> !entry.openingSplit())
             .thenComparing(Entry::timestamp, Comparator.nullsLast(OffsetDateTime.timeLineOrder()))
             .thenComparingLong(Entry::sequence);
 
-    enum Type { BUY, SELL, DIVIDEND, INTEREST, DEPOSIT, WITHDRAWAL, FEE, TAX, TAX_REFUND, SPLIT }
-
     record Instrument(String id, String symbol, String name, String kind) {}
 
     record Entry(
-            UUID id, long sequence, LocalDate date, OffsetDateTime timestamp, Type type,
+            UUID id, long sequence, LocalDate date, OffsetDateTime timestamp, BookingType type,
             BigDecimal amount, BigDecimal fee, BigDecimal quantity, BigDecimal unitPrice, String source,
             Instrument instrument, boolean openingSplit) {
-        Entry(UUID id, long sequence, LocalDate date, OffsetDateTime timestamp, Type type,
+        Entry(UUID id, long sequence, LocalDate date, OffsetDateTime timestamp, BookingType type,
               BigDecimal amount, BigDecimal fee, BigDecimal quantity, BigDecimal unitPrice, String source,
               Instrument instrument) {
             this(id, sequence, date, timestamp, type, amount, fee, quantity, unitPrice, source, instrument, false);

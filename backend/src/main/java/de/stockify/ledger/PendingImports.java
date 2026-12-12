@@ -7,18 +7,23 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.sql.*;
 import java.util.*;
+
 import static de.stockify.ledger.LedgerModels.*;
 
 @ApplicationScoped
 public class PendingImports {
 
-    @Inject
-    ObjectMapper json;
+    private final ObjectMapper json;
+
+    private final LedgerRepository ledger;
 
     @Inject
-    LedgerRepository ledger;
+    public PendingImports(ObjectMapper json, LedgerRepository ledger) {
+        this.json = json;
+        this.ledger = ledger;
+    }
 
-    public record Summary(UUID id, String filename) {
+    public record PendingSummary(UUID id, String filename) {
     }
 
     record Identifier(String id, String isin, String name) {
@@ -44,13 +49,13 @@ public class PendingImports {
         }
     }
 
-    List<Summary> list(String portfolio) {
+    List<PendingSummary> list(String portfolio) {
         return ledger.withConnection(connection -> {
             try (var statement = connection.prepareStatement("SELECT id,filename FROM import_batch WHERE portfolio_id=? AND status='PENDING' ORDER BY received_at")) {
                 statement.setString(1, portfolio);
                 try (var row = statement.executeQuery()) {
-                    var items = new ArrayList<Summary>();
-                    while (row.next()) items.add(new Summary(row.getObject(1, UUID.class), row.getString(2)));
+                    var items = new ArrayList<PendingSummary>();
+                    while (row.next()) items.add(new PendingSummary(row.getObject(1, UUID.class), row.getString(2)));
                     return items;
                 }
             }

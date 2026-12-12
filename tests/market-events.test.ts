@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { compareTransactions } from '../app/utils/portfolio-data.ts'
-import { stockifyApi } from '../app/utils/stockify-api.ts'
-import { tradeAmount, transactionDecimal } from '../app/utils/transaction-csv.ts'
+import { compareTransactions } from '../app/shared/domain/portfolio-data.ts'
+import { stockifyApi } from '../app/features/portfolio/api/stockify-api.ts'
+import { tradeAmount, transactionDecimal } from '../app/features/transactions/utils/transaction-csv.ts'
 
 test('catalog splits precede trades on the ex-date, without reordering broker timestamps', () => {
   const date = '2024-06-11'
@@ -21,12 +21,22 @@ test('manual foreign trades submit exact units and prices plus an explicit settl
   const foreign = { currency: 'USD', eurPerUnit: transactionDecimal('0,901234567890123456')! }
   const requests: { path: string; body: Record<string, unknown> }[] = []
   globalThis.$fetch = {
-    create: () => (path: string, options: { body: Record<string, unknown> }) => requests.push({ path, body: options.body }),
+    create: () => (path: string, options: { body: Record<string, unknown> }) =>
+      requests.push({ path, body: options.body }),
   } as unknown as typeof $fetch
   try {
     const api = stockifyApi('http://localhost:8080', () => 'fx-test')
-    const trade = { date: '2024-06-11', assetId: 'acme', type: 'buy' as const, amount: 1.01, fee: 0.05,
-      price: 1.005, quantity: 1, exactAmounts: exact, source: 'Manuell' as const }
+    const trade = {
+      date: '2024-06-11',
+      assetId: 'acme',
+      type: 'buy' as const,
+      amount: 1.01,
+      fee: 0.05,
+      price: 1.005,
+      quantity: 1,
+      exactAmounts: exact,
+      source: 'Manuell' as const,
+    }
     await api.add({ ...trade, foreign })
     await api.add(trade)
     assert.equal(requests[0]?.path, '/api/v1/portfolios/fx-test/transactions/foreign')

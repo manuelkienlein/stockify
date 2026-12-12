@@ -1,5 +1,13 @@
+const componentFeatures = ['catalog', 'portfolio', 'reports', 'research', 'transactions']
+
 export default defineNuxtConfig({
   ssr: false,
+  typescript: { tsConfig: { compilerOptions: { noUnusedLocals: true, noUnusedParameters: true } } },
+  components: [
+    { path: '~/shared/components', pathPrefix: false },
+    ...componentFeatures.map((feature) => ({ path: '~/features/' + feature + '/components', pathPrefix: false })),
+  ],
+  imports: { dirs: ['shared/composables', 'features/*/composables'] },
   dir: { public: 'public-assets' },
   devtools: { enabled: false },
   modules: ['@nuxt/ui'],

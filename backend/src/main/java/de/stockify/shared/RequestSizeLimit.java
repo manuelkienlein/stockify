@@ -1,6 +1,5 @@
 package de.stockify.shared;
 
-import de.stockify.market.CatalogExchangeResource;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.container.ResourceInfo;
 import jakarta.ws.rs.core.Context;
@@ -18,7 +17,7 @@ public class RequestSizeLimit implements ReaderInterceptor {
 
     @Override
     public Object aroundReadFrom(ReaderInterceptorContext context) throws IOException {
-        if (resource.getResourceClass() == CatalogExchangeResource.class && resource.getResourceMethod().getName().equals("upload"))
+        if (resource.getResourceMethod().isAnnotationPresent(CatalogArchiveUpload.class))
             return context.proceed();
         String length = context.getHeaders().getFirst("Content-Length");
         if (length != null && Long.parseLong(length) > DEFAULT_LIMIT) throw new WebApplicationException(413);

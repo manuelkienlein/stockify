@@ -1,6 +1,5 @@
 package de.stockify.auth;
 
-import de.stockify.market.MarketSyncResource;
 import de.stockify.shared.ApiProblem;
 import jakarta.annotation.Priority;
 import jakarta.inject.Inject;
@@ -11,10 +10,9 @@ import jakarta.ws.rs.container.ContainerResponseContext;
 import jakarta.ws.rs.container.ContainerResponseFilter;
 import jakarta.ws.rs.container.ResourceInfo;
 import jakarta.ws.rs.core.Context;
-import jakarta.ws.rs.ext.Provider;
-
-import java.util.List;
 import jakarta.ws.rs.core.PathSegment;
+import jakarta.ws.rs.ext.Provider;
+import java.util.List;
 
 @Provider
 @Priority(Priorities.AUTHENTICATION)
@@ -28,13 +26,13 @@ public class ApiAccess implements ContainerRequestFilter, ContainerResponseFilte
         List<PathSegment> path = request.getUriInfo().getPathSegments();
         if (!isApi(path) || request.getMethod().equals("OPTIONS")) return;
         // This endpoint has its own server-side Bearer authentication for the market import workflow.
-        if (resource.getResourceClass() == MarketSyncResource.class) return;
+        if (resource.getResourceClass().isAnnotationPresent(SyncAuthentication.class)) return;
 
         if (!request.getMethod().equals("GET") && !request.getMethod().equals("HEAD")
                 && !"1".equals(request.getHeaderString("X-Stockify-Request"))) {
             throw ApiProblem.forbidden("The stockify request header is required.");
         }
-        if (resource.getResourceClass() == AuthResource.class && !resource.getResourceMethod().getName().equals("me")) {
+        if (resource.getResourceMethod().isAnnotationPresent(PublicSessionEndpoint.class)) {
             return;
         }
 

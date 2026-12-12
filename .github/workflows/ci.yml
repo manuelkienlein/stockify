@@ -19,6 +19,9 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tools/quality/package-lock.json
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -26,10 +29,14 @@ jobs:
           cache: maven
           cache-dependency-path: backend/pom.xml
       - run: npm ci
+      - run: npm run quality:install
+      - run: npm run lint
+      - run: npm run format:check
+      - run: mvn -B -ntp -Pquality -f backend/pom.xml verify
+      - run: npm run api:check
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
-      - run: mvn -B -ntp -f backend/pom.xml verify
       - name: Configure isolated test accounts
         run: |
           {

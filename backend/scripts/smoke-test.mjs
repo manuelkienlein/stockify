@@ -188,7 +188,20 @@ const ledger = await request(transactionsPath)
 assert.equal(ledger.total, bookingCount)
 assert.equal(ledger.items.length, bookingCount)
 assert.deepEqual(new Set(ledger.items.map(item => item.externalReference)), new Set(importBody.transactions.map(item => item.externalReference)))
-console.log('Import preview and concurrent repeated commits passed')
+const overview = await request(transactionsPath + '/overview')
+assert.equal(overview.total, bookingCount)
+assert.deepEqual(overview.instrumentIds, [instrumentId])
+assert.deepEqual(overview.years, [2024])
+assert.equal(overview.firstBookingDate, '2024-01-02')
+assertDecimals(overview, { buys: '200', sales: '360', income: '10' })
+const filteredBuys = await request(transactionsPath + '?type=BUY&newestFirst=true&q=smoke&limit=1')
+assert.equal(filteredBuys.total, 2)
+assert.deepEqual(filteredBuys.items.map(row => row.date), ['2024-02-05'])
+const secondBuy = await request(transactionsPath + '?type=BUY&newestFirst=true&q=Kauf&limit=1&offset=1')
+assert.deepEqual(secondBuy.items.map(row => row.date), ['2024-01-05'])
+const lookup = await request('/api/v1/instruments/lookup', { method: 'POST', body: [instrumentId, instrumentId] })
+assert.deepEqual(lookup.map(row => row.id), [instrumentId])
+console.log('Import preview, concurrent repeated commits, pagination and lookup passed')
 
 const priceUpdate = await request(pricesPath, {
   method: 'POST',
@@ -419,6 +432,19 @@ const changedCommit = await request(roundTripImports, { method: 'POST', body: ch
 assert.deepEqual([changedCommit.added, changedCommit.duplicates, changedCommit.conflicts], [0, 2, 1])
 assert.deepEqual((await request(roundTripTransactions)).items, originalBookings)
 console.log('Mixed CSV round-trip, legacy references, exact amounts and multiline notes passed')
+
+const oldHash = 'a'.repeat(64)
+const legacyRow = { ...nativeBooking, amount: '1.000000000000000001', externalReference: 'csv:' + oldHash + ':1' }
+const csvBatch = transactions => ({ method: 'POST', body: { source: 'CSV', filename: 'legacy.csv', transactions } })
+assert.equal((await request(roundTripImports, csvBatch([legacyRow]))).added, 1)
+const exactRows = [
+  { ...legacyRow, externalReference: 'csv:v2:' + oldHash + ':' + 'b'.repeat(64) + ':1' },
+  { ...legacyRow, amount: '1.000000000000000002', externalReference: 'csv:v2:' + oldHash + ':' + 'c'.repeat(64) + ':1' },
+]
+const migrated = await request(roundTripImports, csvBatch(exactRows))
+assert.deepEqual([migrated.added, migrated.duplicates, migrated.conflicts], [1, 1, 0])
+const replayed = await request(roundTripImports, csvBatch(exactRows.toReversed()))
+assert.deepEqual([replayed.added, replayed.duplicates, replayed.conflicts], [0, 2, 0])
 
 const daily = await request(`${portfolioPath}/history?from=2024-06-03&to=2024-06-09`)
 assert.equal(daily.points.length, 7)

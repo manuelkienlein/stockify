@@ -61,6 +61,16 @@ Fehlt ein Instrument, speichert der Import die betroffenen Buchungen samt zugeh�
 
 Quarkus prüft die Importvorschau und speichert die normalisierten Buchungen in PostgreSQL. Historische Daten aus dem früheren Browserbetrieb lassen sich über den ursprünglichen Export oder einen gespeicherten Stockify-Export übernehmen. Unterstützt sind EUR-Zahlungen, Aktien-, Fonds- und Kryptohandel, Dividenden, Zinsen, Gebühren, Steuerabzüge, Steuererstattungen und Stückzahländerungen durch Splits.
 
-Neue Stockify-Exporte enthalten die Buchungs-IDs für den verlustfreien Reimport ins selbe Depot. Prüfe bei alten Exporten manuell erfasste Buchungen ohne Referenz in der Vorschau. Deren Identität lässt sich nur mit einer ursprünglichen Buchungs-ID eindeutig feststellen.
+**CSV exportieren** erzeugt `stockify-transactions.csv` für alle Buchungen des aktuellen Filters. Sie verwendet englische Spaltennamen, ein Komma als Trennzeichen und den Dezimalpunkt. Die Buchungs-IDs ermöglichen den Abgleich beim Reimport ins selbe Depot. Prüfe bei alten Exporten manuell erfasste Buchungen ohne Referenz in der Vorschau. Deren Identität lässt sich nur mit einer ursprünglichen Buchungs-ID eindeutig feststellen.
 
-Beim Auswählen wird die vollständige Originaldatei im privaten Depot gespeichert, auch wenn du die Vorschau schließt. Angaben wie IBAN und Verwendungszweck bleiben dadurch in der Originaldatei enthalten. Nuxt stellt nur `public-assets/` statisch bereit. Private Brokerexporte gehören außerhalb der statisch bereitgestellten Dateien.
+Stockify liest die Datei im Browser und sendet die erkannten Buchungen zur Vorschau ans Backend. Erst beim Bestätigen lädt es die vollständige Originaldatei ins private Depot hoch. Angaben wie IBAN und Verwendungszweck bleiben dadurch in der Originaldatei enthalten. Nuxt stellt nur `public-assets/` statisch bereit. Private Brokerexporte gehören außerhalb der statisch bereitgestellten Dateien.
+
+## Marktdaten teilen
+
+1. Gehe zu **Admin → Import & Export → Exportieren**. Wähle ZIP für mehrere Datenarten oder CSV für eine einzelne Tabelle.
+2. Lass beim ersten Austausch die **Stammdaten** aktiviert. So kann Stockify fehlende Instrumente anlegen. Jede exportierte Kursdatei enthält die Spalten `instrument_id` und `isin`. Die ISIN hilft bei der Zuordnung, wenn sich die lokalen IDs unterscheiden. Ohne ISIN bleibt das Feld leer. Finanzberichte enthalten die aktuell wirksamen Zahlen einschließlich Korrekturen.
+3. Verwende **Gesamter Katalog** oder **Auswahl**. In der Auswahl markiert **Alle Treffer** auch die weiteren Seiten des aktuellen Suchergebnisses. Die Auswahl bleibt bei einer neuen Suche erhalten. Wechselkurse gelten immer für alle Währungen der Instanz.
+4. Lade die Datei herunter. Im ZIP liegen die CSV-Dateien im Ordner `stockify-data/`. Stockify teilt große Kursreihen automatisch in Dateien mit jeweils höchstens 256 MiB vor der Komprimierung auf. Der Marktdatenexport enthält weder private Depots noch Benutzerkonten. Prüfe vor dem Teilen selbst verfasste Beschreibungen auf persönliche Angaben.
+5. Der Empfänger öffnet **Importieren**, wählt die CSV oder das ZIP aus und klickt auf **Datei prüfen**. **Jetzt importieren** prüft die Daten erneut und übernimmt alle gültigen Änderungen zusammen. Vorhandene Werte haben Vorrang. Neue Splits erscheinen als Vorschläge und lösen keine Depotbuchung aus.
+
+Eigene Kursdateien lassen sich mit der [CSV-Vorlage](../public-assets/prices.csv) erstellen. Die ISIN muss bereits im Katalog stehen. Bei Kryptowährungen ohne ISIN verwende die Spalte `instrument_id` mit der Stockify-ID. [Spalten und Beispiele für Batch-Importe](../backend/README.md#katalog-zwischen-instanzen-übertragen)

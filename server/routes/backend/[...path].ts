@@ -7,6 +7,8 @@ export default defineEventHandler((event) => {
     throw createError({ statusCode: 404 })
   }
   return proxyRequest(event, target.toString(), {
-    streamRequest: target.pathname === '/api/v1/catalog/exchange/import/zip',
+    streamRequest: ['/api/v1/catalog/exchange/import/zip', '/api/v1/catalog/exchange/import/csv'].includes(
+      target.pathname,
+    ),
   })
 })

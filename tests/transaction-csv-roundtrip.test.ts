@@ -119,3 +119,20 @@ test('a local booking never exports a ledger ID, and protected references restor
   assert.equal(restored.existingEntryIds?.[0], undefined)
   assert.equal(restored.rows[0]?.reference, demo.reference)
 })
+
+test('Stockify exports use English columns, decimal points and protect spreadsheet-like symbols', () => {
+  const security = { id: 'a', name: 'Test', symbol: '=FORMULA()', isin: '' }
+  const csv = exportTransactionCsv(
+    [{ type: 'buy', assetId: 'a', date, amount: 12.34, quantity: 1, price: 12.34, fee: 0 }],
+    [security],
+  )
+  assert.equal(
+    csv.split('\r\n')[0],
+    '\uFEFFdate,type,asset,quantity,price,amount,fee,currency,note,reference,timestamp,ledger_entry_id,instrument_id',
+  )
+  assert.ok(csv.includes('"12.34"'))
+  assert.ok(csv.includes("'=FORMULA()"))
+  const parsed = parseTransactionCsv(csv, [security])
+  assert.deepEqual(parsed.issues, [])
+  assert.equal(parsed.rows[0]?.assetId, security.id)
+})

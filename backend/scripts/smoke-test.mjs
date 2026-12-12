@@ -497,6 +497,15 @@ assert.equal(member.role, 'USER')
 assert.notEqual(member.id, adminAuthentication.data.id)
 assert.notEqual(member.portfolioId, adminAuthentication.data.portfolioId)
 assert.deepEqual(await request(`${authPath}/me`, { session: memberSession }), member)
+for (const [path, body] of [
+  ['/catalog/exchange/export/zip', { ids: [] }],
+  ['/catalog/exchange/export/csv', { ids: [], parts: ['PRICES'] }],
+  ['/catalog/exchange/import/zip', Buffer.from('fake')],
+  ['/catalog/exchange/import/csv?preview=true', Buffer.from('fake')],
+]) {
+  await request('/api/v1' + path, { method: 'POST', session: memberSession, status: 403, body })
+}
+await request('/api/v1/catalog/exchange/templates.zip', { session: memberSession, status: 403 })
 const memberPath = `${portfolioCollection}/${member.portfolioId}`
 const memberTransactions = `${memberPath}/transactions`
 assert.deepEqual((await request(portfolioCollection, { session: memberSession })).map(item => item.id), [member.portfolioId])

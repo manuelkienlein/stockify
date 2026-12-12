@@ -451,6 +451,18 @@ BEGIN
     EXCEPTION WHEN check_violation THEN NULL;
     END;
 END $$;
+UPDATE instrument SET sector_id=resolve_sector('Zyklischer Konsum') WHERE id='example';
+SELECT resolve_sector('CONSUMER_STAPLES');
+SQL
+  cat "$migrations"/V22__consumer_sectors.sql
+  cat <<'SQL'
+DO $$
+BEGIN
+    ASSERT (SELECT s.code='CONSUMER_DISCRETIONARY' AND s.name='Zyklischer Konsum'
+            FROM instrument i JOIN sector s ON s.id=i.sector_id WHERE i.id='example');
+    ASSERT (SELECT name='Nichtzyklischer Konsum' FROM sector WHERE code='CONSUMER_STAPLES');
+    ASSERT (SELECT name='Konsum' FROM sector WHERE code='CONSUMER');
+END $$;
 ROLLBACK;
 SQL
 } | run_psql

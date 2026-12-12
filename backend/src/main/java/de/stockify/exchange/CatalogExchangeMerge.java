@@ -3,14 +3,59 @@ package de.stockify.exchange;
 import de.stockify.shared.ApiProblem;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Set;
+import java.util.UUID;
 
 import static de.stockify.exchange.CatalogExchangeData.*;
+import static de.stockify.shared.Jdbc.query;
 
 final class CatalogExchangeMerge {
     private CatalogExchangeMerge() {}
 
-    static CatalogExchange.Result apply(Statement st, boolean hasCatalog) throws SQLException {
-        st.executeUpdate("UPDATE exchange_catalog SET isin=upper(nullif(trim(isin),'')), currency=upper(trim(currency)), kind=upper(trim(kind))");
+    static CatalogExchange.Result apply(Statement st, Set<CatalogExchangeData> parts, UUID actor) throws SQLException {
+        boolean hasCatalog = parts.contains(CATALOG);
+        validateSources(st, parts);
+        mergeCatalog(st);
+        mapReferences(st, hasCatalog);
+        int prices = parts.contains(PRICES) ? PriceMerge.apply(st, hasCatalog) : 0;
+        int splits = mergeSplits(st, actor);
+        int rates = mergeRates(st, actor);
+        int reports = mergeReports(st);
+        reject(st, """
+                SELECT 1 FROM exchange_valuations WHERE pe_ttm IS NULL
+                    OR as_of_date NOT BETWEEN DATE '1900-01-01' AND DATE '2100-12-31'
+                UNION ALL SELECT 1 FROM exchange_valuations GROUP BY instrument_id,as_of_date,source
+                HAVING count(DISTINCT pe_ttm)>1
+                """, "Ungültige oder widersprüchliche Bewertungen.");
+        int valuations = st.executeUpdate("""
+                INSERT INTO instrument_valuation(instrument_id,source_id,as_of_date,pe_ttm)
+                SELECT x.local_id,resolve_source(v.source),v.as_of_date,v.pe_ttm FROM exchange_valuations v JOIN exchange_ids x ON x.incoming=v.instrument_id
+                ON CONFLICT DO NOTHING
+                """);
+        int newIds = count(st, "SELECT count(*) FROM exchange_ids WHERE NOT known");
+        return new CatalogExchange.Result(counts(st,CATALOG,newIds), counts(st,PRICES,prices),
+                counts(st,REPORTS,reports), counts(st,VALUATIONS,valuations), counts(st,SPLITS,splits), counts(st,FX_RATES,rates));
+    }
+
+    private static void validateSources(Statement st, Set<CatalogExchangeData> parts) throws SQLException {
+        for (var part : parts) {
+            if (part == CATALOG) continue;
+            reject(st, "SELECT 1 FROM " + part.table + " WHERE source IS NULL OR source !~ '^[A-Z0-9][A-Z0-9._-]{0,63}$'",
+                    "Ungültige Datenquelle in " + part.filename + ". Bitte Großbuchstaben, Zahlen, Punkt, Bindestrich oder Unterstrich verwenden.");
+        }
+    }
+
+    private static void mergeCatalog(Statement st) throws SQLException {
+        reject(st, """
+                SELECT 1 FROM exchange_catalog
+                WHERE num_nonnulls(sector,sector_name)>1 OR num_nonnulls(industry,industry_name)>1
+                   OR num_nonnulls(country,country_name)>1 OR num_nonnulls(issuer_country,issuer_country_name)>1
+                """, "Für Sektor, Branche und Länder jeweils nur den Code oder den Namen angeben.");
+        st.executeUpdate("""
+                UPDATE exchange_catalog SET isin=upper(nullif(trim(isin),'')), currency=upper(trim(currency)),
+                    kind=upper(trim(kind)), sector=coalesce(sector,sector_name), industry=coalesce(industry,industry_name),
+                    country=coalesce(country,country_name), issuer_country=coalesce(issuer_country,issuer_country_name)
+                """);
         reject(st, "SELECT id FROM exchange_catalog GROUP BY id HAVING count(*)>1",
                 "Die CSV enthält dieselbe Instrumenten-ID mehrfach.");
         reject(st, "SELECT isin FROM exchange_catalog WHERE isin IS NOT NULL GROUP BY isin HAVING count(*)>1",
@@ -20,7 +65,7 @@ final class CatalogExchangeMerge {
                 WHERE c.id IS NULL OR c.id !~ '^[a-z0-9][a-z0-9._-]{0,95}$'
                    OR a.kind<>c.kind OR b.kind<>c.kind OR a.isin<>c.isin OR a.id<>b.id
                    OR (a.id IS NOT NULL AND (a.isin IS NULL OR c.isin IS NULL) AND (a.symbol<>c.symbol OR currency_code(a.currency_id)<>c.currency))
-                """, "Die Instrumenten-ID ist ungültig oder kollidiert mit einer anderen ISIN, einem Typ oder einem Symbol.");
+                """, "Ungültige Stammdaten. Bitte Instrumenten-ID, ISIN, Typ und Symbol prüfen.");
         st.execute("""
                 CREATE TEMP TABLE exchange_ids ON COMMIT DROP AS
                 SELECT c.id incoming,coalesce(b.id,c.id) local_id,(a.id IS NOT NULL OR b.id IS NOT NULL) known
@@ -49,17 +94,20 @@ final class CatalogExchangeMerge {
                   expense_ratio_pct=coalesce(fund_profile.expense_ratio_pct,excluded.expense_ratio_pct),
                   distribution=coalesce(fund_profile.distribution,excluded.distribution),replication=coalesce(fund_profile.replication,excluded.replication)
                 """);
+    }
+
+    private static void mapReferences(Statement st, boolean hasCatalog) throws SQLException {
         if (!hasCatalog) {
             st.executeUpdate("""
                     INSERT INTO exchange_ids(incoming,local_id,known)
                     SELECT i.id,i.id,true FROM instrument i JOIN (
-                        SELECT instrument_id FROM exchange_prices UNION SELECT instrument_id FROM exchange_reports
+                        SELECT instrument_id FROM exchange_splits UNION SELECT instrument_id FROM exchange_reports
                         UNION SELECT instrument_id FROM exchange_valuations
                     ) refs ON refs.instrument_id=i.id
                     """);
         }
         reject(st, """
-                SELECT 1 FROM exchange_prices p LEFT JOIN exchange_ids x ON x.incoming=p.instrument_id WHERE x.incoming IS NULL
+                SELECT 1 FROM exchange_splits p LEFT JOIN exchange_ids x ON x.incoming=p.instrument_id WHERE x.incoming IS NULL
                 UNION ALL SELECT 1 FROM exchange_valuations v LEFT JOIN exchange_ids x ON x.incoming=v.instrument_id WHERE x.incoming IS NULL
                 UNION ALL SELECT 1 FROM exchange_reports r LEFT JOIN exchange_ids x ON x.incoming=r.instrument_id
                 WHERE num_nonnulls(r.instrument_id,r.issuer)<>1 OR (r.issuer IS NULL AND r.issuer_uid IS NOT NULL) OR (r.instrument_id IS NOT NULL AND x.incoming IS NULL)
@@ -67,42 +115,49 @@ final class CatalogExchangeMerge {
                 """.formatted(hasCatalog ? "exchange_issuers c WHERE c.issuer=r.issuer AND (r.issuer_uid IS NULL OR r.issuer_uid=c.issuer_uid OR r.issuer_uid=c.local_uid)"
                         : "organization o WHERE o.id=find_organization(r.issuer_uid,r.issuer,NULL)"),
                 "Unbekanntes Instrument oder Unternehmen. Bitte den zugehörigen Katalog mitliefern.");
-        st.executeUpdate("""
-                INSERT INTO market_listing(instrument_id,exchange_id,symbol,currency_id)
-                SELECT x.local_id,resolve_exchange(p.venue),p.symbol,resolve_currency(p.currency)
-                FROM (SELECT DISTINCT instrument_id,venue,symbol,currency FROM exchange_prices) p
-                JOIN exchange_ids x ON x.incoming=p.instrument_id
-                ON CONFLICT DO NOTHING
-                """);
-        String listing = """
-                 FROM exchange_prices p JOIN exchange_ids x ON x.incoming=p.instrument_id
-                 JOIN currency c ON c.code=p.currency
-                 JOIN exchange e ON e.code=p.venue
-                 JOIN market_listing l ON l.instrument_id=x.local_id AND (l.exchange_id,l.symbol,l.currency_id)=(e.id,p.symbol,c.id)
-                """;
-        st.executeUpdate("""
-                INSERT INTO market_price_feed(listing_id,source_id)
-                SELECT listing_id,resolve_source(source) FROM (SELECT DISTINCT l.id AS listing_id,p.source
-                """ + listing + ") feeds ON CONFLICT DO NOTHING");
-        int prices = st.executeUpdate("""
-                INSERT INTO market_price(feed_id,quote_date,open_price,high_price,low_price,close_price,adjusted_close,volume,recorded_at)
-                SELECT f.id,p.quote_date,p.open_price,p.high_price,p.low_price,p.close_price,p.adjusted_close,p.volume,p.recorded_at
-                """ + listing + " JOIN source_catalog d ON d.source=p.source JOIN market_price_feed f ON f.listing_id=l.id AND f.source_id=d.id ON CONFLICT DO NOTHING");
+    }
+
+    private static int mergeSplits(Statement st, UUID actor) throws SQLException {
+        try (var insert = query(st.getConnection(), """
+                INSERT INTO corporate_action(instrument_id,ex_date,new_units,old_units,source_id,recorded_by)
+                SELECT x.local_id,s.ex_date,s.new_units,s.old_units,resolve_source(s.source),?
+                FROM exchange_splits s JOIN exchange_ids x ON x.incoming=s.instrument_id
+                ON CONFLICT(instrument_id,ex_date) DO NOTHING
+                """, actor)) {
+            int added = insert.executeUpdate();
+            reject(st, """
+                    SELECT 1 FROM exchange_splits s JOIN exchange_ids x ON x.incoming=s.instrument_id
+                    JOIN corporate_action a ON a.instrument_id=x.local_id AND a.ex_date=s.ex_date
+                    WHERE a.new_units::bigint*s.old_units<>a.old_units::bigint*s.new_units
+                    """, "Widersprüchliche Splitverhältnisse für dasselbe Instrument am selben Ex-Tag.");
+            return added;
+        }
+    }
+
+    private static int mergeRates(Statement st, UUID actor) throws SQLException {
+        reject(st, """
+                SELECT 1 FROM exchange_fx_rates GROUP BY currency,rate_date,source HAVING count(DISTINCT eur_per_unit)>1
+                """, "Die Datei enthält widersprüchliche Wechselkurse.");
+        try (var insert = query(st.getConnection(), """
+                INSERT INTO fx_rate(currency_id,rate_date,eur_per_unit,source_id,recorded_by)
+                SELECT resolve_currency(currency),rate_date,eur_per_unit,resolve_source(source),?
+                FROM exchange_fx_rates ON CONFLICT DO NOTHING
+                """, actor)) {
+            return insert.executeUpdate();
+        }
+    }
+
+    private static int mergeReports(Statement st) throws SQLException {
+        reject(st, """
+                SELECT 1 FROM exchange_reports WHERE NOT isfinite(published_on) OR NOT isfinite(period_start)
+                """, "Ungültiges Datum im Finanzbericht.");
         normalizeReportOwners(st);
-        int reports = count(st, """
+        return count(st, """
                 SELECT count(*) FROM exchange_reports r LEFT JOIN exchange_ids x ON x.incoming=r.instrument_id
                 LEFT JOIN exchange_issuers o ON o.issuer=r.issuer
                 WHERE record_report(x.local_id,coalesce(o.local_id,find_organization(r.issuer_uid,r.issuer,NULL)),
                     r.fiscal_year::integer,r.fiscal_period,r.period_end,r.published_on,r.source,r.currency,to_jsonb(r),'ZIP')
                 """);
-        int valuations = st.executeUpdate("""
-                INSERT INTO instrument_valuation(instrument_id,source_id,as_of_date,pe_ttm)
-                SELECT x.local_id,resolve_source(v.source),v.as_of_date,v.pe_ttm FROM exchange_valuations v JOIN exchange_ids x ON x.incoming=v.instrument_id
-                ON CONFLICT DO NOTHING
-                """);
-        int newIds = count(st, "SELECT count(*) FROM exchange_ids WHERE NOT known");
-        return new CatalogExchange.Result(counts(st,CATALOG,newIds), counts(st,PRICES,prices),
-                counts(st,REPORTS,reports), counts(st,VALUATIONS,valuations));
     }
 
     private static void mergeOrganizations(Statement st) throws SQLException {
@@ -164,9 +219,9 @@ final class CatalogExchangeMerge {
                 WHERE i.kind='STOCK' AND num_nonnulls(r.revenue,r.operating_income,r.net_income,r.total_assets,r.free_cash_flow)>0
                 """);
         st.executeUpdate("""
-                INSERT INTO exchange_reports(issuer,fiscal_year,fiscal_period,source,currency,period_end,published_on,
+                INSERT INTO exchange_reports(issuer,fiscal_year,fiscal_period,source,currency,period_start,period_end,published_on,
                     revenue,operating_income,net_income,total_assets,free_cash_flow)
-                SELECT DISTINCT local_issuer,fiscal_year,fiscal_period,source,currency,period_end,published_on,
+                SELECT DISTINCT local_issuer,fiscal_year,fiscal_period,source,currency,period_start,period_end,published_on,
                     revenue,operating_income,net_income,total_assets,free_cash_flow FROM exchange_shared
                 """);
         st.executeUpdate("""
@@ -195,7 +250,7 @@ final class CatalogExchangeMerge {
         try (var rows = st.executeQuery(sql)) { rows.next(); return rows.getInt(1); }
     }
 
-    private static void reject(Statement st, String query, String message) throws SQLException {
+    static void reject(Statement st, String query, String message) throws SQLException {
         try (var rows = st.executeQuery(query + " LIMIT 1")) {
             if (rows.next()) throw ApiProblem.conflict(message);
         }

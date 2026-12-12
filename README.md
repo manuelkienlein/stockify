@@ -12,7 +12,7 @@ docker compose up --build --wait
 
 Compose baut die Weboberfläche und die API und startet PostgreSQL. Der erste Build lädt die Abhängigkeiten herunter. Sobald die Dienste bereit sind, öffne **[Stockify auf localhost:3000](http://localhost:3000)**. Wähle **Konto erstellen**. Das erste Konto erhält Administratorrechte, weitere Konten erhalten Benutzerrechte. Für den Einstieg brauchst du keinen Marktdaten-API-Schlüssel.
 
-Unter **Transaktionen → CSV importieren** kannst du deinen Brokerexport prüfen und anschließend übernehmen. Zum Ausprobieren liegt eine [Demo-CSV](public-assets/demo-transaktionen.csv) bei. Über **Admin → Import & Export** kannst du Katalogdaten, Kurse und Unternehmensberichte per ZIP zwischen Instanzen austauschen.
+Unter **Transaktionen → CSV importieren** kannst du deinen Brokerexport prüfen und anschließend übernehmen. Zum Ausprobieren liegt eine [Demo-CSV](public-assets/demo-transaktionen.csv) bei. Unter **Admin → Import & Export** kannst du [Marktdaten als CSV oder ZIP teilen](docs/nutzung.md#marktdaten-teilen). Private Depots und Benutzerkonten sind vom Marktdatenexport ausgeschlossen.
 
 ## Konfigurieren und betreiben
 

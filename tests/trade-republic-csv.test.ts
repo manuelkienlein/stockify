@@ -229,3 +229,10 @@ test('ambiguous and unsupported rows are reported without importing partial entr
   )
   assert.deepEqual(result.assets, [])
 })
+
+test('one invalid decimal does not invalidate every broker row or leave a detached tax entry', () => {
+  const parsed = parseTransactionCsv(csv([deposits, { ...stockBuy, tax: '-0.0000000000000000001' }]), [])
+  assert.equal(parsed.rows.length, 1)
+  assert.equal(parsed.rows[0]?.type, 'deposit')
+  assert.equal(parsed.issues[0]?.line, 3)
+})

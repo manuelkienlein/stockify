@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { apiError } from '~/shared/api/http'
 import { numberFormat } from '~/shared/utils/format'
 import { parseTransactionCsv, type CsvPreview } from '~/features/transactions/utils/transaction-csv'
 
@@ -8,6 +9,7 @@ const { archiveUpload, previewImport, importTransactions } = usePortfolio()
 const toast = useToast()
 const filename = ref('')
 const uploadId = ref('')
+const original = shallowRef<File>()
 const preview = ref<CsvPreview>()
 const issue = ref('')
 const loading = ref(false)
@@ -25,6 +27,7 @@ watch(open, () => reset())
 function reset() {
   fileRead += 1
   filename.value = uploadId.value = ''
+  original.value = undefined
   preview.value = undefined
   plan.value = undefined
   issue.value = ''
@@ -39,7 +42,7 @@ async function load(file?: File) {
   const request = fileRead
   filename.value = file.name
   if (file.size > 10 * 1024 * 1024) {
-    issue.value = 'Die Datei darf maximal 10 MB groß sein.'
+    issue.value = 'Die Datei darf maximal 10 MiB groß sein.'
     return
   }
   if (!/\.(csv|tsv|txt)$/i.test(file.name)) {
@@ -49,19 +52,23 @@ async function load(file?: File) {
 
   loading.value = true
   try {
-    const archived = await archiveUpload(file)
+    const [bytes, assets] = await Promise.all([file.arrayBuffer(), loadCatalog()])
     if (request !== fileRead) return
-    uploadId.value = archived.id
-    const [raw, assets] = await Promise.all([file.text(), loadCatalog()])
-    if (request !== fileRead) return
+    let raw: string
+    try {
+      raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    } catch {
+      throw new Error('Die Datei ist nicht in UTF-8 kodiert. Bitte erneut als UTF-8 exportieren.')
+    }
     const parsed = parseTransactionCsv(raw, assets)
     const checked = await previewImport(parsed, file.name)
     if (request !== fileRead) return
+    original.value = file
     preview.value = parsed
     plan.value = checked
   } catch (error) {
     if (request === fileRead)
-      issue.value = error instanceof Error ? error.message : 'Die Datei konnte nicht gelesen werden.'
+      issue.value = error instanceof Error && !('response' in error) ? error.message : apiError(error)
   } finally {
     if (request === fileRead) loading.value = false
   }
@@ -79,10 +86,11 @@ function onDrop(event: DragEvent) {
 
 async function commit() {
   const file = preview.value
-  if (!file || !file.rows.length || saving.value) return
+  if (!file || !original.value || (!newRows.value && !pendingRows.value) || saving.value) return
   issue.value = ''
   saving.value = true
   try {
+    if (!uploadId.value) uploadId.value = (await archiveUpload(original.value)).id
     const { added, duplicates, conflicts, pending } = await importTransactions(file, filename.value, uploadId.value)
     const details = [
       duplicates ? `${duplicates} bereits erfasste Buchungen übersprungen.` : '',
@@ -101,7 +109,7 @@ async function commit() {
     })
     open.value = false
   } catch (error) {
-    issue.value = error instanceof Error ? error.message : 'Die Buchungen konnten nicht gespeichert werden.'
+    issue.value = apiError(error)
   } finally {
     saving.value = false
   }
@@ -143,7 +151,7 @@ async function commit() {
             ><UIcon :name="loading ? 'i-lucide-loader-circle' : 'i-lucide-upload'" :class="{ 'animate-spin': loading }"
           /></span>
           <strong>{{ loading ? 'Datei wird gelesen …' : 'Datei auswählen oder hier ablegen' }}</strong>
-          <span>CSV oder TSV · bis 10 MiB · Originaldatei wird im Depot gespeichert</span>
+          <span>CSV oder TSV · bis 10 MiB · Speichern erst nach Bestätigung</span>
         </button>
 
         <UAlert
@@ -237,7 +245,7 @@ async function commit() {
             <strong>Trade Republic und Stockify-CSV</strong>
             <p>
               Lade den Export unverändert hoch, auch bei überlappenden Zeiträumen. Das Format wird automatisch erkannt.
-              Die Originaldatei wird beim Hochladen in deinem Depot gespeichert.
+              Erst beim Bestätigen wird die Originaldatei in deinem Depot gespeichert.
             </p>
           </div>
         </div>
@@ -247,13 +255,14 @@ async function commit() {
     <template #footer>
       <div class="import-actions">
         <UButton
-          :label="preview && !newRows ? 'Schließen' : 'Abbrechen'"
+          :label="preview && !newRows && !pendingRows ? 'Schließen' : 'Abbrechen'"
           color="neutral"
           variant="outline"
           :disabled="saving"
           @click="open = false"
         />
         <UButton
+          v-if="!preview || newRows || pendingRows"
           :label="
             pendingRows
               ? 'Import und Vormerkung speichern'

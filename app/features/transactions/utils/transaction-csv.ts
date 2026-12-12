@@ -318,6 +318,17 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
     }
 
     const trade = type === 'buy' || type === 'sell'
+    const values = [get('amount'), get('fee'), get('tax')]
+    if (trade || type === 'split') values.push(get('shares'))
+    if (trade) values.push(get('price'))
+    if (values.some((value) => !ledgerDecimalFits(transactionDecimal(value)))) {
+      fail('Ein Buchungswert überschreitet die unterstützte Dezimalgenauigkeit.')
+      continue
+    }
+    if (('tr:' + account + ':' + brokerId).length + (tax ? 4 : 0) > 255) {
+      fail('Die Trade-Republic-Referenz ist zu lang.')
+      continue
+    }
     const quantity = transactionNumber(get('shares'))
     const price = transactionNumber(get('price'))
     const isOutflow = type === 'buy' || type === 'withdrawal'
@@ -356,6 +367,10 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
 
       assetId = `tr-${symbol.toLowerCase()}`
       const name = get('name') || symbol
+      if (name.length > 200 || /\p{Cc}/u.test(name)) {
+        fail('Der Instrumentenname enthält Steuerzeichen oder ist länger als 200 Zeichen.')
+        continue
+      }
       const asset = assets.get(assetId) ?? {
         id: assetId,
         name,
@@ -492,7 +507,7 @@ export function parseTransactionCsv(text: string, assets: readonly CsvAsset[]): 
     }
 
     const isTrade = type === 'buy' || type === 'sell'
-    const assetName = field('asset')
+    const assetName = stockifyExport ? restoreSpreadsheetText(field('asset')) : field('asset')
     const instrumentId = field('instrumentId')
     const identified = assetById.get(instrumentId)
     const isinMatch = byIsin.get(assetName.toUpperCase())
@@ -600,18 +615,19 @@ export function exportTransactionCsv(
   const assetById = new Map(assets.map((asset) => [asset.id, asset]))
   const quote = (value: string | number | undefined) => `"${String(value ?? '').replaceAll('"', '""')}"`
   const number = (value: number | undefined, exact?: string) =>
-    exact?.replace('.', ',') ??
-    value?.toLocaleString('de-DE', { useGrouping: false, maximumSignificantDigits: 21 }) ??
-    ''
+    exact ?? value?.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 21 }) ?? ''
   return (
     '\uFEFF' +
     [
-      'Datum;Typ;Wertpapier;Stückzahl;Kurs;Betrag;Gebühr;Währung;Notiz;Referenz;Zeitstempel;Buchungs-ID;Instrument-ID',
+      'date,type,asset,quantity,price,amount,fee,currency,note,reference,timestamp,ledger_entry_id,instrument_id',
       ...rows.map((row) =>
         [
           row.date,
           row.type,
-          row.assetId && (assetById.get(row.assetId)?.isin || assetById.get(row.assetId)?.symbol || row.assetId),
+          row.assetId &&
+            escapeSpreadsheetText(
+              assetById.get(row.assetId)?.isin || assetById.get(row.assetId)?.symbol || row.assetId,
+            ),
           number(row.quantity, row.exactAmounts?.quantity),
           number(row.price, row.exactAmounts?.unitPrice),
           number(row.amount, row.exactAmounts?.amount),
@@ -624,7 +640,7 @@ export function exportTransactionCsv(
           row.assetId,
         ]
           .map(quote)
-          .join(';'),
+          .join(','),
       ),
     ].join('\r\n')
   )

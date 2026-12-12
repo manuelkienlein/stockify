@@ -1,196 +1,127 @@
 <script setup lang="ts">
-import { catalogClient } from '~/features/catalog/api/catalog'
+import { exchangeApi } from '~/features/catalog/api/exchange'
 import { apiError } from '~/shared/api/http'
-import type { Result as Summary } from '~/shared/api/generated/stockify'
+import type { CatalogExchangeData } from '~/shared/api/generated/stockify'
 
-const props = defineProps<{ selected: string[] }>()
-const emit = defineEmits<{ imported: [] }>()
-const apiBase = useApiBase()
-const api = catalogClient(apiBase)
-const file = ref<File>()
-const input = useTemplateRef<HTMLInputElement>('input')
-const busy = ref('')
-const error = ref('')
-
-const summary = ref<Summary>()
-const status = ref('')
-const labels = {
-  instruments: 'Instrumente',
-  prices: 'Tageskurse',
-  reports: 'Berichtsdatensätze',
-  valuations: 'Bewertungen',
-} as const
-const base = '/api/v1/catalog/exchange'
-
-function selectFile(event: Event) {
-  file.value = (event.target as HTMLInputElement).files?.[0]
-  error.value = status.value = ''
-  summary.value = undefined
-}
-const options = { CATALOG: 'Katalogdaten', PRICES: 'Tageskurse', REPORTS: 'Berichte und Bewertungen' } as const
-const parts = ref(Object.keys(options))
-
+const busy = defineModel<boolean>('busy', { required: true })
+const api = exchangeApi(useApiBase())
+const options = {
+  CATALOG: ['Stammdaten', 'Instrumente, Emittenten und Fondsprofile'],
+  PRICES: ['Tageskurse', 'Kursreihen mit Handelsplatz und Quelle'],
+  REPORTS: ['Finanzberichte', 'Aktuelle Jahres- und Quartalszahlen mit Korrekturen'],
+  VALUATIONS: ['Bewertungen', 'Historische KGV-Werte'],
+  SPLITS: ['Aktiensplits', 'Ex-Tag und Splitverhältnis'],
+  FX_RATES: ['Wechselkurse', 'Alle Währungen, unabhängig von der Auswahl'],
+} satisfies Record<CatalogExchangeData, [string, string]>
+const parts = ref(Object.keys(options) as CatalogExchangeData[])
+const format = ref<'zip' | 'csv'>('zip')
+const scope = ref<'all' | 'selection'>('all')
+const selected = ref<string[]>([])
+const filtered = computed(() => scope.value === 'selection' && parts.value.some((part) => part !== 'FX_RATES'))
+const issue = ref('')
+const toast = useToast()
+const allowed = computed(() => parts.value.length && (!filtered.value || selected.value.length) && !busy.value)
+watch(format, (next) => {
+  if (next === 'csv') parts.value = [parts.value[0] ?? 'CATALOG']
+})
 async function download() {
-  busy.value = 'zip'
-  error.value = status.value = ''
+  if (!allowed.value) return
+  issue.value = ''
+  busy.value = true
   try {
-    const response = await fetch(apiBase.replace(/\/$/, '') + base + '/export/zip', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json', 'X-Stockify-Request': '1' },
-      body: JSON.stringify({
-        ids: props.selected,
-        parts: parts.value.includes('REPORTS') ? [...parts.value, 'VALUATIONS'] : parts.value,
-      }),
-    })
-    if (!response.ok) throw { statusCode: response.status, data: await response.json().catch(() => null) }
-    const url = URL.createObjectURL(await response.blob())
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'stockify-katalog.zip'
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-    status.value = 'Export heruntergeladen.'
-  } catch (e) {
-    error.value = apiError(e)
+    await api.exportData({ ids: filtered.value ? selected.value : [], parts: parts.value }, format.value)
+    toast.add({ title: 'Download gestartet', icon: 'i-lucide-download', color: 'success' })
+  } catch (error) {
+    issue.value = apiError(error)
   } finally {
-    busy.value = ''
-  }
-}
-async function upload() {
-  const upload = file.value
-  if (!upload) return
-  const format = upload.name.split('.').at(-1)?.toLowerCase()
-  summary.value = undefined
-  error.value = status.value = ''
-  if (format !== 'zip') {
-    error.value = 'Bitte eine ZIP-Datei auswählen.'
-    return
-  }
-  if (upload.size > 512 * 1024 * 1024) {
-    error.value = 'Die Datei darf maximal 512 MiB groß sein.'
-    return
-  }
-  busy.value = 'import'
-  try {
-    summary.value = await api<Summary>(base + '/import/zip', {
-      method: 'POST',
-      body: upload,
-      headers: { 'Content-Type': 'application/octet-stream' },
-    })
-    file.value = undefined
-    if (input.value) input.value.value = ''
-    emit('imported')
-  } catch (e) {
-    error.value = apiError(e)
-  } finally {
-    busy.value = ''
+    busy.value = false
   }
 }
 </script>
+
 <template>
-  <section class="surface exchange" aria-label="Katalog austauschen">
-    <div>
-      <h2>Exportieren</h2>
-      <p>
-        {{
-          selected.length
-            ? selected.length + ' Instrumente ausgewählt.'
-            : 'Gesamter Katalog. Für einen Teilauszug Instrumente in der Tabelle auswählen.'
-        }}
-      </p>
-      <fieldset :disabled="!!busy">
-        <legend>Inhalt des ZIP-Archivs</legend>
-        <label v-for="(label, key) in options" :key="key"
-          ><input v-model="parts" type="checkbox" :value="key" /> {{ label }}</label
-        >
-      </fieldset>
-      <div class="actions">
-        <UButton variant="outline" :loading="busy === 'zip'" :disabled="!!busy || !parts.length" @click="download"
-          >ZIP herunterladen</UButton
-        >
+  <form class="grid gap-4" @submit.prevent="download">
+    <fieldset class="surface grid min-w-0 gap-5 p-5" :disabled="busy">
+      <div class="surface-heading flex-wrap">
+        <div>
+          <h2>Marktdaten teilen</h2>
+          <p>Konten, Depots, Originaldateien und API-Zugänge bleiben privat.</p>
+        </div>
+        <div class="choice-bar" role="group" aria-label="Exportformat">
+          <button type="button" :aria-pressed="format === 'zip'" @click="format = 'zip'">ZIP</button>
+          <button type="button" :aria-pressed="format === 'csv'" @click="format = 'csv'">Einzelne CSV</button>
+        </div>
       </div>
-    </div>
-    <form @submit.prevent="upload">
-      <h2>Importieren</h2>
-      <p>
-        Stockify-ZIP bis 512 MiB. Alle enthaltenen Daten werden importiert. Bestehende Werte haben Vorrang.
-        <a href="/stockify-katalog-vorlage.zip" download>ZIP-Vorlage für Katalogdaten</a>
-      </p>
-      <div class="actions">
-        <input
-          ref="input"
-          type="file"
-          accept=".zip"
-          aria-label="Katalogdatei"
-          :disabled="!!busy"
-          @change="selectFile"
-        />
-        <UButton type="submit" :loading="busy === 'import'" :disabled="!file || !!busy">Datei importieren</UButton>
+      <div class="datasets">
+        <label v-for="([title, hint], key) in options" :key="key" :class="{ chosen: parts.includes(key) }">
+          <input v-if="format === 'zip'" v-model="parts" type="checkbox" :value="key" />
+          <input v-else name="data" type="radio" :checked="parts.includes(key)" @change="parts = [key]" />
+          <span
+            ><strong>{{ title }}</strong
+            ><small>{{ hint }}</small></span
+          >
+        </label>
       </div>
-    </form>
-    <p v-if="error" class="feedback" role="alert">{{ error }}</p>
-    <p v-if="status" class="feedback" role="status">{{ status }}</p>
-    <div v-if="summary" class="feedback" role="status">
-      <strong>Import abgeschlossen</strong>
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>Daten</th>
-            <th>Neu</th>
-            <th>Bereits vorhanden</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(label, key) in labels" :key="key">
-            <th scope="row">{{ label }}</th>
-            <td>{{ summary[key].added }}</td>
-            <td>{{ summary[key].existing }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <UAlert
+        v-if="parts.some((item) => item !== 'FX_RATES') && !parts.includes('CATALOG')"
+        color="info"
+        variant="subtle"
+        icon="i-lucide-info"
+        description="Für eine neue Instanz die Stammdaten mitgeben. Ohne Katalog müssen die Instrumente und Emittenten beim Empfänger bereits vorhanden sein."
+      />
+    </fieldset>
+    <fieldset v-if="parts.some((item) => item !== 'FX_RATES')" :disabled="busy" class="surface grid min-w-0 gap-4 p-5">
+      <div class="surface-heading flex-wrap items-center">
+        <h2>Instrumente</h2>
+        <div class="choice-bar" role="group" aria-label="Umfang">
+          <button type="button" :aria-pressed="scope === 'all'" @click="scope = 'all'">Gesamter Katalog</button>
+          <button type="button" :aria-pressed="scope === 'selection'" @click="scope = 'selection'">Auswahl</button>
+        </div>
+      </div>
+      <ExportSelection v-if="filtered" v-model="selected" />
+    </fieldset>
+    <UAlert v-if="issue" role="alert" color="error" variant="subtle" :description="issue" />
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <span class="text-sm text-muted" role="status">
+        {{ parts.length }} von 6 Datenarten
+        <template v-if="filtered"> · {{ selected.length }} Instrumente ausgewählt</template>
+        · UTF-8 · Englische Spaltennamen
+      </span>
+      <UButton type="submit" icon="i-lucide-download" :loading="busy" :disabled="!allowed"
+        >{{ format.toUpperCase() }} herunterladen</UButton
+      >
     </div>
-  </section>
+  </form>
 </template>
+
 <style scoped>
-.exchange {
-  padding: 1rem;
+.datasets {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
-  gap: 1.25rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 0.65rem;
 }
-h2,
-strong {
-  font-weight: 650;
+.datasets label {
+  display: flex;
+  gap: 0.75rem;
+  cursor: pointer;
+  align-items: flex-start;
+  border-radius: 0.6rem;
+  border: 1px solid var(--line);
+  padding: 0.9rem;
+  font-size: 0.875rem;
 }
-p {
+.datasets label.chosen {
+  border-color: #cfc7fc;
+  background: #faf9ff;
+}
+.datasets input {
+  margin-top: 0.2rem;
+  accent-color: var(--primary);
+}
+.datasets small {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.8rem;
   color: var(--muted);
-  font-size: 0.875rem;
-  margin-block: 0.4rem;
-}
-fieldset {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  margin-block: 0.75rem;
-}
-legend {
-  font-size: 0.875rem;
-}
-a {
-  text-decoration: underline;
-}
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  align-items: center;
-}
-.actions input {
-  max-width: 100%;
-  font-size: 0.85rem;
-}
-.feedback {
-  grid-column: 1/-1;
 }
 </style>

@@ -2,16 +2,14 @@ package de.stockify.exchange;
 
 import de.stockify.auth.AccountContext;
 import de.stockify.shared.ApiProblem;
+import de.stockify.shared.AdminFileUpload;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.StandardOpenOption;
-import java.util.EnumSet;
-import java.util.List;
+import java.util.*;
 
 @Path("/api/v1/catalog/exchange")
 public class CatalogExchangeResource {
@@ -24,42 +22,39 @@ public class CatalogExchangeResource {
         this.exchange = exchange;
     }
 
-    public record Selection(List<String> ids, List<CatalogExchangeData> parts) {}
-
-    @POST @Path("export/zip") @Consumes(MediaType.APPLICATION_JSON) @Produces("application/zip")
-    public Response download(Selection selection) throws IOException {
-        account.requireAdmin();
-        if (selection == null || selection.ids() == null) throw ApiProblem.badRequest("Instrumentenauswahl fehlt.");
-        var parts = EnumSet.allOf(CatalogExchangeData.class);
-        if (selection.parts() != null) {
-            if (selection.parts().isEmpty() || selection.parts().stream().anyMatch(java.util.Objects::isNull)) throw ApiProblem.badRequest("Bitte ZIP-Inhalte auswählen.");
-            parts = EnumSet.copyOf(selection.parts());
-        }
-        var path = Files.createTempFile("stockify-export-", ".zip");
-        try {
-            exchange.export(selection.ids(), parts, path);
-            long size = Files.size(path);
-            return Response.ok(Files.newInputStream(path, StandardOpenOption.READ, StandardOpenOption.DELETE_ON_CLOSE))
-                    .header("Content-Length", size)
-                    .header("Content-Disposition", "attachment; filename=stockify-katalog.zip").build();
-        } catch (RuntimeException | IOException e) {
-            Files.deleteIfExists(path);
-            throw e;
+    public record Selection(List<String> ids, List<CatalogExchangeData> parts) {
+        Set<CatalogExchangeData> contents() {
+            if (ids == null) throw ApiProblem.badRequest("Instrumentenauswahl fehlt.");
+            if (parts == null) return EnumSet.allOf(CatalogExchangeData.class);
+            if (parts.isEmpty() || parts.stream().anyMatch(Objects::isNull))
+                throw ApiProblem.badRequest("Bitte Inhalte auswählen.");
+            return EnumSet.copyOf(parts);
         }
     }
 
-    @de.stockify.shared.CatalogArchiveUpload
-    @POST @Path("import/zip") @Consumes(MediaType.APPLICATION_OCTET_STREAM) @Produces(MediaType.APPLICATION_JSON)
-    public CatalogExchange.Result upload(InputStream file) throws IOException {
+    @POST @Path("export/{format:zip|csv}") @Consumes(MediaType.APPLICATION_JSON) @Produces({"application/zip", "text/csv"})
+    public Response download(Selection selection, @PathParam("format") String format) throws IOException {
         account.requireAdmin();
-        var path = Files.createTempFile("stockify-import-", ".zip");
-        try {
-            try (var out = Files.newOutputStream(path)) {
-                file.transferTo(CatalogExchange.bounded(out, CatalogExchange.FILE_LIMIT));
-            }
-            return exchange.load(path);
-        } finally {
-            Files.deleteIfExists(path);
-        }
+        if (selection == null) throw ApiProblem.badRequest("Exportauswahl fehlt.");
+        var parts = selection.contents();
+        boolean csv = format.equals("csv");
+        if (csv && parts.size() != 1) throw ApiProblem.badRequest("Für CSV genau einen Inhalt auswählen.");
+        var name = csv ? parts.iterator().next().filename : "stockify-market-data.zip";
+        return ExchangeFiles.download(name, file -> exchange.export(selection.ids(), parts, csv, file));
+    }
+
+    @GET @Path("templates.zip") @Produces("application/zip")
+    public Response templates() throws IOException {
+        account.requireAdmin();
+        return ExchangeFiles.download("stockify-templates.zip", CatalogFiles::templates);
+    }
+
+    @AdminFileUpload
+    @POST @Path("import/{format:zip|csv}") @Consumes({MediaType.APPLICATION_OCTET_STREAM, "text/csv", "application/zip"})
+    @Produces(MediaType.APPLICATION_JSON)
+    public CatalogExchange.Result upload(InputStream file, @PathParam("format") String format,
+                                          @QueryParam("preview") @DefaultValue("false") boolean preview) throws IOException {
+        account.requireAdmin();
+        return ExchangeFiles.upload(file, path -> exchange.load(path, format.equals("csv"), account.ownerId(), preview));
     }
 }

@@ -89,7 +89,7 @@ export function useTransactionTable() {
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = 'stockify-trade-republic-transaktionen.csv'
+      link.download = 'stockify-transactions.csv'
       link.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
       toast.add({

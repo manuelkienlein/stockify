@@ -92,7 +92,7 @@ export type BatchState = "RUNNING" | "FINISHED" | "STOPPED"
 
 export type BookingType = "BUY" | "SELL" | "DIVIDEND" | "INTEREST" | "DEPOSIT" | "WITHDRAWAL" | "FEE" | "TAX" | "TAX_REFUND" | "SPLIT"
 
-export type CatalogExchangeData = "CATALOG" | "PRICES" | "REPORTS" | "VALUATIONS"
+export type CatalogExchangeData = "CATALOG" | "PRICES" | "REPORTS" | "VALUATIONS" | "SPLITS" | "FX_RATES"
 
 export type CatalogValuation = {
   date: LocalDate
@@ -636,9 +636,11 @@ export type Request = {
 }
 
 export type Result = {
+  fxRates: Counts
   instruments: Counts
   prices: Counts
   reports: Counts
+  splits: Counts
   valuations: Counts
 }
 
@@ -793,6 +795,9 @@ export type Warning = {
 export type Decimal = string
 
 export interface ApiQueries {
+  "POST /api/v1/catalog/exchange/import/{format}": {
+    "preview"?: boolean
+  }
   "GET /api/v1/catalog/fx-rates": {
     "currency"?: string
     "to"?: string

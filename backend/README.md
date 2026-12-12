@@ -45,12 +45,15 @@ Alle fachlichen Endpunkte beginnen mit `/api/v1`. Nach Anmeldung oder Registrier
 | `GET /instruments/{id}/fundamentals/history?year=2024&period=FY&currency=EUR&source=MANUAL` | Als Admin die Fassungen beider Berichtsteile mit Herkunft und Belegen abrufen |
 | `POST /instruments/{id}/fundamentals/import-preview` | Unternehmenszahlen vom Anbieter abrufen und als Admin prüfen |
 | `POST /instruments/{id}/fundamentals/import` | Als Admin ausgewählte Berichte aus der Vorschau speichern |
+| `GET /catalog/exchange/templates.zip` | CSV-Vorlagen für alle Marktdatenarten |
+| `POST /catalog/exchange/export/{format}` | Auswahl als `zip` oder `csv` herunterladen |
+| `POST /catalog/exchange/import/{format}` | Marktdaten als `zip` oder `csv` einlesen. `?preview=true` prüft ohne Übernahme. |
 | `GET /admin/market-data`, `GET`, `POST /admin/market-data/run` | Als Admin Datenstand prüfen, Sammelabruf starten und verfolgen |
 | `GET`, `POST /instruments/{id}/market-sync` | Status und manueller EODHD-Abgleich für konfigurierte Instrumente |
 | `GET /portfolios/{portfolioId}/watchlist` | Beobachtete Instrumente abrufen |
 | `PUT`, `DELETE /portfolios/{portfolioId}/watchlist/{instrumentId}` | Instrument auf die Watchlist setzen oder entfernen |
 
-Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa `"123.45"`. Die Buchungsbeträge sind positiv und der Buchungstyp bestimmt das Vorzeichen. Beim Split beschreibt die Stückzahl eine vorzeichenbehaftete Bestandsänderung. Gebühren sind eigene Buchungen oder Teil einer Handelsbuchung. Die Weboberfläche archiviert die Originaldatei über `POST /portfolios/{portfolioId}/imports/upload?filename=…` als Binärdaten. Beim Buchen übergibt sie normalisierte JSON-Daten und die erhaltene `uploadId`.
+Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa `"123.45"`. Die Buchungsbeträge sind positiv und der Buchungstyp bestimmt das Vorzeichen. Beim Split beschreibt die Stückzahl eine vorzeichenbehaftete Bestandsänderung. Gebühren sind eigene Buchungen oder Teil einer Handelsbuchung. Die Weboberfläche archiviert die Originaldatei nach Bestätigung über `POST /portfolios/{portfolioId}/imports/upload?filename=…` als Binärdaten. Beim Buchen übergibt sie normalisierte JSON-Daten und die erhaltene `uploadId`.
 
 ## Datenmodell und Berechnung
 
@@ -68,7 +71,7 @@ Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa
 
 V13 übernimmt bekannte Namen und Codes wie Deutschland und DE in denselben Länderdatensatz. Für nicht zuordenbare Länder bleibt der Code offen. Das ZIP enthält portable Codes, für individuelle Freitexte bleibt der ursprüngliche Name erhalten. Ab V14 speichern Fachtabellen nur die Währungs-ID. API und ZIP lesen den Code aus dem Währungsstamm.
 
-Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](../docs/Stockify-Schema-Audit.pdf) beschreiben den Ausgangsstand V14. Die folgende Übersicht berücksichtigt die Migrationen bis V21.
+Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](../docs/Stockify-Schema-Audit.pdf) beschreiben den Ausgangsstand V14. Die folgende Übersicht berücksichtigt die Migrationen bis V22.
 
 | Tabellen | Aufgabe |
 | --- | --- |
@@ -86,7 +89,7 @@ Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](..
 | `report_revision`, `company_figures`, `share_figures` | Fortlaufende Fassungen, Veröffentlichungs- und Erfassungszeit, Herkunft, Bearbeiter bei manuellen Änderungen sowie verfügbare Belege. Die Beträge bleiben exakte Dezimalwerte. |
 | `api_report_sync`, `api_eodhd_feed`, `api_eodhd_quota` | Letzter erfolgreicher Berichtsabruf je Instrument und Quelle sowie Feed-Konfiguration und gemeinsam genutztes EODHD-Kontingent. |
 
-### Upgrade auf V21
+### Upgrade auf V22
 
 1. Vor dem Versionswechsel alle schreibenden Instanzen einschließlich Zeitplänen anhalten. [Dump erstellen und Wiederherstellung testen](#backup-und-wiederherstellung). Vor dem Wechsel von V11 auf V12 müssen die privaten Altkurse in der bisherigen Admin-Oberfläche geprüft sein.
 2. Auf einer V14-Kopie die [zehn Bestandsprüfungen](../docs/Stockify-V14-Pruefungen.sql) ausführen. Die Datei erwartet die V14-Spalten. Unvereinbare Periodenenden, abweichende Importquellen und doppelte aktive Importreferenzen vor dem Upgrade klären. Bei mehrfach belegten CIKs vor dem Upgrade festhalten, zu welcher Gesellschaft die jeweilige Kennung gehört. Ältere Depots ohne Eigentümer gezielt zuordnen. Danach lässt sich die zunächst nur für neue oder geänderte Zeilen geltende Regel mit `ALTER TABLE portfolio VALIDATE CONSTRAINT portfolio_owner_required` validieren.
@@ -95,7 +98,8 @@ Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](..
 5. V19 ergänzt die Katalogtabellen und optionale Journalspalten. Bestandsbuchungen behalten ihre Werte. Aus alten EUR-Beträgen werden keine Fremdwährungsdaten rekonstruiert.
 6. V20 entfernt die Hilfstabelle `organization_cik_review` aus V16. Bestätigte CIKs, Gesellschaften und Berichte bleiben erhalten. Bei noch offenen Altfällen protokolliert Flyway die Anzahl und verwirft die unbestätigten Vorschläge. Die CIK der betroffenen Gesellschaft bleibt leer und lässt sich im Instrumentenkatalog ergänzen.
 7. V21 gibt der schreibgeschützten Archivtabelle den Namen `financial_report`. Eigene SQL-Abfragen, die ab V18 über `financial_report` aktuelle Berichte gelesen haben, müssen nun `financial_report_export` verwenden. Der ZIP-Export nutzt diese Sicht bereits.
-8. Die Anwendung erst nach erfolgreicher Probe mit der neuen Version produktiv starten und Schreibzugriffe wieder öffnen. Für den Rückweg vor Freigabe den geprüften Dump mit der dazu passenden Backend-Version verwenden. Nach neuen Buchungen oder Revisionen zunächst die neuen Daten sichern und die zwischenzeitlichen Änderungen abgleichen. Eine ältere Sicherung allein enthält diese Änderungen nicht.
+8. V22 ergänzt die Sektoren „Zyklischer Konsum“ (`CONSUMER_DISCRETIONARY`) und „Nichtzyklischer Konsum“ (`CONSUMER_STAPLES`). Bereits automatisch angelegte Einträge erhalten ihren Code bzw. Anzeigenamen unter derselben ID. Falls Code und Name schon zu verschiedenen Einträgen gehören, bleiben beide erhalten. Der allgemeine Sektor `CONSUMER` bleibt unverändert.
+9. Die Anwendung erst nach erfolgreicher Probe mit der neuen Version produktiv starten und Schreibzugriffe wieder öffnen. Für den Rückweg vor Freigabe den geprüften Dump mit der dazu passenden Backend-Version verwenden. Nach neuen Buchungen oder Revisionen zunächst die neuen Daten sichern und die zwischenzeitlichen Änderungen abgleichen. Eine ältere Sicherung allein enthält diese Änderungen nicht.
 
 Die Tabelle `financial_report` bewahrt den Stand vor der Einführung der Berichtsrevisionen einschließlich des ursprünglichen Erstellungsdatums. Die Sicht `reported_fundamentals_archive` ordnet diese Archivwerte den heute verknüpften Aktien zu. Für aktuelle Werte je Aktie bleibt `reported_fundamentals` zuständig.
 
@@ -251,17 +255,59 @@ Der API-Test legt separate Depots mit synthetischen Testbuchungen an und ruft `c
 
 ## Katalog zwischen Instanzen übertragen
 
-Unter **Admin → Import & Export** exportiert eine leere Auswahl den gesamten Katalog. Markierte Zeilen begrenzen den Export. Als ZIP-Inhalt sind Katalogdaten (Instrumente, Emittenten und Fondsprofile), Tageskurse sowie Berichte mit historischen Bewertungen auswählbar. Private Buchungen, Sitzungen, Nutzer und Abrufkonfigurationen sind vom Export ausgeschlossen.
+Alle Austauschendpunkte erfordern eine Admin-Sitzung. POST-Anfragen unter `/api/v1` benötigen zusätzlich `X-Stockify-Request: 1`. Der Pfad über Nuxt beginnt mit `/backend/api/v1`. Die Vorlagen unter `GET /api/v1/catalog/exchange/templates.zip` werden aus denselben Spaltendefinitionen wie der Export erzeugt.
 
-Eigene CSV-Dateien verwenden UTF-8 und eine Kopfzeile mit mindestens `id,name,kind,symbol,currency`. Komma und Semikolon sind als Trennzeichen zulässig, Dezimalzahlen verwenden den Punkt. Gültige Typen sind STOCK, ETF, BOND_ETF, FUND, ETC und CRYPTO. Beispiel:
+### Marktdatenformat
 
-```csv
-id;name;kind;symbol;currency;issuer;benchmark
-beispiel-etf;Beispiel Welt-ETF;ETF;BWET;EUR;Beispiel Fonds AG;Weltindex
+Eine einzelne CSV wird an der Kopfzeile erkannt. Im ZIP liegen die Dateien auf oberster Ebene oder im Verzeichnis `stockify-data/`. Jede Datei beginnt mit ihrer eigenen Kopfzeile. Die Reihenfolge der Spalten ist frei. UTF-8 mit optionalem BOM, Komma oder Semikolon als Trennzeichen, Dezimalpunkt, Datumsangaben als `YYYY-MM-DD` und Zeitstempel mit UTC-Offset verwenden. Anführungszeichen in zitierten Feldern verdoppeln. Leere Felder stehen für fehlende Werte. Der Import weist doppelte oder unbekannte Spalten zurück.
+
+| Inhalt | Datei | Erforderliche Spalten |
+| --- | --- | --- |
+| `CATALOG` | `catalog.csv` | `id,name,kind,symbol,currency` |
+| `PRICES` | `prices.csv`, `prices-0001.csv` usw. | `instrument_id` oder `isin` und `currency,source,quote_date,close_price` |
+| `REPORTS` | `reports.csv` | `instrument_id` oder `issuer` und `fiscal_year,fiscal_period,source,currency,period_end`. Kennzahlen je nach Eigentümer ergänzen. |
+| `VALUATIONS` | `valuations.csv` | `instrument_id,source,as_of_date,pe_ttm` |
+| `SPLITS` | `splits.csv` | `instrument_id,ex_date,new_units,old_units,source` |
+| `FX_RATES` | `fx_rates.csv` | `currency,rate_date,eur_per_unit,source` |
+
+In `catalog.csv` enthalten `sector`, `industry`, `country` und `issuer_country` ausschließlich Codes. Fehlt ein allgemein verwendbarer Code, steht die Bezeichnung in `sector_name`, `industry_name`, `country_name` oder `issuer_country_name`. Pro Wertepaar darf nur eine Spalte befüllt sein. Die internen `CUSTOM_`-Kennungen bleiben lokal. Der Import akzeptiert auch ältere Dateien mit Namen in den Code-Spalten.
+
+Alle exportierten Kursdateien enthalten dieselben Spalten in derselben Reihenfolge, einschließlich `instrument_id` und `isin`. Das gilt für einzelne CSV-Dateien und alle ZIP-Teildateien mit oder ohne Katalog. Fehlt die ISIN, bleibt das Feld leer. Die ISIN ermöglicht den Abgleich bei abweichenden lokalen IDs. Instrumente ohne ISIN benötigen eine passende ID. Verweisen beide Kennungen auf unterschiedliche Instrumente, bricht der Import ab.
+
+`POST /catalog/exchange/export/zip` nimmt eine JSON-Auswahl entgegen. Eine leere ID-Liste umfasst den gesamten Katalog, fehlende `parts` alle Datenarten. Wechselkurse gelten global. Für `export/csv` genau eine Datenart angeben.
+
+```json
+{
+  "ids": ["example-stock"],
+  "parts": ["CATALOG", "PRICES", "REPORTS", "VALUATIONS", "SPLITS", "FX_RATES"]
+}
 ```
 
-`catalog.csv` und `reports.csv` enthalten ab V18 zusätzlich `issuer_uid`. Alte Dateien ohne diese Spalte bleiben lesbar. Für bestehende Gesellschaften prüft der Import UUID, SEC-CIK und den exakten Namen auf Widersprüche. Eine fremde UUID mit gleichem Namen braucht eine übereinstimmende CIK. Bestätigte UUIDs anderer Instanzen bleiben für spätere Übertragungen gespeichert. Der Berichtsexport enthält den aktuellen Stand einschließlich wirksamer Korrekturen. Für die vollständige Revisionshistorie samt Belegen und Bearbeitern ist ein Datenbank-Dump erforderlich.
+Der ZIP-Export beginnt mit `prices.csv` und setzt mit `prices-0002.csv` fort. Jede Kursdatei umfasst vor der Komprimierung höchstens 256 MiB einschließlich Kopfzeile. Stockify teilt nur zwischen vollständigen Datensätzen. Eine einzelne CSV bleibt ungeteilt. Pro Übertragung gelten maximal 512 MiB, bei ZIP zusätzlich 4 GiB entpackt und 1.024 Einträge. Reverse Proxy und temporärer Speicher müssen für den Upload und die Bearbeitungsdauer ausgelegt sein.
 
-Der Import ordnet Instrumente über ISIN und Katalog-ID zu, ergänzt leere Profilfelder und fügt fehlende Beobachtungen hinzu. Bei identischen Kursschlüsseln (Instrument, Handelsplatz, Symbol, Währung, Quelle und Datum) gilt der lokale Datensatz. Widersprüchliche Instrumentenidentitäten brechen den gesamten Import ab. Die Zusammenfassung zählt vorhandene Instrumente auch dann als vorhanden, wenn Profilfelder ergänzt wurden. Ein ZIP kann jede Teilmenge von `catalog.csv`, `prices.csv`, `reports.csv` und `valuations.csv` enthalten. Die Dateien liegen direkt im ZIP oder unter `stockify-v1/`. Ohne Katalogdatei müssen referenzierte Instrumenten-IDs und Emittenten lokal vorhanden sein. Für den ersten Austausch zwischen Instanzen empfiehlt sich der Export mit Katalogdaten, damit die Zuordnung auch über die ISIN funktioniert.
+### Beispiel für einen Kursdienst
 
-Große Kurshistorien teilt der Export an Datensatzgrenzen in Dateien von rund 64 MiB mit eigener Kopfzeile auf (`prices.csv`, `prices-0002.csv` usw.). Pro ZIP sind bis zu 512 MiB komprimiert und insgesamt 4 GiB entpackt zulässig. Ein vorgeschalteter Reverse Proxy muss die Uploadgröße ebenfalls zulassen.
+Die folgenden Beispieldaten verwenden eine fiktive Gesellschaft. Für einen ersten Import beide Dateien zusammen als ZIP senden. Spätere Lieferungen können einzelne CSV-Dateien mit abweichenden Dateinamen sein.
+
+`catalog.csv`
+
+```csv
+id,name,kind,symbol,currency,isin,country,issuer
+example-stock,Example AG,STOCK,EX,EUR,DE0000000001,DE,Example AG
+```
+
+`prices.csv`
+
+```csv
+isin,currency,source,quote_date,close_price,venue,symbol,volume
+DE0000000001,EUR,EXAMPLE.XETRA,2025-01-02,101.25,XETRA,EX,5042
+DE0000000001,EUR,EXAMPLE.XETRA,2025-01-03,101.375,XETRA,EX,6125
+```
+
+Sende die unveränderten Dateibytes an `POST /catalog/exchange/import/csv?preview=true` oder `POST /catalog/exchange/import/zip?preview=true`. Der Medientyp ist `application/octet-stream`, alternativ `text/csv` oder `application/zip`. Die Vorschau führt die Prüfungen in einer zurückgerollten Transaktion aus. Nach Prüfung dieselben Bytes mit `preview=false` senden. Ohne Parameter wird direkt importiert. Das Ergebnis enthält `added` und `existing` je Datenart. Zwischenzeitliche Änderungen werden beim Speichern berücksichtigt. Die Schnittstelle benötigt eine aktive Admin-Sitzung und akzeptiert keinen Marktdaten-Sync-Schlüssel.
+
+- Gültige Instrumenttypen sind `STOCK`, `ETF`, `BOND_ETF`, `FUND`, `ETC` und `CRYPTO`. Die ID beginnt mit einem Kleinbuchstaben oder einer Ziffer. Danach sind auch Punkt, Bindestrich und Unterstrich zulässig. Verwende einen bekannten dreistelligen Währungscode. Der Import ergänzt leere Profilfelder und gleicht ISIN und lokale IDs ab.
+- Die Quelle enthält bis zu 64 Großbuchstaben, Ziffern, Punkte, Binde- oder Unterstriche und beginnt alphanumerisch. `venue` und `symbol` gemeinsam angeben. Ohne beide verwendet Stockify `UNSPECIFIED` und die lokale Instrumenten-ID. `open_price,high_price,low_price` bilden eine Gruppe. `volume` und `adjusted_close` sind optional. `recorded_at` ist für manuelle Kurse reserviert. Keine Gleitkommarundung vor dem Export. Marktwerte unterstützen bis zu 20 Vor- und 18 Nachkommastellen.
+- Ein Kursschlüssel umfasst Instrument, Handelsplatz, Symbol, Währung, Quelle und Datum. Ein lokaler Wert bleibt bestehen. Widersprüchliche Kurse innerhalb einer Lieferung, auch über Dateigrenzen hinweg, brechen den Import ab. Bei einem Konflikt wird das gesamte Paket zurückgerollt.
+- `issuer_uid` bezeichnet die Gesellschaft über Instanzgrenzen hinweg. Der Import prüft UUID, SEC-CIK und Namen auf Widersprüche. Eine neue UUID bei gleichem Namen benötigt eine übereinstimmende CIK. Der Berichtsexport enthält den wirksamen Stand einschließlich Korrekturen und optionalem `period_start`. `fiscal_period` ist `FY`, `Q1`, `Q2`, `Q3` oder `Q4`. Unternehmenszahlen gehören zum Emittenten, Kennzahlen je Aktie zur jeweiligen Klasse.
+- Splits geben das Verhältnis neuer zu alten Anteilen an. Ein abweichendes Verhältnis zum selben Ex-Tag ist ein Konflikt. Wechselkurse sind Euro je Einheit der Fremdwährung. Für diese beiden Datenarten wird der importierende Admin als Bearbeiter eingetragen. Persönliche Depotbuchungen, Passwort-Hashes und Abrufkonfigurationen sind vom Marktdatenexport ausgeschlossen.

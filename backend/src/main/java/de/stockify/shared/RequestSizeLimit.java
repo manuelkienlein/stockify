@@ -9,7 +9,7 @@ import jakarta.ws.rs.ext.ReaderInterceptorContext;
 import java.io.FilterInputStream;
 import java.io.IOException;
 
-/** Keep the regular API limit when the HTTP server admits larger admin ZIP uploads. */
+/** Keep the regular API limit when the HTTP server admits larger admin data uploads. */
 @Provider
 public class RequestSizeLimit implements ReaderInterceptor {
     private static final long DEFAULT_LIMIT = 20L * 1024 * 1024;
@@ -17,7 +17,7 @@ public class RequestSizeLimit implements ReaderInterceptor {
 
     @Override
     public Object aroundReadFrom(ReaderInterceptorContext context) throws IOException {
-        if (resource.getResourceMethod().isAnnotationPresent(CatalogArchiveUpload.class))
+        if (resource.getResourceMethod().isAnnotationPresent(AdminFileUpload.class))
             return context.proceed();
         String length = context.getHeaders().getFirst("Content-Length");
         if (length != null && Long.parseLong(length) > DEFAULT_LIMIT) throw new WebApplicationException(413);

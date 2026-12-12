@@ -61,17 +61,28 @@ public class FundamentalsResource {
 
     @POST
     @Operation(summary = "Create or replace reported fundamentals for fiscal years or quarters",
-            description = "The source and reporting currency identify an observation. Financial amounts are reported in currency units, EPS in currency units per share, and P/E as a unitless multiple. Omitting a previously supplied metric clears it for that observation.")
+            description = "The source and reporting currency identify an observation. Financial amounts are reported in currency units, EPS in currency units per share, and P/E as a unitless multiple. Empty components are preserved.")
     public FundamentalsBatchResult upsert(@PathParam("instrumentId") String instrumentId, FundamentalsBatchInput input) {
         account.requireAdmin();
-        return fundamentals.upsert(MarketValidation.instrumentId(instrumentId), input);
+        return fundamentals.save(MarketValidation.instrumentId(instrumentId), input, account.ownerId());
     }
 
     @PUT
-    @Operation(summary = "Replace complete reports, including shared company figures")
+    @Operation(summary = "Save the selected component or the non-empty components of a report")
     public FundamentalsBatchResult replace(@PathParam("instrumentId") String instrumentId, FundamentalsBatchInput input) {
         account.requireAdmin();
-        return fundamentals.replace(MarketValidation.instrumentId(instrumentId), input);
+        return fundamentals.save(MarketValidation.instrumentId(instrumentId), input, account.ownerId());
+    }
+
+    @GET
+    @Path("/history")
+    @Operation(summary = "List immutable original and correction revisions for a report")
+    public java.util.List<FundamentalsStore.Revision> history(@PathParam("instrumentId") String id,
+            @QueryParam("year") int year, @QueryParam("period") MarketModels.FiscalPeriod period,
+            @QueryParam("currency") String currency, @QueryParam("source") String source) {
+        account.requireAdmin();
+        return fundamentals.history(MarketValidation.instrumentId(id),year,period,
+                MarketValidation.currency(currency),MarketValidation.source(source));
     }
 
     @POST

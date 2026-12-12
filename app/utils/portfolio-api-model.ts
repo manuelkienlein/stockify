@@ -18,6 +18,7 @@ interface ApiValuation {
   kind: 'MARKET' | 'TRADE'
   source: string
   splitAdjusted: boolean
+  fx?: Asset['valuationFx'] | null
 }
 
 interface ApiPosition {
@@ -168,7 +169,7 @@ export function readPortfolioSummary(summary: ApiSummary, catalogue: Asset[]) {
   const marks = new Map(summary.positions.map(position => [position.instrumentId, position]))
   const assets = catalogue.map((asset) => {
     const mark = marks.get(asset.id)?.valuation
-    return mark ? { ...asset, price: Number(mark.price), priceCurrency: summary.currency, priceDate: mark.date, valuationKind: mark.kind, valuationSource: mark.source }
+    return mark ? { ...asset, price: Number(mark.price), priceCurrency: summary.currency, priceDate: mark.date, valuationKind: mark.kind, valuationSource: mark.source, valuationFx: mark.fx ?? undefined }
       : asset
   })
   const byId = new Map(assets.map(asset => [asset.id, asset]))

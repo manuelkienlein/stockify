@@ -1,9 +1,11 @@
 export interface CatalogProfile {
   instrument: { id: string; isin: string; symbol: string; name: string; kind: string; currency: string; sector: string; country: string }
   description: string
+  issuerId: string | null
   issuer: string
   industry: string
   secCik: string | null
+  pendingSecCik: string | null
   issuerCountry: string
   companyDescription: string
   benchmark: string
@@ -17,11 +19,10 @@ export interface CatalogProfile {
 }
 export interface Valuation { date: string; source: string; peTtm: string }
 export interface Identifier { source: string; brokerId: string; isin: string | null; name: string }
-export interface LegacyPrice { id: number; instrumentId: string; date: string; currency: string; close: string }
 export function blankProfile(): CatalogProfile {
   return {
     instrument: { id: '', isin: '', symbol: '', name: '', kind: 'STOCK', currency: 'EUR', sector: '', country: '' },
-    description: '', issuer: '', industry: '', secCik: '', issuerCountry: '', companyDescription: '', benchmark: '',
+    description: '', issuerId: null, issuer: '', industry: '', secCik: '', pendingSecCik: null, issuerCountry: '', companyDescription: '', benchmark: '',
     expenseRatio: null, distribution: '', replication: '', providerSymbol: '', quoteCurrency: 'EUR',
     syncEnabled: false, syncFundamentals: false,
   }

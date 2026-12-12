@@ -26,6 +26,8 @@ interface ApiEntry {
   fee: Decimal
   source: 'MANUAL' | 'TRADE_REPUBLIC' | 'CSV'
   externalReference?: string | null
+  corporateActionId?: string | null
+  settlement?: Transaction['settlement'] | null
   note?: string | null
 }
 
@@ -62,6 +64,8 @@ function fromEntry(entry: ApiEntry): Transaction {
   return {
     id: entry.id, assetId: entry.instrumentId ?? undefined, type, date: entry.date,
     ledgerId: entry.id,
+    corporateActionId: entry.corporateActionId ?? undefined,
+    settlement: entry.settlement ?? undefined,
     timestamp: entry.timestamp?.replace(/\+00:00$/, 'Z'),
     quantity: entry.quantity == null ? undefined : Number(entry.quantity),
     price: entry.unitPrice == null ? undefined : Number(entry.unitPrice),
@@ -147,11 +151,11 @@ export function stockifyApi(baseURL: string, activePortfolio?: () => string | un
     return (await allPages<ApiInstrument>('/api/v1/instruments')).map(fromInstrument)
   }
 
-  async function submitImport(preview: CsvPreview, filename: string, previewOnly = false) {
+  async function submitImport(preview: CsvPreview, filename: string, previewOnly = false, uploadId?: string) {
     const rows = await withImportReferences(preview)
     const native = preview.format === 'trade-republic' || (rows.length > 0 && rows.every(row => row.externalReference?.startsWith('tr:')))
     return request<ServerImportResult>(`${portfolioPath()}/imports${previewOnly ? '/preview' : ''}`, {
-      method: 'POST', body: { filename, source: native ? 'TRADE_REPUBLIC' : 'CSV', instruments: preview.assets.map(toInstrument), transactions: rows },
+      method: 'POST', body: { filename, uploadId, source: native ? 'TRADE_REPUBLIC' : 'CSV', instruments: preview.assets.map(toInstrument), transactions: rows },
     })
   }
 
@@ -191,12 +195,24 @@ export function stockifyApi(baseURL: string, activePortfolio?: () => string | un
         method: 'POST', body: { source: 'MANUAL', currency, prices: [price] },
       })
     },
+    archiveUpload(file: File) {
+      return request<{ id: string }>(portfolioPath() + '/imports/upload', {
+        method: 'POST', query: { filename: file.name }, headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+      })
+    },
     submitImport,
     async add(row: TransactionDraft) {
-      return request<ApiEntry>(`${portfolioPath()}/transactions`, { method: 'POST', body: toEntry(row) })
+      const path = `${portfolioPath()}/transactions`
+      const booking = toEntry(row, row.reference, row.exactAmounts)
+      if (row.foreign) {
+        booking.currency = row.foreign.currency
+        return request<ApiEntry>(path + '/foreign', { method: 'POST', body: { booking, eurPerUnit: row.foreign.eurPerUnit } })
+      }
+      return request<ApiEntry>(path, { method: 'POST', body: booking })
     },
-    remove(id: string) {
-      return request(`${portfolioPath()}/transactions/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    remove(id: string, reason?: string) {
+      const path = `${portfolioPath()}/transactions/${encodeURIComponent(id)}`
+      return reason ? request(path + '/void', { method: 'POST', body: { reason } }) : request(path, { method: 'DELETE' })
     },
     setWatched(id: string, value: boolean) {
       return request(`${portfolioPath()}/watchlist/${encodeURIComponent(id)}`, { method: value ? 'PUT' : 'DELETE' })

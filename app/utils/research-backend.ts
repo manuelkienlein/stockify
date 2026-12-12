@@ -20,6 +20,11 @@ export interface MarketQuotes {
 }
 
 export interface FinancialPeriod {
+  companyRevision?: string | null
+  shareRevision?: string | null
+  corrected?: boolean
+  companyPublishedOn?: string | null
+  sharePublishedOn?: string | null
   publishedOn?: string | null
   periodEnd: string
   fiscalYear: number
@@ -72,7 +77,7 @@ async function instrumentRows<T>(
   const path = `/api/v1/instruments/${encodeURIComponent(id)}/${resource}`
   while (true) {
     const page = await $fetch<Page<T>>(path, {
-      baseURL, credentials: 'include', retry: 0, timeout: 20_000, signal, query: { offset: items.length, limit, currency },
+      baseURL, credentials: 'include', retry: 0, timeout: 20_000, signal, query: { offset: items.length, limit, currency, preferred: resource === 'prices' ? true : undefined },
     })
     items.push(...page.items)
     if (!page.items.length || items.length >= page.total) return items
@@ -92,9 +97,11 @@ export async function fetchMarketQuotes(
   const currency = sources[0]?.[0]?.currency
   if (!currency) return null
 
-  const base = sources.find(series => series[0]?.currency === currency && series[0].source !== 'MANUAL') ?? []
-  const manual = rows.filter(row => row.currency === currency && row.source === 'MANUAL')
-  const byDate = new Map([...base, ...manual].map(row => [row.date, row]))
+  // The backend selects a feed per day. Keep manual precedence for older servers.
+  const byDate = new Map<string, PriceRow>()
+  for (const row of rows) {
+    if (row.currency === currency && (!byDate.has(row.date) || row.source === 'MANUAL')) byDate.set(row.date, row)
+  }
   const selected = [...byDate.values()].sort((left, right) => left.date.localeCompare(right.date))
   const selectedSources = [...new Set(selected.map(row => row.source))]
 

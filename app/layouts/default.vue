@@ -31,8 +31,9 @@ const groups = computed(() => [
   ...(auth.user.value?.role === 'ADMIN' ? [{ title: 'ADMIN', items: [
     { title: 'Instrumentenkatalog', path: '/admin/katalog', icon: 'i-lucide-library' },
     { title: 'Import & Export', path: '/admin/import-export', icon: 'i-lucide-arrow-right-left' },
+    { title: 'Splits & Wechselkurse', path: '/admin/marktdaten', icon: 'i-lucide-ratio' },
     { title: 'Datenabrufe', path: '/admin/datenabrufe', icon: 'i-lucide-refresh-cw' },
-    { title: 'Zuordnungen & Freigaben', path: '/admin/freigaben', icon: 'i-lucide-list-checks' },
+    { title: 'Instrumentenzuordnungen', path: '/admin/freigaben', icon: 'i-lucide-list-checks' },
   ] }] : []),
 ])
 

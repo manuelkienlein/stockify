@@ -4,7 +4,7 @@ import { companyMetrics, financialValue, type CompanyMetric } from '~/utils/comp
 import { choices } from '~/utils/catalog-options'
 import { fetchFinancialSeries, type FinancialPeriod } from '~/utils/research-backend'
 
-const props = defineProps<{ id: string; instrumentCurrency: string; issuerCik?: string | null }>()
+const props = defineProps<{ id: string; instrumentCurrency: string; currencies: string[]; issuerCik?: string | null; secPending: boolean }>()
 const { apiBase } = usePortfolio()
 const api = catalogClient(apiBase)
 const issue = ref('')
@@ -28,11 +28,15 @@ function reportKey(row: FinancialPeriod) {
   return JSON.stringify([row.fiscalYear, row.fiscalPeriod, row.currency, row.source])
 }
 const selectedKey = ref('')
+type Scope = 'COMPANY' | 'SHARE'
+const scope = ref<Scope>('COMPANY')
+const historyVersion = ref(0)
+const editingRevision = ref<string | null>(null)
 const existing = computed(() => reports.value.find(row => reportKey(row) === selectedKey.value))
 const reportEnd = computed(() => existing.value?.periodEnd
   ?? reports.value.find(row => row.fiscalYear === year.value && row.fiscalPeriod === period.value)?.periodEnd
   ?? `${year.value}-${periodEnds[period.value]}`)
-const currencies = computed(() => choices([...Intl.supportedValuesOf('currency'), currency.value, props.instrumentCurrency]))
+const currencies = computed(() => choices([...props.currencies, currency.value, props.instrumentCurrency]))
 const amounts = companyMetrics.filter(metric => metric.unit === 'amount' || metric.unit === 'perShare')
 const ratios = computed(() => companyMetrics.filter(metric => (metric.unit === '%' || metric.unit === '×')
   && (period.value === 'FY' || metric.key !== 'dividendYield')))
@@ -55,16 +59,33 @@ const calculatedRatios = computed(() => {
     return [key, value != null && Number.isFinite(value) ? decimal.format(value) : undefined]
   }))
 })
+function switchSelection(event: Event, field: 'report' | 'scope') {
+  const input = event.target as HTMLSelectElement
+  if (dirty.value && !window.confirm('Ungespeicherte Eingaben verwerfen?')) {
+    input.value = field === 'report' ? selectedKey.value : scope.value
+    return
+  }
+  if (field === 'report') selectReport(input.value)
+  else selectScope(input.value as Scope)
+}
+
+function selectScope(next: Scope) {
+  scope.value = next
+  const row = existing.value
+  editingRevision.value = row ? (next === 'COMPANY' ? row.companyRevision : row.shareRevision) ?? '0' : null
+  published.value = (next === 'COMPANY' ? row?.companyPublishedOn : row?.sharePublishedOn) ?? ''
+  for (const { key } of companyMetrics) values[key] = row?.[key] == null ? undefined : String(row[key]).replace('.', ',')
+  dirty.value = false
+  issue.value = saved.value = ''
+}
+
 function selectReport(key: string) {
   selectedKey.value = key
   const row = existing.value
   year.value = row?.fiscalYear ?? new Date().getFullYear()
   period.value = row?.fiscalPeriod ?? 'FY'
   currency.value = row?.currency ?? props.instrumentCurrency
-  published.value = row?.publishedOn ?? ''
-  for (const { key } of companyMetrics) values[key] = row?.[key] == null ? undefined : String(row[key]).replace('.', ',')
-  dirty.value = false
-  issue.value = saved.value = ''
+  selectScope(row?.shareRevision && !row.companyRevision ? 'SHARE' : 'COMPANY')
 }
 
 async function loadReports(preferredReport?: FinancialPeriod) {
@@ -72,6 +93,7 @@ async function loadReports(preferredReport?: FinancialPeriod) {
   reportsError.value = ''
   try {
     const series = await fetchFinancialSeries(apiBase, props.id, new AbortController().signal)
+    historyVersion.value++
     reports.value = series.flatMap(group => group.periods).sort((a, b) => b.fiscalYear - a.fiscalYear
       || Number(b.fiscalPeriod === 'FY') - Number(a.fiscalPeriod === 'FY') || b.fiscalPeriod.localeCompare(a.fiscalPeriod))
     if (!preferredReport || !dirty.value) {
@@ -89,8 +111,11 @@ async function saveReport() {
   busy.value = true
   try {
     const source = existing.value?.source ?? 'MANUAL'
-    const numbers = Object.fromEntries([...amounts, ...ratios.value].map(({ key }) => [key, values[key]?.replace(',', '.') || null]))
-    if (Object.values(numbers).every(value => value === null)) {
+    const selected = [...amounts, ...ratios.value].filter(metric =>
+      !existing.value || (scope.value === 'COMPANY') === (metric.unit === 'amount'))
+    const numbers = Object.fromEntries(selected.map(({ key }) => [key, values[key]?.replace(',', '.') || null]))
+    const canReset = existing.value && existing.value.source !== 'MANUAL' && editingRevision.value !== '0'
+    if (!canReset && Object.values(numbers).every(value => value === null)) {
       issue.value = 'Bitte mindestens eine Kennzahl eingeben.'
       return
     }
@@ -102,11 +127,16 @@ async function saveReport() {
       return
     }
     await api('/api/v1/instruments/' + encodeURIComponent(props.id) + '/fundamentals', {
-      method: existing.value ? 'PUT' : 'POST', body: { source, periods: [row] },
+      method: existing.value ? 'PUT' : 'POST', body: {
+        source, periods: [row], scope: existing.value ? scope.value : null,
+        expectedRevision: editingRevision.value ?? '0',
+      },
     })
+    const previousScope = existing.value && scope.value
     selectedKey.value = key
     await loadReports()
-    saved.value = 'Bericht für ' + row.fiscalYear + ' gespeichert.'
+    if (previousScope && !reportsError.value) selectScope(previousScope)
+    if (!reportsError.value) saved.value = 'Bericht für ' + row.fiscalYear + ' gespeichert.'
   } catch (e) { issue.value = catalogError(e) } finally { busy.value = false }
 }
 </script>
@@ -114,32 +144,45 @@ async function saveReport() {
 <template>
   <section class="surface">
     <h2>Unternehmensberichte</h2>
-    <CatalogReportImport :id="id" :known-cik="knownCik" @imported="loadReports" />
-    <form @submit.prevent="saveReport" @input="dirty = true">
+    <CatalogReportImport :id="id" :known-cik="knownCik" :sec-pending="secPending" @imported="loadReports" />
+    <form @submit.prevent="saveReport">
       <label v-if="reports.length" class="report-picker">Bericht auswählen
-        <select :value="selectedKey" :disabled="busy || reportsBusy" @change="selectReport(($event.target as HTMLSelectElement).value)">
+        <select :value="selectedKey" :disabled="busy || reportsBusy" @change="switchSelection($event, 'report')">
           <option value="">Neuen Bericht anlegen</option>
           <option v-for="row in reports" :key="reportKey(row)" :value="reportKey(row)">{{ row.fiscalYear }} · {{ row.fiscalPeriod === 'FY' ? 'Gesamtjahr' : row.fiscalPeriod }} · {{ row.currency }} · {{ row.source === 'MANUAL' ? 'Manuell' : row.source }}</option>
         </select>
       </label>
-      <p v-if="existing && /^(EODHD|SEC)\./.test(existing.source)">Ein erneuter Datenabruf kann diesen Anbieterbericht aktualisieren.</p>
+      <template v-if="existing">
+        <fieldset :disabled="busy || reportsBusy">
+          <label>Berichtsteil bearbeiten
+            <select :value="scope" @change="switchSelection($event, 'scope')">
+              <option value="COMPANY">Unternehmenszahlen</option>
+              <option value="SHARE">Aktienwerte und Kennzahlen</option>
+            </select>
+          </label>
+        </fieldset>
+        <p v-if="scope === 'COMPANY'">Änderungen an den Unternehmenszahlen gelten für alle Aktienklassen dieser Gesellschaft.</p>
+        <p v-else>Diese Änderung gilt nur für die gewählte Aktie. Gemeinsame Unternehmenszahlen bleiben erhalten.</p>
+        <p v-if="existing.source !== 'MANUAL'">Manuelle Korrekturen bleiben bei erneuten Abrufen erhalten. Leere ein korrigiertes Feld, um wieder den Anbieterwert zu verwenden.</p>
+        <p v-if="existing.corrected">Dieser Bericht enthält manuelle Korrekturen.</p>
+      </template>
       <p v-if="reportsBusy" role="status">Berichte werden geladen …</p>
       <p v-if="reportsError" role="alert">{{ reportsError }} <UButton type="button" variant="link" @click="loadReports()">Berichte erneut laden</UButton></p>
       <p>2,5 Mio. {{ currency }} als 2500000 eingeben.</p>
-      <fieldset :disabled="busy || reportsBusy || !!reportsError">
+      <fieldset :disabled="busy || reportsBusy || !!reportsError" @input="dirty = true">
         <label v-if="!existing">Geschäftsjahr<input v-model="year" type="number" min="1900" max="2100" required></label>
         <label v-if="!existing">Berichtszeitraum<select v-model="period"><option value="FY">Gesamtjahr</option><option v-for="q in 4" :key="q" :value="'Q' + q">{{ q }}. Quartal</option></select></label>
         <label>Veröffentlicht am (optional)<input v-model="published" type="date" :min="reportEnd"></label>
         <label v-if="!existing">Berichtswährung<select v-model="currency" required><option value="">Bitte wählen</option><option v-for="item in currencies" :key="item">{{ item }}</option></select></label>
-        <label v-for="metric in amounts" :key="metric.key">{{ metric.label }} ({{ currency }})
+        <label v-for="metric in amounts.filter(m => !existing || (scope === 'COMPANY') === (m.unit === 'amount'))" :key="metric.key">{{ metric.label }} ({{ currency }})
           <input v-model.trim="values[metric.key]" :placeholder="metric.unit === 'perShare' ? 'z. B. 3,25' : 'z. B. 2500000'" inputmode="decimal" pattern="-?[0-9]+([.,][0-9]+)?">
         </label>
       </fieldset>
-      <details open>
+      <details v-if="!existing || scope === 'SHARE'" open>
         <summary>Bewertung, Wachstum und Margen</summary>
         <p>Du kannst berechnete Werte überschreiben. Leere die Eingabe und speichere, um wieder den berechneten Wert zu verwenden.</p>
         <p v-if="existing && !(Number(existing.periodEndClose) > 0)">Kursbasierte Kennzahlen benötigen einen Schlusskurs in {{ currency }} zum Berichtsende oder aus den sieben Tagen davor.</p>
-        <fieldset :disabled="busy || reportsBusy || !!reportsError">
+        <fieldset :disabled="busy || reportsBusy || !!reportsError" @input="dirty = true">
           <label v-for="metric in ratios" :key="metric.key">{{ metric.label }} ({{ metric.unit }})
             <input :value="values[metric.key] ?? calculatedRatios[metric.key] ?? ''"
               :placeholder="metric.unit === '%' ? 'z. B. 4,5 für 4,5 %' : 'z. B. 2,75'" inputmode="decimal" pattern="-?[0-9]+([.,][0-9]+)?"
@@ -153,6 +196,7 @@ async function saveReport() {
       <p v-if="saved" role="status">{{ saved }}</p>
       <UButton type="submit" :loading="busy" :disabled="reportsBusy || !!reportsError">{{ existing ? 'Änderungen speichern' : 'Bericht anlegen' }}</UButton>
     </form>
+    <CatalogReportHistory v-if="existing" :key="selectedKey + historyVersion" :id="id" :period="existing" />
   </section>
 </template>
 <style scoped>

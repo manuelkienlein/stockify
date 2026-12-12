@@ -17,6 +17,10 @@ fi
 tmp=$(mktemp "$(dirname "$dump")/.stockify-backup.XXXXXXXX")
 trap 'rm -f "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
-docker compose exec -T db sh -c 'exec pg_dump --format=custom --no-owner --no-acl --username="$POSTGRES_USER" --dbname="$POSTGRES_DB"' > "$tmp"
+if [ "${STOCKIFY_NATIVE_PG:-0}" = 1 ]; then
+    pg_dump --format=custom --no-owner --no-acl --dbname="${PGDATABASE:?Set PGDATABASE for a native backup}" > "$tmp"
+else
+    docker compose exec -T db sh -c 'exec pg_dump --format=custom --no-owner --no-acl --username="$POSTGRES_USER" --dbname="$POSTGRES_DB"' > "$tmp"
+fi
 ln "$tmp" "$dump"
 echo "Backup written to $dump"

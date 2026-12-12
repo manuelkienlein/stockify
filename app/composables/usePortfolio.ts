@@ -100,8 +100,8 @@ export function usePortfolio() {
       : { added: 0, duplicates: 0, conflicts: 0, pending: 0 }
   }
 
-  async function importTransactions(preview: CsvPreview, filename: string) {
-    const result = await api.submitImport(preview, filename)
+  async function importTransactions(preview: CsvPreview, filename: string, uploadId: string) {
+    const result = await api.submitImport(preview, filename, false, uploadId)
     await refreshBackend()
     return result
   }
@@ -112,8 +112,8 @@ export function usePortfolio() {
     return { added: rows.length, duplicates: 0 }
   }
 
-  async function removeTransaction(id: string) {
-    await api.remove(id)
+  async function removeTransaction(id: string, reason?: string) {
+    await api.remove(id, reason)
     await refreshBackend()
     return true
   }
@@ -130,7 +130,7 @@ export function usePortfolio() {
   }
 
   return {
-    assets, catalogAssets: computed(() => activeBook.value?.assets ?? []), transactions, watchlist, lastBrokerImport, previewImport, importTransactions,
+    assets, catalogAssets: computed(() => activeBook.value?.assets ?? []), transactions, watchlist, lastBrokerImport, archiveUpload: api.archiveUpload, previewImport, importTransactions,
     apiBase,
     backendStatus, backendRevision, serverSummary: activeSummary, initializeBackend, checkBackend, refreshBackend, resetPortfolio,
     readAnnualComparison: api.annualComparison, readAnnualReport: api.annualReport, readHistory: api.history,

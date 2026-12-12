@@ -5,6 +5,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.LocalDate;
@@ -70,6 +71,16 @@ class LedgerService {
 
     @Transactional
     public Entry createEntry(String portfolioId, EntryInput body) {
+        return createEntry(portfolioId,body,null);
+    }
+
+    @Transactional
+    public Entry createForeign(String portfolioId, ForeignBooking request) {
+        var conversion = LedgerValidation.foreign(request);
+        return createEntry(portfolioId,conversion.booked(),conversion.original());
+    }
+
+    private Entry createEntry(String portfolioId, EntryInput body, Settlement settlement) {
         return repository.withConnection(connection -> {
             Portfolio portfolio = requirePortfolio(connection, portfolioId, true);
             EntryInput input = LedgerValidation.entry(body, portfolio.baseCurrency(), false);
@@ -82,21 +93,44 @@ class LedgerService {
                 Entry earlier = repository.existingByReference(connection, portfolioId, Source.MANUAL, List.of(input.externalReference()))
                     .get(input.externalReference());
                 if (earlier != null) {
-                    if (!ImportPlan.sameFinancialEntry(earlier.input(), input)) {
+                    if (!ImportPlan.sameFinancialEntry(earlier.input(), input) || !ImportPlan.sameSettlement(earlier.settlement(), settlement)) {
                         throw ApiProblem.conflict("The external reference belongs to a different transaction.");
                     }
                     return earlier;
                 }
             }
-            return repository.insertManual(connection, portfolioId, input);
+            return repository.insertManual(connection, portfolioId, input, settlement, null);
+        });
+    }
+
+    public List<Split> splits(String portfolioId) {
+        return repository.withConnection(connection -> repository.splits(connection,portfolioId));
+    }
+
+    @Transactional
+    public Entry applySplit(String portfolioId, UUID actionId, ApplySplit request) {
+        return repository.withConnection(connection -> {
+            var portfolio = requirePortfolio(connection,portfolioId,true);
+            var split = repository.splits(connection,portfolioId).stream().filter(s -> s.actionId().equals(actionId))
+                    .findFirst().orElseThrow(() -> ApiProblem.notFound("Kein Bestand vor diesem Ex-Tag."));
+            if (split.state().equals("APPLIED")) return repository.entry(connection,portfolioId,split.entryId()).orElseThrow();
+            var before = new BigDecimal(split.beforeUnits());
+            if (!split.state().equals("AVAILABLE") || request == null || request.expectedUnits() == null
+                    || request.expectedUnits().compareTo(before) != 0)
+                throw ApiProblem.conflict("Split nicht verfügbar oder Bestand geändert. Bitte neu laden und prüfen.");
+            var delta = new BigDecimal(split.afterUnits()).subtract(before);
+            var row = new EntryInput(split.instrumentId(),split.exDate(),null,BookingType.SPLIT,BigDecimal.ZERO,
+                    BigDecimal.ZERO,delta,null,portfolio.baseCurrency(),null,
+                    "Split " + split.newUnits() + " für " + split.oldUnits() + " · " + split.source());
+            return repository.insertManual(connection,portfolioId,LedgerValidation.entry(row,portfolio.baseCurrency(),false),null,actionId);
         });
     }
 
     @Transactional
-    public void deleteEntry(String portfolioId, UUID id) {
+    public void deleteEntry(String portfolioId, UUID id, UUID userId, String reason) {
         repository.withConnection(connection -> {
             requirePortfolio(connection, portfolioId, true);
-            if (!repository.voidEntry(connection, portfolioId, id)) {
+            if (!repository.voidEntry(connection, portfolioId, id, userId, LedgerValidation.note(reason))) {
                 throw ApiProblem.notFound("Transaction not found.");
             }
             return null;
@@ -104,13 +138,21 @@ class LedgerService {
     }
 
     @Transactional
+    public UUID archiveUpload(String portfolioId, String filename, byte[] bytes) {
+        return repository.withConnection(c -> {
+            requirePortfolio(c,portfolioId,true);
+            return repository.createBatch(c,portfolioId,Source.CSV,LedgerValidation.filename(filename),bytes);
+        });
+    }
+
+    @Transactional
     public ImportResult preview(String portfolioId, ImportInput body) {
-        return repository.withConnection(connection -> importBatch(connection, portfolioId, body, false));
+        return repository.withConnection(connection -> importBatch(connection, portfolioId, body, false, null));
     }
 
     @Transactional
     public ImportResult commit(String portfolioId, ImportInput body) {
-        return repository.withConnection(connection -> importBatch(connection, portfolioId, body, true));
+        return repository.withConnection(connection -> importBatch(connection, portfolioId, body, true, null));
     }
 
     public List<ImportBatch> imports(String portfolioId, int limit, int offset) {
@@ -121,7 +163,7 @@ class LedgerService {
         });
     }
 
-    private ImportResult importBatch(Connection connection, String portfolioId, ImportInput body, boolean commit) throws SQLException {
+    private ImportResult importBatch(Connection connection, String portfolioId, ImportInput body, boolean commit, UUID resumeId) throws SQLException {
         Portfolio portfolio = requirePortfolio(connection, portfolioId, commit);
         if (body == null || body.source() == null || body.source() == Source.MANUAL) {
             throw ApiProblem.badRequest("An import source of TRADE_REPUBLIC or CSV is required.");
@@ -147,6 +189,12 @@ class LedgerService {
             if (unresolvedGroups.contains(ImportPlan.group(body.source(),entry.externalReference()))) waiting.add(entry);
             else entries.add(catalog.resolve(entry));
         }
+        UUID batchId = resumeId;
+        if (commit && batchId == null) {
+            batchId = body.uploadId();
+            if (batchId == null) batchId = repository.createBatch(connection,portfolioId,body.source(),filename,null);
+            else repository.claimUpload(connection,portfolioId,batchId,filename);
+        }
         UUID pendingId = null;
         if (commit && !waiting.isEmpty()) {
             var waitingIds=waiting.stream().map(EntryInput::instrumentId).filter(Objects::nonNull).collect(Collectors.toSet());
@@ -158,20 +206,32 @@ class LedgerService {
                     var i=descriptions.get(id);
                     return new PendingImports.Identifier(id,i==null ? null : i.isin(),i==null ? id : i.name());
                 }).toList();
-            pendingId=pending.stage(connection,portfolioId,new ImportInput(filename,body.source(),definitions,waiting),missing);
+            pendingId=batchId;
+            pending.stage(connection,batchId,new ImportInput(filename,body.source(),definitions,waiting),missing);
         }
-        if (entries.isEmpty()) return new ImportResult(0,0,0,null,List.of(),waiting.size(),pendingId);
         Set<String> references = entries.stream().map(EntryInput::externalReference).collect(Collectors.toSet());
         Map<String, EntryInput> existing = repository.existingByReference(connection, portfolioId, body.source(), references)
             .values().stream().collect(Collectors.toMap(Entry::externalReference, Entry::input));
         Set<UUID> entryIds = entries.stream().map(EntryInput::existingEntryId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<UUID, EntryInput> existingIds = repository.existingById(connection, portfolioId, entryIds);
+        // Later broker files may describe a split already booked from the shared catalog.
+        if (entries.stream().anyMatch(row -> row.type()==BookingType.SPLIT)) {
+            var applied = repository.splits(connection,portfolioId).stream().filter(s -> s.state().equals("APPLIED")).toList();
+            for (var row : entries) {
+                if (row.type()!=BookingType.SPLIT) continue;
+                for (var split : applied) {
+                    if (!split.exDate().equals(row.date()) || !split.instrumentId().equals(row.instrumentId())) continue;
+                    var delta = new BigDecimal(split.afterUnits()).subtract(new BigDecimal(split.beforeUnits()));
+                    existing.putIfAbsent(row.externalReference(), new EntryInput(row.instrumentId(),row.date(),row.timestamp(),
+                            row.type(),BigDecimal.ZERO,BigDecimal.ZERO,delta,null,row.currency(),row.externalReference(),null));
+                }
+            }
+        }
         ImportPlan plan = ImportPlan.compare(body.source(), existing, existingIds, entries);
-        UUID batchId = commit ? UUID.randomUUID() : null;
         ImportResult result = new ImportResult(plan.entries().size(), plan.duplicates(), plan.conflicts(), batchId, plan.conflictReferences(),waiting.size(),pendingId);
 
         if (commit) {
-            repository.insertBatch(connection, batchId, portfolioId, body.source(), filename, result);
+            repository.finishBatch(connection, portfolioId, batchId, body.source(), result);
             repository.insertImported(connection, portfolioId, body.source(), batchId, plan.entries());
         }
         return result;
@@ -235,10 +295,9 @@ class LedgerService {
         return repository.withConnection(c -> {
             requirePortfolio(c,portfolioId,true);
             var input = pending.load(c,portfolioId,id);
-            var result = importBatch(c,portfolioId,input,false);
+            var result = importBatch(c,portfolioId,input,false,null);
             if (result.pending()>0) throw ApiProblem.conflict("Die Instrumentenzuordnung ist noch offen.");
-            result = importBatch(c,portfolioId,input,true);
-            pending.remove(c,portfolioId,id);
+            result = importBatch(c,portfolioId,input,true,id);
             return result;
         });
     }

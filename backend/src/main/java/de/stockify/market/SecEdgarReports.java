@@ -99,7 +99,7 @@ final class SecEdgarReports {
                 ? new Report(filing.end) : existing);
         if (!report.end.equals(filing.end)) return;
         var context = new Context(metric, concept, currency, start);
-        report.facts.merge(context, new Observation(amount, filing.filed), (old, next) ->
+        report.facts.merge(context, new Observation(amount, filing.filed, row.path("accn").asText()), (old, next) ->
                 next.filed.isBefore(old.filed) ? old : next);
     }
 
@@ -115,19 +115,31 @@ final class SecEdgarReports {
             var cash = report.value(Metric.OPERATING_CASH_FLOW, currency, key.period, previous);
             var capex = report.value(Metric.CAPEX, currency, key.period, previous);
             Reading fcf = cash != null && capex != null && cash.start.equals(capex.start)
-                    ? new Reading(cash.amount.subtract(capex.amount), cash.start, later(cash.filed, capex.filed)) : null;
+                    ? new Reading(cash.amount.subtract(capex.amount), cash.start, later(cash.filed, capex.filed), combine(cash, capex)) : null;
             var assets = report.value(Metric.ASSETS, currency, key.period, previous);
             var book = report.bookValuePerShare(currency, key.period);
             if (key.period == Q4 && revenue == null && operatingIncome == null && netIncome == null
                     && eps == null && dividend == null && fcf == null) continue;
             LocalDate filed = null;
+            var starts = new java.util.HashSet<LocalDate>();
+            var filings = new java.util.TreeSet<String>();
             for (var reading : new Reading[]{revenue, operatingIncome, netIncome, eps, assets, fcf, dividend, book}) {
-                if (reading != null) filed = filed == null ? reading.filed : later(filed, reading.filed);
+                if (reading == null) continue;
+                filed = filed == null ? reading.filed : later(filed, reading.filed);
+                if (reading.start != null) starts.add(reading.start);
+                filings.addAll(reading.accessions);
             }
             if (filed != null) result.add(new FundamentalsInput(report.end, key.year, key.period, currency,
                     amount(revenue), amount(operatingIncome), amount(netIncome), amount(eps), null, amount(assets),
-                    amount(fcf), filed, amount(book), amount(dividend), null, null, null, null, null, null));
+                    amount(fcf), filed, amount(book), amount(dividend), null, null, null, null, null, null,
+                    String.join(",", filings), starts.size() == 1 ? starts.iterator().next() : null));
         }
+    }
+
+    private static Set<String> combine(Reading first, Reading second) {
+        var documents = new java.util.HashSet<>(first.accessions);
+        documents.addAll(second.accessions);
+        return documents;
     }
 
     private static BigDecimal amount(Reading reading) {
@@ -168,7 +180,7 @@ final class SecEdgarReports {
             if (facts.entrySet().stream().anyMatch(entry -> (entry.getKey().metric == Metric.PREFERRED_SHARES
                     || entry.getKey().metric == Metric.PREFERRED_VALUE) && entry.getValue().amount.signum() > 0)) return null;
             return new Reading(equity.amount.divide(shares.amount, 8, RoundingMode.HALF_UP), null,
-                    later(equity.filed, shares.filed));
+                    later(equity.filed, shares.filed), combine(equity, shares));
         }
 
         Reading value(Metric metric, String currency, FiscalPeriod period, Report previous) {
@@ -181,7 +193,7 @@ final class SecEdgarReports {
             int quarters = period == FY ? 4 : 1;
             for (var entry : matching) {
                 if (metric.instant || spans(entry.getKey().start, end, quarters)) {
-                    return new Reading(entry.getValue().amount, entry.getKey().start, entry.getValue().filed);
+                    return new Reading(entry.getValue().amount, entry.getKey().start, entry.getValue().filed, Set.of(entry.getValue().accession));
                 }
             }
             if (previous == null || !metric.additive || !spans(previous.end.plusDays(1), end, 1)) return null;
@@ -192,7 +204,8 @@ final class SecEdgarReports {
                 if (earlier != null && spans(context.start, end, quarter) && spans(context.start, previous.end, quarter - 1)) {
                     BigDecimal difference = entry.getValue().amount.subtract(earlier.amount);
                     if ((metric == Metric.REVENUE || metric == Metric.CAPEX) && difference.signum() < 0) continue;
-                    return new Reading(difference, previous.end.plusDays(1), later(entry.getValue().filed, earlier.filed));
+                    return new Reading(difference, previous.end.plusDays(1), later(entry.getValue().filed, earlier.filed),
+                            Set.copyOf(List.of(entry.getValue().accession, earlier.accession)));
                 }
             }
             return null;
@@ -243,6 +256,6 @@ final class SecEdgarReports {
     private record Filing(LocalDate end, LocalDate filed, boolean annual) {}
     private record FiscalKey(int year, FiscalPeriod period) {}
     private record Context(Metric metric, String concept, String currency, LocalDate start) {}
-    private record Observation(BigDecimal amount, LocalDate filed) {}
-    private record Reading(BigDecimal amount, LocalDate start, LocalDate filed) {}
+    private record Observation(BigDecimal amount, LocalDate filed, String accession) {}
+    private record Reading(BigDecimal amount, LocalDate start, LocalDate filed, Set<String> accessions) {}
 }

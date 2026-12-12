@@ -78,6 +78,21 @@ public class LedgerResource {
         return Response.created(uriInfo.getAbsolutePathBuilder().path(entry.id().toString()).build()).entity(entry).build();
     }
 
+    @POST @Path("/{portfolioId}/transactions/foreign")
+    public Entry foreign(@PathParam("portfolioId") String portfolioId, ForeignBooking input) {
+        return service.createForeign(portfolioId, input);
+    }
+
+    @GET @Path("/{portfolioId}/corporate-actions")
+    public List<Split> splits(@PathParam("portfolioId") String portfolioId) {
+        return service.splits(portfolioId);
+    }
+
+    @POST @Path("/{portfolioId}/corporate-actions/{actionId}/apply")
+    public Entry apply(@PathParam("portfolioId") String portfolioId, @PathParam("actionId") UUID actionId, ApplySplit request) {
+        return service.applySplit(portfolioId,actionId,request);
+    }
+
     @GET
     @Path("/{portfolioId}/transactions/{transactionId}")
     @Operation(summary = "Get an active transaction")
@@ -89,17 +104,39 @@ public class LedgerResource {
     @Path("/{portfolioId}/transactions/{transactionId}")
     @Operation(summary = "Void a transaction while retaining its ledger record")
     public Response deleteEntry(@PathParam("portfolioId") String portfolioId, @PathParam("transactionId") String transactionId) {
-        service.deleteEntry(portfolioId, transactionId(transactionId));
+        return voidEntry(portfolioId, transactionId, null);
+    }
+
+    public record VoidRequest(String reason) {}
+
+    @POST
+    @Path("/{portfolioId}/transactions/{transactionId}/void")
+    @Operation(summary = "Void a transaction with an optional explanation")
+    public Response voidEntry(@PathParam("portfolioId") String portfolioId, @PathParam("transactionId") String transactionId,
+                              VoidRequest input) {
+        service.deleteEntry(portfolioId, transactionId(transactionId), account.ownerId(), input == null ? null : input.reason());
         return Response.noContent().build();
     }
 
     @GET
     @Path("/{portfolioId}/imports")
-    @Operation(summary = "List completed import batches")
+    @Operation(summary = "List portfolio uploads and import outcomes")
     public List<ImportBatch> imports(@PathParam("portfolioId") String portfolioId,
                                     @QueryParam("limit") @DefaultValue("50") int limit,
                                     @QueryParam("offset") @DefaultValue("0") int offset) {
         return service.imports(portfolioId, limit, offset);
+    }
+
+    public record Upload(UUID id) {}
+
+    @POST @Path("/{portfolioId}/imports/upload")
+    @Consumes(MediaType.APPLICATION_OCTET_STREAM)
+    public Upload upload(@PathParam("portfolioId") String portfolio, @QueryParam("filename") String filename,
+                         java.io.InputStream file) throws java.io.IOException {
+        int limit = 10 * 1024 * 1024;
+        byte[] bytes = file.readNBytes(limit + 1);
+        if (bytes.length > limit) throw ApiProblem.badRequest("Die Datei darf maximal 10 MiB groß sein.");
+        return new Upload(service.archiveUpload(portfolio,filename,bytes));
     }
 
     @POST

@@ -26,7 +26,7 @@ public final class MarketModels {
     public record Instrument(
             String id, String isin, String symbol, String name, InstrumentKind kind,
             String currency, String sector, String country, Instant createdAt, String description, BigDecimal peTtm,
-            BigDecimal close, LocalDate quoteDate, String quoteCurrency
+            BigDecimal close, LocalDate quoteDate, String quoteCurrency, String quoteSource
     ) {
     }
 
@@ -65,17 +65,22 @@ public final class MarketModels {
             BigDecimal revenue, BigDecimal operatingIncome, BigDecimal netIncome, BigDecimal eps, BigDecimal pe,
             BigDecimal totalAssets, BigDecimal freeCashFlow, LocalDate publishedOn, BigDecimal bookValuePerShare, BigDecimal dividendPerShare,
             BigDecimal revenueGrowth, BigDecimal operatingMargin, BigDecimal netMargin,
-            BigDecimal freeCashFlowMargin, BigDecimal priceBook, BigDecimal dividendYield
+            BigDecimal freeCashFlowMargin, BigDecimal priceBook, BigDecimal dividendYield, String documentRefs, LocalDate periodStart
     ) {
         public FundamentalsInput(LocalDate periodEnd, int fiscalYear, FiscalPeriod fiscalPeriod, String currency,
                                  BigDecimal revenue, BigDecimal operatingIncome, BigDecimal netIncome, BigDecimal eps,
                                  BigDecimal pe, BigDecimal totalAssets, BigDecimal freeCashFlow) {
             this(periodEnd,fiscalYear,fiscalPeriod,currency,revenue,operatingIncome,netIncome,eps,pe,totalAssets,freeCashFlow,null,null,null,
-                    null,null,null,null,null,null);
+                    null,null,null,null,null,null,null,null);
         }
     }
 
-    public record FundamentalsBatchInput(String source, List<FundamentalsInput> periods) {
+    public enum ReportScope { COMPANY, SHARE }
+
+    public record FundamentalsBatchInput(String source, List<FundamentalsInput> periods, ReportScope scope, Long expectedRevision) {
+        public FundamentalsBatchInput(String source, List<FundamentalsInput> periods) {
+            this(source, periods, null, null);
+        }
     }
 
     public record Fundamentals(
@@ -83,7 +88,8 @@ public final class MarketModels {
             String revenue, String operatingIncome, String netIncome, String eps, String pe, String totalAssets, String freeCashFlow, LocalDate publishedOn, String yearEndPe,
             String bookValuePerShare, String dividendPerShare, String periodEndClose,
             String revenueGrowth, String operatingMargin, String netMargin,
-            String freeCashFlowMargin, String priceBook, String dividendYield
+            String freeCashFlowMargin, String priceBook, String dividendYield,
+            String companyRevision, String shareRevision, boolean corrected, LocalDate companyPublishedOn, LocalDate sharePublishedOn
     ) {
     }
 

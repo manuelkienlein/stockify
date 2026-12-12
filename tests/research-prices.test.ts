@@ -19,3 +19,19 @@ test('manual EUR marks fill or override individual days without hiding the impor
   assert.equal(market?.points[1]?.recordedAt, '2026-03-03T08:15:00Z')
   assert.deepEqual(market?.points.map(point => [point.hasOhlc, point.hasVolume]), [[true, true], [false, false], [false, false]])
 })
+
+test('research uses the selected daily prices even when the preferred feed changes between dates', async context => {
+  const items = [
+    { date: '2025-01-03', source: 'EODHD.X.US', currency: 'EUR', close: '101' },
+    { date: '2025-01-06', source: 'EODHD.X.F', currency: 'EUR', close: '103' },
+  ]
+  const runtime = globalThis as typeof globalThis & { $fetch: unknown }
+  const old = runtime.$fetch
+  runtime.$fetch = async (_path: string, opts: { query: { preferred: boolean } }) => {
+    assert.equal(opts.query.preferred, true)
+    return { items, total: items.length }
+  }
+  context.after(() => { runtime.$fetch = old })
+  const result = await fetchMarketQuotes('', 'fixture', new AbortController().signal, 'EUR', 'EODHD.X.US')
+  assert.deepEqual(result?.points.map(row => row.close), [101, 103])
+})

@@ -1,3 +1,4 @@
+import { checkMarketEvents } from './check-market-events.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 
@@ -19,12 +20,12 @@ async function request(path, {
   method = 'GET', body, status = 200, contentType, session = adminSession, csrf = true, withHeaders = false,
 } = {}) {
   const headers = {}
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (body !== undefined) headers['Content-Type'] = Buffer.isBuffer(body) ? 'application/octet-stream' : 'application/json'
   if (csrf && method !== 'GET') headers['X-Stockify-Request'] = '1'
   if (session) headers.Cookie = session
   const response = await fetch(new URL(path, baseUrl), {
     method, headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: Buffer.isBuffer(body) || body === undefined ? body : JSON.stringify(body),
     redirect: 'error',
     signal: AbortSignal.timeout(15_000),
   })
@@ -129,9 +130,16 @@ const importBody = {
 const bookingCount = importBody.transactions.length
 const importRequest = { method: 'POST', body: importBody }
 const deferredRequest = { method: 'POST', body: { ...importBody, transactions: importBody.transactions.filter(row => row.instrumentId) } }
+const uploaded = await request(importsPath + '/upload?filename=' + encodeURIComponent(importBody.filename), {
+  method: 'POST', body: Buffer.from('synthetic,original\r\n', 'utf8'),
+})
+assert.equal((await request(importsPath))[0].status, 'UPLOADED')
+deferredRequest.body.uploadId = uploaded.id
 const deferred = await request(importsPath, deferredRequest)
+assert.equal(deferred.batchId, uploaded.id)
+assert.equal(deferred.pendingId, uploaded.id)
 assert.equal(deferred.pending, bookingCount - 1)
-assert.equal((await request(importsPath, deferredRequest)).pendingId, deferred.pendingId)
+await request(importsPath, { ...deferredRequest, status: 409 })
 assert.equal((await request(transactionsPath)).total, 0)
 const catalogPath = '/api/v1/catalog/instruments/' + instrumentId
 await request(catalogPath, { method: 'POST', status: 204, body: {
@@ -154,7 +162,7 @@ await request(catalogPath + '/valuations', { method: 'POST', status: 204, body: 
 const preview = await request(`${importsPath}/preview`, importRequest)
 assert.deepEqual(preview, { added: bookingCount, duplicates: 0, conflicts: 0, batchId: null, conflictReferences: [], pending: 0, pendingId: null })
 assert.equal((await request(transactionsPath)).total, 0)
-assert.deepEqual(await request(importsPath), [])
+assert.equal((await request(importsPath))[0].status, 'PENDING')
 
 const commits = await Promise.all([request(importsPath, importRequest), request(importsPath, importRequest)])
 const [initial, repeated] = commits.sort((first, second) => second.added - first.added)
@@ -168,9 +176,13 @@ for (const commit of commits) {
   assert.deepEqual(commit.conflictReferences, [])
 }
 const batches = await request(importsPath)
-assert.deepEqual(new Set(batches.map(batch => batch.id)), new Set(commits.map(commit => commit.batchId)))
+assert.deepEqual(new Set(batches.map(batch => batch.id)), new Set([uploaded.id, ...commits.map(commit => commit.batchId)]))
 const resumed = await request(portfolioPath + '/pending-imports/' + deferred.pendingId + '/resume', { method: 'POST' })
 assert.equal(resumed.duplicates, bookingCount - 1)
+assert.equal(resumed.batchId, uploaded.id)
+const archived = (await request(importsPath)).find(batch => batch.id === uploaded.id)
+assert.ok(archived.hasOriginal)
+assert.equal(archived.status, 'COMPLETED')
 assert.deepEqual(await request(portfolioPath + '/pending-imports'), [])
 const ledger = await request(transactionsPath)
 assert.equal(ledger.total, bookingCount)
@@ -337,6 +349,11 @@ await request(transactionPath, { method: 'DELETE', status: 204 })
 const missing = await request(transactionPath, { status: 404, contentType: 'application/problem+json' })
 assert.equal(missing.status, 404)
 assert.equal((await request(transactionsPath)).total, bookingCount)
+assertDecimals(await request(summaryPath), { cash: '1163', interest: '0' })
+const duplicate = await request(transactionsPath, { method: 'POST', status: 201, body: manualBody })
+const voidPath = transactionsPath + '/' + duplicate.id + '/void'
+await request(voidPath, { method: 'POST', status: 400, body: { reason: 'E'.repeat(501) } })
+await request(voidPath, { method: 'POST', status: 204, body: { reason: 'Synthetic duplicate' } })
 assertDecimals(await request(summaryPath), { cash: '1163', interest: '0' })
 console.log('Manual booking and void passed')
 
@@ -521,7 +538,47 @@ assert.equal(comparison[0].instrumentId, instrumentId)
 assertDecimals(comparison[0], { peBefore: '14.5', peAfter: '11', closeBefore: '25', closeAfter: '101' })
 await request(catalogPath + '/valuations', { method: 'POST', status: 403, session: memberSession,
   body: { date: timedDate, source: 'MANUAL', peTtm: '20' } })
+// Stable issuer identity, isolated component updates, stale revisions and source precedence.
+const originalIssuer = await request(catalogPath)
+assert.ok(originalIssuer.issuerId)
+const otherClass = { ...importBody.instruments[0], id: 'class-b-' + suffix, symbol: 'CLASSB' }
+const otherClassPath = '/api/v1/catalog/instruments/' + otherClass.id
+await request(otherClassPath, { method: 'POST', status: 204, body: {
+  instrument: otherClass, issuer: 'Alternative spelling ' + suffix, secCik: originalIssuer.secCik,
+} })
+assert.equal((await request(otherClassPath)).issuerId, originalIssuer.issuerId)
+await request(catalogPath, { method: 'PUT', status: 204, body: { ...originalIssuer, issuer: 'Renamed issuer ' + suffix } })
+assert.equal((await request(otherClassPath)).issuer, 'Renamed issuer ' + suffix)
+const otherReports = '/api/v1/instruments/' + otherClass.id + '/fundamentals'
+const annualQuery = '?source=MANUAL&currency=USD&from=2024-12-31&to=2024-12-31'
+const before = (await request(fundamentalsPath + annualQuery)).items[0]
+const shareEdit = { source: 'MANUAL', scope: 'SHARE', expectedRevision: before.shareRevision,
+  periods: [{ ...annualFundamentals, revenue: '999999', eps: '12' }] }
+await request(fundamentalsPath, { method: 'PUT', body: shareEdit })
+await request(fundamentalsPath, { method: 'PUT', body: shareEdit, status: 409 })
+const after = (await request(fundamentalsPath + annualQuery)).items[0]
+assert.equal(after.companyRevision, before.companyRevision)
+assert.equal(after.eps, '12')
+assert.equal((await request(otherReports + annualQuery)).items[0].revenue, before.revenue)
+await request(fundamentalsPath + '/history?year=2024&period=FY&currency=USD&source=MANUAL', { session: memberSession, status: 403 })
+const revisions = await request(fundamentalsPath + '/history?year=2024&period=FY&currency=USD&source=MANUAL')
+assert.equal(revisions.filter(row => row.scope === 'SHARE').length, 2)
+assert.equal(revisions.filter(row => row.scope === 'COMPANY').length, 1)
+await request(fundamentalsPath, { method: 'POST', status: 409, body: {
+  source: 'MANUAL', periods: [{ ...annualFundamentals, periodEnd: '2024-09-30' }],
+} })
+const preferredDate = '2025-02-01'
+for (const [source, close] of [['EODHD.SMOKE.US', '100'], ['EODHD.SECOND.US', '102']]) {
+  await request(pricesPath, { method: 'POST', body: { source, currency: 'EUR', prices: [{ date: preferredDate, close }] } })
+}
+const preferred = await request(pricesPath + '?currency=EUR&from=' + preferredDate + '&preferred=true')
+assert.deepEqual(preferred.items.map(x => x.close), ['100'])
+assertDecimals((await request(summaryPath.replace('2024-12-31', preferredDate))).positions[0].valuation, { price: '100' })
+assert.equal((await request('/api/v1/instruments/' + instrumentId)).quoteSource, 'EODHD.SMOKE.US')
+console.log('Issuer identity, class isolation, revision checks and consistent quote selection passed')
 console.log('Roles, private ledger and watchlist, shared prices and portfolio P/E comparison passed')
+
+await checkMarketEvents(request, assertDecimals, memberSession)
 
 await request(`${authPath}/logout`, { method: 'POST', status: [200, 204], session: memberSession })
 await request(`${authPath}/me`, { status: 401, session: memberSession })

@@ -44,10 +44,17 @@ public final class LedgerModels {
         }
     }
 
+    public record ForeignBooking(EntryInput booking, BigDecimal eurPerUnit) {}
+    public record Settlement(String currency, BigDecimal amount, BigDecimal fee, BigDecimal unitPrice,
+                             BigDecimal eurPerUnit) {}
+    public record Split(UUID actionId, String instrumentId, LocalDate exDate, int newUnits, int oldUnits,
+                        String source, String beforeUnits, String afterUnits, String state, UUID entryId) {}
+    public record ApplySplit(BigDecimal expectedUnits) {}
+
     public record Entry(
         UUID id, long sequence, String portfolioId, String instrumentId, LocalDate date, OffsetDateTime timestamp,
         BookingType type, BigDecimal amount, BigDecimal fee, BigDecimal quantity, BigDecimal unitPrice,
-        String currency, Source source, String externalReference, String note, UUID importBatchId
+        String currency, Source source, String externalReference, String note, UUID importBatchId, Settlement settlement, UUID corporateActionId
     ) {
         EntryInput input() {
             return new EntryInput(instrumentId, date, timestamp, type, amount, fee, quantity, unitPrice,
@@ -62,13 +69,16 @@ public final class LedgerModels {
     }
 
     public record ImportInput(String filename, Source source, List<InstrumentInput> instruments,
-                              List<EntryInput> transactions) {
+                              List<EntryInput> transactions, UUID uploadId) {
+        public ImportInput(String filename, Source source, List<InstrumentInput> instruments, List<EntryInput> transactions) {
+            this(filename, source, instruments, transactions, null);
+        }
     }
 
     public record ImportResult(int added, int duplicates, int conflicts, UUID batchId, List<String> conflictReferences, int pending, UUID pendingId) {
     }
 
     public record ImportBatch(UUID id, String portfolioId, Source source, String filename, OffsetDateTime receivedAt,
-                              int added, int duplicates, int conflicts) {
+                              int added, int duplicates, int conflicts, String status, boolean hasOriginal) {
     }
 }

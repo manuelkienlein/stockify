@@ -1,5 +1,6 @@
 package de.stockify.ledger;
 
+import de.stockify.shared.ApiProblem;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -24,12 +25,15 @@ import static de.stockify.ledger.LedgerModels.*;
 class LedgerRepository {
     private static final String ENTRY_COLUMNS = """
         id, sequence, portfolio_id, instrument_id, booking_date, booked_at, type, amount,
-        fee, quantity, unit_price, currency, source, external_reference, note, import_batch_id
+        fee, quantity, unit_price, currency_code(currency_id) AS currency, source, external_reference, note, import_batch_id,
+        corporate_action_id, currency_code(original_currency_id) AS original_currency, original_amount,
+        original_fee, original_unit_price, eur_per_unit
         """;
     private static final String INSERT_ENTRY = """
         INSERT INTO ledger_entry (id, portfolio_id, instrument_id, booking_date, booked_at, type, amount,
-                                  fee, quantity, unit_price, currency, source, external_reference, note, import_batch_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                  fee, quantity, unit_price, currency_id, source, external_reference, note, import_batch_id,
+                                  original_currency_id,original_amount,original_fee,original_unit_price,eur_per_unit,corporate_action_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, resolve_currency(?), ?, ?, ?, ?, resolve_currency(?), ?, ?, ?, ?, ?)
         """;
     private final DataSource dataSource;
 
@@ -47,13 +51,17 @@ class LedgerRepository {
         try (Connection connection = dataSource.getConnection()) {
             return operation.execute(connection);
         } catch (SQLException exception) {
+            if ("P6001".equals(exception.getSQLState()))
+                throw ApiProblem.conflict("Diese Änderung betrifft einen gebuchten Split. Prüfe den Bestand und storniere den betroffenen Split vor der Korrektur.");
+            if ("23514".equals(exception.getSQLState()))
+                throw ApiProblem.badRequest("Unbekannte Währung oder ungültige Buchungsdaten.");
             throw new IllegalStateException("Ledger database operation failed", exception);
         }
     }
 
     List<Portfolio> portfolios(Connection connection, UUID ownerId) throws SQLException {
         try (var statement = connection.prepareStatement("""
-            SELECT id, name, base_currency, created_at FROM portfolio WHERE owner_id = ? ORDER BY name, id
+            SELECT id, name, currency_code(base_currency_id) AS base_currency, created_at FROM portfolio WHERE owner_id = ? ORDER BY name, id
             """)) {
             statement.setObject(1, ownerId);
             List<Portfolio> results = new ArrayList<>();
@@ -67,7 +75,7 @@ class LedgerRepository {
     }
 
     Optional<Portfolio> portfolio(Connection connection, String id, boolean lock) throws SQLException {
-        String query = "SELECT id, name, base_currency, created_at FROM portfolio WHERE id = ?";
+        String query = "SELECT id, name, currency_code(base_currency_id) AS base_currency, created_at FROM portfolio WHERE id = ?";
         if (lock) {
             query += " FOR UPDATE";
         }
@@ -81,8 +89,8 @@ class LedgerRepository {
 
     Optional<Portfolio> insertPortfolio(Connection connection, UUID ownerId, PortfolioInput input) throws SQLException {
         try (var statement = connection.prepareStatement("""
-            INSERT INTO portfolio (id, name, base_currency, owner_id) VALUES (?, ?, ?, ?)
-            ON CONFLICT (id) DO NOTHING RETURNING id, name, base_currency, created_at
+            INSERT INTO portfolio (id, name, base_currency_id, owner_id) VALUES (?, ?, resolve_currency(?), ?)
+            ON CONFLICT (id) DO NOTHING RETURNING id, name, currency_code(base_currency_id) AS base_currency, created_at
             """)) {
             statement.setString(1, input.id());
             statement.setString(2, input.name());
@@ -107,9 +115,9 @@ class LedgerRepository {
             SELECT page.*, result.total
             FROM (SELECT count(*) AS total FROM filtered) result
             LEFT JOIN LATERAL (
-                SELECT * FROM filtered ORDER BY booking_date, booked_at NULLS LAST, sequence LIMIT ? OFFSET ?
+                SELECT * FROM filtered ORDER BY booking_date, corporate_action_id IS NULL, booked_at NULLS LAST, sequence LIMIT ? OFFSET ?
             ) page ON true
-            ORDER BY page.booking_date, page.booked_at NULLS LAST, page.sequence
+            ORDER BY page.booking_date, page.corporate_action_id IS NULL, page.booked_at NULLS LAST, page.sequence
             """.formatted(ENTRY_COLUMNS, conditions);
         parameters.add(filter.limit());
         parameters.add(filter.offset());
@@ -198,9 +206,10 @@ class LedgerRepository {
         }
     }
 
-    Entry insertManual(Connection connection, String portfolioId, EntryInput input) throws SQLException {
+    Entry insertManual(Connection connection, String portfolioId, EntryInput input, Settlement settlement, UUID actionId)
+            throws SQLException {
         try (var statement = connection.prepareStatement(INSERT_ENTRY + " RETURNING " + ENTRY_COLUMNS)) {
-            bindInsert(statement, portfolioId, Source.MANUAL, null, input);
+            bindInsert(statement, portfolioId, Source.MANUAL, null, input, settlement, actionId);
             try (var rows = statement.executeQuery()) {
                 if (!rows.next()) {
                     throw new IllegalStateException("Inserted manual transaction did not return a row");
@@ -210,6 +219,21 @@ class LedgerRepository {
         }
     }
 
+    List<Split> splits(Connection connection, String portfolioId) throws SQLException {
+        var result = new ArrayList<Split>();
+        try (var stmt=connection.prepareStatement("SELECT * FROM portfolio_splits(?) ORDER BY ex_date,instrument_id")) {
+            stmt.setString(1,portfolioId);
+            try (var rows=stmt.executeQuery()) {
+                while (rows.next()) result.add(new Split(rows.getObject("action_id",UUID.class),rows.getString("instrument_id"),
+                    rows.getObject("ex_date",LocalDate.class),rows.getInt("new_units"),rows.getInt("old_units"),
+                    rows.getString("provider_source"),rows.getBigDecimal("before_units").stripTrailingZeros().toPlainString(),
+                    rows.getBigDecimal("after_units").stripTrailingZeros().toPlainString(),rows.getString("state"),
+                    rows.getObject("entry_id",UUID.class)));
+            }
+        }
+        return result;
+    }
+
     void insertImported(Connection connection, String portfolioId, Source source, UUID batchId, List<EntryInput> inputs)
         throws SQLException {
         if (inputs.isEmpty()) {
@@ -217,19 +241,22 @@ class LedgerRepository {
         }
         try (var statement = connection.prepareStatement(INSERT_ENTRY)) {
             for (EntryInput input : inputs) {
-                bindInsert(statement, portfolioId, source, batchId, input);
+                bindInsert(statement, portfolioId, source, batchId, input, null, null);
                 statement.addBatch();
             }
             statement.executeBatch();
         }
     }
 
-    boolean voidEntry(Connection connection, String portfolioId, UUID id) throws SQLException {
+    boolean voidEntry(Connection connection, String portfolioId, UUID id, UUID userId, String reason) throws SQLException {
         try (var statement = connection.prepareStatement("""
-            UPDATE ledger_entry SET voided_at = CURRENT_TIMESTAMP WHERE portfolio_id = ? AND id = ? AND voided_at IS NULL
+            UPDATE ledger_entry SET voided_at = CURRENT_TIMESTAMP, voided_by = ?, void_reason = ?
+            WHERE portfolio_id = ? AND id = ? AND voided_at IS NULL
             """)) {
-            statement.setString(1, portfolioId);
-            statement.setObject(2, id);
+            statement.setObject(1, userId);
+            statement.setString(2, reason);
+            statement.setString(3, portfolioId);
+            statement.setObject(4, id);
             return statement.executeUpdate() == 1;
         }
     }
@@ -240,7 +267,7 @@ class LedgerRepository {
         var result=new HashMap<BrokerKey,String>();
         if (ids.isEmpty()) return result;
         var array=c.createArrayOf("varchar",ids.toArray());
-        try(var s=c.prepareStatement("SELECT broker_id,broker_name,instrument_id FROM broker_instrument_alias WHERE source=? AND broker_id=ANY(?)")) {
+        try(var s=c.prepareStatement("SELECT broker_id,broker_name,instrument_id FROM instrument_broker_alias WHERE source=? AND broker_id=ANY(?)")) {
             s.setString(1,source.name());
             s.setArray(2,array);
             try(var r=s.executeQuery()) {
@@ -258,7 +285,8 @@ class LedgerRepository {
         var idArray = connection.createArrayOf("varchar", ids.toArray());
         var isinArray = connection.createArrayOf("varchar", isins.toArray());
         try (var statement = connection.prepareStatement("""
-            SELECT id, isin, symbol, name, kind, currency, sector, country FROM instrument
+            SELECT id, isin, symbol, name, kind, currency_code(currency_id) AS currency, (SELECT name FROM sector WHERE id=instrument.sector_id) sector,
+                   (SELECT name FROM country WHERE id=instrument.country_id) country FROM instrument
             WHERE id = ANY (?) OR isin = ANY (?)
             """)) {
             statement.setArray(1, idArray);
@@ -279,26 +307,56 @@ class LedgerRepository {
         }
     }
 
-    void insertBatch(Connection connection, UUID id, String portfolioId, Source source, String filename, ImportResult result)
-        throws SQLException {
-        try (var statement = connection.prepareStatement("""
-            INSERT INTO import_batch (id, portfolio_id, source, filename, inserted_count, duplicate_count, conflict_count)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """)) {
-            statement.setObject(1, id);
-            statement.setString(2, portfolioId);
-            statement.setString(3, source.name());
-            statement.setString(4, filename);
-            statement.setInt(5, result.added());
-            statement.setInt(6, result.duplicates());
-            statement.setInt(7, result.conflicts());
-            statement.executeUpdate();
+    UUID createBatch(Connection c, String portfolio, Source source, String filename, byte[] original) throws SQLException {
+        UUID id = UUID.randomUUID();
+        try (var stmt = c.prepareStatement("""
+                INSERT INTO import_batch(id,portfolio_id,source,filename,original_csv,status,inserted_count,duplicate_count,conflict_count)
+                VALUES (?,?,?,?,?,'UPLOADED',0,0,0)
+                """)) {
+            stmt.setObject(1,id);
+            stmt.setString(2,portfolio);
+            stmt.setString(3,source.name());
+            stmt.setString(4,filename);
+            stmt.setBytes(5,original);
+            stmt.executeUpdate();
+        }
+        return id;
+    }
+
+    void finishBatch(Connection c, String portfolio, UUID id, Source source, ImportResult result) throws SQLException {
+        try (var stmt = c.prepareStatement("""
+                UPDATE import_batch SET source=?, status=?, inserted_count=inserted_count+?,
+                    duplicate_count=duplicate_count+?, conflict_count=conflict_count+?,
+                    pending_payload=CASE WHEN ? THEN pending_payload ELSE NULL END WHERE portfolio_id=? AND id=?
+                """)) {
+            stmt.setString(1,source.name());
+            stmt.setString(2,result.pending()>0 ? "PENDING" : "COMPLETED");
+            stmt.setInt(3,result.added());
+            stmt.setInt(4,result.duplicates());
+            stmt.setInt(5,result.conflicts());
+            stmt.setBoolean(6,result.pending()>0);
+            stmt.setString(7,portfolio);
+            stmt.setObject(8,id);
+            stmt.executeUpdate();
+        }
+    }
+
+    void claimUpload(Connection c, String portfolio, UUID id, String filename) throws SQLException {
+        try (var stmt = c.prepareStatement("""
+                SELECT id FROM import_batch WHERE portfolio_id=? AND id=? AND filename=? AND status='UPLOADED' FOR UPDATE
+                """)) {
+            stmt.setString(1,portfolio);
+            stmt.setObject(2,id);
+            stmt.setString(3,filename);
+            try (var row=stmt.executeQuery()) {
+                if (!row.next()) throw de.stockify.shared.ApiProblem.conflict("Upload unbekannt oder bereits verarbeitet.");
+            }
         }
     }
 
     List<ImportBatch> batches(Connection connection, String portfolioId, int limit, int offset) throws SQLException {
         try (var statement = connection.prepareStatement("""
-            SELECT id, portfolio_id, source, filename, received_at, inserted_count, duplicate_count, conflict_count
+            SELECT id, portfolio_id, source, filename, received_at, inserted_count, duplicate_count, conflict_count, status, original_csv IS NOT NULL AS has_original
             FROM import_batch WHERE portfolio_id = ? ORDER BY received_at DESC, id LIMIT ? OFFSET ?
             """)) {
             statement.setString(1, portfolioId);
@@ -310,7 +368,7 @@ class LedgerRepository {
                     result.add(new ImportBatch(rows.getObject("id", UUID.class), rows.getString("portfolio_id"),
                         Source.valueOf(rows.getString("source")), rows.getString("filename"),
                         rows.getObject("received_at", OffsetDateTime.class), rows.getInt("inserted_count"),
-                        rows.getInt("duplicate_count"), rows.getInt("conflict_count")));
+                        rows.getInt("duplicate_count"), rows.getInt("conflict_count"), rows.getString("status"), rows.getBoolean("has_original")));
                 }
                 return List.copyOf(result);
             }
@@ -324,7 +382,8 @@ class LedgerRepository {
         }
     }
 
-    private static void bindInsert(PreparedStatement statement, String portfolioId, Source source, UUID batchId, EntryInput row)
+    private static void bindInsert(PreparedStatement statement, String portfolioId, Source source, UUID batchId, EntryInput row,
+                                   Settlement original, UUID actionId)
         throws SQLException {
         statement.setObject(1, UUID.randomUUID());
         statement.setString(2, portfolioId);
@@ -341,6 +400,12 @@ class LedgerRepository {
         statement.setString(13, row.externalReference());
         statement.setString(14, row.note());
         statement.setObject(15, batchId);
+        statement.setString(16, original == null ? null : original.currency());
+        statement.setBigDecimal(17, original == null ? null : original.amount());
+        statement.setBigDecimal(18, original == null ? null : original.fee());
+        statement.setBigDecimal(19, original == null ? null : original.unitPrice());
+        statement.setBigDecimal(20, original == null ? null : original.eurPerUnit());
+        statement.setObject(21, actionId);
     }
 
     private static Portfolio portfolio(ResultSet row) throws SQLException {
@@ -349,11 +414,15 @@ class LedgerRepository {
     }
 
     private static Entry entry(ResultSet row) throws SQLException {
+        String currency = row.getString("original_currency");
+        var settlement = currency == null ? null : new Settlement(currency, row.getBigDecimal("original_amount"),
+            row.getBigDecimal("original_fee"),row.getBigDecimal("original_unit_price"),row.getBigDecimal("eur_per_unit"));
         return new Entry(row.getObject("id", UUID.class), row.getLong("sequence"), row.getString("portfolio_id"),
             row.getString("instrument_id"), row.getObject("booking_date", LocalDate.class),
             row.getObject("booked_at", OffsetDateTime.class), BookingType.valueOf(row.getString("type")),
             row.getBigDecimal("amount"), row.getBigDecimal("fee"), row.getBigDecimal("quantity"),
             row.getBigDecimal("unit_price"), row.getString("currency"), Source.valueOf(row.getString("source")),
-            row.getString("external_reference"), row.getString("note"), row.getObject("import_batch_id", UUID.class));
+            row.getString("external_reference"), row.getString("note"), row.getObject("import_batch_id", UUID.class),
+            settlement, row.getObject("corporate_action_id",UUID.class));
     }
 }

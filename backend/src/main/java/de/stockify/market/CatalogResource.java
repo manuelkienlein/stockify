@@ -54,6 +54,11 @@ public class CatalogResource {
         store.valuation(id, input);
     }
 
+    @GET @Path("references")
+    public References references() {
+        return store.references();
+    }
+
     @GET
     @Path("organizations")
     public List<Organization> organizations() {
@@ -81,17 +86,4 @@ public class CatalogResource {
         store.resolve(id, item);
     }
 
-    @GET
-    @Path("legacy-prices")
-    public List<LegacyPrice> legacy() {
-        account.requireAdmin();
-        return store.legacy();
-    }
-
-    @POST
-    @Path("legacy-prices/{id}/publish")
-    public void publish(@PathParam("id") long id) {
-        account.requireAdmin();
-        store.publish(id);
-    }
 }

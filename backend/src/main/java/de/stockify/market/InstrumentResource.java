@@ -80,6 +80,7 @@ public class InstrumentResource {
             @QueryParam("to") String to,
             @QueryParam("source") String source,
             @QueryParam("currency") String currency,
+            @QueryParam("preferred") @DefaultValue("false") boolean preferred,
             @QueryParam("offset") @DefaultValue("0") int offset,
             @QueryParam("limit") @DefaultValue("100") int limit
     ) {
@@ -92,7 +93,7 @@ public class InstrumentResource {
         return market.prices(
                 MarketValidation.instrumentId(instrumentId), start, end,
                 source == null ? null : MarketValidation.source(source),
-                currency == null ? null : MarketValidation.currency(currency), offset, limit
+                currency == null ? null : MarketValidation.currency(currency), offset, limit, preferred
         );
     }
 

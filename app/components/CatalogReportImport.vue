@@ -7,12 +7,16 @@ import type { FinancialPeriod } from '~/utils/research-backend'
 type Report = Omit<FinancialPeriod, 'source'>
 interface Preview { previewId: string; source: string; issuer: string; periods: Report[] }
 
-const props = defineProps<{ id: string; knownCik?: string }>()
+const props = defineProps<{ id: string; knownCik?: string; secPending: boolean }>()
 const emit = defineEmits<{ imported: [report: FinancialPeriod] }>()
 const { apiBase } = usePortfolio()
 const api = catalogClient(apiBase)
 const path = computed(() => '/api/v1/instruments/' + encodeURIComponent(props.id) + '/fundamentals')
-const provider = ref<'SEC' | 'EODHD'>('SEC')
+const provider = ref<'SEC' | 'EODHD'>(props.secPending ? 'EODHD' : 'SEC')
+watch(() => props.secPending, pending => {
+  clearPreview()
+  if (pending) provider.value = 'EODHD'
+})
 const cik = ref('')
 const preview = ref<Preview>()
 const selected = ref<string[]>([])
@@ -57,7 +61,7 @@ async function saveReports() {
       method: 'POST', body: { previewId, periods },
     })
     clearPreview()
-    status.value = upserted === 1 ? '1 Bericht gespeichert.' : `${upserted} Berichte gespeichert.`
+    status.value = upserted === 0 ? 'Alle ausgewählten Berichte sind bereits aktuell.' : upserted === 1 ? '1 Bericht gespeichert.' : `${upserted} Berichte gespeichert.`
     if (rows[0]) emit('imported', { ...rows[0], source })
   } catch (e) { issue.value = catalogError(e) } finally { busy.value = undefined }
 }
@@ -68,7 +72,7 @@ async function saveReports() {
     <form class="import-controls" @submit.prevent="fetchReports">
       <label>Datenquelle
         <select v-model="provider" :disabled="!!busy" @change="clearPreview">
-          <option value="SEC">SEC EDGAR · Jahres- und Quartalszahlen</option>
+          <option value="SEC" :disabled="secPending">{{ secPending ? 'SEC EDGAR · CIK zuerst prüfen' : 'SEC EDGAR · Jahres- und Quartalszahlen' }}</option>
           <option value="EODHD">EODHD · Jahreszahlen</option>
         </select>
       </label>

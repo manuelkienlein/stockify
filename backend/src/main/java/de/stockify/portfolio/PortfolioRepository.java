@@ -26,16 +26,17 @@ import static de.stockify.portfolio.PortfolioViews.Valuation;
 class PortfolioRepository {
     private static final String ENTRIES = """
             SELECT l.id, l.sequence, l.booking_date, l.booked_at, l.type, l.amount, l.fee,
-                   l.quantity, l.unit_price, l.source, i.id AS instrument_id, i.symbol, i.name, i.kind
+                   l.quantity, l.unit_price, l.source, l.corporate_action_id IS NOT NULL AS opening_split,
+                   i.id AS instrument_id, i.symbol, i.name, i.kind
               FROM ledger_entry l
               LEFT JOIN instrument i ON i.id = l.instrument_id
              WHERE l.portfolio_id = ? AND l.booking_date <= ? AND l.voided_at IS NULL
-             ORDER BY l.booking_date, l.booked_at NULLS LAST, l.sequence
+             ORDER BY l.booking_date, l.corporate_action_id IS NULL, l.booked_at NULLS LAST, l.sequence
             """;
 
     private static final String PRICE_SCOPE = """
-              FROM instrument_price p
-             WHERE p.currency = ? AND p.quote_date <= ?
+              FROM eur_instrument_price p
+             WHERE p.quote_date <= ?
                AND EXISTS (
                    SELECT 1 FROM ledger_entry l
                     WHERE l.portfolio_id = ? AND l.instrument_id = p.instrument_id
@@ -43,13 +44,15 @@ class PortfolioRepository {
                )
             """;
     private static final String PRICE_PREFERENCE = """
-            CASE WHEN upper(p.source) = 'MANUAL' THEN 0 ELSE 1 END, p.created_at DESC, p.source
+            (p.original_currency = 'EUR') DESC, p.priority, p.feed_id
             """;
     private static final String PRICES = """
-            SELECT DISTINCT ON (p.instrument_id) p.instrument_id, p.quote_date, p.source, p.close_price
+            SELECT DISTINCT ON (p.instrument_id) p.instrument_id, p.quote_date, p.source, p.close_price,
+                   p.original_currency, p.original_price, p.eur_per_unit, p.rate_date, p.fx_source
             """ + PRICE_SCOPE + "ORDER BY p.instrument_id, p.quote_date DESC, " + PRICE_PREFERENCE;
     private static final String DAILY_PRICES = """
-            SELECT DISTINCT ON (p.instrument_id, p.quote_date) p.instrument_id, p.quote_date, p.source, p.close_price
+            SELECT DISTINCT ON (p.instrument_id, p.quote_date) p.instrument_id, p.quote_date, p.source, p.close_price,
+                   p.original_currency, p.original_price, p.eur_per_unit, p.rate_date, p.fx_source
             """ + PRICE_SCOPE + "AND p.quote_date >= ? ORDER BY p.instrument_id, p.quote_date, " + PRICE_PREFERENCE;
 
     @Inject DataSource dataSource;
@@ -65,12 +68,12 @@ class PortfolioRepository {
     Snapshot load(String portfolioId, LocalDate through, boolean includePrices) {
         return readSnapshot(portfolioId, (connection, currency) -> new Snapshot(currency,
                 entries(connection, portfolioId, through),
-                includePrices ? prices(connection, portfolioId, currency, through) : Map.of()));
+                includePrices ? prices(connection, portfolioId, through) : Map.of()));
     }
 
     HistorySnapshot history(String portfolioId, LocalDate from, LocalDate to) {
         return readSnapshot(portfolioId, (connection, currency) -> new HistorySnapshot(entries(connection, portfolioId, to),
-                dailyPrices(connection, portfolioId, currency, from.minusDays(PortfolioHistory.MAX_QUOTE_AGE_DAYS), to)));
+                dailyPrices(connection, portfolioId, from.minusDays(PortfolioHistory.MAX_QUOTE_AGE_DAYS), to)));
     }
 
     HistorySnapshot annualHistory(String portfolioId, LocalDate to) {
@@ -78,7 +81,7 @@ class PortfolioRepository {
             var ledger = entries(connection, portfolioId, to);
             if (ledger.isEmpty()) return new HistorySnapshot(ledger, List.of());
             var start = PortfolioAnnualComparison.openingDate(ledger.getFirst().date().getYear());
-            return new HistorySnapshot(ledger, dailyPrices(connection, portfolioId, currency,
+            return new HistorySnapshot(ledger, dailyPrices(connection, portfolioId,
                     start.minusDays(PortfolioHistory.MAX_QUOTE_AGE_DAYS), to));
         });
     }
@@ -107,7 +110,7 @@ class PortfolioRepository {
     }
 
     private String currency(Connection connection, String portfolioId) throws SQLException {
-        try (var statement = connection.prepareStatement("SELECT base_currency FROM portfolio WHERE id = ?")) {
+        try (var statement = connection.prepareStatement("SELECT currency_code(base_currency_id) AS base_currency FROM portfolio WHERE id = ?")) {
             statement.setString(1, portfolioId);
             try (var result = statement.executeQuery()) {
                 if (!result.next()) throw ApiProblem.notFound("Portfolio not found.");
@@ -129,17 +132,18 @@ class PortfolioRepository {
                     entries.add(new Entry(result.getObject("id", UUID.class), result.getLong("sequence"),
                             result.getObject("booking_date", LocalDate.class), result.getObject("booked_at", OffsetDateTime.class),
                             Type.valueOf(result.getString("type")), result.getBigDecimal("amount"), result.getBigDecimal("fee"),
-                            result.getBigDecimal("quantity"), result.getBigDecimal("unit_price"), result.getString("source"), instrument));
+                            result.getBigDecimal("quantity"), result.getBigDecimal("unit_price"), result.getString("source"), instrument,
+                            result.getBoolean("opening_split")));
                 }
             }
         }
         return entries;
     }
 
-    private Map<String, Valuation> prices(Connection connection, String portfolioId, String currency, LocalDate through) throws SQLException {
+    private Map<String, Valuation> prices(Connection connection, String portfolioId, LocalDate through) throws SQLException {
         var prices = new HashMap<String, Valuation>();
         try (var statement = connection.prepareStatement(PRICES)) {
-            bindPrices(statement, portfolioId, currency, through);
+            bindPrices(statement, portfolioId, through);
             try (var result = statement.executeQuery()) {
                 while (result.next()) {
                     prices.put(result.getString("instrument_id"), marketPrice(result));
@@ -149,12 +153,12 @@ class PortfolioRepository {
         return prices;
     }
 
-    private List<PortfolioHistory.Quote> dailyPrices(Connection connection, String portfolioId, String currency,
+    private List<PortfolioHistory.Quote> dailyPrices(Connection connection, String portfolioId,
                                                      LocalDate from, LocalDate to) throws SQLException {
         var quotes = new ArrayList<PortfolioHistory.Quote>();
         try (var statement = connection.prepareStatement(DAILY_PRICES)) {
-            bindPrices(statement, portfolioId, currency, to);
-            statement.setObject(5, from);
+            bindPrices(statement, portfolioId, to);
+            statement.setObject(4, from);
             try (var result = statement.executeQuery()) {
                 while (result.next()) quotes.add(new PortfolioHistory.Quote(result.getString("instrument_id"), marketPrice(result)));
             }
@@ -162,16 +166,19 @@ class PortfolioRepository {
         return quotes;
     }
 
-    private static void bindPrices(PreparedStatement statement, String portfolioId, String currency, LocalDate to)
+    private static void bindPrices(PreparedStatement statement, String portfolioId, LocalDate to)
             throws SQLException {
-        statement.setString(1, currency);
-        statement.setObject(2, to);
-        statement.setString(3, portfolioId);
-        statement.setObject(4, to);
+        statement.setObject(1, to);
+        statement.setString(2, portfolioId);
+        statement.setObject(3, to);
     }
 
     private static Valuation marketPrice(ResultSet result) throws SQLException {
+        var rate = result.getBigDecimal("eur_per_unit");
+        var fx = rate == null ? null : new PortfolioViews.FxConversion(result.getString("original_currency"),
+                result.getBigDecimal("original_price"), rate, result.getObject("rate_date", LocalDate.class),
+                result.getString("fx_source"));
         return new Valuation(result.getBigDecimal("close_price"), result.getObject("quote_date", LocalDate.class),
-                "MARKET", result.getString("source"), false);
+                "MARKET", result.getString("source"), false, fx);
     }
 }

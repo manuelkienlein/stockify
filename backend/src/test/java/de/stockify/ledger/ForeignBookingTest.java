@@ -1,0 +1,42 @@
+package de.stockify.ledger;
+
+import de.stockify.shared.ApiProblem;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+
+import static de.stockify.ledger.LedgerModels.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ForeignBookingTest {
+    private static ForeignBooking buy(String currency, String rate) {
+        return new ForeignBooking(new EntryInput("stock", LocalDate.of(2024, 1, 5), null, BookingType.BUY,
+                new BigDecimal("25.005"), new BigDecimal("1.05"), BigDecimal.ONE, new BigDecimal("25.005"),
+                currency, "reference", "note"), new BigDecimal(rate));
+    }
+
+    @Test
+    void roundsCashAndFeeSeparatelyAndPreservesTheOriginal() {
+        var converted = LedgerValidation.foreign(buy("usd", "0.9"));
+        var booked = converted.booked();
+        assertEquals("EUR", booked.currency());
+        assertEquals(new BigDecimal("22.5"), booked.amount());
+        assertEquals(new BigDecimal("0.95"), booked.fee());
+        assertEquals(new BigDecimal("22.5045"), booked.unitPrice());
+        assertEquals("reference", booked.externalReference());
+        assertEquals("USD", converted.original().currency());
+        assertEquals(new BigDecimal("25.005"), converted.original().amount());
+        assertTrue(ImportPlan.sameSettlement(converted.original(), LedgerValidation.foreign(buy("USD", "0.900")).original()));
+        assertFalse(ImportPlan.sameSettlement(converted.original(), LedgerValidation.foreign(buy("CAD", "0.9")).original()));
+    }
+
+    @Test
+    void rejectsZeroNegativeExcessivelyPreciseOrUnrepresentableConversion() {
+        for (String invalid : new String[]{"0", "-1", "0.1234567890123456789", "0.00001", "99999999999999999999"}) {
+            assertThrows(ApiProblem.class, () -> LedgerValidation.foreign(buy("USD", invalid)));
+        }
+        assertThrows(ApiProblem.class, () -> LedgerValidation.foreign(buy("EUR", "1")));
+        assertThrows(ApiProblem.class, () -> LedgerValidation.foreign(null));
+    }
+}

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { compareTransactions, transactionLabels, type Transaction } from '~/utils/portfolio-data'
 import { longDate, money, numberFormat, shortDate } from '~/utils/format'
+import { catalogError } from '~/utils/catalog'
 import { exportTransactionCsv } from '~/utils/transaction-csv'
 
 const { assets, transactions, lastBrokerImport, removeTransaction } = usePortfolio()
@@ -10,6 +11,7 @@ const toast = useToast()
 const manualOpen = ref(false)
 const importOpen = ref(false)
 const deleteOpen = ref(false)
+const voidReason = ref('')
 const deleteCandidate = ref<Transaction>()
 const deleting = ref(false)
 const term = ref('')
@@ -127,6 +129,7 @@ function exportRows() {
 }
 
 function confirmDelete(transaction: Transaction) {
+  voidReason.value = ''
   deleteCandidate.value = transaction
   deleteOpen.value = true
 }
@@ -135,11 +138,11 @@ async function deleteEntry() {
   if (!deleteCandidate.value || deleting.value) return
   deleting.value = true
   try {
-    if (!await removeTransaction(deleteCandidate.value.id)) throw new Error()
+    if (!await removeTransaction(deleteCandidate.value.id, voidReason.value.trim())) throw new Error()
     deleteOpen.value = false
-    toast.add({ title: 'Buchung gelöscht', icon: 'i-lucide-trash-2' })
-  } catch {
-    toast.add({ title: 'Buchung konnte nicht gelöscht werden', color: 'error' })
+    toast.add({ title: 'Buchung storniert', icon: 'i-lucide-trash-2' })
+  } catch (error) {
+    toast.add({ title: 'Buchung konnte nicht storniert werden', description: catalogError(error), color: 'error' })
   } finally {
     deleting.value = false
   }
@@ -159,6 +162,7 @@ async function deleteEntry() {
       </div>
     </header>
 
+    <PortfolioSplits />
     <div v-if="lastBrokerImport" class="surface broker-last-import">
       <span class="transaction-icon" data-tone="green"><UIcon name="i-lucide-file-check" /></span>
       <div>
@@ -212,6 +216,12 @@ async function deleteEntry() {
                   <div class="transaction-asset-label">
                     <NuxtLink v-if="assetFor(transaction)" :to="`/research/${transaction.assetId}`">{{ assetFor(transaction)?.name }}</NuxtLink>
                     <strong v-else>Verrechnungskonto</strong>
+                    <small v-if="transaction.settlement" class="transaction-original">
+                      Brutto {{ transaction.settlement.amount }} {{ transaction.settlement.currency }}
+                      <template v-if="transaction.settlement.unitPrice"> · Kurs {{ transaction.settlement.unitPrice }} {{ transaction.settlement.currency }}</template>
+                      · Gebühr {{ transaction.settlement.fee }} {{ transaction.settlement.currency }}<br>
+                      {{ transaction.settlement.eurPerUnit }} EUR je Einheit
+                    </small>
                     <small v-if="assetFor(transaction) || transaction.note" :title="transaction.note">{{ assetFor(transaction)?.symbol }}{{ assetFor(transaction) && transaction.note ? ' · ' : '' }}{{ transaction.note }}</small>
                   </div>
                 </div>
@@ -221,7 +231,7 @@ async function deleteEntry() {
               <td class="transaction-number">{{ transaction.fee ? money(transaction.fee) : '—' }}</td>
               <td class="transaction-number transaction-amount" :class="{ 'transaction-inflow': netAmount(transaction) > 0 }">{{ signedAmount(transaction) }}</td>
               <td class="transaction-source">{{ transactionSource(transaction) }}</td>
-              <td><UButton icon="i-lucide-trash-2" color="neutral" variant="ghost" size="sm" :aria-label="`Buchung vom ${shortDate(transaction.date)} löschen`" @click="confirmDelete(transaction)" /></td>
+              <td><UButton icon="i-lucide-trash-2" color="neutral" variant="ghost" size="sm" :aria-label="`Buchung vom ${shortDate(transaction.date)} stornieren`" @click="confirmDelete(transaction)" /></td>
             </tr>
           </tbody>
         </table>
@@ -246,11 +256,16 @@ async function deleteEntry() {
     <TransactionsManual v-model:open="manualOpen" />
     <PendingImports />
     <TransactionsImport v-model:open="importOpen" />
-    <UModal v-model:open="deleteOpen" title="Buchung löschen?" :dismissible="!deleting" :close="!deleting" :description="deleteCandidate ? `${transactionLabels[deleteCandidate.type]} vom ${longDate(deleteCandidate.date)} wird aus dem Transaktionsbuch entfernt. Der Depotwert wird anschließend neu berechnet.` : 'Die Buchung wird aus dem Transaktionsbuch entfernt.'">
+    <UModal v-model:open="deleteOpen" title="Buchung stornieren?" :dismissible="!deleting" :close="!deleting" :description="deleteCandidate ? `${transactionLabels[deleteCandidate.type]} vom ${longDate(deleteCandidate.date)} wird storniert und bleibt im Buchungsjournal nachvollziehbar. Der Depotwert wird anschließend neu berechnet.` : 'Die Buchung wird storniert und bleibt im Buchungsjournal nachvollziehbar.'">
+      <template #body>
+        <label>Stornogrund (optional)
+          <UTextarea v-model="voidReason" maxlength="500" :disabled="deleting" class="mt-2 w-full" />
+        </label>
+      </template>
       <template #footer>
         <div class="transaction-delete-actions">
           <UButton label="Abbrechen" color="neutral" variant="outline" :disabled="deleting" @click="deleteOpen = false" />
-          <UButton label="Buchung löschen" icon="i-lucide-trash-2" color="error" :loading="deleting" @click="deleteEntry" />
+          <UButton label="Buchung stornieren" icon="i-lucide-trash-2" color="error" :loading="deleting" @click="deleteEntry" />
         </div>
       </template>
     </UModal>
@@ -295,6 +310,7 @@ async function deleteEntry() {
 .transaction-asset-label{display:grid;gap:.05rem;min-width:0;max-width:16rem}
 .transaction-asset-label a,.transaction-asset-label strong{font-weight:625;color:var(--ink)}
 .transaction-asset-label a:hover{text-decoration:underline;color:var(--primary)}
+.transaction-asset-label .transaction-original{white-space:normal;overflow-wrap:anywhere}
 .transaction-asset-label small{overflow:hidden;text-overflow:ellipsis;font-size:.8125rem;color:var(--muted)}
 .transaction-type{display:inline-block;padding:.18rem .5rem;border-radius:.45rem;font-weight:560;font-size:.8125rem}
 .transaction-pagination{display:flex;justify-content:space-between;gap:.75rem;align-items:center;min-height:3.15rem;padding:.6rem 1.15rem;border-top:1px solid var(--line);font-size:.875rem;color:var(--muted)}

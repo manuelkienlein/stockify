@@ -30,7 +30,15 @@ public final class PortfolioViews {
     public record OpenLot(LocalDate date, BigDecimal quantity, BigDecimal unitCost,
                           BigDecimal unrealizedProfit, BigDecimal returnPct) {}
 
-    public record Valuation(BigDecimal price, LocalDate date, String kind, String source, boolean splitAdjusted) {}
+    public record FxConversion(String currency, BigDecimal originalPrice, BigDecimal eurPerUnit,
+                               LocalDate rateDate, String source) {}
+
+    public record Valuation(BigDecimal price, LocalDate date, String kind, String source, boolean splitAdjusted,
+                            FxConversion fx) {
+        Valuation(BigDecimal price, LocalDate date, String kind, String source, boolean splitAdjusted) {
+            this(price, date, kind, source, splitAdjusted, null);
+        }
+    }
 
     public record Warning(String code, UUID transactionId, String instrumentId, LocalDate date, BigDecimal quantity) {}
 

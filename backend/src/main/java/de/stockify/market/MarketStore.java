@@ -65,28 +65,29 @@ public class MarketStore {
     }
 
     public Instrument instrument(String id) {
-        String sql = "SELECT * FROM instrument_catalog WHERE id = ?";
-        try (Connection connection = dataSource.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setString(1, id);
-            try (ResultSet result = statement.executeQuery()) {
-                if (!result.next()) {
-                    throw ApiProblem.notFound("Instrument does not exist.");
-                }
-                return mapInstrument(result);
-            }
+        try (Connection connection = dataSource.getConnection()) {
+            return instrument(connection, id);
         } catch (SQLException exception) {
             throw databaseError(exception);
+        }
+    }
+
+    private Instrument instrument(Connection connection, String id) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT * FROM instrument_catalog WHERE id=?")) {
+            statement.setString(1, id);
+            try (var result = statement.executeQuery()) {
+                if (!result.next()) throw ApiProblem.notFound("Instrument does not exist.");
+                return mapInstrument(result);
+            }
         }
     }
 
     @Transactional
     public Instrument createInstrument(InstrumentInput input) {
         String sql = """
-                INSERT INTO instrument (id, isin, symbol, name, kind, currency, sector, country)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO instrument (id, isin, symbol, name, kind, currency_id, sector_id, country_id)
+                VALUES (?, ?, ?, ?, ?, resolve_currency(?), resolve_sector(?), resolve_country(?))
                 ON CONFLICT DO NOTHING
-                RETURNING id, isin, symbol, name, kind, currency, sector, country, created_at, description,
-                          null::numeric pe_ttm,null::numeric close_price,null::date quote_date,null::varchar quote_currency
                 """;
         try (Connection connection = dataSource.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, input.id());
@@ -97,32 +98,30 @@ public class MarketStore {
             statement.setString(6, input.currency());
             statement.setString(7, input.sector());
             statement.setString(8, input.country());
-            try (ResultSet result = statement.executeQuery()) {
-                if (!result.next()) {
-                    throw ApiProblem.conflict("An instrument with this ID or ISIN already exists.");
-                }
-                return mapInstrument(result);
+            if (statement.executeUpdate() == 0) {
+                throw ApiProblem.conflict("An instrument with this ID or ISIN already exists.");
             }
+            return instrument(connection, input.id());
         } catch (SQLException exception) {
             throw databaseError(exception);
         }
     }
 
-    public Page<Price> prices(String id, LocalDate from, LocalDate to, String source, String currency, int offset, int limit) {
+    public Page<Price> prices(String id, LocalDate from, LocalDate to, String source, String currency, int offset, int limit, boolean preferred) {
         String sql = """
                 WITH filtered AS (
                     SELECT instrument_id, quote_date, source, currency, open_price, high_price, low_price, close_price,
-                           volume, recorded_at
-                    FROM instrument_price
+                           volume, recorded_at, feed_id
+                    FROM %s
                     WHERE instrument_id = ? AND quote_date BETWEEN coalesce(?, '-infinity'::date) AND coalesce(?, 'infinity'::date)
                       AND source = coalesce(?, source) AND currency = coalesce(?, currency)
                 ), filtered_page AS (
-                    SELECT * FROM filtered ORDER BY quote_date, source, currency LIMIT ? OFFSET ?
+                    SELECT * FROM filtered ORDER BY quote_date, source, currency, feed_id LIMIT ? OFFSET ?
                 )
                 SELECT filtered_page.*, totals.total
                 FROM (SELECT count(*) AS total FROM filtered) totals LEFT JOIN filtered_page ON true
-                ORDER BY filtered_page.quote_date, filtered_page.source, filtered_page.currency
-                """;
+                ORDER BY filtered_page.quote_date, filtered_page.source, filtered_page.currency, filtered_page.feed_id
+                """.formatted(preferred ? "preferred_instrument_price" : "instrument_price");
         try (Connection connection = dataSource.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
             requireInstrument(connection, id);
             statement.setString(1, id);
@@ -268,7 +267,7 @@ public class MarketStore {
                 InstrumentKind.valueOf(result.getString("kind")), result.getString("currency"), result.getString("sector"),
                 result.getString("country"), result.getObject("created_at", OffsetDateTime.class).toInstant(),
                 result.getString("description"),result.getBigDecimal("pe_ttm"),result.getBigDecimal("close_price"),
-                result.getObject("quote_date",LocalDate.class),result.getString("quote_currency")
+                result.getObject("quote_date",LocalDate.class),result.getString("quote_currency"), result.getString("quote_source")
         );
     }
 
@@ -299,7 +298,8 @@ public class MarketStore {
         return new Page<>(items, total, offset, limit);
     }
 
-    private static IllegalStateException databaseError(SQLException exception) {
+    private static RuntimeException databaseError(SQLException exception) {
+        if ("23514".equals(exception.getSQLState())) return ApiProblem.badRequest("Unbekanntes Land, unbekannte Währung oder ungültiger Marktwert.");
         return new IllegalStateException("Market data operation failed.", exception);
     }
 

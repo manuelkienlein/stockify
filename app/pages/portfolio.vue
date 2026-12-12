@@ -93,7 +93,13 @@ const shareFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 10 }
             </NuxtLink></td>
             <td class="numeric"><span v-if="position.basisComplete === false" title="Bekannter Mindestbestand">≥ </span>{{ shareFormat.format(position.quantity) }}</td>
             <td class="numeric">{{ money(position.averageCost) }}</td>
-            <td class="numeric">{{ position.asset.price > 0 ? money(position.asset.price) : '–' }}<small v-if="position.asset.priceDate">{{ position.asset.priceDate }}<template v-if="position.asset.valuationKind"> · {{ position.asset.valuationKind === 'MARKET' ? position.asset.valuationSource : 'Buchung' }}</template></small></td>
+            <td class="numeric">{{ position.asset.price > 0 ? money(position.asset.price) : '–' }}<small v-if="position.asset.priceDate">{{ position.asset.priceDate }}<template v-if="position.asset.valuationKind"> · {{ position.asset.valuationKind === 'MARKET' ? position.asset.valuationSource : 'Buchung' }}</template></small>
+              <small v-if="position.asset.valuationFx">
+                {{ position.asset.valuationFx.originalPrice }} {{ position.asset.valuationFx.currency }} ·
+                {{ position.asset.valuationFx.eurPerUnit }} EUR je Einheit<br>
+                {{ position.asset.valuationFx.source }} · {{ position.asset.valuationFx.rateDate }}
+              </small>
+            </td>
             <td class="numeric"><strong>{{ money(position.value) }}</strong></td>
             <td class="numeric" :class="tone(position.profit)"><strong>{{ percent(position.returnPct, 2, true) }}</strong><small>{{ money(position.profit) }}</small></td>
             <td class="numeric">{{ percent(position.weight, 1) }}</td>

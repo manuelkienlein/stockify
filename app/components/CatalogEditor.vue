@@ -1,17 +1,22 @@
 <script setup lang="ts">
 import { blankProfile, catalogClient, catalogError, type CatalogProfile } from '~/utils/catalog'
-import { choices, countryNames } from '~/utils/catalog-options'
+import { choices } from '~/utils/catalog-options'
 const props = defineProps<{ id?: string }>()
 const { apiBase } = usePortfolio()
 const api = catalogClient(apiBase)
 const profile = ref(blankProfile())
 const savedCik = ref<string | null>(null)
-interface Organization { name: string; industry: string; description: string; country: string; secCik: string | null }
+const savedIssuer = ref<string | null>(null)
+const linkingIssuer = computed(() => !!profile.value.issuerId && savedIssuer.value !== profile.value.issuerId)
+interface Organization { id: string; name: string; industry: string; description: string; country: string; secCik: string | null }
 const organizations = ref<Organization[]>([])
 function selectIssuer() {
-  const match = organizations.value.find(item => item.name === profile.value.issuer)
+  const match = organizations.value.find(item => item.id === profile.value.issuerId)
   profile.value.secCik = match?.secCik ?? ''
-  if (match) Object.assign(profile.value, { industry: match.industry, issuerCountry: match.country, companyDescription: match.description })
+  Object.assign(profile.value, {
+    issuer: match?.name ?? '', industry: match?.industry ?? '',
+    issuerCountry: match?.country ?? '', companyDescription: match?.description ?? '',
+  })
 }
 const manualPriceOpen = ref(false)
 const loading = ref(false)
@@ -22,13 +27,22 @@ const issue = ref('')
 const saved = ref('')
 const fund = computed(() => ['FUND', 'ETF', 'BOND_ETF'].includes(profile.value.instrument.kind))
 const path = computed(() => '/api/v1/catalog/instruments/' + encodeURIComponent(profile.value.instrument.id))
-const currencies = computed(() => choices([...Intl.supportedValuesOf('currency'), profile.value.instrument.currency, profile.value.quoteCurrency]))
-const countries = computed(() => choices([...countryNames, profile.value.instrument.country, profile.value.issuerCountry, ...organizations.value.map(o => o.country)]))
-const industries = computed(() => choices(['Energie', 'Finanzen', 'Gesundheit', 'Grundstoffe', 'Halbleiter', 'Immobilien', 'Industrie', 'Kommunikation', 'Konsum', 'Technologie', 'Versorger',
-  profile.value.industry, profile.value.instrument.sector, ...organizations.value.map(o => o.industry)]))
+interface Reference { code: string | null; name: string }
+interface References { currencies: Reference[]; countries: Reference[]; sectors: Reference[]; industries: (Reference & { sector: string | null })[] }
+const references = ref<References>({ currencies: [], countries: [], sectors: [], industries: [] })
+const currencies = computed(() => choices([...references.value.currencies.map(c => c.code), profile.value.instrument.currency, profile.value.quoteCurrency]))
+const currencyNames = computed(() => new Map(references.value.currencies.map(c => [c.code,c.name])))
+const countries = computed(() => choices([...references.value.countries.map(c => c.name), profile.value.instrument.country, profile.value.issuerCountry]))
+const industries = computed(() => choices([...references.value.industries.map(i => i.name), profile.value.industry]))
+const industrySector = computed(() => references.value.industries.find(i => i.name === profile.value.industry)?.sector)
+const sectors = computed(() => choices([...references.value.sectors.map(s => s.name), profile.value.instrument.sector]))
 async function loadOrganizations() {
   issuerError.value = ''
-  try { organizations.value = await api<Organization[]>('/api/v1/catalog/organizations') }
+  try {
+    [organizations.value, references.value] = await Promise.all([
+      api<Organization[]>('/api/v1/catalog/organizations'), api<References>('/api/v1/catalog/references'),
+    ])
+  }
   catch (e) { issuerError.value = catalogError(e) }
 }
 async function loadProfile() {
@@ -37,6 +51,7 @@ async function loadProfile() {
   try {
     if (props.id) profile.value = await api<CatalogProfile>('/api/v1/catalog/instruments/' + encodeURIComponent(props.id))
     savedCik.value = profile.value.secCik
+    savedIssuer.value = profile.value.issuerId
     ready.value = true
   } catch (e) { issue.value = catalogError(e) } finally { loading.value = false }
 }
@@ -54,7 +69,7 @@ async function submit(kind: 'profile' | 'sync') {
     if (kind === 'profile') {
       await api(path.value, { method: props.id ? 'PUT' : 'POST', body: { ...profile.value, syncFundamentals: profile.value.instrument.kind === 'STOCK' && profile.value.syncFundamentals, expenseRatio: String(profile.value.expenseRatio ?? '').trim() || null } })
     }
-    if (props.id) await loadProfile()
+    if (props.id) await Promise.all([loadProfile(), loadOrganizations()])
     saved.value = 'Gespeichert.'
     if (!props.id) await navigateTo('/admin/katalog/' + encodeURIComponent(profile.value.instrument.id) + '/bearbeiten')
   } catch (e) { issue.value = catalogError(e) } finally { busy.value = false }
@@ -79,21 +94,36 @@ async function submit(kind: 'profile' | 'sync') {
         </select></label>
         <label>Symbol<input v-model.trim="profile.instrument.symbol" required></label>
         <label>ISIN<input v-model.trim="profile.instrument.isin" maxlength="12"></label>
-        <label>Instrumentenwährung<select v-model="profile.instrument.currency" required><option value="">Bitte wählen</option><option v-for="item in currencies" :key="item">{{ item }}</option></select></label>
+        <label>Instrumentenwährung<select v-model="profile.instrument.currency" required><option value="">Bitte wählen</option><option v-for="item in currencies" :key="item" :value="item">{{ item }}{{ currencyNames.get(item) && currencyNames.get(item) !== item ? ' · ' + currencyNames.get(item) : '' }}</option></select></label>
+        <label v-if="industrySector">Sektor der Branche<input :value="industrySector" readonly></label>
+        <label v-else>Sektor des Instruments<select v-model="profile.instrument.sector"><option value="">Bitte wählen</option><option v-for="item in sectors" :key="item">{{ item }}</option></select></label>
         <label>Land / Domizil<select v-model="profile.instrument.country"><option value="">Bitte wählen</option><option v-for="item in countries" :key="item">{{ item }}</option></select></label>
         <label>Produktbeschreibung<textarea v-model="profile.description" rows="3" /></label>
       </fieldset>
       <h3>Unternehmen oder Emittent</h3>
-      <p v-if="issuerError" role="alert">Emittentenvorschläge konnten nicht geladen werden. {{ issuerError }}
+      <p v-if="issuerError" role="alert">Katalogoptionen konnten nicht geladen werden. {{ issuerError }}
         <UButton type="button" variant="link" @click="loadOrganizations">Erneut laden</UButton>
       </p>
       <p>Die Angaben gelten für alle Instrumente derselben Gesellschaft.</p>
       <p v-if="profile.instrument.kind === 'STOCK' && profile.secCik && !profile.issuer">Ohne eingetragenen Gesellschaftsnamen verwendet Stockify beim Speichern den Namen des Instruments oder die zuvor zugeordnete Gesellschaft.</p>
       <fieldset :disabled="busy">
-        <label>Name der Gesellschaft<input v-model.trim="profile.issuer" list="catalog-organizations" @change="selectIssuer"></label>
-        <datalist id="catalog-organizations"><option v-for="o in organizations" :key="o.name" :value="o.name" /></datalist>
+        <label>Gesellschaft zuordnen
+          <select v-model="profile.issuerId" @change="selectIssuer">
+            <option :value="null">Neue oder keine Gesellschaft</option>
+            <option v-for="o in organizations" :key="o.id" :value="o.id">{{ o.name }}{{ o.secCik ? ' · ' + o.secCik : '' }}</option>
+          </select>
+        </label>
+      </fieldset>
+      <p v-if="linkingIssuer">Speichere zuerst die Zuordnung. Anschließend kannst du die gemeinsamen Angaben ändern.</p>
+      <p v-if="profile.pendingSecCik && profile.issuerId === savedIssuer" role="status">
+        Die SEC-CIK <strong>{{ profile.pendingSecCik }}</strong> war mehreren Gesellschaften zugeordnet.
+        Der SEC-Abruf ist pausiert. Prüfe die Kennung und trage die richtige CIK unten ein.
+        Wenn du das Feld leer lässt, bleibt die Zuordnung offen.
+      </p>
+      <fieldset :disabled="busy || linkingIssuer">
+        <label>Name der Gesellschaft<input v-model.trim="profile.issuer" maxlength="200" :required="!!profile.issuerId"></label>
         <label>Branche<select v-model="profile.industry"><option value="">Bitte wählen</option><option v-for="item in industries" :key="item">{{ item }}</option></select></label>
-        <label v-if="profile.instrument.kind === 'STOCK'">SEC-CIK des Unternehmens (optional)<input v-model.trim="profile.secCik" inputmode="numeric" pattern="[0-9]{1,10}" maxlength="10" placeholder="z. B. 0001000184"></label>
+        <label v-if="profile.instrument.kind === 'STOCK' || (profile.pendingSecCik && profile.issuerId === savedIssuer)">SEC-CIK des Unternehmens (optional)<input v-model.trim="profile.secCik" inputmode="numeric" pattern="[0-9]{1,10}" maxlength="10" placeholder="z. B. 0001000184"></label>
         <label>Sitzland<select v-model="profile.issuerCountry"><option value="">Bitte wählen</option><option v-for="item in countries" :key="item">{{ item }}</option></select></label>
         <label>Unternehmensbeschreibung<textarea v-model="profile.companyDescription" rows="3" /></label>
       </fieldset>
@@ -110,7 +140,7 @@ async function submit(kind: 'profile' | 'sync') {
       <h3>Kursversorgung</h3>
       <fieldset :disabled="busy">
         <label>EODHD-Symbol mit Handelsplatz<input v-model.trim="profile.providerSymbol" placeholder="AAPL.US" :required="profile.syncEnabled"></label>
-        <label>Kurswährung<select v-model="profile.quoteCurrency" :required="!!profile.providerSymbol"><option value="">Bitte wählen</option><option v-for="item in currencies" :key="item">{{ item }}</option></select></label>
+        <label>Kurswährung<select v-model="profile.quoteCurrency" :required="!!profile.providerSymbol"><option value="">Bitte wählen</option><option v-for="item in currencies" :key="item" :value="item">{{ item }}{{ currencyNames.get(item) && currencyNames.get(item) !== item ? ' · ' + currencyNames.get(item) : '' }}</option></select></label>
         <label><input v-model="profile.syncEnabled" type="checkbox"> Kurse regelmäßig abrufen</label>
         <label v-if="profile.instrument.kind === 'STOCK'"><input v-model="profile.syncFundamentals" type="checkbox"> Jahresberichte mit abrufen</label>
       </fieldset>
@@ -122,7 +152,7 @@ async function submit(kind: 'profile' | 'sync') {
       <UButton class="mt-2" variant="outline" @click="manualPriceOpen = true">Kurs eintragen</UButton>
       <ResearchManualPrice v-model:open="manualPriceOpen" :asset="profile.instrument" :api-base="apiBase" />
     </section>
-    <CatalogReports v-if="ready && id && profile.instrument.kind === 'STOCK'" :key="id" :id="id" :instrument-currency="profile.instrument.currency" :issuer-cik="savedCik" />
+    <CatalogReports v-if="ready && id && profile.instrument.kind === 'STOCK'" :key="id" :id="id" :instrument-currency="profile.instrument.currency" :currencies="currencies" :issuer-cik="savedCik" :sec-pending="!!profile.pendingSecCik" />
   </div>
 </template>
 <style scoped>

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { transactionLabels, type TransactionDraft } from '~/utils/portfolio-data'
 import { money } from '~/utils/format'
-import { transactionDate, transactionNumber } from '~/utils/transaction-csv'
+import { catalogError } from '~/utils/catalog'
+import { tradeAmount, transactionDate, transactionDecimal, transactionNumber } from '~/utils/transaction-csv'
 
 const open = defineModel<boolean>('open', { required: true })
 const { assets, addTransactions } = usePortfolio()
+const { currencies, loadCurrencies } = useCurrencyCodes()
 const toast = useToast()
 type ManualTransactionType = Exclude<TransactionDraft['type'], 'split'>
 const typeOptions = (Object.keys(transactionLabels) as TransactionDraft['type'][]).filter(type => type !== 'split').map(value => ({ value, label: transactionLabels[value] }))
@@ -17,6 +19,8 @@ const draft = reactive({
   assetId: '',
   quantity: '',
   price: '',
+  currency: 'EUR',
+  rate: '',
   amount: '',
   fee: '',
   note: ''
@@ -26,21 +30,28 @@ const saving = ref(false)
 const isTrade = computed(() => draft.type === 'buy' || draft.type === 'sell')
 const requiresAsset = computed(() => isTrade.value || draft.type === 'dividend')
 const gross = computed(() => {
-  const quantity = transactionNumber(draft.quantity)
-  const price = transactionNumber(draft.price)
-  return quantity && price && quantity > 0 && price > 0 ? Math.round(quantity * price * 100) / 100 : 0
+  const quantity = transactionDecimal(draft.quantity)
+  const price = transactionDecimal(draft.price)
+  return quantity && price && Number(quantity) > 0 && Number(price) > 0 ? tradeAmount(quantity, price) : '0'
 })
 
 watch(open, (value) => {
   if (!value) return
-  Object.assign(draft, { type: 'buy', date: today(), assetId: '', quantity: '', price: '', amount: '', fee: '', note: '' })
+  loadCurrencies().catch(() => { issue.value = 'Währungsliste nicht verfügbar. EUR bleibt auswählbar.' })
+  Object.assign(draft, { type: 'buy', date: today(), assetId: '', quantity: '', price: '', currency: 'EUR', rate: '', amount: '', fee: '', note: '' })
   issue.value = ''
 })
 
 async function save() {
   if (saving.value) return
   const date = transactionDate(draft.date)
-  const amount = isTrade.value ? gross.value : transactionNumber(draft.amount)
+  const exactAmount = isTrade.value ? gross.value : transactionDecimal(draft.amount)
+  const amount = Number(exactAmount)
+  const rate = transactionDecimal(draft.rate)
+  if (draft.currency !== 'EUR' && (!rate || !(Number(rate) > 0))) {
+    issue.value = 'Gib den Abrechnungskurs in EUR je Einheit ein.'
+    return
+  }
   const fee = isTrade.value ? transactionNumber(draft.fee || '0') : 0
   if (!date) {
     issue.value = 'Gib ein gültiges Buchungsdatum zwischen 1900 und 2100 an.'
@@ -67,6 +78,12 @@ async function save() {
       price: isTrade.value ? transactionNumber(draft.price) : undefined,
       amount,
       fee,
+      exactAmounts: {
+        amount: exactAmount!, fee: isTrade.value ? transactionDecimal(draft.fee || '0')! : '0',
+        quantity: isTrade.value ? transactionDecimal(draft.quantity) : undefined,
+        unitPrice: isTrade.value ? transactionDecimal(draft.price) : undefined,
+      },
+      foreign: draft.currency === 'EUR' ? undefined : { currency: draft.currency, eurPerUnit: rate! },
       note: draft.note.trim() || undefined,
       source: 'Manuell'
     }])
@@ -74,10 +91,10 @@ async function save() {
       issue.value = 'Die Buchung konnte nicht gespeichert werden.'
       return
     }
-    toast.add({ title: 'Buchung gespeichert', description: `${transactionLabels[type]} · ${money(amount)}`, color: 'success', icon: 'i-lucide-circle-check' })
+    toast.add({ title: 'Buchung gespeichert', description: `${transactionLabels[type]} · ${money(amount, 2, draft.currency)}`, color: 'success', icon: 'i-lucide-circle-check' })
     open.value = false
-  } catch {
-    issue.value = 'Die Buchung konnte nicht gespeichert werden. Prüfe die Eingaben und die Verbindung zum Backend.'
+  } catch (error) {
+    issue.value = catalogError(error)
   } finally {
     saving.value = false
   }
@@ -85,7 +102,7 @@ async function save() {
 </script>
 
 <template>
-  <UModal v-model:open="open" title="Transaktion erfassen" description="Ergänze eine Buchung in EUR für dein Trade-Republic-Depot." :dismissible="!saving" :close="!saving" :ui="{ content: 'sm:max-w-lg' }">
+  <UModal v-model:open="open" title="Transaktion erfassen" description="Beträge und Gebühren werden in derselben Währung erfasst. Das Depot rechnet in EUR." :dismissible="!saving" :close="!saving" :ui="{ content: 'sm:max-w-lg' }">
     <template #body>
       <form id="manual-transaction" class="manual-form" @submit.prevent="save">
         <div class="manual-fields">
@@ -98,22 +115,28 @@ async function save() {
           <UFormField v-if="requiresAsset" label="Wertpapier" name="asset" required class="manual-wide">
             <USelect v-model="draft.assetId" :items="assetOptions" placeholder="Wertpapier wählen" class="w-full" size="lg" />
           </UFormField>
+          <UFormField label="Abrechnungswährung" required>
+            <USelectMenu v-model="draft.currency" :items="currencies" class="w-full" size="lg" :disabled="saving" @update:model-value="draft.rate = ''" />
+          </UFormField>
+          <UFormField v-if="draft.currency !== 'EUR'" :label="`EUR je 1 ${draft.currency}`" required>
+            <UInput v-model="draft.rate" inputmode="decimal" placeholder="Abrechnungskurs" required class="w-full" size="lg" />
+          </UFormField>
           <template v-if="isTrade">
             <UFormField label="Stückzahl" name="quantity" required>
               <UInput v-model="draft.quantity" inputmode="decimal" placeholder="z. B. 2,5" required class="w-full" size="lg" />
             </UFormField>
-            <UFormField label="Kurs je Stück in EUR" name="price" required>
+            <UFormField :label="`Kurs je Stück in ${draft.currency}`" name="price" required>
               <UInput v-model="draft.price" inputmode="decimal" placeholder="z. B. 126,50" required class="w-full" size="lg" />
             </UFormField>
-            <UFormField label="Gebühr in EUR" name="fee">
+            <UFormField :label="`Gebühr in ${draft.currency}`" name="fee">
               <UInput v-model="draft.fee" inputmode="decimal" placeholder="0,00" class="w-full" size="lg" />
             </UFormField>
             <div class="manual-gross">
               <span>Bruttobetrag</span>
-              <strong>{{ money(gross) }}</strong>
+              <strong>{{ money(Number(gross), 2, draft.currency) }}</strong>
             </div>
           </template>
-          <UFormField v-else label="Betrag in EUR" name="amount" required class="manual-wide">
+          <UFormField v-else :label="`Betrag in ${draft.currency}`" name="amount" required class="manual-wide">
             <UInput v-model="draft.amount" inputmode="decimal" placeholder="0,00" required class="w-full" size="lg" />
           </UFormField>
           <UFormField label="Notiz" name="note" class="manual-wide">

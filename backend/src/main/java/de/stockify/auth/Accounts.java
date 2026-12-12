@@ -54,7 +54,7 @@ class Accounts {
                 var id = UUID.randomUUID();
                 var user = new User(id, normalized, first ? Role.ADMIN : Role.USER, "depot-" + id);
                 try (var insert = connection.prepareStatement("""
-                        INSERT INTO stockify_user (id, email, password_hash, role, portfolio_id)
+                        INSERT INTO "user" (id, email, password_hash, role, portfolio_id)
                         VALUES (?, ?, ?, ?, ?) ON CONFLICT (email) DO NOTHING
                         """)) {
                     insert.setObject(1, id);
@@ -65,7 +65,7 @@ class Accounts {
                     if (insert.executeUpdate() == 0) throw ApiProblem.conflict("This email address is already registered.");
                 }
                 try (var portfolio = connection.prepareStatement("""
-                        INSERT INTO portfolio (id, name, base_currency, owner_id) VALUES (?, 'Trade Republic', 'EUR', ?)
+                        INSERT INTO portfolio (id, name, base_currency_id, owner_id) VALUES (?, 'Trade Republic', resolve_currency('EUR'), ?)
                         """)) {
                     portfolio.setString(1, user.portfolioId());
                     portfolio.setObject(2, id);
@@ -89,7 +89,7 @@ class Accounts {
             try {
                 User user;
                 try (var statement = connection.prepareStatement("""
-                        SELECT id, email, role, portfolio_id, password_hash FROM stockify_user WHERE email = ?
+                        SELECT id, email, role, portfolio_id, password_hash FROM "user" WHERE email = ?
                         """)) {
                     statement.setString(1, normalized);
                     try (var result = statement.executeQuery()) {
@@ -115,7 +115,7 @@ class Accounts {
         return withConnection(connection -> {
             try (var statement = connection.prepareStatement("""
                     SELECT u.id, u.email, u.role, u.portfolio_id
-                      FROM stockify_session s JOIN stockify_user u ON u.id = s.user_id
+                      FROM sessions s JOIN "user" u ON u.id = s.user_id
                      WHERE s.token_hash = ? AND s.expires_at > now()
                     """)) {
                 statement.setBytes(1, hash);
@@ -158,7 +158,7 @@ class Accounts {
     private Login newSession(Connection connection, User user, String previousToken) throws SQLException {
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(PasswordHash.randomBytes(32));
         try (var insert = connection.prepareStatement("""
-                INSERT INTO stockify_session (token_hash, user_id, expires_at) VALUES (?, ?, now() + ? * interval '1 second')
+                INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, now() + ? * interval '1 second')
                 """)) {
             insert.setBytes(1, tokenHash(token));
             insert.setObject(2, user.id());
@@ -166,7 +166,7 @@ class Accounts {
             insert.executeUpdate();
         }
         revoke(connection, previousToken);
-        try (var delete = connection.prepareStatement("DELETE FROM stockify_session WHERE expires_at <= now()")) {
+        try (var delete = connection.prepareStatement("DELETE FROM sessions WHERE expires_at <= now()")) {
             delete.executeUpdate();
         }
         return new Login(user, token);
@@ -175,7 +175,7 @@ class Accounts {
     private static void revoke(Connection connection, String token) throws SQLException {
         byte[] hash = tokenHash(token);
         if (hash == null) return;
-        try (var delete = connection.prepareStatement("DELETE FROM stockify_session WHERE token_hash = ?")) {
+        try (var delete = connection.prepareStatement("DELETE FROM sessions WHERE token_hash = ?")) {
             delete.setBytes(1, hash);
             delete.executeUpdate();
         }
@@ -191,7 +191,7 @@ class Accounts {
     }
 
     private static boolean firstAccount(Connection connection) throws SQLException {
-        try (var statement = connection.prepareStatement("SELECT 1 FROM stockify_user LIMIT 1");
+        try (var statement = connection.prepareStatement("SELECT 1 FROM \"user\" LIMIT 1");
              var result = statement.executeQuery()) {
             return !result.next();
         }

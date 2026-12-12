@@ -67,7 +67,7 @@ class FundamentalsImport {
         return sec.enabled();
     }
 
-    int importReports(CatalogStore.MarketData instrument, Provider provider, Map<String, SecEdgarClient.CompanyReports> companies) {
+    java.util.OptionalInt importReports(CatalogStore.MarketData instrument, Provider provider, Map<String, SecEdgarClient.CompanyReports> companies) {
         var profile = stockProfile(instrument.id());
         if (provider == Provider.SEC && (!java.util.Objects.equals(instrument.isin(), profile.instrument().isin())
                 || !instrument.symbol().equals(profile.instrument().symbol())
@@ -75,13 +75,16 @@ class FundamentalsImport {
             throw ApiProblem.conflict("Die Zuordnung wurde seit dem Start geändert. Bitte den Abruf erneut starten.");
         }
         var download = download(profile, provider, instrument.secCik(), companies);
-        return download.periods.isEmpty() ? 0
-                : store.importPeriods(instrument.id(), new FundamentalsBatchInput(download.source, download.periods)).upserted();
+        if (download.periods.isEmpty()) return java.util.OptionalInt.empty();
+        var result = store.importPeriods(instrument.id(), new FundamentalsBatchInput(download.source, download.periods));
+        return java.util.OptionalInt.of(result.upserted());
     }
 
     private Download download(CatalogStore.Profile profile, Provider provider, String cik, Map<String, SecEdgarClient.CompanyReports> companies) {
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         if (provider == Provider.SEC) {
+            if (profile.pendingSecCik() != null)
+                throw ApiProblem.conflict("Bitte bestätige oder korrigiere zuerst die mehrfach verwendete SEC-CIK in den Stammdaten.");
             String ticker = usTicker(profile.instrument().isin(), profile.instrument().symbol(), profile.providerSymbol());
             String identifier = cik == null || cik.isBlank() ? profile.secCik() : cik;
             String companyId = identifier == null ? lookupCik(ticker) : SecEdgarClient.cik(identifier);
@@ -135,7 +138,7 @@ class FundamentalsImport {
 
     private static InstrumentIdentity identity(CatalogStore.Profile profile) {
         var instrument = profile.instrument();
-        return new InstrumentIdentity(instrument.id(), instrument.isin(), instrument.symbol(), instrument.name(), profile.issuer(), profile.providerSymbol(), profile.secCik());
+        return new InstrumentIdentity(instrument.id(), instrument.isin(), instrument.symbol(), instrument.name(), profile.issuerId(), profile.issuer(), profile.providerSymbol(), profile.secCik(), profile.pendingSecCik());
     }
 
     private synchronized void remember(CachedPreview cached) {
@@ -163,7 +166,7 @@ class FundamentalsImport {
             return new PeriodKey(period.fiscalYear(), period.fiscalPeriod(), period.currency());
         }
     }
-    private record InstrumentIdentity(String id, String isin, String symbol, String name, String issuer, String providerSymbol, String secCik) {}
+    private record InstrumentIdentity(String id, String isin, String symbol, String name, UUID issuerId, String issuer, String providerSymbol, String secCik, String pendingSecCik) {}
     private record Download(String source, String issuer, List<FundamentalsInput> periods) {}
     private record CachedPreview(CatalogStore.Profile profile, ImportPreview preview, Instant expiresAt) {}
 }

@@ -144,7 +144,9 @@ class MarketDataBatch {
                 return saved(id, result.pricesUpserted());
             }
             var provider = mode == Mode.SEC_REPORTS ? FundamentalsImport.Provider.SEC : FundamentalsImport.Provider.EODHD;
-            return saved(id, fundamentals.importReports(instrument, provider, companies));
+            var reports = fundamentals.importReports(instrument, provider, companies);
+            if (reports.isEmpty()) return saved(id, 0);
+            return new Result(new Outcome(id, ItemState.SAVED, reports.getAsInt(), null), false, null);
         } catch (EodhdClient.ProviderError error) {
             return providerFailure(id, error.code(), error.getMessage());
         } catch (ApiProblem error) {

@@ -54,7 +54,7 @@ class EodhdQuota {
             long now = System.currentTimeMillis();
             var state = stored.at(now).reserve(cost, now, dailyCalls, requestsPerMinute);
             try (var update = CatalogStore.query(connection, """
-                    UPDATE eodhd_quota SET utc_day=?, calls_used=?, request_times=? WHERE singleton
+                    UPDATE api_eodhd_quota SET utc_day=?, calls_used=?, request_times=? WHERE singleton
                     """, state.utcDay, state.callsUsed, connection.createArrayOf("bigint", state.requestTimes.toArray(Long[]::new)))) {
                 update.executeUpdate();
             }
@@ -66,7 +66,7 @@ class EodhdQuota {
     @Transactional(Transactional.TxType.REQUIRES_NEW)
     void blockUntil(Instant time) {
         try (var connection = db.getConnection()) {
-            CatalogStore.update(connection, "UPDATE eodhd_quota SET blocked_until=greatest(blocked_until, ?) WHERE singleton",
+            CatalogStore.update(connection, "UPDATE api_eodhd_quota SET blocked_until=greatest(blocked_until, ?) WHERE singleton",
                     time.toEpochMilli());
         } catch (SQLException e) {
             throw new IllegalStateException("Could not record an EODHD limit.", e);
@@ -75,7 +75,7 @@ class EodhdQuota {
 
     private static Window read(Connection connection, boolean lock) throws SQLException {
         try (var statement = CatalogStore.query(connection, """
-                SELECT utc_day,calls_used,request_times,blocked_until FROM eodhd_quota WHERE singleton
+                SELECT utc_day,calls_used,request_times,blocked_until FROM api_eodhd_quota WHERE singleton
                 """ + (lock ? "FOR UPDATE" : "")); var row = statement.executeQuery()) {
             if (!row.next()) throw new IllegalStateException("The EODHD quota row is missing.");
             return new Window(row.getObject("utc_day", LocalDate.class), row.getInt("calls_used"),

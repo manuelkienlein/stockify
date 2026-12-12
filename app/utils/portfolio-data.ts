@@ -22,9 +22,11 @@ export interface Transaction {
   reference?: string
   exactAmounts?: BookingDecimals
   ledgerId?: string
+  corporateActionId?: string
+  settlement?: { currency: string; eurPerUnit: string; amount: string; fee: string; unitPrice?: string | null }
 }
 
-export type TransactionDraft = Omit<Transaction, 'id' | 'ledgerId'>
+export type TransactionDraft = Omit<Transaction, 'id' | 'ledgerId' | 'settlement' | 'corporateActionId'> & { foreign?: { currency: string; eurPerUnit: string } }
 
 export interface Asset {
   id: string
@@ -41,6 +43,7 @@ export interface Asset {
   priceSource?: 'trade'
   valuationKind?: 'MARKET' | 'TRADE'
   valuationSource?: string
+  valuationFx?: { currency: string; originalPrice: string; eurPerUnit: string; rateDate: string; source: string }
   change: number
   color: string
   initials: string
@@ -94,9 +97,11 @@ export const transactionLabels: Record<TransactionType, string> = {
   withdrawal: 'Auszahlung', fee: 'Gebühr', tax: 'Steuer', taxRefund: 'Steuererstattung', split: 'Aktiensplit',
 }
 
-export function compareTransactions(a: Pick<Transaction, 'date' | 'timestamp'>, b: Pick<Transaction, 'date' | 'timestamp'>) {
+export function compareTransactions(a: Pick<Transaction, 'date' | 'timestamp' | 'corporateActionId'>, b: Pick<Transaction, 'date' | 'timestamp' | 'corporateActionId'>) {
   const day = a.date.localeCompare(b.date)
-  if (day || a.timestamp === b.timestamp) return day
+  if (day) return day
+  if (!!a.corporateActionId !== !!b.corporateActionId) return a.corporateActionId ? -1 : 1
+  if (a.timestamp === b.timestamp) return 0
 
   const left = a.timestamp ? Date.parse(a.timestamp) : Number.NaN
   const right = b.timestamp ? Date.parse(b.timestamp) : Number.NaN

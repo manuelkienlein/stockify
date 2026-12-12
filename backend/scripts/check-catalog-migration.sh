@@ -2,9 +2,22 @@
 # Exercise populated pre-V7 tables in an isolated, rolled-back schema on the CI PostgreSQL instance.
 set -eu
 migrations=backend/src/main/resources/db/migration
+run_psql() {
+  if [ -n "${STOCKIFY_TEST_DB:-}" ]; then
+    case "$STOCKIFY_TEST_DB" in
+      stockify_test_*) psql -X -v ON_ERROR_STOP=1 -d "$STOCKIFY_TEST_DB" ;;
+      *) echo 'STOCKIFY_TEST_DB must start with stockify_test_' >&2; exit 1 ;;
+    esac
+  else
+    docker compose exec -T db sh -c 'exec psql --no-psqlrc --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --set=ON_ERROR_STOP=on'
+  fi
+}
 {
   cat <<'SQL'
 BEGIN;
+-- Flush deferred foreign keys before later migrations alter populated tables.
+SET CONSTRAINTS ALL IMMEDIATE;
+SET LOCAL plpgsql.check_asserts=on;
 CREATE SCHEMA stockify_catalog_migration_test;
 SET LOCAL search_path TO stockify_catalog_migration_test;
 SQL
@@ -60,6 +73,313 @@ BEGIN
     ASSERT (SELECT count(*)=0 FROM stocks_with_falling_pe('00000000-0000-0000-0000-000000000002','book-one','2024-01-02','2024-01-03','MANUAL'));
     ASSERT (SELECT count(*)=0 FROM stocks_with_falling_pe('00000000-0000-0000-0000-000000000001','book-one','2024-01-02','2024-01-03','MANUAL',true));
 END $$;
+UPDATE legacy_manual_price SET reviewed_at=now();
+UPDATE instrument SET sector='Kommunikation' WHERE id IN ('example','second-class');
+INSERT INTO pending_import(id,portfolio_id,filename,payload)
+VALUES ('10000000-0000-0000-0000-000000000001','book-one','sample.csv','{"source":"CSV"}');
+INSERT INTO pending_identifier(import_id,broker_id,name)
+VALUES ('10000000-0000-0000-0000-000000000001','external','Example');
+SQL
+  cat "$migrations"/V12__catalog_and_import_history.sql
+  cat <<'SQL'
+DO $$
+BEGIN
+    ASSERT (SELECT count(*)=2 FROM "user");
+    ASSERT (SELECT count(*)=1 FROM import_batch b JOIN import_instrument_match m ON m.import_id=b.id
+            WHERE status='PENDING' AND filename='sample.csv' AND original_csv IS NULL);
+    ASSERT to_regclass('stockify_catalog_migration_test.pending_import') IS NULL;
+    ASSERT to_regclass('stockify_catalog_migration_test.legacy_manual_price') IS NULL;
+    ASSERT EXISTS (SELECT FROM currency WHERE code='EUR');
+    ASSERT (SELECT count(*)=1 FROM sector WHERE name='Kommunikation');
+    ASSERT (SELECT count(*)=2 FROM instrument WHERE sector='Kommunikation' AND id IN ('example','second-class'));
+    UPDATE instrument SET sector='Technology',country='US',currency='USD' WHERE id='example';
+    ASSERT EXISTS (SELECT FROM sector WHERE name='Technology');
+    ASSERT EXISTS (SELECT FROM country WHERE name='US');
+    ASSERT EXISTS (SELECT FROM currency WHERE code='USD');
+    ASSERT (SELECT count(*)=1 FROM stocks_with_falling_pe('00000000-0000-0000-0000-000000000001','book-one','2024-01-02','2024-01-03','MANUAL'));
+END $$;
+UPDATE organization SET country='Deutschland',industry_name=NULL WHERE name='Example AG';
+INSERT INTO industry(name) VALUES ('Halbleiter');
+UPDATE organization SET industry_name='Halbleiter' WHERE name='Example AG';
+UPDATE instrument SET country='DE' WHERE id='example';
+SET CONSTRAINTS ALL IMMEDIATE;
+INSERT INTO country(name) VALUES ('Frankreich'),('Irland'),('Schweiz'),('Luxemburg'),('Dänemark'),('Taiwan'),('USA'),('Eigenes Land');
+SQL
+  cat "$migrations"/V13__reference_ids_and_codes.sql
+  cat <<'SQL'
+DO $$
+BEGIN
+    ASSERT (SELECT name='Euro' AND symbol='€' FROM currency WHERE code='EUR');
+    ASSERT (SELECT count(*)=8 FROM country WHERE code IN ('DE','US','FR','IE','CH','LU','DK','TW'));
+    ASSERT (SELECT country_id=resolve_country('Deutschland') FROM instrument WHERE id='example');
+    ASSERT (SELECT country_id=resolve_country('DE') FROM organization WHERE name='Example AG');
+    ASSERT resolve_country('USA')=resolve_country('US');
+    ASSERT EXISTS (SELECT FROM country WHERE name='Eigenes Land' AND code IS NULL);
+    ASSERT (SELECT s.code='TECHNOLOGY' FROM industry b JOIN sector s ON s.id=b.sector_id WHERE b.code='SEMICONDUCTORS');
+    ASSERT (SELECT sector='Technologie' AND country='Deutschland' FROM instrument_catalog WHERE id='example');
+    UPDATE instrument SET currency='USD' WHERE id='example';
+    ASSERT (SELECT currency_id=resolve_currency('USD') FROM instrument WHERE id='example');
+END $$;
+-- Two different issuers shared a CIK in V14. Their distinct reports are not interchangeable.
+INSERT INTO organization(name,sec_cik) VALUES
+    ('Legacy A','0000000456'),('Legacy B','0000000456'),('No CIK',NULL);
+INSERT INTO instrument(id,symbol,name,kind,currency,issuer_id)
+SELECT 'legacy-'||lower(right(name,1)),right(name,1),name,'STOCK','EUR',id
+FROM organization WHERE sec_cik='0000000456';
+INSERT INTO financial_report(organization_id,fiscal_year,fiscal_period,period_end,source,currency,revenue)
+SELECT id,2021,'FY','2021-12-31','SEC.0000000456','EUR',CASE WHEN name='Legacy A' THEN 31 ELSE 72 END
+FROM organization WHERE sec_cik='0000000456';
+CREATE TEMP TABLE pre_v14_prices AS TABLE instrument_price;
+CREATE TEMP TABLE pre_v14_reports AS TABLE reported_fundamentals;
+CREATE TEMP TABLE pre_v14_catalog AS TABLE instrument_catalog;
+SQL
+  cat "$migrations"/V14__normalize_currency_references.sql
+  cat <<'SQL'
+DO $$
+BEGIN
+    ASSERT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema=current_schema()
+        AND table_name IN ('instrument','portfolio','ledger_entry','financial_report','market_listing')
+        AND column_name IN ('currency','base_currency'));
+    ASSERT NOT EXISTS ((TABLE pre_v14_prices EXCEPT ALL TABLE instrument_price)
+        UNION ALL (TABLE instrument_price EXCEPT ALL TABLE pre_v14_prices));
+    ASSERT NOT EXISTS ((TABLE pre_v14_reports EXCEPT ALL TABLE reported_fundamentals)
+        UNION ALL (TABLE reported_fundamentals EXCEPT ALL TABLE pre_v14_reports));
+    ASSERT NOT EXISTS ((TABLE pre_v14_catalog EXCEPT ALL TABLE instrument_catalog)
+        UNION ALL (TABLE instrument_catalog EXCEPT ALL TABLE pre_v14_catalog));
+    ASSERT ensure_price_feed('example','EODHD.EX.XETRA','EUR')=(SELECT feed_id FROM instrument_price LIMIT 1);
+    BEGIN
+        UPDATE portfolio SET base_currency_id=resolve_currency('USD') WHERE id='book-one';
+        RAISE EXCEPTION 'Non-EUR portfolio accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        UPDATE "user" SET portfolio_id='book-two' WHERE portfolio_id='book-one';
+        SET CONSTRAINTS ALL IMMEDIATE;
+        RAISE EXCEPTION 'Another account owns the default portfolio';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+END $$;
+SQL
+  cat "$migrations"/V15__ledger_and_catalog_invariants.sql
+  cat "$migrations"/V16__organization_identity.sql
+  cat "$migrations"/V17__providers_and_exchanges.sql
+  cat "$migrations"/V18__versioned_reports.sql
+  cat <<'SQL'
+DO $$
+DECLARE
+    org bigint;
+    standard bigint;
+    changes bigint;
+    uploaded uuid := '30000000-0000-0000-0000-000000000001';
+BEGIN
+    BEGIN
+        PERFORM resolve_currency('QQQ');
+        RAISE EXCEPTION 'Unknown currency accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        PERFORM resolve_country('Unverified country');
+        RAISE EXCEPTION 'Unknown country accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    ASSERT resolve_country('USA')=resolve_country('US');
+    ASSERT EXISTS (SELECT FROM catalog_review WHERE category='country' AND name='Eigenes Land');
+    ASSERT resolve_currency('GBX') IS NOT NULL;
+    ASSERT (SELECT count(*)=1 FROM ledger_entry WHERE voided_at IS NULL AND quantity=1 AND amount=10);
+    SELECT id INTO STRICT org FROM organization_profile WHERE sec_cik='0000000123';
+    ASSERT find_organization(NULL,'Alternative issuer name','0000000123')=org;
+    ASSERT (SELECT count(*)=2 AND count(DISTINCT public_id)=2 FROM organization_profile
+            WHERE pending_sec_cik='0000000456' AND sec_cik IS NULL);
+    ASSERT (SELECT sec_cik IS NULL AND pending_sec_cik IS NULL FROM organization_profile WHERE name='No CIK');
+    ASSERT (SELECT revenue=31 FROM reported_fundamentals WHERE instrument_id='legacy-a');
+    ASSERT (SELECT revenue=72 FROM reported_fundamentals WHERE instrument_id='legacy-b');
+    BEGIN
+        PERFORM record_report('legacy-a',NULL,2021,'FY','2021-12-31',NULL,'SEC.0000000456','EUR',
+            '{"revenue":999}','PROVIDER');
+        RAISE EXCEPTION 'Unverified SEC update accepted' USING ERRCODE='23514';
+    EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL;
+    END;
+    BEGIN
+        PERFORM find_organization(NULL,'New label','0000000456');
+        RAISE EXCEPTION 'Ambiguous CIK matched an issuer without confirmation';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    ASSERT (SELECT find_organization(public_id,name,'0000000456')=id FROM organization WHERE name='Legacy B');
+    INSERT INTO organization_identifier(organization_id,scheme,identifier)
+        SELECT id,'SEC_CIK','0000000456' FROM organization WHERE name='Legacy B';
+    ASSERT (SELECT pending_sec_cik IS NULL AND sec_cik='0000000456' FROM organization_profile WHERE name='Legacy B');
+    ASSERT (SELECT pending_sec_cik='0000000456' AND sec_cik IS NULL FROM organization_profile WHERE name='Legacy A');
+    BEGIN
+        INSERT INTO organization_identifier(organization_id,scheme,identifier)
+            SELECT id,'SEC_CIK','0000000456' FROM organization WHERE name='Legacy A';
+        RAISE EXCEPTION 'Confirmed CIK was assigned twice';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    INSERT INTO organization_identifier(organization_id,scheme,identifier)
+        SELECT id,'SEC_CIK','0000000789' FROM organization WHERE name='Legacy A';
+    ASSERT NOT EXISTS (SELECT FROM organization_profile WHERE pending_sec_cik IS NOT NULL);
+    ASSERT (SELECT count(*)=2 FROM organization_cik_review WHERE legacy_cik='0000000456');
+    ASSERT NOT EXISTS ((TABLE pre_v14_reports EXCEPT ALL
+        SELECT instrument_id,fiscal_year,fiscal_period,source,currency,period_end,revenue,operating_income,
+        net_income,total_assets,free_cash_flow,eps,pe,published_on,book_value_per_share,dividend_per_share,
+        revenue_growth,operating_margin,net_margin,free_cash_flow_margin,price_book,dividend_yield FROM reported_fundamentals)
+        UNION ALL (SELECT instrument_id,fiscal_year,fiscal_period,source,currency,period_end,revenue,operating_income,
+        net_income,total_assets,free_cash_flow,eps,pe,published_on,book_value_per_share,dividend_per_share,
+        revenue_growth,operating_margin,net_margin,free_cash_flow_margin,price_book,dividend_yield FROM reported_fundamentals
+        EXCEPT ALL TABLE pre_v14_reports));
+    ASSERT (SELECT count(*)=1 FROM stocks_with_falling_pe('00000000-0000-0000-0000-000000000001','book-one','2024-01-02','2024-01-03','MANUAL'));
+    ASSERT (SELECT count(*)=2 FROM instrument_price WHERE source='EODHD.EX.XETRA');
+    ASSERT (SELECT count(*)=1 FROM exchange WHERE code='XETRA');
+    standard:=ensure_price_feed('example','EODHD.EX.XETRA','EUR');
+    INSERT INTO api_eodhd_feed VALUES ('example',standard,false,false);
+    INSERT INTO market_price(feed_id,quote_date,close_price) VALUES
+        (standard,'2024-01-04',100),(ensure_price_feed('example','EODHD.EX.F','EUR'),'2024-01-04',102);
+    ASSERT (SELECT close_price=100 FROM preferred_instrument_price WHERE quote_date='2024-01-04');
+    ASSERT (SELECT close_price=100 AND quote_source='EODHD.EX.XETRA' FROM instrument_catalog WHERE id='example');
+    -- Prefer a later-created configured feed even when its ID is larger.
+    UPDATE api_eodhd_feed SET feed_id=ensure_price_feed('example','EODHD.EX.F','EUR') WHERE instrument_id='example';
+    ASSERT (SELECT close_price=102 FROM preferred_instrument_price WHERE quote_date='2024-01-04');
+    INSERT INTO market_price(feed_id,quote_date,close_price) VALUES
+        (ensure_price_feed('example','MANUAL','EUR'),'2024-01-04',101),
+        (ensure_price_feed('example','MANUAL','EUR'),'2024-01-02',99);
+    -- A manual quote on only one of the comparison dates cannot replace half a pair.
+    ASSERT (SELECT close_before=10 AND close_after=12 FROM stocks_with_falling_pe(
+        '00000000-0000-0000-0000-000000000001','book-one','2024-01-02','2024-01-03','MANUAL'));
+    ASSERT (SELECT close_price=101 FROM preferred_instrument_price WHERE quote_date='2024-01-04');
+
+    INSERT INTO import_batch(id,portfolio_id,source,filename,inserted_count,duplicate_count,conflict_count)
+        VALUES(uploaded,'book-one','CSV','test.csv',0,0,0);
+    BEGIN
+        INSERT INTO ledger_entry(id,portfolio_id,booking_date,type,amount,fee,currency_id,source,import_batch_id,external_reference)
+        VALUES(gen_random_uuid(),'book-one','2024-01-01','DEPOSIT',1,0,resolve_currency('EUR'),'TRADE_REPUBLIC',uploaded,'tr:wrong');
+        RAISE EXCEPTION 'Wrong upload source accepted';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    INSERT INTO ledger_entry(id,portfolio_id,booking_date,type,amount,fee,currency_id,source,import_batch_id,external_reference)
+    VALUES(gen_random_uuid(),'book-one','2024-01-01','DEPOSIT',1,0,resolve_currency('EUR'),'CSV',uploaded,'tr:roundtrip');
+    uploaded:=gen_random_uuid();
+    INSERT INTO import_batch(id,portfolio_id,source,filename,inserted_count,duplicate_count,conflict_count)
+        VALUES(uploaded,'book-one','TRADE_REPUBLIC','test.csv',0,0,0);
+    BEGIN
+        INSERT INTO ledger_entry(id,portfolio_id,booking_date,type,amount,fee,currency_id,source,import_batch_id,external_reference)
+        VALUES(gen_random_uuid(),'book-one','2024-01-01','DEPOSIT',1,0,resolve_currency('EUR'),'TRADE_REPUBLIC',uploaded,'tr:roundtrip');
+        RAISE EXCEPTION 'Duplicate broker reference accepted';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+
+    UPDATE organization SET name='Renamed' WHERE id=org;
+    BEGIN
+        UPDATE instrument SET issuer_id=NULL WHERE id='example';
+        RAISE EXCEPTION 'Class lost its report owner' USING ERRCODE='23514';
+    EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO organization_identifier(organization_id,scheme,identifier) VALUES (org,'SEC_CIK','0000000987');
+        RAISE EXCEPTION 'Multiple CIKs accepted for one issuer';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    ASSERT record_report('example',NULL,2024,'FY','2024-12-31',NULL,'SEC.0000000123','EUR','{"eps":3}','MANUAL');
+    ASSERT (SELECT eps=3 AND revenue=100 AND corrected FROM reported_fundamentals WHERE instrument_id='example' AND fiscal_year=2024);
+    ASSERT (SELECT eps=4 AND revenue=100 AND NOT corrected FROM reported_fundamentals WHERE instrument_id='second-class');
+    SELECT count(*) INTO changes FROM report_revision;
+    ASSERT NOT record_report('example',NULL,2024,'FY','2024-12-31',NULL,'SEC.0000000123','EUR','{"eps":3}','MANUAL');
+    ASSERT (SELECT count(*)=changes FROM report_revision);
+    ASSERT record_report('example',NULL,2024,'FY','2024-12-31','2025-03-01','SEC.0000000123','EUR',
+        '{"eps":5,"revenue":120}','PROVIDER',NULL,'doc-A');
+    ASSERT (SELECT eps=3 AND revenue=120 FROM reported_fundamentals WHERE instrument_id='example' AND fiscal_year=2024);
+    ASSERT (SELECT eps=4 AND revenue=120 FROM reported_fundamentals WHERE instrument_id='second-class');
+    ASSERT NOT record_report('example',NULL,2024,'FY','2024-12-31','2025-03-01','SEC.0000000123','EUR',
+        '{"eps":5,"revenue":120}','PROVIDER',NULL,'doc-A');
+    ASSERT (SELECT count(*)=changes+2 FROM report_revision);
+    ASSERT record_report('example',NULL,2024,'FY','2024-12-31',NULL,'SEC.0000000123','EUR','{"eps":5}','MANUAL');
+    ASSERT (SELECT eps=5 AND NOT corrected FROM reported_fundamentals WHERE instrument_id='example' AND fiscal_year=2024);
+    BEGIN
+        PERFORM record_report('example',NULL,2024,'FY','2024-09-30',NULL,'SEC.0000000123','EUR','{"eps":9}','MANUAL');
+        RAISE EXCEPTION 'Conflicting dates accepted' USING ERRCODE='23514';
+    EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL;
+    END;
+    BEGIN
+        DELETE FROM report_revision;
+        RAISE EXCEPTION 'History deletion accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    INSERT INTO instrument(id,name,symbol,kind,currency_id) VALUES('late','Late','L','STOCK',resolve_currency('EUR'));
+    ASSERT record_report('late',NULL,2022,'FY','2022-12-31',NULL,'MANUAL','EUR','{"eps":1,"revenue":8}','MANUAL');
+    UPDATE instrument SET issuer_id=org WHERE id='late';
+    ASSERT (SELECT count(*)=3 AND sum(eps)=1 FROM reported_fundamentals WHERE fiscal_year=2022 AND revenue=8);
+
+    -- Time travel includes neither future filings nor corrections received later.
+    ASSERT record_report('example',NULL,2020,'FY','2020-12-31','2021-02-01','SEC.0000000123','EUR',
+        '{"eps":1,"period_start":"2020-01-01"}','PROVIDER',NULL,'doc-A','2021-02-04 12:00Z');
+    ASSERT record_report('example',NULL,2020,'FY','2020-12-31',NULL,'SEC.0000000123','EUR',
+        '{"eps":2}','MANUAL','00000000-0000-0000-0000-000000000001',NULL,'2021-03-01 12:00Z');
+    ASSERT NOT EXISTS (SELECT FROM report_values_at('2021-02-03 00:00Z') h JOIN report_period p ON p.id=h.period_id
+        WHERE p.fiscal_year=2020);
+    ASSERT (SELECT h.metrics->>'eps' IS NOT NULL AND (h.metrics->>'eps')::numeric=1 AND NOT corrected
+        FROM report_values_at('2021-02-05 00:00Z') h JOIN report_period p ON p.id=h.period_id
+        WHERE p.fiscal_year=2020 AND p.period_start='2020-01-01');
+    ASSERT (SELECT eps=2 AND corrected FROM reported_fundamentals WHERE fiscal_year=2020 AND instrument_id='example');
+    SELECT share_revision INTO STRICT changes FROM reported_fundamentals WHERE fiscal_year=2020 AND instrument_id='example';
+    ASSERT record_report('example',NULL,2020,'FY','2020-12-31',NULL,'SEC.0000000123','EUR',
+        '{"reset":"share"}','MANUAL',NULL,NULL,NULL,changes);
+    ASSERT (SELECT eps=1 AND NOT corrected FROM reported_fundamentals WHERE fiscal_year=2020 AND instrument_id='example');
+    BEGIN
+        PERFORM record_report('example',NULL,2020,'FY','2020-12-31',NULL,'SEC.0000000123','EUR',
+            '{"eps":9}','MANUAL',NULL,NULL,NULL,changes);
+        RAISE EXCEPTION 'Stale revision accepted' USING ERRCODE='23514';
+    EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL;
+    END;
+END $$;
+SQL
+  cat "$migrations"/V19__corporate_actions_and_fx.sql
+  cat <<'SQL'
+DO $$
+DECLARE
+    owner_uuid uuid := '00000000-0000-0000-0000-000000000001';
+    action_uuid uuid;
+    manual bigint := resolve_source('MANUAL');
+    eur bigint := resolve_currency('EUR');
+    usd bigint := resolve_currency('USD');
+BEGIN
+    ASSERT (SELECT count(*)=1 FROM ledger_entry WHERE instrument_id='example' AND quantity=1
+        AND amount=10 AND original_currency_id IS NULL AND corporate_action_id IS NULL);
+    ASSERT (SELECT count(*) FROM eur_instrument_price)=(SELECT count(*) FROM instrument_price WHERE currency='EUR');
+    INSERT INTO corporate_action(instrument_id,ex_date,new_units,old_units,source_id,recorded_by)
+    VALUES ('example','2024-01-04',2,1,manual,owner_uuid) RETURNING id INTO action_uuid;
+    ASSERT (SELECT state='AVAILABLE' AND before_units=1 AND after_units=2 FROM portfolio_splits('book-one'));
+    ASSERT NOT EXISTS (SELECT FROM portfolio_splits('book-two'));
+    BEGIN
+        INSERT INTO ledger_entry(id,portfolio_id,instrument_id,booking_date,type,amount,fee,quantity,currency_id,source,corporate_action_id)
+        VALUES (gen_random_uuid(),'book-one','example','2024-01-04','SPLIT',0,0,2,eur,'MANUAL',action_uuid);
+        RAISE EXCEPTION 'Invalid split accepted';
+    EXCEPTION WHEN SQLSTATE 'P6001' THEN NULL;
+    END;
+    INSERT INTO ledger_entry(id,portfolio_id,instrument_id,booking_date,type,amount,fee,quantity,currency_id,source,corporate_action_id)
+    VALUES (gen_random_uuid(),'book-one','example','2024-01-04','SPLIT',0,0,1,eur,'MANUAL',action_uuid);
+    ASSERT (SELECT state='APPLIED' FROM portfolio_splits('book-one'));
+    BEGIN
+        UPDATE ledger_entry SET quantity=2 WHERE portfolio_id='book-one' AND type='BUY';
+        RAISE EXCEPTION 'Split basis overwritten';
+    EXCEPTION WHEN SQLSTATE 'P6001' THEN NULL;
+    END;
+    BEGIN
+        UPDATE corporate_action SET new_units=3 WHERE id=action_uuid;
+        RAISE EXCEPTION 'Referenced split overwritten';
+    EXCEPTION WHEN SQLSTATE 'P6001' THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO fx_rate VALUES(eur,'2024-01-01',manual,1,owner_uuid);
+        RAISE EXCEPTION 'EUR as foreign currency accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO ledger_entry(id,portfolio_id,booking_date,type,amount,fee,currency_id,source,
+            original_currency_id,original_amount,original_fee,eur_per_unit)
+        VALUES(gen_random_uuid(),'book-one','2024-01-02','DEPOSIT',10,0,eur,'MANUAL',usd,10,0,0.9);
+        RAISE EXCEPTION 'Inconsistent settlement accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END $$;
 ROLLBACK;
 SQL
-} | docker compose exec -T db sh -c 'exec psql --no-psqlrc --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --set=ON_ERROR_STOP=on'
+} | run_psql

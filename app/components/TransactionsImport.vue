@@ -3,9 +3,10 @@ import { numberFormat } from '~/utils/format'
 import { parseTransactionCsv, type CsvPreview } from '~/utils/transaction-csv'
 
 const open = defineModel<boolean>('open', { required: true })
-const { assets, previewImport, importTransactions } = usePortfolio()
+const { assets, archiveUpload, previewImport, importTransactions } = usePortfolio()
 const toast = useToast()
 const filename = ref('')
+const uploadId = ref('')
 const preview = ref<CsvPreview>()
 const issue = ref('')
 const loading = ref(false)
@@ -22,7 +23,7 @@ watch(open, () => reset())
 
 function reset() {
   fileRead += 1
-  filename.value = ''
+  filename.value = uploadId.value = ''
   preview.value = undefined
   plan.value = undefined
   issue.value = ''
@@ -47,6 +48,9 @@ async function load(file?: File) {
 
   loading.value = true
   try {
+    const archived = await archiveUpload(file)
+    if (request !== fileRead) return
+    uploadId.value = archived.id
     const raw = await file.text()
     if (request !== fileRead) return
     const parsed = parseTransactionCsv(raw, assets.value)
@@ -73,11 +77,11 @@ function onDrop(event: DragEvent) {
 
 async function commit() {
   const file = preview.value
-  if (!file || (!newRows.value && !pendingRows.value) || saving.value) return
+  if (!file || !file.rows.length || saving.value) return
   issue.value = ''
   saving.value = true
   try {
-    const { added, duplicates, conflicts, pending } = await importTransactions(file, filename.value)
+    const { added, duplicates, conflicts, pending } = await importTransactions(file, filename.value, uploadId.value)
     const details = [
       duplicates ? `${duplicates} bereits erfasste Buchungen übersprungen.` : '',
       conflicts ? `${conflicts} widersprüchliche Buchungen ausgelassen.` : '',
@@ -89,7 +93,7 @@ async function commit() {
       color: added ? 'success' : 'warning',
       icon: added ? 'i-lucide-circle-check' : 'i-lucide-info'
     })
-    if (added || pending) open.value = false
+    open.value = false
   } catch (error) {
     issue.value = error instanceof Error ? error.message : 'Die Buchungen konnten nicht gespeichert werden.'
   } finally {
@@ -117,7 +121,7 @@ async function commit() {
         >
           <span class="import-drop-icon"><UIcon :name="loading ? 'i-lucide-loader-circle' : 'i-lucide-upload'" :class="{ 'animate-spin': loading }" /></span>
           <strong>{{ loading ? 'Datei wird gelesen …' : 'Datei auswählen oder hier ablegen' }}</strong>
-          <span>CSV oder TSV · bis 10 MB</span>
+          <span>CSV oder TSV · bis 10 MiB · Originaldatei wird im Depot gespeichert</span>
         </button>
 
         <UAlert v-if="issue" color="error" variant="subtle" icon="i-lucide-circle-alert" :description="issue" role="alert" />
@@ -163,7 +167,7 @@ async function commit() {
           <UIcon name="i-lucide-info" />
           <div>
             <strong>Trade Republic und Stockify-CSV</strong>
-            <p>Lade den Export unverändert hoch, auch bei überlappenden Zeiträumen. Das Format wird automatisch erkannt. Die Datei wird lokal im Browser verarbeitet.</p>
+            <p>Lade den Export unverändert hoch, auch bei überlappenden Zeiträumen. Das Format wird automatisch erkannt. Die Originaldatei wird beim Hochladen in deinem Depot gespeichert.</p>
           </div>
         </div>
       </div>
@@ -172,7 +176,7 @@ async function commit() {
     <template #footer>
       <div class="import-actions">
         <UButton :label="preview && !newRows ? 'Schließen' : 'Abbrechen'" color="neutral" variant="outline" :disabled="saving" @click="open = false" />
-        <UButton :label="pendingRows ? 'Import und Vormerkung speichern' : newRows ? `${numberFormat(newRows, 0)} ${newRows === 1 ? 'Buchung' : 'Buchungen'} importieren` : 'Buchungen importieren'" icon="i-lucide-import" :disabled="(!newRows && !pendingRows) || loading || saving" :loading="saving" @click="commit" />
+        <UButton :label="pendingRows ? 'Import und Vormerkung speichern' : newRows ? `${numberFormat(newRows, 0)} ${newRows === 1 ? 'Buchung' : 'Buchungen'} importieren` : 'Import abschließen'" icon="i-lucide-import" :disabled="!preview?.rows.length || !plan || loading || saving" :loading="saving" @click="commit" />
       </div>
     </template>
   </UModal>

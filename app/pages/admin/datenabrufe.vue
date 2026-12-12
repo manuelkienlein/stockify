@@ -19,6 +19,7 @@ interface Instrument {
   latestQuarterlyReport: string | null
   secCik: string | null
   ambiguousSecCik: boolean
+  pendingSecCik: string | null
 }
 interface Outcome { instrumentId: string; state: 'SAVED' | 'NO_DATA' | 'FAILED'; saved: number; message: string | null }
 interface Run {
@@ -71,10 +72,11 @@ const visible = computed(() => {
   const term = search.value.trim().toLocaleLowerCase('de')
   const staleDate = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10)
   return items.value.filter(row => {
+    if (filter.value === 'cik' && !row.pendingSecCik) return false
     if (filter.value === 'eligible' && !row.availableModes.includes(mode.value)) return false
     if (filter.value === 'missing' && row.latestQuote) return false
     if (filter.value === 'stale' && (!row.latestQuote || row.latestQuote.date >= staleDate)) return false
-    return [row.name, row.symbol, row.isin, row.providerSymbol].some(value => value?.toLocaleLowerCase('de').includes(term))
+    return [row.name, row.symbol, row.isin, row.providerSymbol, row.pendingSecCik].some(value => value?.toLocaleLowerCase('de').includes(term))
   })
 })
 const visibleEligible = computed(() => visible.value.filter(row => row.availableModes.includes(mode.value)))
@@ -205,6 +207,7 @@ onBeforeUnmount(() => { controller.abort(); window.clearTimeout(timer) })
           <label>Instrumente filtern
             <select v-model="filter">
               <option value="all">Alle Instrumente</option>
+              <option value="cik">SEC-CIK prüfen ({{ items.filter(row => row.pendingSecCik).length }})</option>
               <option value="eligible">Für diesen Abruf zugeordnet</option>
               <option value="missing">Ohne gespeicherten Kurs</option>
               <option value="stale">Letzter Kurs älter als 7 Tage</option>
@@ -247,6 +250,7 @@ onBeforeUnmount(() => { controller.abort(); window.clearTimeout(timer) })
               <th scope="row">
                 <NuxtLink :to="`/admin/katalog/${encodeURIComponent(row.id)}/bearbeiten`" class="instrument-link">{{ row.name }}</NuxtLink>
                 <small>{{ row.symbol }} · {{ typeLabel[row.kind] ?? row.kind }}</small>
+                <small v-if="row.pendingSecCik">SEC-CIK {{ row.pendingSecCik }} prüfen</small>
               </th>
               <td>
                 <template v-if="row.latestQuote">
@@ -271,7 +275,8 @@ onBeforeUnmount(() => { controller.abort(); window.clearTimeout(timer) })
                 <span v-else class="text-muted">–</span>
               </td>
               <td>
-                <small v-if="outcomes.get(row.id)?.state === 'SAVED'" class="result-positive">{{ outcomes.get(row.id)?.saved }} {{ run?.mode === 'PRICES' ? 'Kurse' : 'Berichte' }} gespeichert</small>
+                <small v-if="outcomes.get(row.id)?.state === 'SAVED' && !outcomes.get(row.id)?.saved" class="result-positive">Bereits aktuell</small>
+                <small v-else-if="outcomes.get(row.id)?.state === 'SAVED'" class="result-positive">{{ outcomes.get(row.id)?.saved }} {{ run?.mode === 'PRICES' ? 'Kurse' : 'Berichte' }} gespeichert</small>
                 <small v-else-if="outcomes.get(row.id)?.state === 'FAILED'" class="text-error">{{ outcomes.get(row.id)?.message }}</small>
                 <small v-else-if="outcomes.get(row.id)">Keine Daten vom Anbieter</small>
                 <small v-else-if="run?.currentId === row.id">Abruf läuft …</small>

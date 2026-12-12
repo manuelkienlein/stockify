@@ -12,7 +12,7 @@
 
 ## Depotdaten und Bewertungen
 
-Quarkus liefert Depotwerte, Positionen, FIFO-Ergebnisse und Kauflose aus PostgreSQL. Fehlende Anfangsbestände werden bei der Bewertung und im Steuerbereich kenntlich gemacht. Research zeigt gespeicherte Kursreihen in ihrer Währung sowie historische Unternehmenskennzahlen. Die Depotbewertung verwendet EUR-Kurse und weist die Quelle und den Stichtag je Position aus.
+Quarkus liefert Depotwerte, Positionen, FIFO-Ergebnisse und Kauflose aus PostgreSQL. Fehlende Anfangsbestände werden bei der Bewertung und im Steuerbereich kenntlich gemacht. Research zeigt gespeicherte Kursreihen in ihrer Währung sowie historische Unternehmenskennzahlen. Die Depotbewertung verwendet direkte oder umgerechnete EUR-Kurse und weist Quelle und Stichtag je Position aus.
 
 Übersicht, Performance und Jahresberichte zeigen den gebuchten Cash-Saldo und die Nettoeinzahlungen. Mit historischen EUR-Kursen kommt der Depotwert hinzu. Bewertungslücken bleiben sichtbar. Für Administratoren öffnet **Kurs eintragen** auf der Bearbeitungsseite eines Kataloginstruments die manuelle Erfassung von Datum, optionaler Uhrzeit, Kurs und Währung. Mit Quarkus wird der Kurs in PostgreSQL gespeichert.
 
@@ -20,15 +20,38 @@ Der angebundene EODHD-Gratis-Tarif eignet sich zum Einstieg mit Tageskursen für
 
 Quarkus ordnet Käufe und Verkäufe nach FIFO zu. Handelsgebühren sind in Anschaffungskosten und Verkaufserlösen enthalten. Die Gesamtperformance je Position ist der realisierte plus unrealisierte Ertrag zuzüglich Dividenden und abzüglich zugeordneter Steuern und sonstiger Gebühren. Die Prozentzahl verwendet die kumulierten Kaufkosten als Basis. Die Szenariorechnung verwendet manuelle Angaben zu verrechenbaren Gewinnen.
 
+## Aktiensplits und Reverse Splits
+
+Unter **Admin → Splits & Wechselkurse** erfasst ein Admin das Wertpapier, den Ex-Tag und das Verhältnis. Bei zwei neuen Anteilen für einen bisherigen verdoppelt sich die Stückzahl. Bei einem neuen Anteil für zwei bisherige halbiert sie sich.
+
+Unter **Transaktionen** siehst du den Bestand vor und nach dem Split. Prüfe den Vorschlag und wähle **Split buchen**. Die Buchung gilt zu Tagesbeginn und erhält die gesamten Anschaffungskosten. Wenn dein Broker den Split bereits für diesen Tag gemeldet hat, entfällt der Vorschlag. Bei unklaren Beständen oder Bruchstücken verwende den tatsächlichen Brokerimport. Muss eine ältere Buchung korrigiert werden, storniere zuerst die betroffenen Katalogsplits vom jüngsten zum ältesten. Buche sie danach in zeitlicher Reihenfolge neu.
+
+## Fremdwährungen
+
+- Bei der manuellen Buchung wählst du die Abrechnungswährung. Gib Betrag, Stückpreis und Gebühren in dieser Währung ein. Den Kurs übernimmst du aus der Abrechnung. Bei 0,92 EUR je USD ergeben 100 USD einen Bruttobetrag von 92 EUR. Das Verrechnungskonto bleibt in EUR.
+- Für die Depotbewertung erfasst ein Admin unter **Splits & Wechselkurse** die Anzahl EUR je Einheit der Fremdwährung. Für britische Pence wählst du GBX. Ein Kurs darf am Tag der Wertpapiernotierung bis zu vier Kalendertage alt sein. Bei gleichem Kurstag hat die direkte EUR-Notierung Vorrang.
+- Unter **Positionen** siehst du zur Umrechnung den Originalkurs und die Quelle des Wechselkurses. Eine Marktkurskorrektur kann historische Depotwerte ändern. Die abgerechneten EUR-Beträge bleiben erhalten.
+- Der CSV-Import und -Export verwendet EUR-Buchungen. Für eine vollständige Sicherung einschließlich Originalbeträgen, Abrechnungskursen und Splitverknüpfungen verwende das [PostgreSQL-Backup](../backend/README.md#backup-und-wiederherstellung).
+
+## Buchung stornieren
+
+Wähle bei der Buchung das Papierkorbsymbol. Du kannst einen Stornogrund mit bis zu 500 Zeichen angeben. Nach der Bestätigung berechnet Stockify das Depot neu. Die Buchung bleibt mit Zeitpunkt, Konto und gegebenenfalls Grund im Journal erhalten.
+
 ## Gemeinsamer Instrumentenkatalog
 
 Unter **Admin → Instrumentenkatalog** öffnen Admins ein Instrument aus der Tabelle oder wählen **Instrument anlegen**. Auf der Detailseite bearbeiten sie Emittent, Branche, Beschreibungen, Fondsprofil und EODHD-Zuordnung. Bei Aktien erfassen Admins Jahres- und Quartalsberichte. Research berechnet das historische Jahres-KGV aus Schlusskurs und Jahresgewinn je Aktie. Auch Wertpapiere außerhalb des eigenen Depots lassen sich in Research öffnen und beobachten.
+
+Wähle bei mehreren Aktienklassen unter **Gesellschaft zuordnen** dieselbe Gesellschaft. Um sie umzubenennen, ändere bei einer schon verknüpften Aktie den **Namen der Gesellschaft**. Das wirkt sich auf alle verknüpften Instrumente aus. Bei vorhandenen Berichten schützt Stockify die Zuordnung vor einem versehentlichen Wechsel.
+
+Unter **Admin → Datenabrufe → Instrumente filtern → SEC-CIK prüfen** stehen die Instrumente mit mehrdeutigen Kennungen aus dem Altbestand. Klicke auf den Instrumentennamen und prüfe die früher eingetragene Nummer. Trage die bestätigte oder korrigierte CIK in das Feld **SEC-CIK des Unternehmens** ein und speichere die Stammdaten. Eine bestätigte CIK kann nur einer Gesellschaft gehören. Bei unklarer Zuordnung lass das Feld leer. Die bisherigen Berichte bleiben lesbar und EODHD bleibt verfügbar.
+
+Wähle beim Bearbeiten eines Berichts zwischen **Unternehmenszahlen** und **Aktienwerte und Kennzahlen**. Umsatz oder Gewinn gelten für die gesamte Gesellschaft. Eine Änderung am Gewinn je Aktie gilt nur für die gewählte Klasse. Unter **Änderungsverlauf und Quellen** siehst du die einzelnen Fassungen und verfügbare SEC-Belege. Eigene Korrekturen bleiben beim erneuten Abruf erhalten. Leere das korrigierte Feld und speichere, um wieder den Anbieterwert zu verwenden. Bei einer zwischenzeitlichen Änderung lade den Bericht neu und prüfe den aktuellen Stand.
 
 Unter **Unternehmensberichte → Berichte per API laden** können Admins die verfügbaren Zahlen von SEC EDGAR oder EODHD prüfen und ausgewählte Berichte speichern. Die Zugangseinstellungen stehen im [Backend-README](../backend/README.md#unternehmensberichte-per-api-importieren).
 
 Unter **Admin → Datenabrufe** sehen Admins je Instrument den letzten gespeicherten Kurs, die EODHD-Zuordnung und die letzten Berichtsperioden. Sie können Kurs- oder Berichtsabrufe einzeln oder für eine Auswahl starten. Die Seite zeigt Fortschritt, Ergebnis und das verbleibende EODHD-Kontingent. [Kontingent einstellen](../backend/README.md#eodhd-kontingent)
 
-Manuelle Kurse werden nach der Migration V7 zentral gepflegt. Frühere manuelle Werte bleiben archiviert. Unter **Admin → Zuordnungen & Freigaben** kann ein Admin je Instrument, Währung und Tag einen Wert übernehmen. Bis zur Freigabe greift die Depotbewertung auf die übrigen verfügbaren Markt- und Buchungskurse zurück.
+Bei gleicher Handelswährung zählt der jüngste verfügbare Handelstag bis zum Stichtag. Liegen dafür mehrere Kurse vor, hat ein manueller Kurs Vorrang. Danach folgt der im Katalog zugeordnete Feed. Für den Vergleich zweier Stichtage muss derselbe Feed beide Kurse liefern.
 
 ## Trade Republic regelmäßig importieren
 
@@ -40,4 +63,4 @@ Quarkus prüft die Importvorschau und speichert die normalisierten Buchungen in 
 
 Neue Stockify-Exporte enthalten die Buchungs-IDs für den verlustfreien Reimport ins selbe Depot. Prüfe bei alten Exporten manuell erfasste Buchungen ohne Referenz in der Vorschau. Deren Identität lässt sich nur mit einer ursprünglichen Buchungs-ID eindeutig feststellen.
 
-Die CSV wird im Browser verarbeitet. Gegenpartei, IBAN und Verwendungszweck werden verworfen. Nuxt stellt nur `public-assets/` statisch bereit. Private Brokerexporte gehören außerhalb der statisch bereitgestellten Dateien.
+Beim Auswählen wird die vollständige Originaldatei im privaten Depot gespeichert, auch wenn du die Vorschau schließt. Angaben wie IBAN und Verwendungszweck bleiben dadurch in der Originaldatei enthalten. Nuxt stellt nur `public-assets/` statisch bereit. Private Brokerexporte gehören außerhalb der statisch bereitgestellten Dateien.

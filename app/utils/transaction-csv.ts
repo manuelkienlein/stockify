@@ -159,7 +159,7 @@ function ledgerDecimalFits(value: string | undefined) {
   return whole.replace(/^-?0*/, '').length <= 20 && fraction.replace(/0+$/, '').length <= 18
 }
 
-function tradeAmount(quantity: string, price: string) {
+export function tradeAmount(quantity: string, price: string) {
   const parts = [quantity, price].map((value) => {
     const [whole = '', fraction = ''] = value.split('.')
     const digits = fraction.replace(/0+$/, '')

@@ -46,6 +46,8 @@ class SecEdgarReportsTest {
         assertEquals(5, rows.size());
         assertTrue(rows.stream().allMatch(row -> row.fiscalYear() == 2026 && row.currency().equals("USD")));
         var annual = rows.stream().filter(row -> row.fiscalPeriod() == FY).findFirst().orElseThrow();
+        assertEquals("annual", annual.documentRefs());
+        assertEquals(LocalDate.parse(START), annual.periodStart());
         assertEquals(new BigDecimal("180"), annual.freeCashFlow());
         assertEquals(new BigDecimal("9"), annual.eps());
         assertEquals(LocalDate.parse(FILED[3]), annual.publishedOn());
@@ -57,6 +59,8 @@ class SecEdgarReportsTest {
         assertEquals(new BigDecimal("121"), third.revenue());
         assertNull(third.eps());
         var fourth = rows.stream().filter(row -> row.fiscalPeriod() == Q4).findFirst().orElseThrow();
+        assertEquals("annual,third", fourth.documentRefs());
+        assertEquals(LocalDate.parse(ENDS[2]).plusDays(1), fourth.periodStart());
         assertEquals(new BigDecimal("65"), fourth.freeCashFlow());
         assertEquals(new BigDecimal("410"), fourth.totalAssets());
         assertEquals(new BigDecimal("180"), fourth.revenue());

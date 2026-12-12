@@ -27,6 +27,14 @@ class CatalogExchangeTest {
         assertThrows(ApiProblem.class, () -> PRICES.importColumns("instrument_id,close_price", ','));
     }
 
+    @Test void oldReportsCanOmitPortableIssuerId() {
+        String legacy = String.join(",",REPORTS.columns).replace(",issuer_uid","");
+        assertEquals(legacy,REPORTS.importColumns(legacy,','));
+        assertTrue(CATALOG.columns.contains("issuer_uid"));
+        assertTrue(REPORTS.columns.contains("issuer_uid"));
+        assertThrows(ApiProblem.class, () -> REPORTS.importColumns(legacy.replace(",source",""),','));
+    }
+
     @Test void largePriceExportsRepeatHeadersAndPreserveCompleteRows() throws Exception {
         byte[] header = "symbol,close_price\n".getBytes(UTF_8);
         var first = "\"line\nbreak\",21\n".getBytes(UTF_8);

@@ -4,7 +4,6 @@ import de.stockify.shared.ApiProblem;
 
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.util.stream.Collectors;
 
 import static de.stockify.market.CatalogExchangeData.*;
 
@@ -21,7 +20,7 @@ final class CatalogExchangeMerge {
                 SELECT 1 FROM exchange_catalog c LEFT JOIN instrument a ON a.id=c.id LEFT JOIN instrument b ON b.isin=c.isin
                 WHERE c.id IS NULL OR c.id !~ '^[a-z0-9][a-z0-9._-]{0,95}$'
                    OR a.kind<>c.kind OR b.kind<>c.kind OR a.isin<>c.isin OR a.id<>b.id
-                   OR (a.id IS NOT NULL AND (a.isin IS NULL OR c.isin IS NULL) AND (a.symbol<>c.symbol OR a.currency<>c.currency))
+                   OR (a.id IS NOT NULL AND (a.isin IS NULL OR c.isin IS NULL) AND (a.symbol<>c.symbol OR currency_code(a.currency_id)<>c.currency))
                 """, "Die Instrumenten-ID ist ungültig oder kollidiert mit einer anderen ISIN, einem Typ oder einem Symbol.");
         st.execute("""
                 CREATE TEMP TABLE exchange_ids ON COMMIT DROP AS
@@ -30,34 +29,17 @@ final class CatalogExchangeMerge {
                 """);
         st.execute("CREATE UNIQUE INDEX ON exchange_ids(incoming)");
         st.execute("CREATE UNIQUE INDEX ON exchange_ids(local_id)");
+        mergeOrganizations(st);
         reject(st, """
                 SELECT 1 FROM exchange_catalog c JOIN exchange_ids x ON x.incoming=c.id JOIN instrument i ON i.id=x.local_id
-                JOIN organization o ON o.id=i.issuer_id WHERE o.name<>c.issuer
+                JOIN exchange_issuers o ON o.issuer=c.issuer WHERE o.local_id<>i.issuer_id
                 """, "Die Emittentenzuordnung widerspricht einem vorhandenen Instrument.");
-        reject(st, """
-                SELECT 1 FROM exchange_catalog c JOIN organization o ON o.name=c.issuer WHERE o.sec_cik<>c.sec_cik
-                UNION ALL SELECT 1 FROM exchange_catalog WHERE issuer IS NOT NULL GROUP BY issuer
-                HAVING count(DISTINCT sec_cik)>1 OR count(DISTINCT industry)>1 OR count(DISTINCT issuer_country)>1
-                    OR count(DISTINCT company_description)>1
-                """, "Die Unternehmensprofile enthalten widersprüchliche Angaben zum selben Emittenten.");
-        reject(st, """
-                SELECT 1 FROM exchange_catalog WHERE issuer IS NULL AND num_nonnulls(industry,issuer_country,company_description,sec_cik)>0
-                """, "Für das Unternehmensprofil fehlt der Emittentenname.");
-        st.executeUpdate("INSERT INTO industry(name) SELECT DISTINCT industry FROM exchange_catalog WHERE industry IS NOT NULL ON CONFLICT DO NOTHING");
         st.executeUpdate("""
-                INSERT INTO organization(name,industry_name,country,description,sec_cik)
-                SELECT issuer,max(industry),max(issuer_country),max(company_description),max(sec_cik)
-                FROM exchange_catalog WHERE issuer IS NOT NULL GROUP BY issuer
-                ON CONFLICT(name) DO UPDATE SET industry_name=coalesce(organization.industry_name,excluded.industry_name),
-                  country=coalesce(organization.country,excluded.country),description=coalesce(organization.description,excluded.description),
-                  sec_cik=coalesce(organization.sec_cik,excluded.sec_cik)
-                """);
-        st.executeUpdate("""
-                INSERT INTO instrument(id,name,kind,symbol,currency,isin,country,sector,description,issuer_id)
-                SELECT x.local_id,c.name,c.kind,c.symbol,c.currency,c.isin,c.country,c.sector,c.description,o.id
-                FROM exchange_catalog c JOIN exchange_ids x ON x.incoming=c.id LEFT JOIN organization o ON o.name=c.issuer
+                INSERT INTO instrument(id,name,kind,symbol,currency_id,isin,country_id,sector_id,description,issuer_id)
+                SELECT x.local_id,c.name,c.kind,c.symbol,resolve_currency(c.currency),c.isin,resolve_country(c.country::varchar),resolve_sector(c.sector::varchar),c.description,o.local_id
+                FROM exchange_catalog c JOIN exchange_ids x ON x.incoming=c.id LEFT JOIN exchange_issuers o ON o.issuer=c.issuer
                 ON CONFLICT(id) DO UPDATE SET isin=coalesce(instrument.isin,excluded.isin),
-                  country=coalesce(instrument.country,excluded.country), sector=coalesce(instrument.sector,excluded.sector),
+                  country_id=coalesce(instrument.country_id,excluded.country_id), sector_id=coalesce(instrument.sector_id,excluded.sector_id),
                   description=coalesce(instrument.description,excluded.description),issuer_id=coalesce(instrument.issuer_id,excluded.issuer_id)
                 """);
         st.executeUpdate("""
@@ -81,39 +63,98 @@ final class CatalogExchangeMerge {
                 SELECT 1 FROM exchange_prices p LEFT JOIN exchange_ids x ON x.incoming=p.instrument_id WHERE x.incoming IS NULL
                 UNION ALL SELECT 1 FROM exchange_valuations v LEFT JOIN exchange_ids x ON x.incoming=v.instrument_id WHERE x.incoming IS NULL
                 UNION ALL SELECT 1 FROM exchange_reports r LEFT JOIN exchange_ids x ON x.incoming=r.instrument_id
-                WHERE num_nonnulls(r.instrument_id,r.issuer)<>1 OR (r.instrument_id IS NOT NULL AND x.incoming IS NULL)
+                WHERE num_nonnulls(r.instrument_id,r.issuer)<>1 OR (r.issuer IS NULL AND r.issuer_uid IS NOT NULL) OR (r.instrument_id IS NOT NULL AND x.incoming IS NULL)
                    OR (r.issuer IS NOT NULL AND NOT EXISTS(SELECT 1 FROM %s))
-                """.formatted(hasCatalog ? "exchange_catalog c WHERE c.issuer=r.issuer" : "organization o WHERE o.name=r.issuer"),
+                """.formatted(hasCatalog ? "exchange_issuers c WHERE c.issuer=r.issuer AND (r.issuer_uid IS NULL OR r.issuer_uid=c.issuer_uid OR r.issuer_uid=c.local_uid)"
+                        : "organization o WHERE o.id=find_organization(r.issuer_uid,r.issuer,NULL)"),
                 "Unbekanntes Instrument oder Unternehmen. Bitte den zugehörigen Katalog mitliefern.");
         st.executeUpdate("""
-                INSERT INTO market_listing(instrument_id,venue,symbol,currency)
-                SELECT DISTINCT x.local_id,p.venue,p.symbol,p.currency FROM exchange_prices p JOIN exchange_ids x ON x.incoming=p.instrument_id
+                INSERT INTO market_listing(instrument_id,exchange_id,symbol,currency_id)
+                SELECT x.local_id,resolve_exchange(p.venue),p.symbol,resolve_currency(p.currency)
+                FROM (SELECT DISTINCT instrument_id,venue,symbol,currency FROM exchange_prices) p
+                JOIN exchange_ids x ON x.incoming=p.instrument_id
                 ON CONFLICT DO NOTHING
                 """);
         String listing = """
                  FROM exchange_prices p JOIN exchange_ids x ON x.incoming=p.instrument_id
-                 JOIN market_listing l ON l.instrument_id=x.local_id AND (l.venue,l.symbol,l.currency)=(p.venue,p.symbol,p.currency)
+                 JOIN currency c ON c.code=p.currency
+                 JOIN exchange e ON e.code=p.venue
+                 JOIN market_listing l ON l.instrument_id=x.local_id AND (l.exchange_id,l.symbol,l.currency_id)=(e.id,p.symbol,c.id)
                 """;
-        st.executeUpdate("INSERT INTO market_price_feed(listing_id,source) SELECT DISTINCT l.id,p.source" + listing + " ON CONFLICT DO NOTHING");
+        st.executeUpdate("""
+                INSERT INTO market_price_feed(listing_id,source_id)
+                SELECT listing_id,resolve_source(source) FROM (SELECT DISTINCT l.id AS listing_id,p.source
+                """ + listing + ") feeds ON CONFLICT DO NOTHING");
         int prices = st.executeUpdate("""
                 INSERT INTO market_price(feed_id,quote_date,open_price,high_price,low_price,close_price,adjusted_close,volume,recorded_at)
                 SELECT f.id,p.quote_date,p.open_price,p.high_price,p.low_price,p.close_price,p.adjusted_close,p.volume,p.recorded_at
-                """ + listing + " JOIN market_price_feed f ON f.listing_id=l.id AND f.source=p.source ON CONFLICT DO NOTHING");
+                """ + listing + " JOIN source_catalog d ON d.source=p.source JOIN market_price_feed f ON f.listing_id=l.id AND f.source_id=d.id ON CONFLICT DO NOTHING");
         normalizeReportOwners(st);
-        var metrics = REPORTS.columns.subList(2, REPORTS.columns.size());
-        int reports = st.executeUpdate("INSERT INTO financial_report(instrument_id,organization_id," + String.join(",", metrics)
-                + ") SELECT x.local_id,o.id," + metrics.stream().map(col -> "r." + col).collect(Collectors.joining(",")) + """
-                 FROM exchange_reports r LEFT JOIN exchange_ids x ON x.incoming=r.instrument_id
-                 LEFT JOIN organization o ON o.name=r.issuer ON CONFLICT DO NOTHING
+        int reports = count(st, """
+                SELECT count(*) FROM exchange_reports r LEFT JOIN exchange_ids x ON x.incoming=r.instrument_id
+                LEFT JOIN exchange_issuers o ON o.issuer=r.issuer
+                WHERE record_report(x.local_id,coalesce(o.local_id,find_organization(r.issuer_uid,r.issuer,NULL)),
+                    r.fiscal_year::integer,r.fiscal_period,r.period_end,r.published_on,r.source,r.currency,to_jsonb(r),'ZIP')
                 """);
         int valuations = st.executeUpdate("""
-                INSERT INTO instrument_valuation(instrument_id,source,as_of_date,pe_ttm)
-                SELECT x.local_id,v.source,v.as_of_date,v.pe_ttm FROM exchange_valuations v JOIN exchange_ids x ON x.incoming=v.instrument_id
+                INSERT INTO instrument_valuation(instrument_id,source_id,as_of_date,pe_ttm)
+                SELECT x.local_id,resolve_source(v.source),v.as_of_date,v.pe_ttm FROM exchange_valuations v JOIN exchange_ids x ON x.incoming=v.instrument_id
                 ON CONFLICT DO NOTHING
                 """);
         int newIds = count(st, "SELECT count(*) FROM exchange_ids WHERE NOT known");
         return new CatalogExchange.Result(counts(st,CATALOG,newIds), counts(st,PRICES,prices),
                 counts(st,REPORTS,reports), counts(st,VALUATIONS,valuations));
+    }
+
+    private static void mergeOrganizations(Statement st) throws SQLException {
+        reject(st, """
+                SELECT 1 FROM exchange_catalog WHERE issuer IS NULL AND
+                    num_nonnulls(industry,issuer_country,company_description,sec_cik,issuer_uid)>0
+                UNION ALL SELECT 1 FROM exchange_catalog WHERE issuer IS NOT NULL GROUP BY issuer
+                HAVING count(DISTINCT issuer_uid)>1 OR count(DISTINCT sec_cik)>1
+                    OR count(DISTINCT resolve_industry(industry::varchar))>1
+                    OR count(DISTINCT resolve_country(issuer_country::varchar))>1
+                    OR count(DISTINCT company_description)>1
+                """, "Der Emittent fehlt oder die Unternehmensprofile widersprechen sich.");
+        st.execute("""
+                CREATE TEMP TABLE exchange_issuers ON COMMIT DROP AS
+                WITH incoming AS (
+                    SELECT issuer,max(issuer_uid::text)::uuid issuer_uid,max(sec_cik) cik,
+                           resolve_industry(max(industry)::varchar) industry_id,
+                           resolve_country(max(issuer_country)::varchar) country_id,max(company_description) description
+                    FROM exchange_catalog WHERE issuer IS NOT NULL GROUP BY issuer
+                )
+                SELECT i.*,o.id local_id,coalesce(o.public_id,i.issuer_uid,gen_random_uuid()) local_uid,o.sec_cik old_cik,o.pending_sec_cik
+                FROM incoming i LEFT JOIN organization_profile o ON o.id=find_organization(i.issuer_uid,i.issuer,i.cik)
+                """);
+        reject(st, """
+                SELECT 1 FROM exchange_issuers WHERE old_cik<>cik
+                UNION ALL SELECT 1 FROM exchange_issuers WHERE cik IS NOT NULL AND pending_sec_cik IS NOT NULL
+                UNION ALL SELECT 1 FROM exchange_issuers i JOIN organization_profile p ON p.pending_sec_cik=i.cik
+                    WHERE i.old_cik IS NULL
+                UNION ALL SELECT 1 FROM exchange_issuers GROUP BY local_uid HAVING count(*)>1
+                UNION ALL SELECT 1 FROM exchange_issuers WHERE cik IS NOT NULL GROUP BY cik HAVING count(*)>1
+                ""","Widersprüchliche Zuordnung von Gesellschaft und SEC-CIK.");
+        st.executeUpdate("""
+                INSERT INTO organization(public_id,name,industry_id,country_id,description)
+                SELECT local_uid,issuer,industry_id,country_id,description FROM exchange_issuers WHERE local_id IS NULL
+                """);
+        st.executeUpdate("""
+                UPDATE organization o SET industry_id=coalesce(o.industry_id,i.industry_id),
+                    country_id=coalesce(o.country_id,i.country_id),description=coalesce(o.description,i.description)
+                FROM exchange_issuers i WHERE o.id=i.local_id
+                """);
+        st.executeUpdate("UPDATE exchange_issuers i SET local_id=o.id FROM organization o WHERE o.public_id=i.local_uid");
+        st.executeUpdate("""
+                INSERT INTO organization_identifier(organization_id,scheme,identifier)
+                SELECT local_id,'SEC_CIK',cik FROM exchange_issuers WHERE old_cik IS NULL AND cik IS NOT NULL
+                """);
+        st.executeUpdate("""
+                INSERT INTO organization_identifier(organization_id,scheme,identifier)
+                SELECT local_id,'STOCKIFY_UUID',issuer_uid::text FROM exchange_issuers WHERE issuer_uid<>local_uid
+                ON CONFLICT(scheme,identifier) DO NOTHING
+                """);
+        st.execute("CREATE UNIQUE INDEX ON exchange_issuers(issuer)");
     }
 
     // A report written before the sender assigned an issuer may contain both company

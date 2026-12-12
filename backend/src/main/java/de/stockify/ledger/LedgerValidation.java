@@ -116,6 +116,27 @@ final class LedgerValidation {
             reference, note(input.note()), existingEntryId);
     }
 
+    record Conversion(EntryInput booked, Settlement original) {}
+
+    static Conversion foreign(ForeignBooking request) {
+        if (request == null || request.booking() == null) throw ApiProblem.badRequest("Buchung fehlt.");
+        String code = currency(request.booking().currency());
+        if (code.equals("EUR") || request.booking().type() == BookingType.SPLIT)
+            throw ApiProblem.badRequest("Eine Fremdwährungsbuchung benötigt einen Geldbetrag in Fremdwährung.");
+        BigDecimal rate = decimal(request.eurPerUnit(), "EUR per unit", true);
+        if (rate.signum() <= 0) throw ApiProblem.badRequest("Der Abrechnungskurs muss positiv sein.");
+        EntryInput row = entry(request.booking(), code, false);
+        var original = new Settlement(code, row.amount(), row.fee(), row.unitPrice(), rate);
+        var booked = new EntryInput(row.instrumentId(),row.date(),row.timestamp(),row.type(),
+                convert(row.amount(),rate,2),convert(row.fee(),rate,2),row.quantity(),
+                convert(row.unitPrice(),rate,18),"EUR",row.externalReference(),row.note());
+        return new Conversion(entry(booked,"EUR",false), original);
+    }
+
+    private static BigDecimal convert(BigDecimal amount, BigDecimal rate, int scale) {
+        return amount == null ? null : amount.multiply(rate).setScale(scale, java.math.RoundingMode.HALF_UP);
+    }
+
     static String exportedEntryReference(UUID existingEntryId) {
         return "stockify:" + existingEntryId;
     }
@@ -190,7 +211,7 @@ final class LedgerValidation {
         }
     }
 
-    private static String note(String value) {
+    static String note(String value) {
         if (value == null || value.isBlank()) {
             return null;
         }

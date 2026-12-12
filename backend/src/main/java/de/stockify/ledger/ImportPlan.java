@@ -78,6 +78,13 @@ record ImportPlan(List<EntryInput> entries, int duplicates, int conflicts, List<
             && equalDecimal(stored.quantity(), incoming.quantity()) && equalDecimal(stored.unitPrice(), incoming.unitPrice());
     }
 
+    static boolean sameSettlement(Settlement a, Settlement b) {
+        if (a == null || b == null) return a == b;
+        return a.currency().equals(b.currency()) && equalDecimal(a.amount(),b.amount())
+                && equalDecimal(a.fee(),b.fee()) && equalDecimal(a.unitPrice(),b.unitPrice())
+                && equalDecimal(a.eurPerUnit(),b.eurPerUnit());
+    }
+
     private static boolean equalDecimal(BigDecimal first, BigDecimal second) {
         if (first == null || second == null) {
             return first == second;

@@ -357,6 +357,27 @@ class PortfolioEngineTest {
         assertNull(year.returnPct());
     }
 
+    @Test
+    void opensWithCatalogSplitAndPreservesFxEvidenceOnAdjustedQuotes() {
+        var day = LocalDate.of(2026, 1, 6);
+        var buy = entry(1, "2026-01-02", BUY, "100", "0", "4", "25");
+        var sale = entry(2, "2026-01-06", SELL, "60", "0", "3", "20");
+        var split = new Entry(UUID.randomUUID(), 3, day, null, SPLIT, BigDecimal.ZERO, BigDecimal.ZERO,
+                new BigDecimal("4"), null, "MANUAL", ACME, true);
+        var fx = new PortfolioViews.FxConversion("USD", new BigDecimal("30"), new BigDecimal("0.9"),
+                day.minusDays(2), "MANUAL");
+        var mark = new PortfolioViews.Valuation(new BigDecimal("27"), day.minusDays(1), "MARKET", "TEST", false, fx);
+        var adjusted = summarize("example", "EUR", day, List.of(split, buy), Map.of(ACME.id(), mark));
+        var valuation = adjusted.positions().getFirst().valuation();
+        assertTrue(valuation.splitAdjusted());
+        assertEquals(fx, valuation.fx());
+        assertDecimal("13.5", valuation.price());
+        var sold = summarize("example", "EUR", day, List.of(buy, sale, split), Map.of());
+        assertDecimal("5", sold.positions().getFirst().quantity());
+        assertDecimal("62.5", sold.positions().getFirst().costBasis());
+        assertDecimal("22.5", sold.realizedProfit());
+    }
+
     private static PortfolioHistory.Quote quote(String date, String price) {
         return new PortfolioHistory.Quote(ACME.id(), new PortfolioViews.Valuation(new BigDecimal(price),
                 LocalDate.parse(date), "MARKET", "MANUAL", false));

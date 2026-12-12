@@ -21,6 +21,7 @@ final class PortfolioEngine {
     private static final MathContext DIVISION = MathContext.DECIMAL128;
     private static final EnumSet<Type> TRADES = EnumSet.of(Type.BUY, Type.SELL);
     private static final Comparator<Entry> CHRONOLOGICAL = Comparator.comparing(Entry::date)
+            .thenComparing(entry -> !entry.openingSplit())
             .thenComparing(Entry::timestamp, Comparator.nullsLast(OffsetDateTime.timeLineOrder()))
             .thenComparingLong(Entry::sequence);
 
@@ -31,7 +32,13 @@ final class PortfolioEngine {
     record Entry(
             UUID id, long sequence, LocalDate date, OffsetDateTime timestamp, Type type,
             BigDecimal amount, BigDecimal fee, BigDecimal quantity, BigDecimal unitPrice, String source,
-            Instrument instrument) {}
+            Instrument instrument, boolean openingSplit) {
+        Entry(UUID id, long sequence, LocalDate date, OffsetDateTime timestamp, Type type,
+              BigDecimal amount, BigDecimal fee, BigDecimal quantity, BigDecimal unitPrice, String source,
+              Instrument instrument) {
+            this(id, sequence, date, timestamp, type, amount, fee, quantity, unitPrice, source, instrument, false);
+        }
+    }
 
     private record Lot(LocalDate date, BigDecimal quantity, BigDecimal cost) {}
 
@@ -217,7 +224,7 @@ final class PortfolioEngine {
         private static Valuation adjust(Valuation mark, BigDecimal before, BigDecimal after) {
             if (mark == null) return null;
             return new Valuation(mark.price().multiply(before).divide(after, DIVISION),
-                    mark.date(), mark.kind(), mark.source(), true);
+                    mark.date(), mark.kind(), mark.source(), true, mark.fx());
         }
 
         private Position position(Holding holding, LocalDate asOf) {

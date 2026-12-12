@@ -11,7 +11,6 @@ export function blankProfile(): CatalogProfile {
     issuer: '',
     industry: '',
     secCik: '',
-    pendingSecCik: null,
     issuerCountry: '',
     companyDescription: '',
     benchmark: '',

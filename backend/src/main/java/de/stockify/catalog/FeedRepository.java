@@ -38,7 +38,6 @@ public class FeedRepository {
             @Schema(nullable = true) LocalDate latestQuarterlyReport,
             @Schema(nullable = true) String secCik,
             boolean ambiguousSecCik,
-            @Schema(nullable = true) String pendingSecCik,
             @Schema(nullable = true) Instant lastReportImport) {}
 
     public record Quote(LocalDate date, String close, String currency, String source) {}
@@ -57,8 +56,9 @@ public class FeedRepository {
         return rows(db, """
             SELECT i.id,i.name,i.symbol,i.isin,i.kind,series.external_key provider_symbol,currency_code(l.currency_id) provider_currency,s.enabled,
                    (SELECT max(last_imported_at) FROM api_report_sync WHERE instrument_id=i.id) last_import,
-                   o.sec_cik,o.pending_sec_cik,latest.quote_date,latest.close_price,latest.currency quote_currency,latest.source quote_source,
-                   mapped.quote_date provider_date,reports.annual,reports.quarterly,reports.sec_count,reports.sec_source
+                   coalesce(o.sec_cik,CASE WHEN reports.sec_count=1 THEN sec_source_cik(i.issuer_id,reports.sec_source_id) END) sec_cik,
+                   latest.quote_date,latest.close_price,latest.currency quote_currency,latest.source quote_source,
+                   mapped.quote_date provider_date,reports.annual,reports.quarterly,reports.sec_count
             FROM instrument i LEFT JOIN organization_profile o ON o.id=i.issuer_id
             LEFT JOIN api_eodhd_feed s ON s.instrument_id=i.id
             LEFT JOIN market_price_feed feed ON feed.id=s.feed_id LEFT JOIN source_catalog series ON series.id=feed.source_id LEFT JOIN market_listing l ON l.id=feed.listing_id
@@ -74,25 +74,21 @@ public class FeedRepository {
             LEFT JOIN LATERAL (
                 SELECT max(period_end) FILTER (WHERE fiscal_period='FY') annual,
                        max(period_end) FILTER (WHERE fiscal_period<>'FY') quarterly,
-                       count(DISTINCT source) FILTER (WHERE source ~ '^SEC[.][0-9]{10}$') sec_count,
-                       min(source) FILTER (WHERE source ~ '^SEC[.][0-9]{10}$') sec_source
-                FROM reported_fundamentals WHERE instrument_id=i.id AND i.kind='STOCK'
+                       count(DISTINCT source_id) FILTER (WHERE source ~ '^SEC[.][0-9]{10}$') sec_count,
+                       min(source_id) FILTER (WHERE source ~ '^SEC[.][0-9]{10}$') sec_source_id
+                FROM instrument_report WHERE instrument_id=i.id AND i.kind='STOCK'
             ) reports ON true
             ORDER BY lower(i.name),i.id
             """, row -> {
             var date = row.getObject("quote_date", LocalDate.class);
             var quote = date == null ? null : new Quote(date, MarketJdbc.decimalText(row.getBigDecimal("close_price")),
                     row.getString("quote_currency"), row.getString("quote_source"));
-            long secCount = row.getLong("sec_count");
-            String pendingCik = row.getString("pending_sec_cik");
             String cik = row.getString("sec_cik");
-            // A historical SEC source is not independent evidence for a disputed legacy CIK.
-            if (cik == null && pendingCik == null && secCount == 1) cik = row.getString("sec_source").substring(4);
             return new MarketData(row.getString("id"), row.getString("name"), row.getString("symbol"), row.getString("isin"),
                     InstrumentKind.valueOf(row.getString("kind")), row.getString("provider_symbol"), row.getString("provider_currency"),
                     row.getBoolean("enabled"), quote, row.getObject("provider_date", LocalDate.class),
                     row.getObject("annual", LocalDate.class), row.getObject("quarterly", LocalDate.class),
-                    cik, pendingCik != null || (cik == null && secCount > 1), pendingCik,
+                    cik, cik == null && row.getLong("sec_count") > 0,
                     row.getTimestamp("last_import") == null ? null : row.getTimestamp("last_import").toInstant());
         });
     }

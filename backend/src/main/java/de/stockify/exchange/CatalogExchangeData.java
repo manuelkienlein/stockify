@@ -28,7 +28,7 @@ public enum CatalogExchangeData {
         SELECT r.instrument_id,o.name issuer,r.fiscal_year,r.fiscal_period,r.source,denomination.code AS currency,r.period_end,r.published_on,
                r.revenue,r.operating_income,r.net_income,r.total_assets,r.free_cash_flow,r.eps,r.pe,r.book_value_per_share,
                r.dividend_per_share,r.revenue_growth,r.operating_margin,r.net_margin,r.free_cash_flow_margin,r.price_book,r.dividend_yield,o.public_id AS issuer_uid
-        FROM financial_report r JOIN currency denomination ON denomination.id=r.currency_id
+        FROM financial_report_export r JOIN currency denomination ON denomination.id=r.currency_id
         LEFT JOIN organization o ON o.id=r.organization_id
         WHERE EXISTS (SELECT 1 FROM exchange_selection s JOIN instrument i ON i.id=s.id
                       WHERE i.id=r.instrument_id OR i.issuer_id=r.organization_id)

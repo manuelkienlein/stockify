@@ -193,11 +193,6 @@ async function submit(kind: 'profile' | 'sync') {
         </label>
       </fieldset>
       <p v-if="linkingIssuer">Speichere zuerst die Zuordnung. Anschließend kannst du die gemeinsamen Angaben ändern.</p>
-      <p v-if="profile.pendingSecCik && profile.issuerId === savedIssuer" role="status">
-        Die SEC-CIK <strong>{{ profile.pendingSecCik }}</strong> war mehreren Gesellschaften zugeordnet. Der SEC-Abruf
-        ist pausiert. Prüfe die Kennung und trage die richtige CIK unten ein. Wenn du das Feld leer lässt, bleibt die
-        Zuordnung offen.
-      </p>
       <fieldset :disabled="busy || linkingIssuer">
         <label
           >Name der Gesellschaft<input v-model.trim="profile.issuer" maxlength="200" :required="!!profile.issuerId"
@@ -208,7 +203,7 @@ async function submit(kind: 'profile' | 'sync') {
             <option v-for="item in industries" :key="item">{{ item }}</option>
           </select></label
         >
-        <label v-if="profile.instrument.kind === 'STOCK' || (profile.pendingSecCik && profile.issuerId === savedIssuer)"
+        <label v-if="profile.instrument.kind === 'STOCK'"
           >SEC-CIK des Unternehmens (optional)<input
             v-model.trim="profile.secCik"
             inputmode="numeric"
@@ -296,7 +291,6 @@ async function submit(kind: 'profile' | 'sync') {
       :instrument-currency="profile.instrument.currency"
       :currencies="currencies"
       :issuer-cik="savedCik"
-      :sec-pending="!!profile.pendingSecCik"
     />
   </div>
 </template>

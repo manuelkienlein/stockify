@@ -87,8 +87,6 @@ class FundamentalsImport {
     private Download download(CatalogService.Profile profile, Provider provider, String cik, Map<String, SecEdgarClient.CompanyReports> companies) {
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         if (provider == Provider.SEC) {
-            if (profile.pendingSecCik() != null)
-                throw ApiProblem.conflict("Bitte bestätige oder korrigiere zuerst die mehrfach verwendete SEC-CIK in den Stammdaten.");
             String ticker = usTicker(profile.instrument().isin(), profile.instrument().symbol(), profile.providerSymbol());
             String identifier = cik == null || cik.isBlank() ? profile.secCik() : cik;
             String companyId = identifier == null ? lookupCik(ticker) : SecIdentifier.cik(identifier);
@@ -142,7 +140,8 @@ class FundamentalsImport {
 
     private static InstrumentIdentity identity(CatalogService.Profile profile) {
         var instrument = profile.instrument();
-        return new InstrumentIdentity(instrument.id(), instrument.isin(), instrument.symbol(), instrument.name(), profile.issuerId(), profile.issuer(), profile.providerSymbol(), profile.secCik(), profile.pendingSecCik());
+        return new InstrumentIdentity(instrument.id(), instrument.isin(), instrument.symbol(), instrument.name(),
+                profile.issuerId(), profile.issuer(), profile.providerSymbol(), profile.secCik());
     }
 
     private synchronized void remember(CachedPreview cached) {
@@ -170,7 +169,7 @@ class FundamentalsImport {
             return new PeriodKey(period.fiscalYear(), period.fiscalPeriod(), period.currency());
         }
     }
-    private record InstrumentIdentity(String id, String isin, String symbol, String name, UUID issuerId, String issuer, String providerSymbol, String secCik, String pendingSecCik) {}
+    private record InstrumentIdentity(String id, String isin, String symbol, String name, UUID issuerId, String issuer, String providerSymbol, String secCik) {}
     private record Download(String source, String issuer, List<FundamentalsInput> periods) {}
     private record CachedPreview(CatalogService.Profile profile, ImportPreview preview, Instant expiresAt) {}
 }

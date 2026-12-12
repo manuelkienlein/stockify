@@ -46,11 +46,10 @@ const visible = computed(() => {
   const term = search.value.trim().toLocaleLowerCase('de')
   const staleDate = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10)
   return items.value.filter((row) => {
-    if (filter.value === 'cik' && !row.pendingSecCik) return false
     if (filter.value === 'eligible' && !row.availableModes.includes(mode.value)) return false
     if (filter.value === 'missing' && row.latestQuote) return false
     if (filter.value === 'stale' && (!row.latestQuote || row.latestQuote.date >= staleDate)) return false
-    return [row.name, row.symbol, row.isin, row.providerSymbol, row.pendingSecCik].some((value) =>
+    return [row.name, row.symbol, row.isin, row.providerSymbol, row.secCik].some((value) =>
       value?.toLocaleLowerCase('de').includes(term),
     )
   })
@@ -245,7 +244,6 @@ onBeforeUnmount(() => {
             >Instrumente filtern
             <select v-model="filter">
               <option value="all">Alle Instrumente</option>
-              <option value="cik">SEC-CIK prüfen ({{ items.filter((row) => row.pendingSecCik).length }})</option>
               <option value="eligible">Für diesen Abruf zugeordnet</option>
               <option value="missing">Ohne gespeicherten Kurs</option>
               <option value="stale">Letzter Kurs älter als 7 Tage</option>
@@ -253,7 +251,7 @@ onBeforeUnmount(() => {
           </label>
           <label class="search-field"
             >Suche
-            <input v-model="search" type="search" placeholder="Name, Symbol oder ISIN" />
+            <input v-model="search" type="search" placeholder="Name, Symbol, ISIN oder CIK" />
           </label>
         </div>
         <div class="selection-bar">
@@ -345,7 +343,6 @@ onBeforeUnmount(() => {
                     row.name
                   }}</NuxtLink>
                   <small>{{ row.symbol }} · {{ typeLabel[row.kind] ?? row.kind }}</small>
-                  <small v-if="row.pendingSecCik">SEC-CIK {{ row.pendingSecCik }} prüfen</small>
                 </th>
                 <td>
                   <template v-if="row.latestQuote">

@@ -30,7 +30,7 @@ final class Organizations {
         Long id;
         String oldCik;
         try (var stmt = query(db, """
-                SELECT o.id,o.public_id,o.sec_cik,o.name,o.pending_sec_cik FROM organization_profile o
+                SELECT o.id,o.public_id,o.sec_cik,o.name FROM organization_profile o
                 WHERE o.id=find_organization(?,?,?)
                 """, uid, name, cik); var row = stmt.executeQuery()) {
             boolean found = row.next();
@@ -38,9 +38,6 @@ final class Organizations {
                 throw ApiProblem.conflict("Die gewählte Gesellschaft ist nicht mehr verfügbar.");
             id = found ? row.getLong(1) : null;
             oldCik = found ? row.getString("sec_cik") : null;
-            if (found && cik != null && row.getString("pending_sec_cik") != null
-                    && (uid == null || !id.equals(previous)))
-                throw ApiProblem.conflict("Bitte kläre die mehrdeutige SEC-CIK direkt bei der verknüpften Gesellschaft.");
             if (found && name == null) name = row.getString("name");
         }
         if (id == null) {

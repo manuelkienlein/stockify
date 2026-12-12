@@ -10,7 +10,6 @@ const props = defineProps<{
   instrumentCurrency: string
   currencies: string[]
   issuerCik?: string | null
-  secPending: boolean
 }>()
 const apiBase = useApiBase()
 const api = catalogClient(apiBase)
@@ -197,7 +196,7 @@ async function saveReport() {
 <template>
   <section class="surface">
     <h2>Unternehmensberichte</h2>
-    <CatalogReportImport :id="id" :known-cik="knownCik" :sec-pending="secPending" @imported="loadReports" />
+    <CatalogReportImport :id="id" :known-cik="knownCik" @imported="loadReports" />
     <form @submit.prevent="saveReport">
       <label v-if="reports.length" class="report-picker"
         >Bericht auswählen

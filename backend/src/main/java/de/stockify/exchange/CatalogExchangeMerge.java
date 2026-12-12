@@ -123,14 +123,11 @@ final class CatalogExchangeMerge {
                            resolve_country(max(issuer_country)::varchar) country_id,max(company_description) description
                     FROM exchange_catalog WHERE issuer IS NOT NULL GROUP BY issuer
                 )
-                SELECT i.*,o.id local_id,coalesce(o.public_id,i.issuer_uid,gen_random_uuid()) local_uid,o.sec_cik old_cik,o.pending_sec_cik
+                SELECT i.*,o.id local_id,coalesce(o.public_id,i.issuer_uid,gen_random_uuid()) local_uid,o.sec_cik old_cik
                 FROM incoming i LEFT JOIN organization_profile o ON o.id=find_organization(i.issuer_uid,i.issuer,i.cik)
                 """);
         reject(st, """
                 SELECT 1 FROM exchange_issuers WHERE old_cik<>cik
-                UNION ALL SELECT 1 FROM exchange_issuers WHERE cik IS NOT NULL AND pending_sec_cik IS NOT NULL
-                UNION ALL SELECT 1 FROM exchange_issuers i JOIN organization_profile p ON p.pending_sec_cik=i.cik
-                    WHERE i.old_cik IS NULL
                 UNION ALL SELECT 1 FROM exchange_issuers GROUP BY local_uid HAVING count(*)>1
                 UNION ALL SELECT 1 FROM exchange_issuers WHERE cik IS NOT NULL GROUP BY cik HAVING count(*)>1
                 ""","Widersprüchliche Zuordnung von Gesellschaft und SEC-CIK.");

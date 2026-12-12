@@ -60,7 +60,7 @@ Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa
 - Für generische CSV-Zeilen ohne Referenz bildet der Client `csv:v2` aus dem bisherigen Hash, dem Hash der exakten Dezimalwerte und der laufenden Nummer einer identischen Zeile. Beim erneuten Import prüft das Backend alte Referenzen anhand der exakten Buchungswerte. Bestehende Referenzen bleiben gespeichert.
 - `import_batch` protokolliert jeden abgeschlossenen Import. Ein Fremdschlüssel bindet Buchungen an Depot, Import-ID und Quelle. Aktive Importreferenzen mit `tr:` und `stockify:` sind je Depot quellenübergreifend eindeutig. Ein Import prüft Referenzen beim Speichern erneut und legt neue Buchungen in einer Transaktion an. Ein widersprüchlicher Trade sperrt auch seine zugehörige Steuerbuchung im selben Importlauf.
 - `market_price` speichert eine Beobachtung je Feed und Tag. Die Notierung bestimmt Handelsplatz und Währung. `watchlist_entry` verbindet Depots mit beobachteten Instrumenten.
-- `financial_report` ist ab V18 die Exportsicht auf den wirksamen Berichtsstand. `reported_fundamentals` liefert die zusammengeführten Werte je Aktie. Das KGV ist ein dimensionsloser Faktor und EPS wird je Aktie angegeben.
+- `financial_report_export` liefert die aktuellen Berichte einschließlich wirksamer Korrekturen für den ZIP-Export. `reported_fundamentals` liefert die zusammengeführten Werte je Aktie. Das KGV ist ein dimensionsloser Faktor und EPS wird je Aktie angegeben.
 - Für die Stichtagsansicht verwendet die Portfolio-Logik den jüngsten verfügbaren EUR-Marktkurs oder Buchungskurs. Die Position liefert Bewertungsquelle und Datum. Bei fehlendem Anfangsbestand bleiben Gesamtwert und unbekannte Einstandswerte offen. Belegte Teilergebnisse sind weiterhin abrufbar.
 - Manuelle Kurse werden mit Quelle `MANUAL` gespeichert. Je Instrument, Datum und Währung gilt der jeweils zuletzt gespeicherte manuelle Kurs. Ein optionaler Zeitpunkt wird als Offset-Zeitstempel übergeben, etwa `2026-03-02T18:20:00+01:00`. Die Tagesbewertung verwendet das übergebene Kalenderdatum.
 - Der Bewertungsverlauf verwendet EUR-Schlusskurse, die höchstens vier Kalendertage alt sind. Cash und externe Geldflüsse werden aus dem Journal ermittelt. Auf eine Bewertungslücke folgen wieder darstellbare Depotwerte, während die durchgehende Renditekette und ihr Drawdown offen bleiben. Der Jahresvergleich verwendet den Schlusswert des Vorjahres als Basis.
@@ -68,7 +68,7 @@ Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa
 
 V13 übernimmt bekannte Namen und Codes wie Deutschland und DE in denselben Länderdatensatz. Für nicht zuordenbare Länder bleibt der Code offen. Das ZIP enthält portable Codes, für individuelle Freitexte bleibt der ursprüngliche Name erhalten. Ab V14 speichern Fachtabellen nur die Währungs-ID. API und ZIP lesen den Code aus dem Währungsstamm.
 
-Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](../docs/Stockify-Schema-Audit.pdf) beschreiben den Ausgangsstand V14. Die folgende Übersicht berücksichtigt die Migrationen bis V19.
+Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](../docs/Stockify-Schema-Audit.pdf) beschreiben den Ausgangsstand V14. Die folgende Übersicht berücksichtigt die Migrationen bis V21.
 
 | Tabellen | Aufgabe |
 | --- | --- |
@@ -86,16 +86,18 @@ Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](..
 | `report_revision`, `company_figures`, `share_figures` | Fortlaufende Fassungen, Veröffentlichungs- und Erfassungszeit, Herkunft, Bearbeiter bei manuellen Änderungen sowie verfügbare Belege. Die Beträge bleiben exakte Dezimalwerte. |
 | `api_report_sync`, `api_eodhd_feed`, `api_eodhd_quota` | Letzter erfolgreicher Berichtsabruf je Instrument und Quelle sowie Feed-Konfiguration und gemeinsam genutztes EODHD-Kontingent. |
 
-### Upgrade auf V19
+### Upgrade auf V21
 
 1. Vor dem Versionswechsel alle schreibenden Instanzen einschließlich Zeitplänen anhalten. [Dump erstellen und Wiederherstellung testen](#backup-und-wiederherstellung). Vor dem Wechsel von V11 auf V12 müssen die privaten Altkurse in der bisherigen Admin-Oberfläche geprüft sein.
-2. Auf einer V14-Kopie die [zehn Bestandsprüfungen](../docs/Stockify-V14-Pruefungen.sql) ausführen. Die Datei erwartet die V14-Spalten. Unvereinbare Periodenenden, abweichende Importquellen und doppelte aktive Importreferenzen vor dem Upgrade klären. Mehrfach belegte CIKs können nach der Migration im Katalog geprüft werden. Ältere Depots ohne Eigentümer gezielt zuordnen. Danach lässt sich die zunächst nur für neue oder geänderte Zeilen geltende Regel mit `ALTER TABLE portfolio VALIDATE CONSTRAINT portfolio_owner_required` validieren.
+2. Auf einer V14-Kopie die [zehn Bestandsprüfungen](../docs/Stockify-V14-Pruefungen.sql) ausführen. Die Datei erwartet die V14-Spalten. Unvereinbare Periodenenden, abweichende Importquellen und doppelte aktive Importreferenzen vor dem Upgrade klären. Bei mehrfach belegten CIKs vor dem Upgrade festhalten, zu welcher Gesellschaft die jeweilige Kennung gehört. Ältere Depots ohne Eigentümer gezielt zuordnen. Danach lässt sich die zunächst nur für neue oder geänderte Zeilen geltende Regel mit `ALTER TABLE portfolio VALIDATE CONSTRAINT portfolio_owner_required` validieren.
 3. Das Backend zuerst auf der Testkopie starten. Flyway aktiviert mit V15 Journalregeln und geprüfte Referenzen, mit V16 die Emittentenkennung und mit V17 Anbieter und Handelsplätze. V18 verwendet diese Quellen für die Berichtsrevisionen. Für V17 und V18 ein Wartungsfenster und Platz für Archiv, neue Tabellen und Abgleich einplanen.
 4. V18 vergleicht den alten und neuen Bestand in beide Richtungen mit `EXCEPT ALL`, einmal je Eigentümer und einmal je Aktie. Bei Abweichungen bricht die Migration ab. Bereits abgeschlossene Flyway-Versionen können dann noch aktiv sein. Vor Freigabe zusätzlich Bestände, Cash und ausgewählte Kursbewertungen vergleichen. Bei mehreren Feeds kann sich der gewählte Kurs beabsichtigt ändern.
-5. V19 ergänzt die Katalogtabellen und optionale Journalspalten. Bestandsbuchungen behalten ihre Werte. Aus alten EUR-Beträgen werden keine Fremdwährungsdaten rekonstruiert. Ein Start mit V18 benötigt nur diesen letzten Schritt von Flyway.
-6. Die Anwendung erst nach erfolgreicher Probe mit der neuen Version produktiv starten und Schreibzugriffe wieder öffnen. Für den Rückweg vor Freigabe den geprüften Dump mit der dazu passenden Backend-Version verwenden. Nach neuen Buchungen oder Revisionen zunächst die neuen Daten sichern und die zwischenzeitlichen Änderungen abgleichen. Eine ältere Sicherung allein enthält diese Änderungen nicht.
+5. V19 ergänzt die Katalogtabellen und optionale Journalspalten. Bestandsbuchungen behalten ihre Werte. Aus alten EUR-Beträgen werden keine Fremdwährungsdaten rekonstruiert.
+6. V20 entfernt die Hilfstabelle `organization_cik_review` aus V16. Bestätigte CIKs, Gesellschaften und Berichte bleiben erhalten. Bei noch offenen Altfällen protokolliert Flyway die Anzahl und verwirft die unbestätigten Vorschläge. Die CIK der betroffenen Gesellschaft bleibt leer und lässt sich im Instrumentenkatalog ergänzen.
+7. V21 gibt der schreibgeschützten Archivtabelle den Namen `financial_report`. Eigene SQL-Abfragen, die ab V18 über `financial_report` aktuelle Berichte gelesen haben, müssen nun `financial_report_export` verwenden. Der ZIP-Export nutzt diese Sicht bereits.
+8. Die Anwendung erst nach erfolgreicher Probe mit der neuen Version produktiv starten und Schreibzugriffe wieder öffnen. Für den Rückweg vor Freigabe den geprüften Dump mit der dazu passenden Backend-Version verwenden. Nach neuen Buchungen oder Revisionen zunächst die neuen Daten sichern und die zwischenzeitlichen Änderungen abgleichen. Eine ältere Sicherung allein enthält diese Änderungen nicht.
 
-Die Tabelle `financial_report_v14` bleibt zum Abgleich schreibgeschützt erhalten. `reported_fundamentals_v14` verwendet dazu die gegenwärtige Instrumentenzuordnung. Die Tabelle bewahrt den damaligen Stand einschließlich des ursprünglichen Erstellungsdatums. Frühere Überschreibungen sind aus V14 nicht rekonstruierbar.
+Die Tabelle `financial_report` bewahrt den Stand vor der Einführung der Berichtsrevisionen einschließlich des ursprünglichen Erstellungsdatums. Die Sicht `reported_fundamentals_archive` ordnet diese Archivwerte den heute verknüpften Aktien zu. Für aktuelle Werte je Aktie bleibt `reported_fundamentals` zuständig.
 
 ### Splits und Wechselkurse ab V19
 
@@ -119,17 +121,6 @@ Die Tabelle `financial_report_v14` bleibt zum Abgleich schreibgeschützt erhalte
 ### Stammdaten und Kurswahl
 
 Die API verwendet `issuerId` für die öffentliche UUID. So bleibt ein umbenannter Emittent mit allen Aktienklassen verknüpft. Eine SEC-CIK identifiziert genau eine Gesellschaft. Bei einem Konflikt mit einer bestehenden Kennung wird der Schreibvorgang abgebrochen. Für unzugeordnete Aktien bleiben Berichte vorläufig beim Instrument. Das erstmalige Verknüpfen übernimmt ihre Historie, sofern Perioden und gemeinsame Werte zusammenpassen. Das Entfernen oder Wechseln einer Gesellschaft mit bestehenden Berichten erfordert eine gezielte Datenmigration.
-
-V16 übernimmt eindeutige SEC-CIKs in `organization_identifier`. Alle Zuordnungen mehrfach belegter CIKs bleiben in `organization_cik_review` erhalten. Der Katalog behält jede Gesellschaft, ihre verknüpften Instrumente und ihre Berichte separat. Bei offenen Fällen pausieren SEC-Einzelabruf, Sammelabruf und Zeitplan. Eine Zuordnung per Ticker, alter Berichtsquelle oder ZIP ist dafür gesperrt. Unter **Admin → Datenabrufe → SEC-CIK prüfen** kann ein Admin das betroffene Instrument öffnen und die Kennung in den Stammdaten bestätigen oder korrigieren. Wird die bestätigte Kennung später entfernt, wird der ursprüngliche Prüffall wieder sichtbar.
-
-Die offenen Fälle einschließlich Gesellschaften ohne verknüpftes Instrument lassen sich direkt anzeigen.
-
-```sql
-SELECT o.pending_sec_cik, o.public_id, o.name, i.id AS instrument_id
-FROM organization_profile o LEFT JOIN instrument i ON i.issuer_id=o.id
-WHERE o.pending_sec_cik IS NOT NULL
-ORDER BY o.pending_sec_cik, o.name, i.id;
-```
 
 Neue Länder und Währungen müssen im jeweiligen Stamm vorhanden sein. Bereits erfasste freie Ländernamen bleiben gültig. `SELECT * FROM catalog_review ORDER BY category,name` zeigt Länder ohne Code, Branchen ohne Sektor und individuelle Sektoren zur Nachpflege.
 
@@ -199,7 +190,7 @@ SEC-Berichte können den Buchwert je Aktie aus Eigenkapital und ausstehenden Sta
 
 Unter **Admin → Datenabrufe** lassen sich Tageskurse von EODHD und Unternehmensberichte von SEC EDGAR oder EODHD getrennt starten. Eine Auswahl kann aus einzelnen Instrumenten oder allen sichtbaren, zugeordneten Instrumenten bestehen. Der Abruf speichert Anbieterwerte direkt und läuft auch beim Verlassen der Seite weiter. Die Statusansicht zeigt den letzten Lauf des aktiven Backends. Ein Backend-Neustart beendet laufende Abrufe. Bereits gespeicherte Kurse und Berichte bleiben erhalten.
 
-Ein EODHD-Symbol genügt für den manuellen Kursabruf. Der Zeitplan wird in den Instrument-Stammdaten separat aktiviert. Für SEC EDGAR verwendet der Sammelabruf eine eindeutige CIK aus bereits gespeicherten Berichten oder sucht die CIK eines US-Instruments anhand des Tickers. Für andere SEC-Emittenten zuerst einmal einen Bericht mit der CIK über den Einzelimport speichern.
+Ein EODHD-Symbol genügt für den manuellen Kursabruf. Der Zeitplan wird in den Instrument-Stammdaten separat aktiviert. Für SEC EDGAR verwendet der Sammelabruf zuerst die CIK der Gesellschaft. Fehlt sie, kann Stockify eine eindeutige SEC-Quelle aus gespeicherten Berichten verwenden. Bei widersprüchlichen Quellen ist die CIK in den Stammdaten erforderlich. Ohne bisherige SEC-Berichte kann Stockify die CIK bei einer US-ISIN über den Ticker suchen.
 
 ### EODHD-Kontingent
 

@@ -154,6 +154,8 @@ await request(cikOnlyPath, { method: 'PUT', status: 204, body: { instrument: cik
 const cikOnlyProfile = await request(cikOnlyPath)
 assert.equal(cikOnlyProfile.issuer, cikOnlyStock.name)
 assert.equal(cikOnlyProfile.secCik, '0000000456')
+await request(cikOnlyPath, { method: 'PUT', status: 409, body: { ...cikOnlyProfile, secCik: '123' } })
+assert.equal((await request(cikOnlyPath)).secCik, '0000000456')
 await request(cikOnlyPath, { method: 'PUT', status: 204, body: {
   instrument: { ...cikOnlyStock, name: `Renamed ${cikOnlyStock.name}` }, issuer: '', secCik: '456',
 } })

@@ -43,7 +43,7 @@ Unter **Admin → Instrumentenkatalog** öffnen Admins ein Instrument aus der Ta
 
 Wähle bei mehreren Aktienklassen unter **Gesellschaft zuordnen** dieselbe Gesellschaft. Um sie umzubenennen, ändere bei einer schon verknüpften Aktie den **Namen der Gesellschaft**. Das wirkt sich auf alle verknüpften Instrumente aus. Bei vorhandenen Berichten schützt Stockify die Zuordnung vor einem versehentlichen Wechsel.
 
-Unter **Admin → Datenabrufe → Instrumente filtern → SEC-CIK prüfen** stehen die Instrumente mit mehrdeutigen Kennungen aus dem Altbestand. Klicke auf den Instrumentennamen und prüfe die früher eingetragene Nummer. Trage die bestätigte oder korrigierte CIK in das Feld **SEC-CIK des Unternehmens** ein und speichere die Stammdaten. Eine bestätigte CIK kann nur einer Gesellschaft gehören. Bei unklarer Zuordnung lass das Feld leer. Die bisherigen Berichte bleiben lesbar und EODHD bleibt verfügbar.
+Bei Aktien kannst du die **SEC-CIK des Unternehmens** in den Stammdaten eintragen. Sie gilt für alle Aktienklassen derselben Gesellschaft. Stockify verhindert, dass du dieselbe CIK einer zweiten Gesellschaft zuweist. Unter **Admin → Datenabrufe** kannst du auch nach der CIK suchen.
 
 Wähle beim Bearbeiten eines Berichts zwischen **Unternehmenszahlen** und **Aktienwerte und Kennzahlen**. Umsatz oder Gewinn gelten für die gesamte Gesellschaft. Eine Änderung am Gewinn je Aktie gilt nur für die gewählte Klasse. Unter **Änderungsverlauf und Quellen** siehst du die einzelnen Fassungen und verfügbare SEC-Belege. Eigene Korrekturen bleiben beim erneuten Abruf erhalten. Leere das korrigierte Feld und speichere, um wieder den Anbieterwert zu verwenden. Bei einer zwischenzeitlichen Änderung lade den Bericht neu und prüfe den aktuellen Stand.
 

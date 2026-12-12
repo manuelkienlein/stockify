@@ -380,6 +380,77 @@ BEGIN
     EXCEPTION WHEN check_violation THEN NULL;
     END;
 END $$;
+-- Simulate one confirmed and one still unresolved legacy claim at upgrade.
+DELETE FROM organization_identifier WHERE scheme='SEC_CIK' AND identifier='0000000789';
+CREATE TEMP TABLE pre_v20_identifiers AS TABLE organization_identifier;
+CREATE TEMP TABLE pre_v20_revisions AS TABLE report_revision;
+SQL
+  cat "$migrations"/V20__retire_cik_review.sql
+  cat <<'SQL'
+DO $$
+DECLARE
+    a bigint := (SELECT id FROM organization WHERE name='Legacy A');
+    b bigint := (SELECT id FROM organization WHERE name='Legacy B');
+    shared_source bigint := resolve_source('SEC.0000000456');
+BEGIN
+    ASSERT to_regclass('stockify_catalog_migration_test.organization_cik_review') IS NULL;
+    ASSERT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema=current_schema()
+        AND table_name='organization_profile' AND column_name='pending_sec_cik');
+    ASSERT NOT EXISTS ((TABLE pre_v20_identifiers EXCEPT ALL TABLE organization_identifier)
+        UNION ALL (TABLE organization_identifier EXCEPT ALL TABLE pre_v20_identifiers));
+    ASSERT NOT EXISTS ((TABLE pre_v20_revisions EXCEPT ALL TABLE report_revision)
+        UNION ALL (TABLE report_revision EXCEPT ALL TABLE pre_v20_revisions));
+    ASSERT (SELECT sec_cik IS NULL FROM organization_profile WHERE id=a);
+    ASSERT (SELECT sec_cik='0000000456' FROM organization_profile WHERE id=b);
+    ASSERT (SELECT revenue=31 FROM reported_fundamentals WHERE instrument_id='legacy-a');
+    ASSERT (SELECT revenue=72 FROM reported_fundamentals WHERE instrument_id='legacy-b');
+    ASSERT find_organization(NULL,'Alternative label','0000000456')=b;
+    ASSERT find_organization(NULL,'Legacy A','0000000789')=a;
+    BEGIN
+        PERFORM find_organization(NULL,'Legacy A','0000000456');
+        RAISE EXCEPTION 'Conflicting issuer and CIK accepted';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO organization_identifier VALUES (a,'SEC_CIK','0000000456');
+        RAISE EXCEPTION 'CIK assigned to two issuers';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    ASSERT sec_source_cik(b,shared_source)='0000000456';
+    ASSERT sec_source_cik(a,shared_source) IS NULL;
+    BEGIN
+        PERFORM record_report('legacy-a',NULL,2021,'FY','2021-12-31',NULL,'SEC.0000000456','EUR',
+            '{"revenue":999}','PROVIDER');
+        RAISE EXCEPTION 'SEC update for a different issuer accepted' USING ERRCODE='23514';
+    EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL;
+    END;
+    ASSERT record_report('legacy-b',NULL,2021,'FY','2021-12-31',NULL,'SEC.0000000456','EUR',
+        '{"revenue":73}','PROVIDER');
+    DELETE FROM organization_identifier WHERE organization_id=b AND scheme='SEC_CIK';
+    ASSERT sec_source_cik(a,shared_source) IS NULL AND sec_source_cik(b,shared_source) IS NULL;
+    ASSERT record_report('legacy-a',NULL,2022,'FY','2022-12-31',NULL,'SEC.0000000789','EUR',
+        '{"revenue":40}','PROVIDER');
+    ASSERT sec_source_cik(a,resolve_source('SEC.0000000789'))='0000000789';
+END $$;
+SQL
+  cat "$migrations"/V21__financial_report_names.sql
+  cat <<'SQL'
+DO $$
+DECLARE
+    issuer bigint := (SELECT id FROM organization WHERE name='Legacy B');
+BEGIN
+    ASSERT to_regclass('financial_report_v14') IS NULL;
+    ASSERT to_regclass('reported_fundamentals_v14') IS NULL;
+    ASSERT (SELECT revenue=72 FROM financial_report WHERE organization_id=issuer AND fiscal_year=2021);
+    ASSERT (SELECT revenue=72 FROM reported_fundamentals_archive WHERE instrument_id='legacy-b' AND fiscal_year=2021);
+    ASSERT (SELECT revenue=73 FROM financial_report_export WHERE organization_id=issuer AND fiscal_year=2021);
+    ASSERT (SELECT revenue=73 FROM reported_fundamentals WHERE instrument_id='legacy-b' AND fiscal_year=2021);
+    BEGIN
+        DELETE FROM financial_report WHERE organization_id=issuer;
+        RAISE EXCEPTION 'Archived reports lost their write protection';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END $$;
 ROLLBACK;
 SQL
 } | run_psql

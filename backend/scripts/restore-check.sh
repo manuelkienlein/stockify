@@ -62,9 +62,12 @@ BEGIN
         RAISE EXCEPTION 'Price catalog lost observations';
     END IF;
 END $$;
+-- Dumps from V18 through V20 use the original archive name.
+SELECT CASE WHEN to_regclass('financial_report_export') IS NOT NULL
+            THEN 'financial_report' ELSE 'financial_report_v14' END AS report_archive \gset
 SELECT (SELECT count(*) FROM report_revision) AS revisions,
        (SELECT count(*) FROM reported_fundamentals) AS instrument_reports,
-       (SELECT count(*) FROM financial_report_v14) AS archived_reports;
+       (SELECT count(*) FROM :"report_archive") AS archived_reports;
 \endif
 SELECT to_regclass('corporate_action') IS NOT NULL AS phase_six \gset
 \if :phase_six

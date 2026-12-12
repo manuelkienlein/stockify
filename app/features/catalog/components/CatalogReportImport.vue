@@ -6,19 +6,12 @@ import { longDate } from '~/shared/utils/format'
 import type { FinancialPeriod } from '~/features/research/api/research-backend'
 import type { FundamentalsInput as Report, ImportPreview as Preview } from '~/shared/api/generated/stockify'
 
-const props = defineProps<{ id: string; knownCik?: string; secPending: boolean }>()
+const props = defineProps<{ id: string; knownCik?: string }>()
 const emit = defineEmits<{ imported: [report: FinancialPeriod] }>()
 const apiBase = useApiBase()
 const api = catalogClient(apiBase)
 const path = computed(() => '/api/v1/instruments/' + encodeURIComponent(props.id) + '/fundamentals')
-const provider = ref<'SEC' | 'EODHD'>(props.secPending ? 'EODHD' : 'SEC')
-watch(
-  () => props.secPending,
-  (pending) => {
-    clearPreview()
-    if (pending) provider.value = 'EODHD'
-  },
-)
+const provider = ref<'SEC' | 'EODHD'>('SEC')
 const cik = ref('')
 const preview = ref<Preview>()
 const selected = ref<string[]>([])
@@ -94,9 +87,7 @@ async function saveReports() {
       <label
         >Datenquelle
         <select v-model="provider" :disabled="!!busy" @change="clearPreview">
-          <option value="SEC" :disabled="secPending">
-            {{ secPending ? 'SEC EDGAR · CIK zuerst prüfen' : 'SEC EDGAR · Jahres- und Quartalszahlen' }}
-          </option>
+          <option value="SEC">SEC EDGAR · Jahres- und Quartalszahlen</option>
           <option value="EODHD">EODHD · Jahreszahlen</option>
         </select>
       </label>

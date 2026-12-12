@@ -418,7 +418,6 @@ export type MarketData = {
   latestQuarterlyReport: LocalDate | null
   latestQuote: Quote | null
   name: string
-  pendingSecCik: string | null
   providerCurrency: string | null
   providerSymbol: string | null
   scheduled: boolean
@@ -571,7 +570,6 @@ export type Profile = {
   issuer: string
   issuerCountry: string
   issuerId: UUID | null
-  pendingSecCik: string | null
   providerSymbol: string
   quoteCurrency: string
   replication: string

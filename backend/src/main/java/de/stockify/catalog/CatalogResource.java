@@ -18,7 +18,7 @@ import static de.stockify.catalog.InstrumentMappingService.*;
 import static de.stockify.catalog.ReferenceDataRepository.*;
 import static de.stockify.catalog.ValuationRepository.*;
 
-@TokenAccess(TokenAccess.Area.CATALOG)
+@TokenAccess
 @Path("/api/v1/catalog")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)

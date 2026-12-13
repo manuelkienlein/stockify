@@ -633,6 +633,40 @@ const newSession = sessionCookie(login.headers)
 assert.equal(newSession === memberSession, false, 'Login must issue a new session token')
 assert.deepEqual(await request('/api/v1/users/me', { session: newSession }), member)
 assert.deepEqual(await request('/api/v1/sessions/current', { session: newSession }), member)
-await request('/api/v1/sessions/current', { method: 'DELETE', status: 204, session: newSession })
-await request('/api/v1/sessions/current', { method: 'DELETE', status: 204 })
 console.log('Logout revoked the session and login issued a new token')
+
+const otherLogin = await request('/api/v1/sessions', {
+  method: 'POST', body: secondCredentials, session: null, withHeaders: true, status: 201,
+})
+const otherSession = sessionCookie(otherLogin.headers)
+const tokenPath = '/api/v1/users/me/access-tokens'
+const key = await request(tokenPath, {
+  method: 'POST', session: newSession, status: 201, body: { name: 'Password change', role: 'USER' },
+})
+const passwordPath = '/api/v1/users/me/password'
+const change = { currentPassword: secondCredentials.password, newPassword: randomBytes(24).toString('base64url') }
+const update = { method: 'PUT', session: newSession, body: change }
+await request(passwordPath, { ...update, session: null, status: 401 })
+await request(passwordPath, { ...update, csrf: false, status: 403 })
+await request(passwordPath, { ...update, bearer: key.secret, status: 403 })
+await request(passwordPath, { ...update, body: { ...change, currentPassword: 'wrong' }, status: 403 })
+for (const newPassword of ['short', 'x'.repeat(129), change.currentPassword]) {
+  await request(passwordPath, { ...update, body: { ...change, newPassword }, status: 400 })
+}
+assert.deepEqual(await request('/api/v1/users/me', { session: otherSession }), member)
+const changed = await request(passwordPath, { ...update, status: 204, withHeaders: true })
+const rotated = sessionCookie(changed.headers)
+for (const session of [newSession, otherSession]) await request('/api/v1/users/me', { session, status: 401 })
+assert.deepEqual(await request('/api/v1/users/me', { session: rotated }), member)
+assert.deepEqual(await request('/api/v1/users/me', { session: null, bearer: key.secret }), member)
+assert.deepEqual(await request('/api/v1/users/me'), adminAuthentication.data)
+await request('/api/v1/sessions', { method: 'POST', body: secondCredentials, session: null, status: 401 })
+const fresh = await request('/api/v1/sessions', {
+  method: 'POST', body: { email: member.email, password: change.newPassword }, session: null, withHeaders: true, status: 201,
+})
+assert.deepEqual(fresh.data, member)
+await request(tokenPath + '/' + key.token.id, { method: 'DELETE', session: rotated, status: 204 })
+for (const session of [rotated, sessionCookie(fresh.headers), adminSession]) {
+  await request('/api/v1/sessions/current', { method: 'DELETE', status: 204, session })
+}
+console.log('Password validation, session rotation and independent API access passed')

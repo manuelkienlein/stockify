@@ -12,7 +12,7 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import java.util.List;
 
-@TokenAccess(TokenAccess.Area.PORTFOLIO)
+@TokenAccess
 @Path("/api/v1/portfolios/{portfolioId}/watchlist")
 @Produces(MediaType.APPLICATION_JSON)
 public class WatchlistResource {

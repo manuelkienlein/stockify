@@ -15,7 +15,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 
-@TokenAccess(TokenAccess.Area.PORTFOLIO)
+@TokenAccess
 @Path("/api/v1/portfolios/{portfolioId}")
 @Produces(MediaType.APPLICATION_JSON)
 public class PortfolioReadResource {

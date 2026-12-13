@@ -14,7 +14,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.*;
 
-@TokenAccess(TokenAccess.Area.CATALOG)
+@TokenAccess
 @Path("/api/v1/catalog/exchange")
 public class CatalogExchangeResource {
     private final AccountContext account;

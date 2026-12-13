@@ -12,35 +12,31 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
-import jakarta.ws.rs.core.NewCookie;
 import jakarta.ws.rs.core.UriInfo;
-import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.resteasy.reactive.RestResponse;
 
 @Path("/api/v1")
 @Consumes(MediaType.APPLICATION_JSON)
 @Produces(MediaType.APPLICATION_JSON)
 public class AuthResource {
-    static final String COOKIE = "stockify_session";
-
     @Inject Accounts accounts;
+    @Inject SessionCookies cookies;
     @Inject AccountContext account;
     @Inject RoutingContext routing;
     @Context UriInfo uri;
-    @ConfigProperty(name = "stockify.auth.secure-cookie") boolean secureCookie;
 
     public record Credentials(String email, String password) {}
 
     @PublicSessionEndpoint
     @POST @Path("registrations")
-    public RestResponse<Accounts.User> register(Credentials body, @CookieParam(COOKIE) String previousToken) {
+    public RestResponse<Accounts.User> register(Credentials body, @CookieParam(SessionCookies.NAME) String previousToken) {
         checkAttempt(body);
         return session(accounts.register(body.email(), body.password(), previousToken), "users/me");
     }
 
     @PublicSessionEndpoint
     @POST @Path("sessions")
-    public RestResponse<Accounts.User> login(Credentials body, @CookieParam(COOKIE) String previousToken) {
+    public RestResponse<Accounts.User> login(Credentials body, @CookieParam(SessionCookies.NAME) String previousToken) {
         checkAttempt(body);
         return session(accounts.login(body.email(), body.password(), previousToken), "sessions/current");
     }
@@ -52,9 +48,9 @@ public class AuthResource {
 
     @PublicSessionEndpoint
     @DELETE @Path("sessions/current")
-    public RestResponse<Void> logout(@CookieParam(COOKIE) String token) {
+    public RestResponse<Void> logout(@CookieParam(SessionCookies.NAME) String token) {
         accounts.logout(token);
-        return RestResponse.ResponseBuilder.<Void>noContent().cookie(cookie("", 0)).build();
+        return RestResponse.ResponseBuilder.<Void>noContent().cookie(cookies.expired()).build();
     }
 
     private void checkAttempt(Credentials body) {
@@ -65,11 +61,6 @@ public class AuthResource {
     private RestResponse<Accounts.User> session(Accounts.Login login, String resource) {
         var location = uri.getBaseUriBuilder().path(AuthResource.class).path(resource).build();
         return RestResponse.ResponseBuilder.<Accounts.User>created(location).entity(login.user())
-                .cookie(cookie(login.token(), Accounts.SESSION_SECONDS)).build();
-    }
-
-    private NewCookie cookie(String token, int maxAge) {
-        return new NewCookie.Builder(COOKIE).value(token).path("/").maxAge(maxAge)
-                .httpOnly(true).secure(secureCookie).sameSite(NewCookie.SameSite.LAX).build();
+                .cookie(cookies.issue(login)).build();
     }
 }

@@ -1,3 +1,5 @@
+import type { Role } from '../../../shared/api/generated/stockify'
+
 const appOrigin = 'https://stockify.local'
 
 export function authReturnPath(value: unknown): string {
@@ -19,4 +21,35 @@ export function authReturnPath(value: unknown): string {
 export function isAuthPage(path: string) {
   const name = path.replace(/\/+$/, '')
   return name === '/login' || name === '/register'
+}
+
+export function isAdminPage(path: string) {
+  return /^\/admin(?:[/?#]|$)/i.test(path)
+}
+
+export function isSettingsPage(path: string) {
+  return /^\/einstellungen(?:[/?#]|$)/i.test(path) || isAdminPage(path)
+}
+
+const personal = {
+  title: 'PERSÖNLICH',
+  items: [
+    { title: 'Konto & Sicherheit', path: '/einstellungen', icon: 'i-lucide-shield-user' },
+    { title: 'API-Schlüssel', path: '/einstellungen/api-schluessel', icon: 'i-lucide-key-round' },
+  ],
+}
+const admin = {
+  title: 'ADMIN',
+  items: [
+    { title: 'Benutzer', path: '/admin/benutzer', icon: 'i-lucide-users' },
+    { title: 'Instrumentenkatalog', path: '/admin/katalog', icon: 'i-lucide-library' },
+    { title: 'Import & Export', path: '/admin/import-export', icon: 'i-lucide-arrow-right-left' },
+    { title: 'Splits & Wechselkurse', path: '/admin/marktdaten', icon: 'i-lucide-ratio' },
+    { title: 'Datenabrufe', path: '/admin/datenabrufe', icon: 'i-lucide-refresh-cw' },
+    { title: 'Zuordnungen', path: '/admin/freigaben', icon: 'i-lucide-list-checks' },
+  ],
+}
+
+export function settingsNavigation(role?: Role) {
+  return role === 'ADMIN' ? [personal, admin] : [personal]
 }

@@ -13,7 +13,7 @@ import org.jboss.resteasy.reactive.RestResponse;
 
 import static de.stockify.catalog.Organizations.*;
 
-@TokenAccess(TokenAccess.Area.CATALOG)
+@TokenAccess
 @Path("/api/v1/catalog/organizations")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)

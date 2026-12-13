@@ -60,6 +60,13 @@ export function useAuth() {
     setSession(current)
   }
 
+  async function changePassword(currentPassword: string, newPassword: string) {
+    const owner = user.value?.id
+    await request('changePassword', { body: { currentPassword, newPassword } })
+    // Ignore any session check that was sent with the previous cookie.
+    if (owner === user.value?.id) generation.value++
+  }
+
   async function logOut() {
     await request('deleteSession', {})
     setSession(null)
@@ -71,6 +78,7 @@ export function useAuth() {
     checkSession,
     logIn,
     register,
+    changePassword,
     logOut,
     invalidate: () => setSession(null),
   }

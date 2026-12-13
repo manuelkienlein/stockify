@@ -19,9 +19,10 @@ Die [OpenAPI-Beschreibung](src/main/resources/META-INF/openapi.json) definiert d
 | Methode und Pfad | Funktion |
 |---|---|
 | `POST /registrations`, `POST /sessions` | Eigenes Konto registrieren oder anmelden |
-| `GET`, `POST /users`, `GET`, `PUT`, `DELETE /users/{userId}` | Als Admin Nutzer verwalten, ohne die eigene Sitzung zu wechseln. Für Tokens ist `USER_ADMIN` erforderlich. |
+| `GET`, `POST /users`, `GET`, `PUT`, `DELETE /users/{userId}` | Als Admin Nutzer verwalten, ohne die eigene Sitzung zu wechseln. Tokens benötigen dafür die Rolle `ADMIN`. |
 | `GET /users/me`, `DELETE /sessions/current` | Angemeldetes Konto lesen oder Sitzung beenden |
-| `GET`, `POST /users/me/access-tokens`, `GET`, `DELETE /users/me/access-tokens/{tokenId}` | In der Kontositzung persönliche Tokens auflisten, ausstellen, abrufen und widerrufen |
+| `PUT /users/me/password` | Mit aktuellem Passwort das eigene Passwort ändern. Ersetzt alle Sitzungen durch eine neue Sitzung. Persönliche Tokens bleiben gültig. |
+| `GET`, `POST /users/me/access-tokens`, `GET`, `DELETE /users/me/access-tokens/{tokenId}` | In der Kontositzung persönliche Tokens ausstellen und widerrufen sowie aktive und abgelaufene Tokens auflisten, abrufen und entfernen |
 | `GET`, `POST /portfolios` | Depots auflisten oder anlegen |
 | `GET /portfolios/{portfolioId}` | Depot und Basiswährung lesen |
 | `GET`, `POST /portfolios/{portfolioId}/transactions` | Buchungen filtern oder manuell erfassen. `GET` unterstützt `from`, `to`, `type`, `instrumentId`, `q`, `limit`, `offset` und `newestFirst` (Standard `false`). |
@@ -78,12 +79,12 @@ Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa
 
 V13 übernimmt bekannte Namen und Codes wie Deutschland und DE in denselben Länderdatensatz. Für nicht zuordenbare Länder bleibt der Code offen. Das ZIP enthält portable Codes, für individuelle Freitexte bleibt der ursprüngliche Name erhalten. Ab V14 speichern Fachtabellen nur die Währungs-ID. API und ZIP lesen den Code aus dem Währungsstamm.
 
-Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](../docs/Stockify-Schema-Audit.pdf) beschreiben den Ausgangsstand V14. Die folgende Übersicht berücksichtigt die Migrationen bis V25.
+Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](../docs/Stockify-Schema-Audit.pdf) beschreiben den Ausgangsstand V14. Die folgende Übersicht berücksichtigt die Migrationen bis V28.
 
 | Tabellen | Aufgabe |
 | --- | --- |
 | `"user"`, `sessions` | Konto, Standarddepot und Anmeldesitzungen |
-| `access_token` | Persönliche API-Zugänge mit Name, Inhaber, Berechtigungsbereich, Hash und Ablaufzeit |
+| `access_token` | Persönliche API-Zugänge mit Name, Inhaber, Rolle, Hash und optionaler Ablaufzeit |
 | `import_batch` | Ein Datensatz je Depot-Upload mit Eingangszeit, Originaldatei (`bytea`), Status und Ergebniszählern. Offene Buchungen bleiben bis zum Fortsetzen in `pending_payload`. Alte und reine JSON-Importe haben keine Originaldatei. |
 | `import_instrument_match` | Zuordnung eines im konkreten Import fehlenden Wertpapiers. Die Import-ID bindet sie an das Depot. |
 | `instrument_broker_alias` | Dauerhafte Übersetzung einer Brokerkennung ohne ISIN in ein Kataloginstrument. Weitere Importe verwenden die bereits bestätigte Zuordnung. |
@@ -97,7 +98,7 @@ Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](..
 | `report_revision`, `company_figures`, `share_figures` | Fortlaufende Fassungen, Veröffentlichungs- und Erfassungszeit, Herkunft, Bearbeiter bei manuellen Änderungen sowie verfügbare Belege. Die Beträge bleiben exakte Dezimalwerte. |
 | `api_report_sync`, `api_eodhd_feed`, `api_eodhd_quota` | Letzter erfolgreicher Berichtsabruf je Instrument und Quelle sowie Feed-Konfiguration und gemeinsam genutztes EODHD-Kontingent. |
 
-### Upgrade auf V25
+### Upgrade auf V28
 
 1. Vor dem Versionswechsel alle schreibenden Instanzen einschließlich Zeitplänen anhalten. [Dump erstellen und Wiederherstellung testen](#backup-und-wiederherstellung). Vor dem Wechsel von V11 auf V12 müssen die privaten Altkurse in der bisherigen Admin-Oberfläche geprüft sein.
 2. Auf einer V14-Kopie die [zehn Bestandsprüfungen](../docs/Stockify-V14-Pruefungen.sql) ausführen. Die Datei erwartet die V14-Spalten. Unvereinbare Periodenenden, abweichende Importquellen und doppelte aktive Importreferenzen vor dem Upgrade klären. Bei mehrfach belegten CIKs vor dem Upgrade festhalten, zu welcher Gesellschaft die jeweilige Kennung gehört. Ältere Depots ohne Eigentümer gezielt zuordnen. Danach lässt sich die zunächst nur für neue oder geänderte Zeilen geltende Regel mit `ALTER TABLE portfolio VALIDATE CONSTRAINT portfolio_owner_required` validieren.
@@ -109,7 +110,10 @@ Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](..
 8. V22 ergänzt die Sektoren „Zyklischer Konsum“ (`CONSUMER_DISCRETIONARY`) und „Nichtzyklischer Konsum“ (`CONSUMER_STAPLES`). Bereits automatisch angelegte Einträge erhalten ihren Code bzw. Anzeigenamen unter derselben ID. Falls Code und Name schon zu verschiedenen Einträgen gehören, bleiben beide erhalten. Der allgemeine Sektor `CONSUMER` bleibt unverändert.
 9. V23 bleibt für bereits migrierte Installationen erhalten. Der CSV-Austausch nutzt weder die Instrumenten-UUID noch die Aliastabelle.
 10. V24 legt die Tabelle `access_token` an. Bestehende Sitzungen und Konten bleiben unverändert. Es werden keine Tokens automatisch ausgestellt.
-11. V25 erlaubt die neue Berechtigung `USER_ADMIN`. Bestehende Tokens behalten ihre Rechte.
+11. V25 erweitert die damaligen Token-Berechtigungen um die Benutzerverwaltung.
+12. V26 führt die Rollen `USER` und `ADMIN` für persönliche Tokens ein. Neue Tokens erhalten standardmäßig `USER`. Nur Admins können `ADMIN` ausdrücklich anfordern.
+13. V27 entfernt die Spalte `access_token.scope`. Falls in einer Installation noch aktive Schlüssel mit alten Einschränkungen existieren, laufen sie bei der Umstellung ab. Schlüssel ohne diese Einschränkungen und alle bereits abgelaufenen Einträge bleiben unverändert.
+14. V28 erlaubt persönliche Tokens ohne Ablaufdatum. Nur ein ausdrücklich unbegrenzter Schlüssel hat `expires_at IS NULL`. Ohne Laufzeit gilt der Standard von 30 Tagen. Vorhandene Ablaufdaten bleiben erhalten.
 12. Die Anwendung erst nach erfolgreicher Probe mit der neuen Version produktiv starten und Schreibzugriffe wieder öffnen. Für den Rückweg vor Freigabe den geprüften Dump mit der dazu passenden Backend-Version verwenden. Nach neuen Buchungen oder Revisionen zunächst die neuen Daten sichern und die zwischenzeitlichen Änderungen abgleichen. Eine ältere Sicherung allein enthält diese Änderungen nicht.
 
 Die Tabelle `financial_report` bewahrt den Stand vor der Einführung der Berichtsrevisionen einschließlich des ursprünglichen Erstellungsdatums. Die Sicht `reported_fundamentals_archive` ordnet diese Archivwerte den heute verknüpften Aktien zu. Für aktuelle Werte je Aktie bleibt `reported_fundamentals` zuständig.
@@ -188,11 +192,11 @@ WHERE u.email = 'nutzer@example.org'
 ORDER BY i.name;
 ```
 
-Der API-Endpunkt `GET /portfolios/{portfolioId}/stock-comparison` verwendet dieselbe Funktion mit der authentifizierten Benutzer-ID. Schreibzugriffe auf `/catalog/instruments/{id}`, Bewertungen und Zuordnungen verlangen eine Admin-Sitzung oder ein persönliches Token mit `CATALOG_WRITE`. SQL-Direktzugriffe benötigen eine separat berechtigte Datenbankverbindung.
+Der API-Endpunkt `GET /portfolios/{portfolioId}/stock-comparison` verwendet dieselbe Funktion mit der authentifizierten Benutzer-ID. Schreibzugriffe auf `/catalog/instruments/{id}`, Bewertungen und Zuordnungen verlangen eine Admin-Sitzung oder ein Admin-Token. SQL-Direktzugriffe benötigen eine separat berechtigte Datenbankverbindung.
 
 ## Unternehmensberichte per API importieren
 
-Unter **Admin → Instrumentenkatalog → Unternehmensberichte** die Datenquelle wählen, **Berichte per API laden** anklicken und die angezeigten Berichte auswählen. Erst **Berichte speichern** übernimmt die Auswahl. Fehlende Anbieterwerte bleiben leer oder behalten bereits gespeicherte Werte derselben Quelle. Manuelle Berichte haben eine eigene Quelle. Die Vorschau gilt 15 Minuten.
+Unter **Einstellungen → Admin → Instrumentenkatalog → Unternehmensberichte** die Datenquelle wählen, **Berichte per API laden** anklicken und die angezeigten Berichte auswählen. Erst **Berichte speichern** übernimmt die Auswahl. Fehlende Anbieterwerte bleiben leer oder behalten bereits gespeicherte Werte derselben Quelle. Manuelle Berichte haben eine eigene Quelle. Die Vorschau gilt 15 Minuten.
 
 - **SEC EDGAR** liefert verfügbare Jahres- und Quartalskennzahlen der letzten fünf Jahre aus strukturierten SEC-Berichten. Setze `STOCKIFY_MARKET_SEC_CONTACT` in der lokalen `.env` auf eine Kontakt-E-Mail und starte das Backend neu. Stockify sendet diese Adresse im von der SEC verlangten `User-Agent`. Ein API-Key ist nicht erforderlich. US-ISIN und Ticker ermöglichen die automatische Zuordnung. Alternativ lässt sich die SEC-CIK eingeben. Die Vorschau zeigt den Namen des SEC-Emittenten zur Kontrolle. [SEC API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) · [SEC-Zugangsregeln](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
 - **EODHD** verwendet `STOCKIFY_MARKET_EODHD_API_TOKEN` und das im Instrument gespeicherte EODHD-Symbol. Der manuelle Berichtsimport lädt Jahreszahlen ohne zusätzlichen Kursabruf. Der Token muss zum Abruf von Fundamentaldaten berechtigen. [EODHD-Fundamentaldaten](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds)
@@ -203,7 +207,7 @@ SEC-Berichte können den Buchwert je Aktie aus Eigenkapital und ausstehenden Sta
 
 ## Datenabrufe im Admin-Bereich
 
-Unter **Admin → Datenabrufe** lassen sich Tageskurse von EODHD und Unternehmensberichte von SEC EDGAR oder EODHD getrennt starten. Eine Auswahl kann aus einzelnen Instrumenten oder allen sichtbaren, zugeordneten Instrumenten bestehen. Der Abruf speichert Anbieterwerte direkt und läuft auch beim Verlassen der Seite weiter. Die Statusansicht zeigt den letzten Lauf des aktiven Backends. Ein Backend-Neustart beendet laufende Abrufe. Bereits gespeicherte Kurse und Berichte bleiben erhalten.
+Unter **Einstellungen → Admin → Datenabrufe** lassen sich Tageskurse von EODHD und Unternehmensberichte von SEC EDGAR oder EODHD getrennt starten. Eine Auswahl kann aus einzelnen Instrumenten oder allen sichtbaren, zugeordneten Instrumenten bestehen. Der Abruf speichert Anbieterwerte direkt und läuft auch beim Verlassen der Seite weiter. Die Statusansicht zeigt den letzten Lauf des aktiven Backends. Ein Backend-Neustart beendet laufende Abrufe. Bereits gespeicherte Kurse und Berichte bleiben erhalten.
 
 Ein EODHD-Symbol genügt für den manuellen Kursabruf. Der Zeitplan wird in den Instrument-Stammdaten separat aktiviert. Für SEC EDGAR verwendet der Sammelabruf zuerst die CIK der Gesellschaft. Fehlt sie, kann Stockify eine eindeutige SEC-Quelle aus gespeicherten Berichten verwenden. Bei widersprüchlichen Quellen ist die CIK in den Stammdaten erforderlich. Ohne bisherige SEC-Berichte kann Stockify die CIK bei einer US-ISIN über den Ticker suchen.
 
@@ -342,7 +346,7 @@ Beim Import genügen `industry_name,sector_name`. Beide Codes dürfen auch als S
 
 ### API
 
-Alle Endpunkte erfordern eine Admin-Sitzung oder ein persönliches Token mit `CATALOG_WRITE`. POST-Anfragen mit Sitzungscookie benötigen zusätzlich `X-Stockify-Request: 1`. Über Nuxt beginnt der Pfad mit `/backend/api/v1`.
+Alle Endpunkte erfordern eine Admin-Sitzung oder ein Admin-Token. POST-Anfragen mit Sitzungscookie benötigen zusätzlich `X-Stockify-Request: 1`. Über Nuxt beginnt der Pfad mit `/backend/api/v1`.
 
 `POST /catalog/exchange/export/csv` exportiert eine Datenart. Für ein Paket mit mehreren Datenarten unterstützt `POST /catalog/exchange/export/zip` beispielsweise diese Auswahl.
 

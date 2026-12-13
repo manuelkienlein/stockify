@@ -13,7 +13,7 @@ import jakarta.ws.rs.core.MediaType;
 
 import static de.stockify.marketdata.MarketModels.FundamentalsBatchResult;
 
-@TokenAccess(TokenAccess.Area.CATALOG)
+@TokenAccess
 @Path("/api/v1/instruments/{instrumentId}/fundamentals")
 @Consumes(MediaType.APPLICATION_JSON)
 @Produces(MediaType.APPLICATION_JSON)

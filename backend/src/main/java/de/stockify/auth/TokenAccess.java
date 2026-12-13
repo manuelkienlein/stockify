@@ -8,7 +8,4 @@ import java.lang.annotation.Target;
 /** Endpoints without a declaration are unavailable to personal tokens. */
 @Retention(RetentionPolicy.RUNTIME)
 @Target({ElementType.TYPE, ElementType.METHOD})
-public @interface TokenAccess {
-    enum Area { IDENTITY, READ, PORTFOLIO, CATALOG, USERS }
-    Area value();
-}
+public @interface TokenAccess {}

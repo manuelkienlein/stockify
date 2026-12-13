@@ -1,5 +1,7 @@
 package de.stockify.auth;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import de.stockify.shared.ApiProblem;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -17,29 +19,47 @@ import static de.stockify.shared.Jdbc.rows;
 @ApplicationScoped
 class AccessTokens {
     private static final String PREFIX = "stockify_";
-    private static final String ACTIVE = """
-            SELECT id, name, scope, created_at, expires_at FROM access_token
-            WHERE user_id = ? AND expires_at > now()
+    private static final String OWNED = """
+            SELECT id, name, role, created_at, expires_at FROM access_token
+            WHERE user_id = ?
             """;
 
-    enum TokenScope {
-        READ_ONLY, PORTFOLIO_WRITE, CATALOG_WRITE, USER_ADMIN;
+    enum TokenLifetime {
+        P7D, P30D, P90D, P1Y, P3Y, P5Y, UNLIMITED;
 
-        boolean allows(TokenAccess.Area area, boolean read) {
-            return switch (area) {
-                case IDENTITY -> true;
-                case USERS -> this == USER_ADMIN;
-                case READ -> this != USER_ADMIN;
-                case PORTFOLIO -> this == PORTFOLIO_WRITE || read && this == READ_ONLY;
-                case CATALOG -> this == CATALOG_WRITE || read && this != USER_ADMIN;
-            };
+        @JsonCreator
+        static TokenLifetime fromJson(String value) {
+            return valueOf(value);
         }
     }
 
-    record TokenInput(String name, TokenScope scope, Integer expiresInDays) {}
-    record AccessToken(UUID id, String name, TokenScope scope, Instant createdAt, Instant expiresAt) {}
+    record TokenInput(String name, Accounts.Role role, Integer expiresInDays, TokenLifetime lifetime) {
+        @JsonAnySetter
+        void rejectUnknownField(String field, Object value) {
+            throw new IllegalArgumentException("Expected name, role and either lifetime or expiresInDays.");
+        }
+
+        // PostgreSQL adds ISO 8601 intervals to the same clock used for created_at.
+        String expiryInterval() {
+            if (expiresInDays != null) {
+                if (lifetime != null) throw ApiProblem.badRequest("Specify either lifetime or expiresInDays.");
+                if (expiresInDays < 1 || expiresInDays > 365) throw ApiProblem.badRequest("Use 1 to 365 days.");
+                return "P" + expiresInDays + "D";
+            }
+            if (lifetime == TokenLifetime.UNLIMITED) return null;
+            return (lifetime == null ? TokenLifetime.P30D : lifetime).name();
+        }
+
+        Accounts.Role requestedRole(Accounts.Role owner) {
+            if (role == Accounts.Role.ADMIN && owner != Accounts.Role.ADMIN) {
+                throw ApiProblem.forbidden("Only administrators can issue administrator keys.");
+            }
+            return role == null ? Accounts.Role.USER : role;
+        }
+    }
+
+    record AccessToken(UUID id, String name, Accounts.Role role, Instant createdAt, Instant expiresAt) {}
     record IssuedToken(AccessToken token, String secret) {}
-    record Principal(Accounts.User user, TokenScope scope) {}
 
     private final DataSource database;
 
@@ -49,11 +69,12 @@ class AccessTokens {
     }
 
     List<AccessToken> list(UUID owner) {
-        return rows(database, ACTIVE + " ORDER BY created_at DESC, id", AccessTokens::metadata, owner);
+        return rows(database, OWNED + " ORDER BY (expires_at IS NULL OR expires_at > now()) DESC, created_at DESC, id",
+                AccessTokens::metadata, owner);
     }
 
     AccessToken get(UUID owner, UUID id) {
-        return rows(database, ACTIVE + " AND id = ?", AccessTokens::metadata, owner, id).stream()
+        return rows(database, OWNED + " AND id = ?", AccessTokens::metadata, owner, id).stream()
                 .findFirst().orElseThrow(() -> ApiProblem.notFound("Access token not found."));
     }
 
@@ -62,19 +83,15 @@ class AccessTokens {
                 || input.name().codePoints().anyMatch(Character::isISOControl)) {
             throw ApiProblem.badRequest("Provide a token name of 1 to 80 characters.");
         }
-        int days = input.expiresInDays() == null ? 30 : input.expiresInDays();
-        if (days < 1 || days > 365) throw ApiProblem.badRequest("Token lifetime must be 1 to 365 days.");
-        TokenScope scope = input.scope() == null ? TokenScope.READ_ONLY : input.scope();
-        if ((scope == TokenScope.CATALOG_WRITE || scope == TokenScope.USER_ADMIN) && user.role() != Accounts.Role.ADMIN) {
-            throw ApiProblem.forbidden("This scope requires an administrator.");
-        }
+        String interval = input.expiryInterval();
+        var role = input.requestedRole(user.role());
         String secret = PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(PasswordHash.randomBytes(32));
         var token = rows(database, """
-                INSERT INTO access_token (id, user_id, name, scope, token_hash, expires_at)
-                VALUES (?, ?, ?, ?, ?, now() + ? * interval '1 day')
-                RETURNING id, name, scope, created_at, expires_at
-                """, AccessTokens::metadata, UUID.randomUUID(), user.id(), input.name().strip(), scope.name(),
-                Accounts.digest(secret), days).getFirst();
+                INSERT INTO access_token (id, user_id, name, role, token_hash, expires_at)
+                VALUES (?, ?, ?, ?, ?, now() + CAST(? AS interval))
+                RETURNING id, name, role, created_at, expires_at
+                """, AccessTokens::metadata, UUID.randomUUID(), user.id(), input.name().strip(), role.name(),
+                Accounts.digest(secret), interval).getFirst();
         return new IssuedToken(token, secret);
     }
 
@@ -87,16 +104,16 @@ class AccessTokens {
         }
     }
 
-    Principal authenticate(String header) {
+    Accounts.User authenticate(String header) {
         if (!header.regionMatches(true, 0, "Bearer ", 0, 7)
                 || !header.substring(7).matches(PREFIX + "[A-Za-z0-9_-]{43}")) throw invalidToken();
         return rows(database, """
-                SELECT u.id, u.email, u.role, u.portfolio_id, t.scope
+                SELECT u.id, u.email, t.role, u.portfolio_id
                   FROM access_token t JOIN "user" u ON u.id = t.user_id
-                 WHERE t.token_hash = ? AND t.expires_at > now()
-                   AND (t.scope NOT IN ('CATALOG_WRITE', 'USER_ADMIN') OR u.role = 'ADMIN')
-                """, row -> new Principal(Accounts.user(row), TokenScope.valueOf(row.getString("scope"))),
-                Accounts.digest(header.substring(7))).stream().findFirst().orElseThrow(AccessTokens::invalidToken);
+                 WHERE t.token_hash = ? AND (t.expires_at IS NULL OR t.expires_at > now())
+                   AND (t.role = 'USER' OR u.role = 'ADMIN')
+                """, Accounts::user, Accounts.digest(header.substring(7))).stream()
+                .findFirst().orElseThrow(AccessTokens::invalidToken);
     }
 
     private static ApiProblem invalidToken() {
@@ -104,8 +121,9 @@ class AccessTokens {
     }
 
     private static AccessToken metadata(ResultSet row) throws SQLException {
+        var expiresAt = row.getTimestamp("expires_at");
         return new AccessToken(row.getObject("id", UUID.class), row.getString("name"),
-                TokenScope.valueOf(row.getString("scope")), row.getTimestamp("created_at").toInstant(),
-                row.getTimestamp("expires_at").toInstant());
+                Accounts.Role.valueOf(row.getString("role")), row.getTimestamp("created_at").toInstant(),
+                expiresAt == null ? null : expiresAt.toInstant());
     }
 }

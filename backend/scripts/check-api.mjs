@@ -11,11 +11,11 @@ export async function checkApi(request, { adminSession, memberSession, member, p
   assert.deepEqual(published.components, spec.components)
 
   const tokens = '/api/v1/users/me/access-tokens'
-  const issue = async (session, scope) => {
+  const issue = async (session, role, lifetime) => {
     const { data, headers } = await request(tokens, {
       method: 'POST',
       session,
-      body: { name: 'CI', scope },
+      body: { name: 'CI', role, lifetime },
       status: 201,
       withHeaders: true,
     })
@@ -23,8 +23,16 @@ export async function checkApi(request, { adminSession, memberSession, member, p
     assert.equal(new URL(headers.get('location')).pathname, path)
     assert.equal(headers.get('cache-control'), 'no-store')
     assert.ok(data.secret.startsWith('stockify_'))
-    assert.equal(data.token.scope, scope ?? 'READ_ONLY')
-    assert.ok(Date.parse(data.token.expiresAt) > Date.parse(data.token.createdAt))
+    assert.equal(data.token.role, role ?? 'USER')
+    assert.deepEqual(Object.keys(data.token).sort(), ['createdAt', 'expiresAt', 'id', 'name', 'role'])
+    if (lifetime === 'UNLIMITED') {
+      assert.equal(data.token.expiresAt, null)
+    } else {
+      const days = (Date.parse(data.token.expiresAt) - Date.parse(data.token.createdAt)) / 86400000
+      const expected = { P7D: 7, P30D: 30, P90D: 90, P1Y: 365, P3Y: 1095, P5Y: 1825 }[lifetime ?? 'P30D']
+      // Calendar years may include leap days. Allow for a change in daylight saving time.
+      assert.ok(days >= expected - 0.1 && days <= expected + (lifetime?.endsWith('Y') ? 2.1 : 0.1))
+    }
     assert.deepEqual(await request(path, { session }), data.token)
     const listed = await request(tokens, { session })
     assert.deepEqual(
@@ -51,9 +59,11 @@ export async function checkApi(request, { adminSession, memberSession, member, p
   const invalid = { method: 'POST', session: memberSession, body: { name: 'CI' } }
   await problem(tokens, 403, { ...invalid, csrf: false })
   await problem(tokens, 400, { ...invalid, body: { name: 'CI', expiresInDays: 366 } })
-  await problem(tokens, 400, { ...invalid, body: { name: 'CI', scope: 'INVALID' } })
-  await problem(tokens, 403, { ...invalid, body: { name: 'CI', scope: 'CATALOG_WRITE' } })
-  await problem(tokens, 403, { ...invalid, body: { name: 'CI', scope: 'USER_ADMIN' } })
+  await problem(tokens, 400, { ...invalid, body: { name: 'CI', lifetime: 'P10Y' } })
+  await problem(tokens, 400, { ...invalid, body: { name: 'CI', lifetime: 'UNLIMITED', expiresInDays: 7 } })
+  await problem(tokens, 400, { ...invalid, body: { name: 'CI', role: 'INVALID' } })
+  await problem(tokens, 400, { ...invalid, body: { name: 'CI', scope: 'ADMIN' } })
+  await problem(tokens, 403, { ...invalid, body: { name: 'CI', role: 'ADMIN' } })
   await problem('/api/v1/instruments?limit=invalid', 400, { session: memberSession })
   await problem('/api/v1/instruments/' + instrumentId + '/fundamentals/history?year=2024&period=bad&source=MANUAL&currency=EUR', 400, {
     session: adminSession,
@@ -66,51 +76,63 @@ export async function checkApi(request, { adminSession, memberSession, member, p
     })
   }
 
-  const read = await issue(memberSession)
-  const write = await issue(memberSession, 'PORTFOLIO_WRITE')
-  const catalog = await issue(adminSession, 'CATALOG_WRITE')
+  for (const lifetime of spec.components.schemas.TokenLifetime.enum) {
+    const key = await issue(memberSession, 'USER', lifetime)
+    assert.deepEqual(await request('/api/v1/users/me', key.auth), member)
+    await request(key.path, { session: memberSession, method: 'DELETE', status: 204 })
+    await problem('/api/v1/users/me', 401, key.auth)
+  }
+
+  const memberKey = await issue(memberSession)
+  const standard = await issue(adminSession)
+  const adminKey = await issue(adminSession, 'ADMIN')
   const home = '/api/v1/portfolios/' + member.portfolioId
-  assert.deepEqual(await request('/api/v1/users/me', read.auth), member)
-  assert.equal((await request(home, read.auth)).id, member.portfolioId)
+  assert.deepEqual(await request('/api/v1/users/me', memberKey.auth), member)
+  assert.equal((await request(home, memberKey.auth)).id, member.portfolioId)
   assert.equal(
     (
       await request('/api/v1/instruments/lookup', {
-        ...read.auth,
+        ...memberKey.auth,
         method: 'POST',
         body: [instrumentId],
       })
     )[0].id,
     instrumentId,
   )
-  await problem(portfolioPath, 404, read.auth)
-  await problem(tokens, 403, read.auth)
-  await problem(tokens, 403, { ...invalid, bearer: write.auth.bearer })
-  await problem(read.path, 404, { session: adminSession, method: 'DELETE' })
-  await problem(home + '/transactions', 403, { ...read.auth, session: adminSession, method: 'POST', body: {} })
-  await problem('/api/v1/instruments', 403, { ...write.auth, method: 'POST', body: {} })
-  await problem('/api/v1/portfolios', 403, catalog.auth)
-  await request('/api/v1/admin/market-data', catalog.auth)
-  await problem('/api/v1/admin/market-data/runs/' + randomUUID(), 404, catalog.auth)
+  await problem(portfolioPath, 404, memberKey.auth)
+  await problem(tokens, 403, memberKey.auth)
+  await problem(tokens, 403, { ...invalid, bearer: memberKey.auth.bearer })
+  await problem(memberKey.path, 404, { session: adminSession, method: 'DELETE' })
+  const admin = await request('/api/v1/users/me', { session: adminSession })
+  assert.deepEqual(await request('/api/v1/users/me', standard.auth), { ...admin, role: 'USER' })
+  assert.deepEqual(await request('/api/v1/users/me', adminKey.auth), admin)
+  await problem('/api/v1/admin/market-data', 403, { ...standard.auth, session: adminSession })
+  await problem('/api/v1/instruments', 403, { ...standard.auth, method: 'POST', body: {} })
+  await problem('/api/v1/instruments', 403, { ...memberKey.auth, method: 'POST', body: {} })
+  await request('/api/v1/portfolios', adminKey.auth)
+  await problem(home, 404, adminKey.auth)
+  await request('/api/v1/admin/market-data', adminKey.auth)
+  await problem('/api/v1/admin/market-data/runs/' + randomUUID(), 404, adminKey.auth)
 
   const tx = home + '/transactions'
   const payment = { type: 'DEPOSIT', date: '2025-01-03', amount: '123.45', externalReference: randomUUID() }
-  const created = await request(tx, { ...write.auth, method: 'POST', body: payment, status: 201, withHeaders: true })
+  const created = await request(tx, { ...memberKey.auth, method: 'POST', body: payment, status: 201, withHeaders: true })
   const location = tx + '/' + created.data.id
   assert.equal(new URL(created.headers.get('location')).pathname, location)
-  assert.deepEqual(await request(location, read.auth), created.data)
+  assert.deepEqual(await request(location, memberKey.auth), created.data)
   await request(location + '/cancellations', {
-    ...write.auth,
+    ...memberKey.auth,
     method: 'POST',
     body: { reason: 'CI' },
     status: 204,
   })
-  await problem(location, 404, read.auth)
+  await problem(location, 404, memberKey.auth)
   await checkAdministration(request, problem, issue, {
-    adminSession, memberSession, member, catalog, read, write, instrumentId,
+    memberSession, member, adminKey, standard, memberKey, instrumentId,
   })
-  for (const token of [read, write, catalog]) {
+  for (const token of [memberKey, standard, adminKey]) {
     await request(token.path, { method: 'DELETE', session: token.session, status: 204 })
     await problem('/api/v1/users/me', 401, { ...token.auth, session: token.session })
   }
-  console.log('Published API, token scopes, ownership, write operations and revocation passed')
+  console.log('Published API, token roles, ownership, write operations and revocation passed')
 }

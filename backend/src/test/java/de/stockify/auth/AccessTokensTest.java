@@ -1,11 +1,12 @@
 package de.stockify.auth;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import de.stockify.shared.ApiProblem;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
-import static de.stockify.auth.AccessTokens.TokenScope.*;
-import static de.stockify.auth.TokenAccess.Area.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AccessTokensTest {
@@ -13,43 +14,68 @@ class AccessTokensTest {
     private final AccessTokens tokens = new AccessTokens(null);
 
     @Test
-    void scopesSeparateCatalogAndPrivateLedger() {
-        assertTrue(READ_ONLY.allows(PORTFOLIO, true));
-        assertFalse(READ_ONLY.allows(PORTFOLIO, false));
-        assertFalse(READ_ONLY.allows(CATALOG, false));
-        assertTrue(PORTFOLIO_WRITE.allows(CATALOG, true));
-        assertFalse(PORTFOLIO_WRITE.allows(CATALOG, false));
-        assertTrue(PORTFOLIO_WRITE.allows(PORTFOLIO, false));
-        assertTrue(CATALOG_WRITE.allows(CATALOG, false));
-        assertFalse(CATALOG_WRITE.allows(PORTFOLIO, true));
-        assertFalse(CATALOG_WRITE.allows(PORTFOLIO, false));
+    void allNewKeysDefaultToUserAndOnlyAdministratorsCanOptIntoAdmin() {
+        var standard = new AccessTokens.TokenInput("Service", null, 30, null);
+        var elevated = new AccessTokens.TokenInput("Service", Accounts.Role.ADMIN, 30, null);
+        for (var owner : Accounts.Role.values()) assertEquals(Accounts.Role.USER, standard.requestedRole(owner));
+        assertEquals(Accounts.Role.ADMIN, elevated.requestedRole(Accounts.Role.ADMIN));
+        assertEquals(403, assertThrows(ApiProblem.class, () -> tokens.issue(user, elevated)).status());
+
+        var explicitUser = new AccessTokens.TokenInput("Service", Accounts.Role.USER, 30, null);
+        assertEquals(Accounts.Role.USER, explicitUser.requestedRole(Accounts.Role.ADMIN));
     }
 
     @Test
-    void userAdministrationIsSeparateFromCatalogAndPortfolioAccess() {
-        for (var scope : AccessTokens.TokenScope.values()) {
-            assertTrue(scope.allows(IDENTITY, true));
-            for (boolean read : new boolean[]{true, false}) {
-                assertEquals(scope == USER_ADMIN, scope.allows(USERS, read));
-            }
+    void lifetimeDefaultsToThirtyDaysAndOnlyExplicitUnlimitedKeysHaveNoExpiry() throws Exception {
+        var mapper = new ObjectMapper();
+        assertEquals("P30D", mapper.readValue("{\"name\":\"CI\"}", AccessTokens.TokenInput.class).expiryInterval());
+        for (String period : new String[]{"P7D", "P30D", "P90D", "P1Y", "P3Y", "P5Y", "UNLIMITED"}) {
+            var input = mapper.readValue("{\"name\":\"CI\",\"lifetime\":\"" + period + "\"}", AccessTokens.TokenInput.class);
+            assertEquals(period.equals("UNLIMITED") ? null : period, input.expiryInterval());
         }
-        for (var area : new TokenAccess.Area[]{READ, CATALOG, PORTFOLIO}) {
-            assertFalse(USER_ADMIN.allows(area, true));
-            assertFalse(USER_ADMIN.allows(area, false));
+        for (String invalid : new String[]{"6", "\"6\"", "\"P0D\"", "\"P10Y\""}) {
+            assertThrows(JsonMappingException.class, () -> mapper.readValue(
+                    "{\"name\":\"CI\",\"lifetime\":" + invalid + "}", AccessTokens.TokenInput.class));
         }
-        var admin = new Accounts.User(user.id(), user.email(), Accounts.Role.ADMIN, user.portfolioId());
+    }
+
+    @Test
+    void customDayCountsRemainAvailableButCannotBeCombinedWithLifetime() {
+        var custom = new AccessTokens.TokenInput("CI", null, 45, null);
+        assertEquals("P45D", custom.expiryInterval());
+        var ambiguous = new AccessTokens.TokenInput("CI", null, 30, AccessTokens.TokenLifetime.UNLIMITED);
+        assertEquals(400, assertThrows(ApiProblem.class, ambiguous::expiryInterval).status());
+    }
+
+    @Test
+    void adminOperationsCheckTheEffectiveRole() {
         var context = new AccountContext();
-        context.authenticate(admin, CATALOG_WRITE);
-        assertThrows(ApiProblem.class, context::requireUserAdmin);
-        context.authenticate(admin, USER_ADMIN);
-        assertDoesNotThrow(context::requireUserAdmin);
-        assertThrows(ApiProblem.class, context::requireAdmin);
-        context.authenticate(admin, null);
-        assertDoesNotThrow(context::requireUserAdmin);
-        context.authenticate(user, USER_ADMIN);
-        assertThrows(ApiProblem.class, context::requireUserAdmin);
-        assertEquals(403, assertThrows(ApiProblem.class, () ->
-                tokens.issue(user, new AccessTokens.TokenInput("Users", USER_ADMIN, 30))).status());
+        assertEquals(401, assertThrows(ApiProblem.class, context::requireAdmin).status());
+        context.authenticate(user);
+        assertEquals(403, assertThrows(ApiProblem.class, context::requireAdmin).status());
+        context.authenticate(new Accounts.User(user.id(), user.email(), Accounts.Role.ADMIN, user.portfolioId()));
+        assertDoesNotThrow(context::requireAdmin);
+    }
+
+    @Test
+    void unknownTokenFieldsAreRejected() {
+        var mapper = new ObjectMapper().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        assertThrows(JsonMappingException.class, () -> mapper.readValue("""
+                {"name":"CI","roles":["ADMIN"]}
+                """, AccessTokens.TokenInput.class));
+    }
+
+    @Test
+    void onlyAnExplicitAdminRoleNameCanGrantAdminAccess() throws Exception {
+        var mapper = new ObjectMapper();
+        for (String value : new String[]{"1", "\"1\"", "\"ROOT\""}) {
+            assertThrows(JsonMappingException.class, () -> mapper.readValue(
+                    "{\"name\":\"CI\",\"role\":" + value + "}", AccessTokens.TokenInput.class));
+        }
+        var input = mapper.readValue("""
+                {"name":"CI","role":"ADMIN"}
+                """, AccessTokens.TokenInput.class);
+        assertEquals(Accounts.Role.ADMIN, input.requestedRole(Accounts.Role.ADMIN));
     }
 
     @Test
@@ -67,30 +93,26 @@ class AccessTokensTest {
     }
 
     @Test
-    void adminRightsAlsoRequireTheCorrectTokenScope() {
-        var admin = new Accounts.User(user.id(), user.email(), Accounts.Role.ADMIN, user.portfolioId());
-        var context = new AccountContext();
-        context.authenticate(admin, READ_ONLY);
-        assertEquals(403, assertThrows(ApiProblem.class, context::requireAdmin).status());
-        context.authenticate(admin, PORTFOLIO_WRITE);
-        assertThrows(ApiProblem.class, context::requireAdmin);
-        context.authenticate(admin, null);
-        assertDoesNotThrow(context::requireAdmin);
-        context.authenticate(admin, CATALOG_WRITE);
-        assertDoesNotThrow(context::requireAdmin);
-        context.authenticate(user, CATALOG_WRITE);
-        assertThrows(ApiProblem.class, context::requireAdmin);
+    void passwordChangeRequiresBothPasswordsAndANewValue() {
+        var accounts = new Accounts(null);
+        String current = "valid-old-password";
+        for (String invalid : new String[]{null, "", "x".repeat(129)}) {
+            assertEquals(400, assertThrows(ApiProblem.class, () ->
+                    accounts.changePassword(user, null, invalid, "valid-new-password")).status());
+        }
+        for (String invalid : new String[]{null, "x".repeat(11), "x".repeat(129), current}) {
+            assertEquals(400, assertThrows(ApiProblem.class, () ->
+                    accounts.changePassword(user, null, current, invalid)).status());
+        }
     }
 
     @Test
     void invalidTokenRequestsFailBeforePersistence() {
-        assertEquals(403, assertThrows(ApiProblem.class, () ->
-                tokens.issue(user, new AccessTokens.TokenInput("Feed", CATALOG_WRITE, 30))).status());
         for (var input : new AccessTokens.TokenInput[]{
-                null, new AccessTokens.TokenInput(" ", null, null),
-                new AccessTokens.TokenInput("x".repeat(81), null, 1),
-                new AccessTokens.TokenInput("Batch", READ_ONLY, 0),
-                new AccessTokens.TokenInput("Batch", READ_ONLY, 366)}) {
+                null, new AccessTokens.TokenInput(" ", null, null, null),
+                new AccessTokens.TokenInput("x".repeat(81), null, 1, null),
+                new AccessTokens.TokenInput("Batch", Accounts.Role.USER, 0, null),
+                new AccessTokens.TokenInput("Batch", Accounts.Role.USER, 366, null)}) {
             assertEquals(400, assertThrows(ApiProblem.class, () -> tokens.issue(user, input)).status());
         }
     }

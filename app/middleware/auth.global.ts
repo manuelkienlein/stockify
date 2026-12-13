@@ -1,4 +1,4 @@
-import { authReturnPath, isAuthPage } from '~/features/auth/utils/auth-navigation'
+import { authReturnPath, isAdminPage, isAuthPage } from '~/features/auth/utils/auth-navigation'
 
 export default defineNuxtRouteMiddleware(async (to) => {
   if (import.meta.server) return
@@ -14,6 +14,6 @@ export default defineNuxtRouteMiddleware(async (to) => {
       },
       { replace: true },
     )
-  if (to.path.startsWith('/admin/') && user?.role !== 'ADMIN') return navigateTo('/research', { replace: true })
+  if (isAdminPage(to.path) && user?.role !== 'ADMIN') return navigateTo('/einstellungen', { replace: true })
   if (user && publicPage) return navigateTo(authReturnPath(to.query.redirect), { replace: true })
 })

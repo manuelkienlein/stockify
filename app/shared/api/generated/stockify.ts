@@ -2,10 +2,10 @@
 
 export type AccessToken = {
   createdAt: Instant
-  expiresAt: Instant
+  expiresAt: Instant | null
   id: UUID
   name: string
-  scope: TokenScope
+  role: Role
 }
 
 export type Action = {
@@ -550,6 +550,11 @@ export type PageProfile = {
   total: number
 }
 
+export type PasswordChange = {
+  currentPassword: string
+  newPassword: string
+}
+
 export type PendingSummary = {
   filename: string
   id: UUID
@@ -813,11 +818,12 @@ export type Summary = {
 
 export type TokenInput = {
   expiresInDays?: number
+  lifetime?: TokenLifetime
   name: string
-  scope?: TokenScope
+  role?: Role
 }
 
-export type TokenScope = "READ_ONLY" | "PORTFOLIO_WRITE" | "CATALOG_WRITE" | "USER_ADMIN"
+export type TokenLifetime = "P7D" | "P30D" | "P90D" | "P1Y" | "P3Y" | "P5Y" | "UNLIMITED"
 
 export type Totals = {
   deposits: Decimal
@@ -988,6 +994,7 @@ export const operations = {
   createAccessToken: { method: 'POST', path: '/api/v1/users/me/access-tokens' },
   revokeAccessToken: { method: 'DELETE', path: '/api/v1/users/me/access-tokens/{tokenId}' },
   getAccessToken: { method: 'GET', path: '/api/v1/users/me/access-tokens/{tokenId}' },
+  changePassword: { method: 'PUT', path: '/api/v1/users/me/password' },
   deleteUser: { method: 'DELETE', path: '/api/v1/users/{userId}' },
   getUser: { method: 'GET', path: '/api/v1/users/{userId}' },
   replaceUser: { method: 'PUT', path: '/api/v1/users/{userId}' },
@@ -1102,6 +1109,7 @@ export interface ApiRequests {
   createAccessToken: { path?: never; query?: never; body: TokenInput }
   revokeAccessToken: { path: { tokenId: UUID }; query?: never; body?: never }
   getAccessToken: { path: { tokenId: UUID }; query?: never; body?: never }
+  changePassword: { path?: never; query?: never; body: PasswordChange }
   deleteUser: { path: { userId: UUID }; query?: never; body?: never }
   getUser: { path: { userId: UUID }; query?: never; body?: never }
   replaceUser: { path: { userId: UUID }; query?: never; body: UserUpdate }
@@ -1216,6 +1224,7 @@ export interface ApiResponses {
   createAccessToken: IssuedToken
   revokeAccessToken: void
   getAccessToken: AccessToken
+  changePassword: void
   deleteUser: void
   getUser: User
   replaceUser: User

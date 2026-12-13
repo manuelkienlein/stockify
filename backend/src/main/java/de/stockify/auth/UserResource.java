@@ -11,7 +11,7 @@ import org.jboss.resteasy.reactive.RestResponse;
 
 import static de.stockify.auth.Accounts.*;
 
-@TokenAccess(TokenAccess.Area.USERS)
+@TokenAccess
 @Path("/api/v1/users")
 @Consumes(MediaType.APPLICATION_JSON)
 @Produces(MediaType.APPLICATION_JSON)
@@ -19,22 +19,16 @@ public class UserResource {
     @Inject Accounts accounts;
     @Inject AccountContext account;
 
-    @TokenAccess(TokenAccess.Area.IDENTITY)
-    @GET @Path("me")
-    public Accounts.User me() {
-        return account.user();
-    }
-
     @GET
     public List<User> list(@QueryParam("limit") @DefaultValue("100") int limit,
                            @QueryParam("offset") @DefaultValue("0") int offset) {
-        account.requireUserAdmin();
+        account.requireAdmin();
         return accounts.users(offset, limit);
     }
 
     @POST
     public RestResponse<User> create(UserCreation input, @Context UriInfo uri) {
-        account.requireUserAdmin();
+        account.requireAdmin();
         User user = accounts.provision(account.ownerId(), input);
         var location = uri.getAbsolutePathBuilder().path(user.id().toString()).build();
         return RestResponse.ResponseBuilder.<User>created(location).entity(user).build();
@@ -42,19 +36,19 @@ public class UserResource {
 
     @GET @Path("{userId:[0-9a-fA-F-]+}")
     public User get(@PathParam("userId") UUID id) {
-        account.requireUserAdmin();
+        account.requireAdmin();
         return accounts.get(id);
     }
 
     @PUT @Path("{userId:[0-9a-fA-F-]+}")
     public User replace(@PathParam("userId") UUID id, UserUpdate input) {
-        account.requireUserAdmin();
+        account.requireAdmin();
         return accounts.replace(account.ownerId(), id, input);
     }
 
     @DELETE @Path("{userId:[0-9a-fA-F-]+}")
     public void delete(@PathParam("userId") UUID id) {
-        account.requireUserAdmin();
+        account.requireAdmin();
         accounts.delete(account.ownerId(), id);
     }
 }

@@ -4,9 +4,9 @@ Die API ist lokal unter `http://127.0.0.1:8080/api/v1` erreichbar. Der [OpenAPI-
 
 ## Ein Token ausstellen
 
-Für einen regelmäßigen Abruf benötigt die Integration nur ein persönliches Token. Melde dich zur Einrichtung einmal mit einem bestehenden Konto an. Nutze außerhalb des lokalen Rechners HTTPS. Bewahre das Token im Secret Store der Integration auf und verwende für jedes System ein eigenes Token.
+Unter **Einstellungen → API-Schlüssel** kannst du ein persönliches Token [direkt in Stockify erstellen](nutzung.md#api-schlüssel). Melde dich zur Einrichtung einmal mit einem bestehenden Konto an. Nutze außerhalb des lokalen Rechners HTTPS. Bewahre das Token im Secret Store der Integration auf und verwende für jedes System ein eigenes Token.
 
-Das folgende Beispiel läuft mit Bash, curl und jq. Es fragt das Passwort verdeckt ab, legt ein Lesetoken für 30 Tage an und beendet die Anmeldesitzung. Der geheime Wert bleibt in der Shell-Variablen `token`. Die Ausgabe enthält nur die Kennung für den späteren Widerruf.
+Das folgende Beispiel läuft mit Bash, curl und jq. Es fragt das Passwort verdeckt ab, legt ein Token mit Benutzerrechten für 30 Tage an und beendet die Anmeldesitzung. Der geheime Wert bleibt in der Shell-Variablen `token`. Die Ausgabe enthält nur die Kennung für den späteren Widerruf.
 
 ```bash
 set -euo pipefail
@@ -21,7 +21,7 @@ printf '%s' "$password" | jq -Rs --arg email "$email" '{email: $email, password:
 unset password
 
 issued=$(curl -fsS -b "$cookies" -H 'X-Stockify-Request: 1' \
-  --json '{"name":"Reporting","scope":"READ_ONLY","expiresInDays":30}' \
+  --json '{"name":"Reporting","role":"USER","lifetime":"P30D"}' \
   "$api/users/me/access-tokens")
 token=$(jq -er '.secret' <<<"$issued")
 token_id=$(jq -er '.token.id' <<<"$issued")
@@ -32,16 +32,26 @@ rm -f "$cookies"
 trap - EXIT
 ```
 
-Der Server liefert `secret` genau einmal und speichert nur den SHA-256-Hash des zufälligen Werts. Der Name darf 1 bis 80 Zeichen lang sein. Die Laufzeit beträgt 1 bis 365 Tage und standardmäßig 30 Tage.
+Der Server liefert `secret` genau einmal und speichert nur den SHA-256-Hash des zufälligen Werts. Der Name darf 1 bis 80 Zeichen lang sein. Ohne Angabe einer Laufzeit gilt der Schlüssel 30 Tage.
 
-| Bereich | Erlaubte Zugriffe |
+| Rolle | Erlaubte Zugriffe |
 | --- | --- |
-| `READ_ONLY` (Standard) | Eigenes Konto, eigene Depots und allgemein lesbare Katalogdaten einschließlich `POST /instruments/lookup` |
-| `PORTFOLIO_WRITE` | Zusätzlich eigene Depots anlegen, Buchungen, Importe und Watchlists bearbeiten |
-| `CATALOG_WRITE` | Nur für Admins. Eigenes Kontoprofil, gemeinsamer Katalog, Marktdaten und Sammelabrufe. Kein Zugriff auf Depotendpunkte. |
-| `USER_ADMIN` | Nur für Admins. Eigenes Kontoprofil und Nutzerverwaltung einschließlich Rollenvergabe. |
+| `USER` (Standard) | Eigenes Kontoprofil und Katalogdaten lesen, eigene Depots, Buchungen, Importe und Watchlists verwalten |
+| `ADMIN` | Zusätzlich Konten, Rollen, Katalog und Marktdaten verwalten. Nur Admins können diese Rolle ausdrücklich anfordern. |
 
-Ein gültiges Token gilt bis zum Ablauf oder Widerruf, auch nach dem Abmelden. Bei jeder Anfrage prüft Stockify die aktuelle Kontorolle. Änderungen an Tokens benötigen eine Kontositzung. Mit deren Cookie zeigt `GET /users/me/access-tokens` aktive Tokens an. `DELETE /users/me/access-tokens/{tokenId}` mit dem Header `X-Stockify-Request: 1` widerruft eines davon und liefert `204`. Zur Rotation zuerst ein neues Token ausstellen, die Integration umstellen und dann das alte widerrufen.
+Ohne `role` erhält auch ein Admin ein Token mit Benutzerrechten. `GET /users/me` liefert bei einem Bearer-Aufruf die wirksame Rolle des Tokens. Ein Admin-Token setzt bei jedem Aufruf ein Admin-Konto voraus. Passwortänderungen und die Tokenverwaltung erfordern eine Kontositzung.
+
+Die optionale Angabe `lifetime` bestimmt die Laufzeit.
+
+| `lifetime` | Gültigkeit |
+| --- | --- |
+| `P7D`, `P30D`, `P90D` | 7, 30 oder 90 Tage |
+| `P1Y`, `P3Y`, `P5Y` | 1, 3 oder 5 Kalenderjahre |
+| `UNLIMITED` | Kein automatischer Ablauf. Die Antwort enthält `"expiresAt": null`. |
+
+Für eine individuelle Tageszahl unterstützt die API weiterhin `expiresInDays` von 1 bis 365. Die Kombination mit `lifetime` sowie unbekannte Felder führen zu HTTP 400. Fordert ein Benutzer ohne Adminrechte die Rolle `ADMIN` an, antwortet die API mit HTTP 403.
+
+Ein Token bleibt nach dem Abmelden bis zum Ablauf oder Widerruf gültig. Mit dem Sitzungscookie zeigen `GET /users/me/access-tokens` und `GET /users/me/access-tokens/{tokenId}` auch abgelaufene Tokens an. Ein Zugriffsversuch mit einem abgelaufenen Token ergibt HTTP 401. `DELETE /users/me/access-tokens/{tokenId}` mit dem Header `X-Stockify-Request: 1` widerruft ein aktives Token oder entfernt einen abgelaufenen Eintrag und liefert `204`. Zur Rotation zuerst ein neues Token ausstellen, die Integration umstellen und dann das alte widerrufen.
 
 ## Depot und Buchungen abrufen
 
@@ -63,7 +73,7 @@ stockify_request "$api/portfolios/$portfolio/transactions?limit=100&offset=0" | 
 
 ## Eine Buchung übertragen
 
-Für diesen Aufruf ein Token mit `PORTFOLIO_WRITE` verwenden. Das Beispiel erzeugt eine echte Einzahlung und gehört in ein Testdepot.
+Für diesen Aufruf genügen Benutzerrechte. Das Beispiel erzeugt eine echte Einzahlung und gehört in ein Testdepot.
 
 ```bash
 stockify_request -i --json '{
@@ -107,17 +117,18 @@ Alle Pfade in diesem Abschnitt sind relativ zu `/api/v1`. Wer sich selbst regist
 | Anmeldung | `POST /sessions` | Erstellt eine Sitzung und ersetzt ein mitgesendetes altes Sitzungscookie. |
 | Sitzung prüfen oder beenden | `GET` oder `DELETE /sessions/current` | Gilt für das Sitzungscookie. |
 | Eigenes Konto lesen | `GET /users/me` | Mit Sitzung oder persönlichem Token möglich. |
+| Eigenes Passwort ändern | `PUT /users/me/password` | Erfordert Sitzungscookie, `X-Stockify-Request: 1` und die JSON-Felder `currentPassword` und `newPassword` (12 bis 128 Zeichen). Bei Erfolg liefert die API `204` mit einem neuen Sitzungscookie. Alle bisherigen Sitzungen enden. Persönliche Tokens bleiben gültig. |
 | Nutzer auflisten | `GET /users?offset=0&limit=100` | Liefert ein nach E-Mail sortiertes Array mit bis zu 1.000 Einträgen pro Seite. |
 | Nutzer anlegen | `POST /users` | Erwartet `email`, `password` mit 12 bis 128 Zeichen und optional `role`. Standard ist `USER`. Antwort mit `201` und `Location`, ohne Sitzung für den neuen Nutzer. |
 | Nutzer lesen | `GET /users/{userId}` | Liefert UUID, E-Mail, Rolle und ID des Standarddepots. |
 | Nutzer bearbeiten | `PUT /users/{userId}` | Erwartet E-Mail und Rolle, etwa `{"email":"team@example.org","role":"USER"}`. Das Passwort bleibt erhalten. Bei einer Änderung verfallen alle Sitzungen und Tokens des betroffenen Kontos. |
 | Nutzer löschen | `DELETE /users/{userId}` | Löscht ein ungenutztes Konto mit seinem leeren Standarddepot. Weitere Depots, Buchungen, Importe, Watchlist-Einträge oder Protokollverweise verhindern die Löschung mit `409`. |
 
-Für die Verwaltung anderer Konten ist eine Admin-Sitzung oder ein Token mit `USER_ADMIN` erforderlich. Damit lassen sich auch Administratoren anlegen. Schütze dieses Token wie einen Administratorzugang. Eigene Kontoänderungen und Selbstlöschung sind über die Verwaltung gesperrt. Die Verwaltungsrechte geben keinen direkten Zugriff auf fremde Depots.
+Für die Verwaltung anderer Konten ist eine Admin-Sitzung oder ein Admin-Token erforderlich. Damit lassen sich auch Administratoren anlegen. Schütze dieses Token wie einen Administratorzugang. Eigene Kontoänderungen und Selbstlöschung sind über die Verwaltung gesperrt. Die Verwaltungsrechte geben keinen direkten Zugriff auf fremde Depots.
 
 ## Katalog pflegen
 
-Für jede Sammlung gelten dieselben Methoden. `GET` listet die Einträge auf, `POST` legt einen Eintrag an und liefert `201` mit `Location`. Auf der URL eines Eintrags liest `GET` den Datensatz, `PUT` ersetzt seine bearbeitbaren Felder und `DELETE` entfernt ihn mit `204`. Für Änderungen benötigst du eine Admin-Sitzung oder `CATALOG_WRITE`. Alle Codes bleiben beim Bearbeiten unverändert und müssen im Pfad und JSON übereinstimmen.
+Für jede Sammlung gelten dieselben Methoden. `GET` listet die Einträge auf, `POST` legt einen Eintrag an und liefert `201` mit `Location`. Auf der URL eines Eintrags liest `GET` den Datensatz, `PUT` ersetzt seine bearbeitbaren Felder und `DELETE` entfernt ihn mit `204`. Für Änderungen benötigst du eine Admin-Sitzung oder ein Admin-Token. Alle Codes bleiben beim Bearbeiten unverändert und müssen im Pfad und JSON übereinstimmen.
 
 | Sammlung | Schlüssel im Pfad | Eingabefelder |
 | --- | --- | --- |
@@ -130,7 +141,7 @@ Für jede Sammlung gelten dieselben Methoden. `GET` listet die Einträge auf, `P
 | `/catalog/organizations` | Vom Server vergebene UUID | `name`, optional `countryCode`, `industryCode`, `description`, `secCik` |
 | `/catalog/instruments` | `instrument.id` | `instrument` mit den Stammdaten, optional `issuerId` und weitere Profilfelder |
 
-Das folgende Beispiel liest den Euro und sucht Instrumentenprofile. Mit einem Katalog-Schreibtoken kannst du anschließend eine Gesellschaft anlegen und über ihre UUID mit einem Instrument verknüpfen. Die Schreibaufrufe sind für eine Testinstanz gedacht.
+Das folgende Beispiel liest den Euro und sucht Instrumentenprofile. Mit einem Admin-Token kannst du anschließend eine Gesellschaft anlegen und über ihre UUID mit einem Instrument verknüpfen. Die Schreibaufrufe sind für eine Testinstanz gedacht.
 
 ```bash
 stockify_request "$api/catalog/currencies/EUR" | jq .

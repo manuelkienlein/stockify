@@ -23,7 +23,7 @@ import org.jboss.resteasy.reactive.RestResponse;
 
 import static de.stockify.ledger.LedgerModels.*;
 
-@TokenAccess(TokenAccess.Area.PORTFOLIO)
+@TokenAccess
 @Path("/api/v1/portfolios")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)

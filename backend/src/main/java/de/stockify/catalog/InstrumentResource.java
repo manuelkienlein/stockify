@@ -28,7 +28,7 @@ import static de.stockify.marketdata.MarketModels.Price;
 import static de.stockify.marketdata.MarketModels.PriceBatchInput;
 import static de.stockify.marketdata.MarketModels.PriceBatchResult;
 
-@TokenAccess(TokenAccess.Area.CATALOG)
+@TokenAccess
 @Path("/api/v1/instruments")
 @Consumes(MediaType.APPLICATION_JSON)
 @Produces(MediaType.APPLICATION_JSON)
@@ -56,7 +56,6 @@ public class InstrumentResource {
 
     @POST
     @Path("/lookup")
-    @TokenAccess(TokenAccess.Area.READ)
     public List<Instrument> lookup(List<String> ids) {
         if (ids == null || ids.isEmpty() || ids.size() > 500) {
             throw ApiProblem.badRequest("Provide between 1 and 500 instrument IDs.");

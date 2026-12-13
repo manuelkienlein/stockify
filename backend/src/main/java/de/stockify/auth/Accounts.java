@@ -1,5 +1,6 @@
 package de.stockify.auth;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import de.stockify.shared.ApiProblem;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -28,7 +29,15 @@ class Accounts {
     private final DataSource database;
     private final LinkedHashMap<String, Attempts> attempts = new LinkedHashMap<>();
 
-    enum Role { USER, ADMIN }
+    enum Role {
+        USER, ADMIN;
+
+        // Only a named role can grant privileges, never a numeric enum index.
+        @JsonCreator
+        static Role fromJson(String value) {
+            return valueOf(value);
+        }
+    }
 
     public record User(UUID id, String email, Role role, String portfolioId) {}
     record Login(User user, String token) {}
@@ -59,10 +68,14 @@ class Accounts {
         return changeUsers(actor, connection -> insertUser(connection, normalized, hash, role));
     }
 
-    private static String passwordHash(String password) {
+    private static void validatePassword(String password) {
         if (password == null || password.length() < 12 || password.length() > 128) {
             throw ApiProblem.badRequest("Use a password of 12 to 128 characters.");
         }
+    }
+
+    private static String passwordHash(String password) {
+        validatePassword(password);
         return PasswordHash.create(password);
     }
 
@@ -154,22 +167,52 @@ class Accounts {
     Login login(String email, String password, String previousToken) {
         String normalized = email(email);
         if (password == null || password.length() > 128) throw invalidLogin();
+        return sessionTransaction(connection -> {
+            User user;
+            try (var statement = query(connection, """
+                    SELECT id, email, role, portfolio_id, password_hash FROM "user" WHERE email = ? FOR SHARE
+                    """, normalized);
+                 var result = statement.executeQuery()) {
+                boolean found = result.next();
+                boolean valid = PasswordHash.matches(password, found ? result.getString("password_hash") : DUMMY_HASH);
+                if (!found || !valid) throw invalidLogin();
+                user = user(result);
+            }
+            return newSession(connection, user, previousToken);
+        });
+    }
+
+    Login changePassword(User user, String session, String currentPassword, String newPassword) {
+        validatePassword(newPassword);
+        if (currentPassword == null || currentPassword.isEmpty() || currentPassword.length() > 128) {
+            throw ApiProblem.badRequest("Provide your current password.");
+        }
+        if (currentPassword.equals(newPassword)) throw ApiProblem.badRequest("Choose a different password.");
+        return sessionTransaction(connection -> {
+            // Serialize against login and recheck the session in case it was revoked after authentication.
+            try (var statement = query(connection, """
+                    SELECT u.password_hash FROM "user" u JOIN sessions s ON s.user_id = u.id
+                    WHERE u.id = ? AND s.token_hash = ? AND s.expires_at > now() FOR UPDATE
+                    """, user.id(), tokenHash(session));
+                 var result = statement.executeQuery()) {
+                if (!result.next()) throw ApiProblem.unauthorized("Sign in to continue.");
+                if (!PasswordHash.matches(currentPassword, result.getString("password_hash"))) {
+                    throw ApiProblem.forbidden("Incorrect current password.");
+                }
+            }
+            update(connection, """
+                    UPDATE "user" SET password_hash = ? WHERE id = ?
+                    """, PasswordHash.create(newPassword), user.id());
+            update(connection, "DELETE FROM sessions WHERE user_id = ?", user.id());
+            return newSession(connection, user, null);
+        });
+    }
+
+    private Login sessionTransaction(Query<Login> operation) {
         return withConnection(connection -> {
             connection.setAutoCommit(false);
             try {
-                User user;
-                try (var statement = connection.prepareStatement("""
-                        SELECT id, email, role, portfolio_id, password_hash FROM "user" WHERE email = ? FOR SHARE
-                        """)) {
-                    statement.setString(1, normalized);
-                    try (var result = statement.executeQuery()) {
-                        boolean found = result.next();
-                        boolean valid = PasswordHash.matches(password, found ? result.getString("password_hash") : DUMMY_HASH);
-                        if (!found || !valid) throw invalidLogin();
-                        user = user(result);
-                    }
-                }
-                Login login = newSession(connection, user, previousToken);
+                Login login = operation.run(connection);
                 connection.commit();
                 return login;
             } catch (RuntimeException | SQLException error) {

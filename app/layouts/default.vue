@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui'
-import { authReturnPath } from '~/features/auth/utils/auth-navigation'
+import { authReturnPath, isAdminPage, isSettingsPage, settingsNavigation } from '~/features/auth/utils/auth-navigation'
 import { longDate } from '~/shared/utils/format'
 
-const route = useRoute()
+// The layout decides whether NuxtPage mounts. Its deferred route would stall if the depot failed to load.
+const route = useRouter().currentRoute
 const auth = useAuth()
-const adminPage = computed(() => route.path.startsWith('/admin/'))
+const settingsPage = computed(() => isSettingsPage(route.value.path))
+const workspacePath = ref('/')
 const toast = useToast()
 const { catalog, loadCatalog, searchCatalog } = useInstrumentCatalog()
 const { backendStatus, initializeBackend, checkBackend, refreshBackend, resetPortfolio, serverSummary } = usePortfolio()
@@ -16,7 +18,7 @@ const search = ref('')
 const signingOut = ref(false)
 let healthTimer: number | undefined
 
-const groups = computed(() => [
+const workspaceGroups = [
   {
     title: 'PORTFOLIO',
     items: [
@@ -35,28 +37,21 @@ const groups = computed(() => [
       { title: 'Watchlist', path: '/watchlist', icon: 'i-lucide-bookmark' },
     ],
   },
-  ...(auth.user.value?.role === 'ADMIN'
-    ? [
-        {
-          title: 'ADMIN',
-          items: [
-            { title: 'Instrumentenkatalog', path: '/admin/katalog', icon: 'i-lucide-library' },
-            { title: 'Import & Export', path: '/admin/import-export', icon: 'i-lucide-arrow-right-left' },
-            { title: 'Splits & Wechselkurse', path: '/admin/marktdaten', icon: 'i-lucide-ratio' },
-            { title: 'Datenabrufe', path: '/admin/datenabrufe', icon: 'i-lucide-refresh-cw' },
-            { title: 'Instrumentenzuordnungen', path: '/admin/freigaben', icon: 'i-lucide-list-checks' },
-          ],
-        },
-      ]
-    : []),
-])
+]
+const groups = computed(() => (settingsPage.value ? settingsNavigation(auth.user.value?.role) : workspaceGroups))
 
 function isActive(path: string) {
-  return path === '/' ? route.path === '/' : route.path === path || route.path.startsWith(`${path}/`)
+  const active = route.value.path.toLowerCase().replace(/\/$/, '') || '/'
+  return active === path || (path !== '/einstellungen' && active.startsWith(`${path}/`))
 }
 
 const current = computed(() => groups.value.flatMap((group) => group.items).find((item) => isActive(item.path)))
-const requiresCatalog = computed(() => route.path.startsWith('/research') || route.path === '/watchlist')
+const requiresCatalog = computed(() => route.value.path.startsWith('/research') || route.value.path === '/watchlist')
+const canShowPage = computed(() => {
+  if (settingsPage.value)
+    return !!auth.user.value && (!isAdminPage(route.value.path) || auth.user.value.role === 'ADMIN')
+  return backendStatus.value === 'ready' && (!requiresCatalog.value || !!catalog.value)
+})
 const catalogFailed = ref(false)
 const catalogRetry = ref(0)
 watch(
@@ -110,7 +105,12 @@ function openSearch() {
 }
 
 function handleShortcut(event: KeyboardEvent) {
-  if (backendStatus.value === 'ready' && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+  if (
+    !settingsPage.value &&
+    backendStatus.value === 'ready' &&
+    (event.metaKey || event.ctrlKey) &&
+    event.key.toLowerCase() === 'k'
+  ) {
     event.preventDefault()
     openSearch()
   }
@@ -119,7 +119,7 @@ function handleShortcut(event: KeyboardEvent) {
 
 function checkVisibleBackend() {
   if (document.hidden) return
-  if (adminPage.value) void auth.checkSession(true)
+  if (settingsPage.value) void auth.checkSession(true)
   else void checkBackend()
 }
 
@@ -145,13 +145,22 @@ const accountItems = computed<DropdownMenuItem[][]>(() => [
 
 if (import.meta.client) {
   watch(
-    [() => auth.user.value?.id, adminPage],
-    ([id, admin]) => {
-      if (id) {
-        if (!admin) void initializeBackend()
-      } else {
+    [() => auth.user.value?.id, () => auth.user.value?.role, settingsPage],
+    ([id, role, settings], [previousId]) => {
+      if (!id) {
         resetPortfolio()
-        void navigateTo({ path: '/login', query: { redirect: authReturnPath(route.fullPath) } }, { replace: true })
+        void navigateTo(
+          { path: '/login', query: { redirect: authReturnPath(route.value.fullPath) } },
+          { replace: true },
+        )
+      } else if (!settings) {
+        void initializeBackend()
+      } else {
+        if (previousId && previousId !== id) {
+          resetPortfolio()
+          workspacePath.value = '/'
+        }
+        if (isAdminPage(route.value.path) && role !== 'ADMIN') void navigateTo('/einstellungen', { replace: true })
       }
     },
     { immediate: true },
@@ -170,13 +179,11 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', checkVisibleBackend)
   window.clearInterval(healthTimer)
 })
-watch(
-  () => route.fullPath,
-  () => {
-    menuOpen.value = false
-    searchOpen.value = false
-  },
-)
+watch(route, (to, from) => {
+  if (isSettingsPage(to.path) && !isSettingsPage(from.path)) workspacePath.value = authReturnPath(from.fullPath)
+  menuOpen.value = false
+  searchOpen.value = false
+})
 watch(backendStatus, (status) => {
   if (status !== 'ready') searchOpen.value = false
 })
@@ -191,7 +198,14 @@ watch(backendStatus, (status) => {
         <span>Stockify</span>
       </NuxtLink>
 
-      <nav class="nav-groups" aria-label="Hauptnavigation">
+      <nav
+        :key="String(settingsPage)"
+        class="nav-groups"
+        :aria-label="settingsPage ? 'Einstellungen' : 'Hauptnavigation'"
+      >
+        <NuxtLink v-if="settingsPage" class="nav-item nav-back" :to="workspacePath">
+          <UIcon name="i-lucide-arrow-left" class="nav-icon" />Zum Arbeitsbereich
+        </NuxtLink>
         <div v-for="group in groups" :key="group.title" class="nav-group">
           <div class="nav-title">{{ group.title }}</div>
           <NuxtLink
@@ -208,6 +222,9 @@ watch(backendStatus, (status) => {
       </nav>
 
       <div v-if="auth.user.value" class="sidebar-foot">
+        <NuxtLink v-if="!settingsPage" to="/einstellungen" class="nav-item mb-2">
+          <UIcon name="i-lucide-settings" class="nav-icon" />Einstellungen
+        </NuxtLink>
         <UDropdownMenu
           v-model:open="accountMenuOpen"
           :items="accountItems"
@@ -240,12 +257,11 @@ watch(backendStatus, (status) => {
             @click="menuOpen = !menuOpen"
           />
           <div class="breadcrumbs" aria-label="Aktueller Bereich">
-            <span>Arbeitsbereich</span><UIcon name="i-lucide-chevron-right" /><strong>{{
-              current?.title ?? 'Stockify'
-            }}</strong>
+            <span>{{ settingsPage ? 'Einstellungen' : 'Arbeitsbereich' }}</span
+            ><UIcon name="i-lucide-chevron-right" /><strong>{{ current?.title ?? 'Stockify' }}</strong>
           </div>
         </div>
-        <div class="topbar-actions">
+        <div v-if="!settingsPage" class="topbar-actions">
           <button
             v-if="backendStatus === 'ready'"
             type="button"
@@ -261,12 +277,8 @@ watch(backendStatus, (status) => {
         </div>
       </header>
 
-      <main class="main-content" id="main-content">
-        <slot
-          v-if="
-            adminPage ? auth.user.value?.role === 'ADMIN' : backendStatus === 'ready' && (!requiresCatalog || catalog)
-          "
-        />
+      <main :key="`${auth.user.value?.id}-${auth.user.value?.role}`" class="main-content" id="main-content">
+        <slot v-if="canShowPage" />
         <UAlert v-else-if="requiresCatalog && catalogFailed" color="error" title="Katalog konnte nicht geladen werden">
           <template #actions><UButton label="Erneut laden" @click="catalogRetry++" /></template>
         </UAlert>
@@ -300,7 +312,7 @@ watch(backendStatus, (status) => {
     </div>
 
     <UModal
-      v-if="backendStatus === 'ready'"
+      v-if="!settingsPage && backendStatus === 'ready'"
       v-model:open="searchOpen"
       title="Wertpapier suchen"
       description="Nach Name, Ticker oder ISIN suchen."
@@ -379,13 +391,18 @@ watch(backendStatus, (status) => {
 }
 .nav-groups {
   overflow-y: auto;
+  grid-template-columns: minmax(0, 1fr);
   padding: 25px 14px;
   display: grid;
   gap: 28px;
 }
 .nav-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+}
+.nav-back {
+  margin-block: -12px;
 }
 .nav-title {
   color: #788295;
@@ -578,7 +595,12 @@ watch(backendStatus, (status) => {
 
 @media (max-width: 1100px) {
   .workspace {
-    --sidebar-width: 195px;
+    --sidebar-width: 205px;
+  }
+  .nav-item {
+    padding-inline: 8px;
+    gap: 8px;
+    font-size: 13px;
   }
   .topbar {
     padding: 0 22px;

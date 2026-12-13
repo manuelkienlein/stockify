@@ -90,16 +90,8 @@ class ApiContractTest {
         JsonNode security = operation.required("security");
         assertEquals(method.isAnnotationPresent(PublicSessionEndpoint.class), security.isEmpty(), id);
         assertEquals(resource.isAnnotationPresent(SyncAuthentication.class), security.findValue("marketSyncBearer") != null, id);
-        TokenAccess access = method.getAnnotation(TokenAccess.class);
-        if (access == null) access = resource.getAnnotation(TokenAccess.class);
-        assertEquals(access != null, security.findValue("accessToken") != null, id);
-        var scopes = operation.path("x-token-scopes").valueStream().map(JsonNode::asText).collect(Collectors.toSet());
-        assertEquals(access != null, !scopes.isEmpty(), id);
-        if (access != null) {
-            assertEquals(access.value() == TokenAccess.Area.USERS || access.value() == TokenAccess.Area.IDENTITY,
-                    scopes.contains("USER_ADMIN"), id);
-            if (access.value() == TokenAccess.Area.USERS) assertEquals(Set.of("USER_ADMIN"), scopes, id);
-        }
+        boolean acceptsTokens = method.isAnnotationPresent(TokenAccess.class) || resource.isAnnotationPresent(TokenAccess.class);
+        assertEquals(acceptsTokens, security.findValue("accessToken") != null, id);
 
         var names = new HashSet<String>();
         for (var param : operation.path("parameters")) {

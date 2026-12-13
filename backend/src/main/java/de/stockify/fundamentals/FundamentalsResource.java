@@ -22,7 +22,7 @@ import static de.stockify.marketdata.MarketModels.FundamentalsBatchInput;
 import static de.stockify.marketdata.MarketModels.FundamentalsBatchResult;
 import static de.stockify.marketdata.MarketModels.Page;
 
-@TokenAccess(TokenAccess.Area.CATALOG)
+@TokenAccess
 @Path("/api/v1/instruments/{instrumentId}/fundamentals")
 @Consumes(MediaType.APPLICATION_JSON)
 @Produces(MediaType.APPLICATION_JSON)

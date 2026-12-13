@@ -501,6 +501,58 @@ BEGIN
     EXCEPTION WHEN check_violation THEN NULL;
     END;
 END $$;
+INSERT INTO access_token(id, user_id, name, scope, token_hash, created_at, expires_at)
+VALUES (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'Expired', 'READ_ONLY',
+        decode(repeat('11', 32), 'hex'), now() - interval '2 days', now() - interval '1 day');
+SQL
+  cat "$migrations"/V26__account_keys.sql
+  cat <<'SQL'
+DO $$
+BEGIN
+    ASSERT (SELECT role='ADMIN' AND scope='USER_ADMIN' FROM access_token WHERE name='Reporting');
+    ASSERT (SELECT role='USER' AND scope='READ_ONLY' AND expires_at <= now() FROM access_token WHERE name='Expired');
+    INSERT INTO access_token(id, user_id, name, token_hash, expires_at)
+    VALUES (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'Default',
+            decode(repeat('22', 32), 'hex'), now() + interval '30 days');
+    ASSERT (SELECT role='USER' AND scope IS NULL FROM access_token WHERE name='Default');
+    BEGIN
+        UPDATE access_token SET role='OTHER' WHERE name='Default';
+        RAISE EXCEPTION 'Invalid token role accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END $$;
+SQL
+  cat "$migrations"/V27__remove_access_token_scope.sql
+  cat <<'SQL'
+DO $$
+BEGIN
+    ASSERT NOT EXISTS (SELECT 1 FROM information_schema.columns
+                       WHERE table_schema=current_schema() AND table_name='access_token' AND column_name='scope');
+    ASSERT (SELECT expires_at <= statement_timestamp() FROM access_token WHERE name='Reporting');
+    ASSERT (SELECT expires_at = now() - interval '1 day' FROM access_token WHERE name='Expired');
+    ASSERT (SELECT role='USER' AND expires_at = now() + interval '30 days' FROM access_token WHERE name='Default');
+    INSERT INTO access_token(id, user_id, name, role, token_hash, expires_at)
+    VALUES (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'Admin', 'ADMIN',
+            decode(repeat('33', 32), 'hex'), now() + interval '30 days');
+    ASSERT (SELECT role='ADMIN' FROM access_token WHERE name='Admin');
+END $$;
+SQL
+  cat "$migrations"/V28__optional_access_token_expiry.sql
+  cat <<'SQL'
+DO $$
+BEGIN
+    ASSERT (SELECT expires_at = now() - interval '1 day' FROM access_token WHERE name='Expired');
+    ASSERT (SELECT expires_at = now() + interval '30 days' FROM access_token WHERE name='Default');
+    INSERT INTO access_token(id, user_id, name, token_hash, expires_at) VALUES
+        (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'Unlimited',
+         decode(repeat('44', 32), 'hex'), now() + CAST(NULL AS interval)),
+        (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'Omitted',
+         decode(repeat('55', 32), 'hex'), DEFAULT);
+    ASSERT (SELECT expires_at IS NULL FROM access_token WHERE name='Unlimited');
+    ASSERT (SELECT expires_at = now() + interval '30 days' FROM access_token WHERE name='Omitted');
+    ASSERT timestamp '2024-02-29 12:00' + CAST('P1Y' AS interval) = timestamp '2025-02-28 12:00';
+    ASSERT timestamp '2023-03-01 12:00' + CAST('P5Y' AS interval) = timestamp '2028-03-01 12:00';
+END $$;
 ROLLBACK;
 SQL
 } | run_psql

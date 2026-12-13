@@ -1,4 +1,4 @@
-const componentFeatures = ['catalog', 'portfolio', 'reports', 'research', 'transactions']
+const componentFeatures = ['auth', 'catalog', 'portfolio', 'reports', 'research', 'transactions']
 
 export default defineNuxtConfig({
   ssr: false,

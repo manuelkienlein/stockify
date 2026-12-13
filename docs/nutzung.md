@@ -10,6 +10,29 @@
 - **Research** mit markierbaren Zeiträumen im Linien- oder Kerzenchart, gebuchtem Bestandsverlauf und Dividenden nach Monat oder Jahr. Bei verfügbaren Kursen lässt sich der Bestand mit dem Kurs vergleichen. Dazu kommen Drawdown, Jahreskennzahlen und Transaktionen.
 - **Steuern** mit Jahresfilter, gebuchten Steuerzahlungen und einer getrennten Modellrechnung für Verlustverkauf und Rückkauf. Die Rechnung verwendet offene Kauflose und manuell eingegebene verrechenbare Gewinne.
 
+## Einstellungen
+
+Öffne **Einstellungen** unten links über deinem Benutzerkonto. Auf kleinen Bildschirmen öffnest du dazu zuerst das Menü oben links. Mit **Zum Arbeitsbereich** kehrst du zur vorherigen Seite zurück.
+
+### Konto und Sicherheit
+
+Gib unter **Konto & Sicherheit** dein aktuelles Passwort ein und bestätige das neue Passwort mit 12 bis 128 Zeichen. Wähle **Passwort ändern**. Du bleibst in diesem Browser angemeldet. Andere Sitzungen enden und deine API-Schlüssel bleiben gültig.
+
+### API-Schlüssel
+
+1. Wähle **API-Schlüssel → Schlüssel erstellen**. Gib dem Schlüssel einen Namen, etwa „Monatsbericht“.
+2. Wähle unter **Laufzeit** 7, 30 oder 90 Tage, 1, 3 oder 5 Jahre oder **Unbegrenzt**. Vorausgewählt sind 30 Tage. Unbegrenzte Schlüssel haben kein Ablaufdatum und lassen sich jederzeit widerrufen. Jeder neue Schlüssel erhält zunächst Benutzerrechte. Damit kann eine Anwendung deine Depots lesen und bearbeiten.
+3. Nur als Admin kannst du **Adminrechte erteilen** aktivieren. Damit kann die Anwendung zusätzlich Benutzer, Rollen und gemeinsame Katalog- und Marktdaten verwalten.
+4. Kopiere den Schlüssel vor dem Schließen des Dialogs. Stockify zeigt ihn nur einmal an. [So verwendest du ihn in einer externen Anwendung](api.md#depot-und-buchungen-abrufen).
+
+Unter **Alle** siehst du aktive und abgelaufene Schlüssel mit Rolle, Erstellungsdatum und Ablaufzeit. Du kannst nach Name oder ID suchen und nach Status filtern.
+
+**Widerrufen** sperrt einen aktiven Schlüssel nach Bestätigung sofort. Zum Wechseln erst einen neuen Schlüssel erstellen, die Anwendung umstellen und dann den alten widerrufen. Abgelaufene Schlüssel haben keinen Zugriff mehr. Mit **Entfernen** löschst du ihren Eintrag aus der Liste.
+
+### Benutzer verwalten
+
+Unter **Einstellungen → Admin → Benutzer** können Admins Konten anlegen, E-Mail-Adressen und Rollen anderer Benutzer ändern und ungenutzte Konten löschen. Eine Änderung der E-Mail-Adresse oder Rolle beendet alle Sitzungen des betroffenen Kontos und widerruft dessen API-Schlüssel. Konten mit Buchungen oder anderen verknüpften Daten bleiben geschützt.
+
 ## Depotdaten und Bewertungen
 
 Quarkus liefert Depotwerte, Positionen, FIFO-Ergebnisse und Kauflose aus PostgreSQL. Fehlende Anfangsbestände werden bei der Bewertung und im Steuerbereich kenntlich gemacht. Research zeigt gespeicherte Kursreihen in ihrer Währung sowie historische Unternehmenskennzahlen. Die Depotbewertung verwendet direkte oder umgerechnete EUR-Kurse und weist Quelle und Stichtag je Position aus.
@@ -22,7 +45,7 @@ Quarkus ordnet Käufe und Verkäufe nach FIFO zu. Handelsgebühren sind in Ansch
 
 ## Aktiensplits und Reverse Splits
 
-Unter **Admin → Splits & Wechselkurse** erfasst ein Admin das Wertpapier, den Ex-Tag und das Verhältnis. Bei zwei neuen Anteilen für einen bisherigen verdoppelt sich die Stückzahl. Bei einem neuen Anteil für zwei bisherige halbiert sie sich.
+Unter **Einstellungen → Admin → Splits & Wechselkurse** erfasst ein Admin das Wertpapier, den Ex-Tag und das Verhältnis. Bei zwei neuen Anteilen für einen bisherigen verdoppelt sich die Stückzahl. Bei einem neuen Anteil für zwei bisherige halbiert sie sich.
 
 Unter **Transaktionen** siehst du den Bestand vor und nach dem Split. Prüfe den Vorschlag und wähle **Split buchen**. Die Buchung gilt zu Tagesbeginn und erhält die gesamten Anschaffungskosten. Wenn dein Broker den Split bereits für diesen Tag gemeldet hat, entfällt der Vorschlag. Bei unklaren Beständen oder Bruchstücken verwende den tatsächlichen Brokerimport. Muss eine ältere Buchung korrigiert werden, storniere zuerst die betroffenen Katalogsplits vom jüngsten zum ältesten. Buche sie danach in zeitlicher Reihenfolge neu.
 
@@ -39,17 +62,17 @@ Wähle bei der Buchung das Papierkorbsymbol. Du kannst einen Stornogrund mit bis
 
 ## Gemeinsamer Instrumentenkatalog
 
-Unter **Admin → Instrumentenkatalog** öffnen Admins ein Instrument aus der Tabelle oder wählen **Instrument anlegen**. Auf der Detailseite bearbeiten sie Emittent, Branche, Beschreibungen, Fondsprofil und EODHD-Zuordnung. Bei Aktien erfassen Admins Jahres- und Quartalsberichte. Research berechnet das historische Jahres-KGV aus Schlusskurs und Jahresgewinn je Aktie. Auch Wertpapiere außerhalb des eigenen Depots lassen sich in Research öffnen und beobachten.
+Unter **Einstellungen → Admin → Instrumentenkatalog** öffnen Admins ein Instrument aus der Tabelle oder wählen **Instrument anlegen**. Auf der Detailseite bearbeiten sie Emittent, Branche, Beschreibungen, Fondsprofil und EODHD-Zuordnung. Bei Aktien erfassen Admins Jahres- und Quartalsberichte. Research berechnet das historische Jahres-KGV aus Schlusskurs und Jahresgewinn je Aktie. Auch Wertpapiere außerhalb des eigenen Depots lassen sich in Research öffnen und beobachten.
 
 Wähle bei mehreren Aktienklassen unter **Gesellschaft zuordnen** dieselbe Gesellschaft. Um sie umzubenennen, ändere bei einer schon verknüpften Aktie den **Namen der Gesellschaft**. Das wirkt sich auf alle verknüpften Instrumente aus. Bei vorhandenen Berichten schützt Stockify die Zuordnung vor einem versehentlichen Wechsel.
 
-Bei Aktien kannst du die **SEC-CIK des Unternehmens** in den Stammdaten eintragen. Sie gilt für alle Aktienklassen derselben Gesellschaft. Stockify verhindert, dass du dieselbe CIK einer zweiten Gesellschaft zuweist. Unter **Admin → Datenabrufe** kannst du auch nach der CIK suchen.
+Bei Aktien kannst du die **SEC-CIK des Unternehmens** in den Stammdaten eintragen. Sie gilt für alle Aktienklassen derselben Gesellschaft. Stockify verhindert, dass du dieselbe CIK einer zweiten Gesellschaft zuweist. Unter **Einstellungen → Admin → Datenabrufe** kannst du auch nach der CIK suchen.
 
 Wähle beim Bearbeiten eines Berichts zwischen **Unternehmenszahlen** und **Aktienwerte und Kennzahlen**. Umsatz oder Gewinn gelten für die gesamte Gesellschaft. Eine Änderung am Gewinn je Aktie gilt nur für die gewählte Klasse. Unter **Änderungsverlauf und Quellen** siehst du die einzelnen Fassungen und verfügbare SEC-Belege. Eigene Korrekturen bleiben beim erneuten Abruf erhalten. Leere das korrigierte Feld und speichere, um wieder den Anbieterwert zu verwenden. Bei einer zwischenzeitlichen Änderung lade den Bericht neu und prüfe den aktuellen Stand.
 
 Unter **Unternehmensberichte → Berichte per API laden** können Admins die verfügbaren Zahlen von SEC EDGAR oder EODHD prüfen und ausgewählte Berichte speichern. Die Zugangseinstellungen stehen im [Backend-README](../backend/README.md#unternehmensberichte-per-api-importieren).
 
-Unter **Admin → Datenabrufe** sehen Admins je Instrument den letzten gespeicherten Kurs, die EODHD-Zuordnung und die letzten Berichtsperioden. Sie können Kurs- oder Berichtsabrufe einzeln oder für eine Auswahl starten. Die Seite zeigt Fortschritt, Ergebnis und das verbleibende EODHD-Kontingent. [Kontingent einstellen](../backend/README.md#eodhd-kontingent)
+Unter **Einstellungen → Admin → Datenabrufe** sehen Admins je Instrument den letzten gespeicherten Kurs, die EODHD-Zuordnung und die letzten Berichtsperioden. Sie können Kurs- oder Berichtsabrufe einzeln oder für eine Auswahl starten. Die Seite zeigt Fortschritt, Ergebnis und das verbleibende EODHD-Kontingent. [Kontingent einstellen](../backend/README.md#eodhd-kontingent)
 
 Bei gleicher Handelswährung zählt der jüngste verfügbare Handelstag bis zum Stichtag. Liegen dafür mehrere Kurse vor, hat ein manueller Kurs Vorrang. Danach folgt der im Katalog zugeordnete Feed. Für den Vergleich zweier Stichtage muss derselbe Feed beide Kurse liefern.
 
@@ -67,7 +90,7 @@ Stockify liest die Datei im Browser und sendet die erkannten Buchungen zur Vorsc
 
 ## Marktdaten teilen
 
-Unter **Admin → Import & Export → Exportieren** sind die **Tageskurse** des gesamten Katalogs als CSV voreingestellt. Mit **Alle auswählen** markierst du alle 13 Datenarten auf einmal. Anschließend kannst du das ZIP herunterladen. Über die Kästchen neben **Marktdaten** und **Stammdaten** wählst du ganze Gruppen aus oder ab. Bei mehreren Datenarten wechselt Stockify automatisch zu ZIP.
+Unter **Einstellungen → Admin → Import & Export → Exportieren** sind die **Tageskurse** des gesamten Katalogs als CSV voreingestellt. Mit **Alle auswählen** markierst du alle 13 Datenarten auf einmal. Anschließend kannst du das ZIP herunterladen. Über die Kästchen neben **Marktdaten** und **Stammdaten** wählst du ganze Gruppen aus oder ab. Bei mehreren Datenarten wechselt Stockify automatisch zu ZIP.
 
 Für einzelne Wertpapiere wählst du unter **Instrumente** die Option **Auswahl**. Du kannst einen Suchbegriff eingeben und alle Treffer über sämtliche Seiten hinweg markieren. Die Auswahl bleibt erhalten, wenn du weiter suchst oder andere Datenarten auswählst. Mit **Gesamter Katalog** exportierst du wieder alle Instrumente. Wechselkurse umfassen immer alle Währungen.
 

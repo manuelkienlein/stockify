@@ -31,22 +31,21 @@ public class ApiAccess implements ContainerRequestFilter, ContainerResponseFilte
         String authorization = request.getHeaderString(HttpHeaders.AUTHORIZATION);
         if (authorization != null) {
             // Never fall back to a cookie if explicit credentials are invalid or insufficient.
-            var principal = tokens.authenticate(authorization);
-            TokenAccess access = resource.getResourceMethod().getAnnotation(TokenAccess.class);
-            if (access == null) access = resource.getResourceClass().getAnnotation(TokenAccess.class);
-            if (access == null || !principal.scope().allows(access.value(), read)) {
-                throw ApiProblem.forbidden("This access token does not allow the requested operation.");
+            var user = tokens.authenticate(authorization);
+            if (!resource.getResourceMethod().isAnnotationPresent(TokenAccess.class)
+                    && !resource.getResourceClass().isAnnotationPresent(TokenAccess.class)) {
+                throw ApiProblem.forbidden("This operation requires a session.");
             }
-            account.authenticate(principal.user(), principal.scope());
+            account.authenticate(user);
         } else {
             if (!read && !"1".equals(request.getHeaderString("X-Stockify-Request"))) {
                 throw ApiProblem.forbidden("The stockify request header is required.");
             }
             if (resource.getResourceMethod().isAnnotationPresent(PublicSessionEndpoint.class)) return;
-            var cookie = request.getCookies().get(AuthResource.COOKIE);
+            var cookie = request.getCookies().get(SessionCookies.NAME);
             var user = accounts.findSession(cookie == null ? null : cookie.getValue());
             if (user == null) throw ApiProblem.unauthorized("Sign in to continue.");
-            account.authenticate(user, null);
+            account.authenticate(user);
         }
 
         String portfolio = request.getUriInfo().getPathParameters().getFirst("portfolioId");

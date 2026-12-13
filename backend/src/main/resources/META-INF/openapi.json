@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Stockify API",
-    "version": "1.2.0",
-    "description": "Use a personal Bearer token over HTTPS or a session cookie. Cookie writes and public session operations require X-Stockify-Request: 1. The x-token-scopes field lists the accepted personal token scopes. The market sync key is separate. All monetary values are decimal strings. Dates are inclusive. Pagination starts at offset 0. Error responses use application/problem+json unless specified otherwise."
+    "version": "1.3.0",
+    "description": "Use a personal Bearer token over HTTPS or a session cookie. Cookie writes and public session operations require X-Stockify-Request: 1. Personal keys use USER or ADMIN roles. The market sync key is separate. All monetary values are decimal strings. Dates are inclusive. Pagination starts at offset 0. Error responses use application/problem+json unless specified otherwise."
   },
   "servers": [{"url": "/"}],
   "paths": {
@@ -14,7 +14,6 @@
         "summary": "List available providers, quotas and sync status",
         "description": "Administrator access required.",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "responses": {
           "200": {
             "description": "OK",
@@ -33,7 +32,6 @@
         "summary": "Start an asynchronous market data run",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/BatchRequest"}}}, "required": true},
         "responses": {
           "202": {
@@ -65,7 +63,6 @@
         "summary": "Read one market data run by ID",
         "description": "Administrator access required. The server retains only the latest run in memory. An older or unknown id returns 404.",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [{"in": "path", "name": "runId", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}}],
         "responses": {
           "200": {
@@ -87,7 +84,6 @@
         "summary": "Register a split or confirm an existing ratio",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/ActionInput"}}}, "required": true},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Changes"}}}},
@@ -105,7 +101,6 @@
         "tags": ["Catalog"],
         "summary": "List stock splits",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "responses": {
           "200": {
             "description": "OK",
@@ -124,7 +119,6 @@
         "summary": "Delete an unused stock split",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}}],
         "responses": {
           "204": {"description": "No Content"},
@@ -144,7 +138,6 @@
         "summary": "List countries",
         "description": "Only countries with a code. Legacy labels remain in /catalog/references.",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "responses": {
           "200": {
             "description": "OK",
@@ -161,7 +154,6 @@
         "summary": "Create a country",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Country"}}}},
         "responses": {
           "201": {
@@ -191,7 +183,6 @@
         "tags": ["Catalog"],
         "summary": "Read a country",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [{"name": "code", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[A-Z]{2}$"}}],
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Country"}}}},
@@ -208,7 +199,6 @@
         "summary": "Replace a country",
         "description": "Administrator access required. The code must match the path.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [{"name": "code", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[A-Z]{2}$"}}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Country"}}}},
         "responses": {
@@ -229,7 +219,6 @@
         "summary": "Delete an unreferenced country",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [{"name": "code", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[A-Z]{2}$"}}],
         "responses": {
           "204": {"description": "No content"},
@@ -248,7 +237,6 @@
         "tags": ["Catalog"],
         "summary": "List currencies",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "responses": {
           "200": {
             "description": "OK",
@@ -265,7 +253,6 @@
         "summary": "Create a currency",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Currency"}}}},
         "responses": {
           "201": {
@@ -295,7 +282,6 @@
         "tags": ["Catalog"],
         "summary": "Read a currency",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [{"name": "code", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[A-Z]{3}$"}}],
         "responses": {
           "200": {
@@ -315,7 +301,6 @@
         "summary": "Replace a currency",
         "description": "Administrator access required. The code must match the path.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [{"name": "code", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[A-Z]{3}$"}}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Currency"}}}},
         "responses": {
@@ -339,7 +324,6 @@
         "summary": "Delete an unreferenced currency",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [{"name": "code", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[A-Z]{3}$"}}],
         "responses": {
           "204": {"description": "No content"},
@@ -359,7 +343,6 @@
         "summary": "Download selected market data as CSV or ZIP",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [{"name": "format", "in": "path", "required": true, "schema": {"type": "string", "enum": ["csv", "zip"]}}],
         "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Selection"}}}, "required": true},
         "responses": {
@@ -388,7 +371,6 @@
         "summary": "Validate or import CSV or ZIP data atomically",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {"name": "format", "in": "path", "required": true, "schema": {"type": "string", "enum": ["csv", "zip"]}},
           {
@@ -431,7 +413,6 @@
         "summary": "Download CSV templates as a ZIP file",
         "description": "Administrator access required.",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "responses": {
           "200": {"description": "OK", "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}},
           "401": {"$ref": "#/components/responses/Problem401"},
@@ -446,7 +427,6 @@
         "tags": ["Catalog"],
         "summary": "List exchanges",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "responses": {
           "200": {
             "description": "OK",
@@ -463,7 +443,6 @@
         "summary": "Create an exchange",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Exchange"}}}},
         "responses": {
           "201": {
@@ -493,7 +472,6 @@
         "tags": ["Catalog"],
         "summary": "Read an exchange",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [
           {
             "name": "code",
@@ -520,7 +498,6 @@
         "summary": "Replace an exchange",
         "description": "Administrator access required. The code must match the path.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "code",
@@ -551,7 +528,6 @@
         "summary": "Delete an unreferenced exchange",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "code",
@@ -577,7 +553,6 @@
         "tags": ["Catalog"],
         "summary": "Read the latest 500 matching exchange rates",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [
           {"name": "currency", "in": "query", "schema": {"type": "string"}},
           {"name": "to", "in": "query", "schema": {"type": "string", "format": "date"}}
@@ -600,7 +575,6 @@
         "summary": "Save exchange rates in EUR per unit",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/RatesInput"}}}, "required": true},
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Changes"}}}},
@@ -620,7 +594,6 @@
         "tags": ["Catalog"],
         "summary": "List industries",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "responses": {
           "200": {
             "description": "OK",
@@ -637,7 +610,6 @@
         "summary": "Create an industry",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Industry"}}}},
         "responses": {
           "201": {
@@ -667,7 +639,6 @@
         "tags": ["Catalog"],
         "summary": "Read an industry",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [
           {
             "name": "code",
@@ -694,7 +665,6 @@
         "summary": "Replace an industry",
         "description": "Administrator access required. The code must match the path.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "code",
@@ -725,7 +695,6 @@
         "summary": "Delete an unreferenced industry",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "code",
@@ -752,7 +721,6 @@
         "summary": "Create an instrument with its catalog profile",
         "description": "Administrator access required. Provide instrument.id. Supply issuerId to link an existing organization by its public UUID.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Profile"}}}, "required": true},
         "responses": {
           "201": {
@@ -780,7 +748,6 @@
         "tags": ["Catalog"],
         "summary": "List full instrument profiles",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [
           {
             "name": "limit",
@@ -812,7 +779,6 @@
         "tags": ["Catalog"],
         "summary": "Read an instrument and its issuer, fund and feed settings",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [
           {
             "name": "id",
@@ -836,7 +802,6 @@
         "summary": "Replace a catalog profile",
         "description": "Administrator access required. The instrument.id must match the path. Supplying only issuerId for the issuer keeps its shared details unchanged.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "id",
@@ -864,7 +829,6 @@
         "summary": "Delete an unreferenced instrument",
         "description": "Administrator access required. Existing ledger entries, watchlists, market history and other references prevent deletion.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "id",
@@ -891,7 +855,6 @@
         "summary": "Assign a pending broker identifier to an instrument",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "id",
@@ -921,7 +884,6 @@
         "summary": "Synchronize a configured instrument immediately",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "id",
@@ -948,7 +910,6 @@
         "summary": "Save a historical trailing P/E ratio",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "id",
@@ -978,7 +939,6 @@
         "tags": ["Catalog"],
         "summary": "List historical trailing P/E ratios",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [
           {
             "name": "id",
@@ -1008,7 +968,6 @@
         "tags": ["Catalog"],
         "summary": "List issuers",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "responses": {
           "200": {
             "description": "OK",
@@ -1027,7 +986,6 @@
         "summary": "Create an issuer",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "requestBody": {
           "required": true,
           "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OrganizationInput"}}}
@@ -1060,7 +1018,6 @@
         "tags": ["Catalog"],
         "summary": "Read an issuer",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}}],
         "responses": {
           "200": {
@@ -1080,7 +1037,6 @@
         "summary": "Replace shared issuer details",
         "description": "Administrator access required. References use existing country and industry codes. Omitting optional fields clears them.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}}],
         "requestBody": {
           "required": true,
@@ -1107,7 +1063,6 @@
         "summary": "Delete an unreferenced issuer",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}}],
         "responses": {
           "204": {"description": "No content"},
@@ -1127,7 +1082,6 @@
         "summary": "List unresolved broker identifiers",
         "description": "Administrator access required.",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "responses": {
           "200": {
             "description": "OK",
@@ -1145,7 +1099,6 @@
         "tags": ["Catalog"],
         "summary": "List providers",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "responses": {
           "200": {
             "description": "OK",
@@ -1164,7 +1117,6 @@
         "summary": "Create a data provider",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DataProvider"}}}},
         "responses": {
           "201": {
@@ -1194,7 +1146,6 @@
         "tags": ["Catalog"],
         "summary": "Read a data provider",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [
           {
             "name": "code",
@@ -1221,7 +1172,6 @@
         "summary": "Replace a data provider",
         "description": "Administrator access required. The code must match the path.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "code",
@@ -1252,7 +1202,6 @@
         "summary": "Delete an unreferenced data provider",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "code",
@@ -1278,7 +1227,6 @@
         "tags": ["Catalog"],
         "summary": "Read currencies, countries, sectors and industries",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "responses": {
           "200": {
             "description": "OK",
@@ -1296,7 +1244,6 @@
         "tags": ["Catalog"],
         "summary": "List sectors",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "responses": {
           "200": {
             "description": "OK",
@@ -1313,7 +1260,6 @@
         "summary": "Create a sector",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Sector"}}}},
         "responses": {
           "201": {
@@ -1343,7 +1289,6 @@
         "tags": ["Catalog"],
         "summary": "Read a sector",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [
           {
             "name": "code",
@@ -1367,7 +1312,6 @@
         "summary": "Replace a sector",
         "description": "Administrator access required. The code must match the path.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "code",
@@ -1395,7 +1339,6 @@
         "summary": "Delete an unreferenced sector",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "code",
@@ -1421,7 +1364,6 @@
         "tags": ["Instruments"],
         "summary": "Search the instrument catalogue by name, symbol, ISIN or ID",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [
           {
             "name": "limit",
@@ -1453,7 +1395,6 @@
         "summary": "Create an instrument",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "requestBody": {
           "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InstrumentInput"}}},
           "required": true
@@ -1486,7 +1427,6 @@
         "tags": ["Instruments"],
         "summary": "Read a bounded set of instruments by exact ID",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "requestBody": {
           "content": {
             "application/json": {"schema": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 500}}
@@ -1513,7 +1453,6 @@
         "tags": ["Instruments"],
         "summary": "Get an instrument",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [
           {
             "name": "instrumentId",
@@ -1542,7 +1481,6 @@
         "summary": "Create or replace reported fundamentals for fiscal years or quarters",
         "description": "Administrator access required. The source and reporting currency identify an observation. Financial amounts are reported in currency units, EPS in currency units per share, and P/E as a unitless multiple. Empty components are preserved.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "instrumentId",
@@ -1575,7 +1513,6 @@
         "tags": ["Fundamentals"],
         "summary": "List reported fundamentals by inclusive fiscal period end",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [
           {
             "name": "instrumentId",
@@ -1618,7 +1555,6 @@
         "summary": "List immutable original and correction revisions for a report",
         "description": "Administrator access required.",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "instrumentId",
@@ -1651,7 +1587,6 @@
         "summary": "Preview reports from an external data provider",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "instrumentId",
@@ -1689,7 +1624,6 @@
         "summary": "Import selected reports from a preview",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "instrumentId",
@@ -1795,7 +1729,6 @@
         "summary": "Create or update a batch of daily prices for a single source and currency",
         "description": "Administrator access required. MANUAL prices may include recordedAt as an ISO-8601 offset timestamp on the quote date. A new value replaces an existing price from the same source, date and currency.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["CATALOG_WRITE"],
         "parameters": [
           {
             "name": "instrumentId",
@@ -1833,7 +1766,6 @@
         "tags": ["Instruments"],
         "summary": "List observed price data; dates are inclusive and ordered ascending",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE"],
         "parameters": [
           {
             "name": "instrumentId",
@@ -1876,7 +1808,6 @@
         "tags": ["Portfolios and transactions"],
         "summary": "List portfolios",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "responses": {
           "200": {
             "description": "OK",
@@ -1892,7 +1823,6 @@
         "tags": ["Portfolios and transactions"],
         "summary": "Create a portfolio",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["PORTFOLIO_WRITE"],
         "requestBody": {
           "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PortfolioInput"}}},
           "required": true
@@ -1925,7 +1855,6 @@
         "tags": ["Portfolios and transactions"],
         "summary": "Get a portfolio",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -1953,7 +1882,6 @@
         "tags": ["Portfolios and transactions"],
         "summary": "List splits and their booking status",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -1981,7 +1909,6 @@
         "tags": ["Portfolios and transactions"],
         "summary": "Book a stock split once for the expected holding",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["PORTFOLIO_WRITE"],
         "parameters": [
           {"name": "actionId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}},
           {
@@ -2011,7 +1938,6 @@
         "tags": ["Portfolios and transactions"],
         "summary": "Book a foreign-currency transaction with its settlement rate",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2054,7 +1980,6 @@
         "summary": "Calculate a daily portfolio history from stored EUR closing prices and ledger bookings",
         "description": "The dates are inclusive. Quotes may carry forward for up to four calendar days. Missing valuations interrupt the period's return and drawdown series.",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2081,7 +2006,6 @@
         "tags": ["Imports"],
         "summary": "Validate a batch without writing ledger entries",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2113,7 +2037,6 @@
         "tags": ["Imports"],
         "summary": "List portfolio uploads and import outcomes",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2149,7 +2072,6 @@
         "tags": ["Imports"],
         "summary": "Atomically import normalized bookings and record the batch",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2181,7 +2103,6 @@
         "tags": ["Imports"],
         "summary": "Read the current import status and counters",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "in": "path",
@@ -2210,7 +2131,6 @@
         "tags": ["Imports"],
         "summary": "Process pending entries after assigning instrument identifiers",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["PORTFOLIO_WRITE"],
         "parameters": [
           {"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}},
           {
@@ -2240,7 +2160,6 @@
         "tags": ["Imports"],
         "summary": "List imports awaiting instrument mappings",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2270,7 +2189,6 @@
         "tags": ["Portfolio analytics"],
         "summary": "Compare yearly wealth, change, return, contributions and taxes before opening a detailed report",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2300,7 +2218,6 @@
         "tags": ["Portfolio analytics"],
         "summary": "Aggregate a calendar year's booked flows and realized FIFO trades",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2329,7 +2246,6 @@
         "tags": ["Portfolio analytics"],
         "summary": "Compare stocks with declining P/E ratios",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2361,7 +2277,6 @@
         "tags": ["Portfolio analytics"],
         "summary": "Calculate cash, FIFO results and the latest available position valuations",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2387,7 +2302,6 @@
         "tags": ["Portfolios and transactions"],
         "summary": "List active transactions in booking order",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2433,7 +2347,6 @@
         "tags": ["Portfolios and transactions"],
         "summary": "Add a manual transaction",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2480,7 +2393,6 @@
         "tags": ["Portfolios and transactions"],
         "summary": "Totals, years and instruments of active transactions",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2508,7 +2420,6 @@
         "tags": ["Portfolios and transactions"],
         "summary": "Get an active transaction",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2532,7 +2443,6 @@
         "tags": ["Portfolios and transactions"],
         "summary": "Void a transaction while retaining its ledger record",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2559,7 +2469,6 @@
         "tags": ["Portfolios and transactions"],
         "summary": "Void a transaction with an optional explanation",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2590,7 +2499,6 @@
         "summary": "Archive an original broker file of up to 10 MiB",
         "description": "Location identifies the import batch. Supply the returned id as uploadId when committing.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2633,7 +2541,6 @@
         "tags": ["Watchlists"],
         "summary": "List the IDs of instruments on a portfolio watchlist",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "portfolioId",
@@ -2661,7 +2568,6 @@
         "tags": ["Watchlists"],
         "summary": "Remove an instrument from a watchlist",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "instrumentId",
@@ -2691,7 +2597,6 @@
         "tags": ["Watchlists"],
         "summary": "Add an instrument to a watchlist",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["PORTFOLIO_WRITE"],
         "parameters": [
           {
             "name": "instrumentId",
@@ -2818,7 +2723,6 @@
         "summary": "List users ordered by email",
         "description": "Administrator access required.",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["USER_ADMIN"],
         "parameters": [
           {
             "name": "limit",
@@ -2844,7 +2748,6 @@
         "summary": "Provision a user and an empty portfolio",
         "description": "Administrator access required. Creates no session and preserves the caller’s credentials.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["USER_ADMIN"],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserCreation"}}}},
         "responses": {
           "201": {
@@ -2874,7 +2777,6 @@
         "tags": ["Accounts"],
         "summary": "Read the current account and its default portfolio ID",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE", "USER_ADMIN"],
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}}}},
           "401": {"$ref": "#/components/responses/Problem401"},
@@ -2887,7 +2789,7 @@
       "get": {
         "operationId": "listAccessTokens",
         "tags": ["Accounts"],
-        "summary": "List active access tokens without their secrets",
+        "summary": "List all personal access tokens, including expired tokens, without their secrets",
         "security": [{"session": []}],
         "responses": {
           "200": {
@@ -2902,7 +2804,8 @@
       "post": {
         "operationId": "createAccessToken",
         "tags": ["Accounts"],
-        "summary": "Issue an expiring personal access token",
+        "summary": "Issue a personal access token",
+        "description": "The default is USER even when the owner is an administrator. Only administrators may request ADMIN. Keys expire after 30 days by default. Choose UNLIMITED explicitly for a key without an expiry date.",
         "security": [{"session": []}],
         "parameters": [{"$ref": "#/components/parameters/RequestHeader"}],
         "requestBody": {
@@ -2910,7 +2813,7 @@
           "content": {
             "application/json": {
               "schema": {"$ref": "#/components/schemas/TokenInput"},
-              "example": {"name": "Reporting", "scope": "READ_ONLY", "expiresInDays": 30}
+              "example": {"name": "Reporting", "role": "USER", "lifetime": "P30D"}
             }
           }
         },
@@ -2939,7 +2842,7 @@
       "get": {
         "operationId": "getAccessToken",
         "tags": ["Accounts"],
-        "summary": "Read an active access token without its secret",
+        "summary": "Read a personal access token, including after expiry, without its secret",
         "security": [{"session": []}],
         "parameters": [{"in": "path", "name": "tokenId", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}}],
         "responses": {
@@ -2957,7 +2860,7 @@
       "delete": {
         "operationId": "revokeAccessToken",
         "tags": ["Accounts"],
-        "summary": "Revoke an access token",
+        "summary": "Revoke an access token or remove an expired token",
         "security": [{"session": []}],
         "parameters": [
           {"in": "path", "name": "tokenId", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}},
@@ -2973,6 +2876,31 @@
         }
       }
     },
+    "/api/v1/users/me/password": {
+      "put": {
+        "operationId": "changePassword",
+        "tags": ["Accounts"],
+        "summary": "Change the current account's password",
+        "description": "Requires the current password and a different new password. Replaces all sessions with a new session for this browser. Personal access tokens remain valid.",
+        "security": [{"session": [], "requestHeader": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PasswordChange"}}}},
+        "responses": {
+          "204": {
+            "description": "Password changed",
+            "headers": {
+              "Set-Cookie": {"description": "New HttpOnly session cookie", "schema": {"type": "string"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "413": {"$ref": "#/components/responses/Problem413"},
+          "415": {"$ref": "#/components/responses/Problem415"},
+          "429": {"$ref": "#/components/responses/Problem429"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
     "/api/v1/users/{userId}": {
       "get": {
         "operationId": "getUser",
@@ -2980,7 +2908,6 @@
         "summary": "Read a user",
         "description": "Administrator access required.",
         "security": [{"session": []}, {"accessToken": []}],
-        "x-token-scopes": ["USER_ADMIN"],
         "parameters": [{"name": "userId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}}],
         "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}}}},
@@ -2997,7 +2924,6 @@
         "summary": "Replace email and role",
         "description": "Administrator access required. Changes revoke all sessions and tokens of the affected account. Self-modification is forbidden.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["USER_ADMIN"],
         "parameters": [{"name": "userId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserUpdate"}}}},
         "responses": {
@@ -3018,7 +2944,6 @@
         "summary": "Delete an unused account and its empty default portfolio",
         "description": "Administrator access required. Self-deletion is forbidden. Other portfolios, activity or audit references cause a conflict.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "x-token-scopes": ["USER_ADMIN"],
         "parameters": [{"name": "userId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}}],
         "responses": {
           "204": {"description": "No content"},
@@ -3049,7 +2974,7 @@
       "accessToken": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Personal access token. Supply only the secret returned at creation."
+        "description": "Use the secret returned at creation. Keys default to USER. ADMIN keys require an administrator account. Portfolio ownership is always enforced. Password changes, sessions and key management are not available with these keys."
       },
       "marketSyncBearer": {"type": "http", "scheme": "bearer", "description": "Separate server-side market sync key."}
     },
@@ -3117,11 +3042,11 @@
         "properties": {
           "id": {"$ref": "#/components/schemas/UUID"},
           "name": {"type": "string"},
-          "scope": {"$ref": "#/components/schemas/TokenScope"},
+          "role": {"$ref": "#/components/schemas/Role"},
           "createdAt": {"$ref": "#/components/schemas/Instant"},
-          "expiresAt": {"$ref": "#/components/schemas/Instant"}
+          "expiresAt": {"anyOf": [{"$ref": "#/components/schemas/Instant"}, {"type": "null"}], "description": "Null if the key has no expiry date."}
         },
-        "required": ["id", "name", "scope", "createdAt", "expiresAt"]
+        "required": ["id", "name", "role", "createdAt", "expiresAt"]
       },
       "Action": {
         "type": "object",
@@ -3999,6 +3924,14 @@
         },
         "required": ["items", "total", "offset", "limit"]
       },
+      "PasswordChange": {
+        "type": "object",
+        "properties": {
+          "currentPassword": {"type": "string", "writeOnly": true, "format": "password", "minLength": 1, "maxLength": 128},
+          "newPassword": {"type": "string", "writeOnly": true, "format": "password", "minLength": 12, "maxLength": 128}
+        },
+        "required": ["currentPassword", "newPassword"]
+      },
       "PendingSummary": {
         "type": "object",
         "properties": {"id": {"$ref": "#/components/schemas/UUID"}, "filename": {"type": "string"}},
@@ -4379,17 +4312,20 @@
       },
       "TokenInput": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "name": {"type": "string", "minLength": 1, "maxLength": 80},
-          "scope": {"$ref": "#/components/schemas/TokenScope", "default": "READ_ONLY"},
-          "expiresInDays": {"type": "integer", "minimum": 1, "maximum": 365, "default": 30}
+          "role": {"$ref": "#/components/schemas/Role", "default": "USER"},
+          "lifetime": {"$ref": "#/components/schemas/TokenLifetime", "default": "P30D"},
+          "expiresInDays": {"type": "integer", "minimum": 1, "maximum": 365, "description": "Custom day count, as an alternative to lifetime."}
         },
+        "not": {"required": ["lifetime", "expiresInDays"]},
         "required": ["name"]
       },
-      "TokenScope": {
+      "TokenLifetime": {
         "type": "string",
-        "enum": ["READ_ONLY", "PORTFOLIO_WRITE", "CATALOG_WRITE", "USER_ADMIN"],
-        "description": "READ_ONLY reads own portfolios and public catalog data. PORTFOLIO_WRITE also changes own portfolios. CATALOG_WRITE is admin-only and limited to the catalog and market data. USER_ADMIN is admin-only and limited to user management. Each scope also allows reading your own profile."
+        "enum": ["P7D", "P30D", "P90D", "P1Y", "P3Y", "P5Y", "UNLIMITED"],
+        "description": "ISO 8601 period in days or calendar years, or UNLIMITED for no expiration."
       },
       "Totals": {
         "type": "object",

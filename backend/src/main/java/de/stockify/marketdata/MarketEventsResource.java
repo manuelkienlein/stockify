@@ -10,7 +10,7 @@ import java.util.UUID;
 
 import static de.stockify.marketdata.MarketEventsService.*;
 
-@TokenAccess(TokenAccess.Area.CATALOG)
+@TokenAccess
 @Path("/api/v1/catalog")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)

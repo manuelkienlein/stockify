@@ -28,7 +28,7 @@ export function toEntry(row: TransactionDraft, reference = row.reference, exact?
     currency: 'EUR',
     externalReference: reference,
     note: row.note,
-  } satisfies Partial<EntryInput>
+  } satisfies EntryInput
 }
 
 function canonicalDecimal(value: string | undefined) {

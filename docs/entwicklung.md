@@ -19,22 +19,27 @@ Falls die Compose-Weboberfläche bereits läuft, gibt `docker compose stop front
 | TypeScript und Vue | `npm run typecheck` |
 | Produktionsbuild der Weboberfläche | `npm run build` |
 | Backend-Tests und Build (JDK 25 und Maven) | `mvn -Pquality -f backend/pom.xml verify` |
-| API-Vertrag nach dem Backend-Build prüfen | `npm run api:check` |
+| Generierten API-Client prüfen | `npm run api:check` |
 
 Die GitHub-Prüfungen bauen zusätzlich den Compose-Stack und testen unter anderem die Verbindung von der Weboberfläche zur API, den Katalogaustausch und die Wiederherstellung einer Datenbanksicherung. [CI-Workflow](../.github/workflows/ci.yml)
 
 ## API-Vertrag ändern
 
-Der Quarkus-Build schreibt die OpenAPI-Beschreibung nach `backend/target/openapi/openapi.json`. Nach einer Änderung an den REST-Modellen erzeugst du die Version für das Frontend neu und prüfst die Aufrufer.
+Für eine neue Funktion zuerst den [OpenAPI-Vertrag](../backend/src/main/resources/META-INF/openapi.json) ändern. Quarkus liefert ihn direkt unter `/q/openapi` aus. Der [Generator](../scripts/generate-api.mjs) liest dieselbe Datei und funktioniert ohne laufendes Backend und ohne Maven-Build.
+
+1. Methode, Ressourcenpfad und eindeutige `operationId` festlegen. Parameter, Medientypen, Statuscodes, Antworten, `security` und erlaubte `x-token-scopes` dokumentieren. Mit `required` die Anwesenheit eines Feldes und mit dem JSON-Typ `null` seine möglichen Werte beschreiben.
+2. `npm run api:generate` ausführen. Die [generierten Operationen und Typen](../app/shared/api/generated/stockify.ts) mit dem Vertrag einchecken. Nuxt verwendet `createApiClient` aus [http.ts](../app/shared/api/http.ts), etwa `api('listPrices', { path: { instrumentId }, query: { limit: 50 } })`.
+3. Quarkus-Ressource und Fachlogik implementieren. Neue Ressourcen sind ohne `@TokenAccess` auf Sitzungen beschränkt. Für private Depots den Pfadparameter `portfolioId` verwenden. `ApiAccess` prüft darüber die Eigentümerschaft. Bei Admin-Funktionen zusätzlich `account.requireAdmin()` aufrufen.
+4. Bei Änderungen die Nuxt-Aufrufer, HTTP-Tests und die [Umstellung für externe Clients](api.md#bestehende-clients-umstellen) gemeinsam aktualisieren. In der aktuellen v1 gibt es keine veralteten Routen. Die Vertragstests prüfen auch die vollständigen CRUD-Operationen der verwalteten Ressourcen.
 
 ```bash
-mvn -Pquality -f backend/pom.xml clean verify
-npm run api:generate
 npm run api:check
 npm run typecheck
+npm test
+mvn -Pquality -f backend/pom.xml clean verify
 ```
 
-Die generierten [TypeScript-Typen](../app/shared/api/generated/stockify.ts) gehören mit der API-Änderung ins Repository. Der [Generator](../scripts/generate-api.mjs) verarbeitet die von Stockify verwendeten OpenAPI-Schemas und Query-Parameter. Dezimalwerte bleiben Strings. Markiere Felder mit möglichem Nullwert im Backend durch `@Schema(nullable = true)`. Für Formulare und die Anzeige können die Fachmodule gezielt abgeleitete Typen definieren.
+[ApiContractTest](../backend/src/test/java/de/stockify/ApiContractTest.java) gleicht die kompilierten Ressourcen und Java-Datenklassen mit den dokumentierten Operationen ab. Die HTTP-Prüfungen im [Smoke-Test](../backend/scripts/check-api.mjs) kontrollieren den veröffentlichten Vertrag, Berechtigungen, Fehlerformat und ausgewählte Statuscodes in einer isolierten Datenbank. [Beispiele für externe Clients](api.md)
 
 ## Modulgrenzen
 

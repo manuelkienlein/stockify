@@ -171,8 +171,8 @@ async function saveReport() {
       issue.value = 'Dieser Bericht ist bereits vorhanden. Bitte oben zum Bearbeiten auswählen.'
       return
     }
-    await api('/api/v1/instruments/' + encodeURIComponent(props.id) + '/fundamentals', {
-      method: existing.value ? 'PUT' : 'POST',
+    await api('upsertFundamentals', {
+      path: { instrumentId: props.id },
       body: {
         source,
         periods: [row],

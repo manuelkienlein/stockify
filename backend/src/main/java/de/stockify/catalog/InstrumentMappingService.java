@@ -7,7 +7,6 @@ import jakarta.transaction.Transactional;
 import java.sql.*;
 import java.util.*;
 import javax.sql.DataSource;
-import org.eclipse.microprofile.openapi.annotations.media.Schema;
 
 import static de.stockify.marketdata.MarketModels.*;
 import static de.stockify.shared.Jdbc.*;
@@ -23,7 +22,7 @@ public class InstrumentMappingService {
         this.market = market;
     }
 
-    public record Identifier(String brokerId, @Schema(nullable = true) String isin, String name, String source) {
+    public record Identifier(String brokerId, String isin, String name, String source) {
     }
 
     public List<Identifier> pending() {

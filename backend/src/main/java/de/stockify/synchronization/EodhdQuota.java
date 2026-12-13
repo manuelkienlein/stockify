@@ -14,7 +14,6 @@ import java.util.ArrayList;
 import java.util.List;
 import javax.sql.DataSource;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
-import org.eclipse.microprofile.openapi.annotations.media.Schema;
 
 @ApplicationScoped
 class EodhdQuota {
@@ -126,8 +125,8 @@ class EodhdQuota {
             int requestsPerMinute,
             int requestsLastMinute,
             Instant resetsAt,
-            @Schema(nullable = true) Instant blockedUntil,
-            @Schema(nullable = true) Instant nextMinuteRequestAt,
+            Instant blockedUntil,
+            Instant nextMinuteRequestAt,
             int pricesCost,
             int fundamentalsCost) {}
 }

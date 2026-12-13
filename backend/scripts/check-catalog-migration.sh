@@ -472,6 +472,35 @@ BEGIN
     INSERT INTO instrument_alias(public_id,instrument_id) VALUES(gen_random_uuid(),'example');
     ASSERT (SELECT count(*)=1 FROM instrument_alias WHERE instrument_id='example');
 END $$;
+SQL
+  cat "$migrations"/V24__personal_access_tokens.sql
+  cat <<'SQL'
+DO $$
+BEGIN
+    INSERT INTO access_token(id, user_id, name, scope, token_hash, expires_at)
+    VALUES (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'Reporting', 'READ_ONLY',
+            decode(repeat('00', 32), 'hex'), now() + interval '30 days');
+    ASSERT (SELECT count(*)=1 FROM access_token WHERE expires_at > now());
+    BEGIN
+        UPDATE access_token SET scope='ADMIN';
+        RAISE EXCEPTION 'Invalid token scope accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END $$;
+SQL
+  cat "$migrations"/V25__user_administration_scope.sql
+  cat <<'SQL'
+DO $$
+BEGIN
+    ASSERT (SELECT scope='READ_ONLY' FROM access_token);
+    UPDATE access_token SET scope='USER_ADMIN';
+    ASSERT (SELECT scope='USER_ADMIN' FROM access_token);
+    BEGIN
+        UPDATE access_token SET scope='ADMIN';
+        RAISE EXCEPTION 'Invalid token scope accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END $$;
 ROLLBACK;
 SQL
 } | run_psql

@@ -7,7 +7,6 @@ const { user } = useAuth()
 const { apiBase, assets, backendRevision, refreshBackend } = usePortfolio()
 const api = createApiClient(apiBase)
 const portfolio = computed(() => user.value?.portfolioId)
-const path = computed(() => '/api/v1/portfolios/' + encodeURIComponent(portfolio.value ?? '') + '/corporate-actions')
 const splits = ref<Split[]>([])
 const pending = ref('')
 const error = ref('')
@@ -15,27 +14,30 @@ const toast = useToast()
 const names = computed(() => new Map(assets.value.map((asset) => [asset.id, asset.name])))
 
 async function load() {
-  const requestPath = path.value
+  const portfolioId = portfolio.value
   splits.value = []
   error.value = ''
-  if (!portfolio.value) return
+  if (!portfolioId) return
   try {
-    const rows = await api<Split[]>(requestPath)
-    if (path.value === requestPath)
+    const rows = await api('listPortfolioSplits', { path: { portfolioId } })
+    if (portfolio.value === portfolioId)
       splits.value = rows.filter((row) => row.state !== 'BOOKED' && row.state !== 'APPLIED')
   } catch (e) {
-    if (path.value === requestPath) error.value = apiError(e)
+    if (portfolio.value === portfolioId) error.value = apiError(e)
   }
 }
 watch([portfolio, backendRevision], load)
 onMounted(load)
 
 async function apply(row: Split) {
-  if (pending.value) return
+  if (pending.value || !portfolio.value) return
   pending.value = row.actionId
   error.value = ''
   try {
-    await api(path.value + '/' + row.actionId + '/apply', { method: 'POST', body: { expectedUnits: row.beforeUnits } })
+    await api('bookSplit', {
+      path: { portfolioId: portfolio.value, actionId: row.actionId },
+      body: { expectedUnits: row.beforeUnits },
+    })
     toast.add({ title: 'Split gebucht', color: 'success' })
     await refreshBackend()
   } catch (e) {

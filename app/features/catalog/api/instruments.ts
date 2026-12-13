@@ -2,8 +2,6 @@ import type {
   Instrument as ApiInstrument,
   InstrumentInput,
   InstrumentKind,
-  PageInstrument,
-  PriceBatchResult,
 } from '../../../shared/api/generated/stockify'
 import type { Asset } from '../../../shared/domain/portfolio-data'
 import { createApiClient, readPages } from '../../../shared/api/http.ts'
@@ -45,7 +43,7 @@ export function fromInstrument(item: InstrumentDetails): Asset {
   }
 }
 
-export function toInstrument(asset: Asset): Partial<InstrumentInput> {
+export function toInstrument(asset: Asset): InstrumentInput {
   return {
     id: asset.id,
     isin: asset.isin || undefined,
@@ -63,7 +61,7 @@ export function instrumentApi(baseURL: string) {
   return {
     async catalog() {
       const rows = await readPages<ApiInstrument>((offset) =>
-        request<PageInstrument>('/api/v1/instruments', { query: { offset, limit: 500 } }),
+        request('listInstruments', { query: { offset, limit: 500 } }),
       )
       return rows.map(fromInstrument)
     },
@@ -71,8 +69,7 @@ export function instrumentApi(baseURL: string) {
       const instruments: Asset[] = []
       const unique = [...new Set(ids)]
       for (let offset = 0; offset < unique.length; offset += 500) {
-        const items = await request<ApiInstrument[]>('/api/v1/instruments/lookup', {
-          method: 'POST',
+        const items = await request('lookupInstruments', {
           body: unique.slice(offset, offset + 500),
         })
         instruments.push(...items.map(fromInstrument))
@@ -80,7 +77,7 @@ export function instrumentApi(baseURL: string) {
       return instruments
     },
     async searchCatalog(q: string, signal: AbortSignal) {
-      const page = await request<PageInstrument>('/api/v1/instruments', { query: { q, limit: 7 }, signal })
+      const page = await request('listInstruments', { query: { q, limit: 7 }, signal })
       return page.items.map(fromInstrument)
     },
     saveManualPrice(
@@ -88,10 +85,7 @@ export function instrumentApi(baseURL: string) {
       currency: string,
       price: { date: string; close: string; recordedAt?: string },
     ) {
-      return request<PriceBatchResult>(`/api/v1/instruments/${encodeURIComponent(instrumentId)}/prices`, {
-        method: 'POST',
-        body: { source: 'MANUAL', currency, prices: [price] },
-      })
+      return request('upsertPrices', { path: { instrumentId }, body: { source: 'MANUAL', currency, prices: [price] } })
     },
   }
 }

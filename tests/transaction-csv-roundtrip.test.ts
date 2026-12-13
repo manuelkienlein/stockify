@@ -30,7 +30,7 @@ test('a mixed backend export sends original booking IDs, order, references and d
   globalThis.$fetch = {
     create: () => async (path: string, options?: { body?: unknown }) => {
       if (options?.body) {
-        assert.equal(path, `${portfolioPath}/imports/preview`)
+        assert.equal(path, `${portfolioPath}/import-previews`)
         submitted.push(options.body)
         return { added: 0, duplicates: 3, conflicts: 0 }
       }

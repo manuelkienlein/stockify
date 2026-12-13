@@ -23,7 +23,7 @@ async function refresh() {
       .catch((e) => {
         issues.instruments = 'Instrumentenauswahl: ' + apiError(e)
       }),
-    api<Identifier[]>('/api/v1/catalog/pending-identifiers')
+    api('listPendingIdentifiers', {})
       .then((rows) => {
         openItems.value = rows
       })
@@ -64,11 +64,7 @@ onMounted(refresh)
         </select>
         <UButton
           :disabled="!selected[keyFor(item)]"
-          @click="
-            run(() =>
-              api('/api/v1/catalog/instruments/' + selected[keyFor(item)] + '/resolve', { method: 'POST', body: item }),
-            )
-          "
+          @click="run(() => api('createIdentifierMapping', { path: { id: selected[keyFor(item)]! }, body: item }))"
           >Zuordnen</UButton
         >
       </div>

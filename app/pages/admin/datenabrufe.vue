@@ -19,7 +19,6 @@ const typeLabel: Record<string, string> = {
 }
 const dateTime = new Intl.DateTimeFormat('de-DE', { dateStyle: 'short', timeStyle: 'short' })
 const api = catalogClient(useApiBase())
-const path = '/api/v1/admin/market-data'
 const controller = new AbortController()
 const overview = shallowRef<Overview>()
 const run = shallowRef<Run | null>(null)
@@ -90,7 +89,7 @@ async function load() {
   loading.value = true
   issue.value = ''
   try {
-    const data = await api<Overview>(path, { signal: controller.signal })
+    const data = await api('getMarketDataOverview', { signal: controller.signal })
     overview.value = data
     run.value = data.latest
     pollingIssue.value = ''
@@ -110,10 +109,16 @@ function schedulePoll() {
 
 async function poll() {
   try {
-    run.value = (await api<Run | null>(path + '/run', { signal: controller.signal })) ?? null
+    if (!run.value) return
+    run.value = await api('getMarketDataRun', { path: { runId: run.value.id }, signal: controller.signal })
     pollingIssue.value = ''
     if (run.value?.state !== 'RUNNING') await load()
-  } catch {
+  } catch (e) {
+    if ((e as { status?: number })?.status === 404 && !controller.signal.aborted) {
+      run.value = null
+      await load()
+      return
+    }
     if (!controller.signal.aborted)
       pollingIssue.value = 'Der Fortschritt ist gerade nicht erreichbar. Die Anzeige versucht es erneut.'
   } finally {
@@ -126,8 +131,7 @@ async function start(ids: string[]) {
   issue.value = ''
   starting.value = true
   try {
-    run.value = await api<Run>(path + '/run', {
-      method: 'POST',
+    run.value = await api('createMarketDataRun', {
       body: { mode: mode.value, instrumentIds: ids },
       signal: controller.signal,
     })

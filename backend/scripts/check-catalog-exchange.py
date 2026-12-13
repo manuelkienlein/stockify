@@ -82,7 +82,7 @@ def pack(files, finder=False):
     return out.getvalue()
 
 
-post("/auth/login", {"email": os.environ["STOCKIFY_SMOKE_EMAIL"], "password": os.environ["STOCKIFY_SMOKE_PASSWORD"]})
+post("/sessions", {"email": os.environ["STOCKIFY_SMOKE_EMAIL"], "password": os.environ["STOCKIFY_SMOKE_PASSWORD"]}, expected=201)
 tag = uuid.uuid4().hex[:12]
 local = "local-" + tag
 isin = "DE" + str(uuid.uuid4().int % 10**10).zfill(10)

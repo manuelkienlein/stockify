@@ -1,16 +1,20 @@
 package de.stockify.exchange;
 
 import de.stockify.auth.AccountContext;
+import de.stockify.auth.TokenAccess;
 import de.stockify.shared.ApiProblem;
 import de.stockify.shared.AdminFileUpload;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.*;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.*;
 
+@TokenAccess(TokenAccess.Area.CATALOG)
 @Path("/api/v1/catalog/exchange")
 public class CatalogExchangeResource {
     private final AccountContext account;
@@ -54,8 +58,15 @@ public class CatalogExchangeResource {
     @POST @Path("import/{format:zip|csv}") @Consumes({MediaType.APPLICATION_OCTET_STREAM, "text/csv", "application/zip"})
     @Produces(MediaType.APPLICATION_JSON)
     public List<CatalogExchange.DatasetSummary> upload(InputStream file, @PathParam("format") String format,
-                                                        @QueryParam("preview") @DefaultValue("false") boolean preview)
+                                                        @QueryParam("preview") @DefaultValue("false") boolean preview,
+                                                        @Context UriInfo uri)
             throws IOException {
+        // Quarkus applies @DefaultValue to empty parameters as well as absent ones.
+        // Only a genuinely omitted flag may default to a live import.
+        var flags = uri.getQueryParameters().get("preview");
+        if (flags != null && (flags.size() != 1 || flags.getFirst().isBlank())) {
+            throw ApiProblem.badRequest("Provide a single true or false value for preview.");
+        }
         account.requireAdmin();
         return ExchangeFiles.upload(file, path -> exchange.load(path, format.equals("csv"), account.ownerId(), preview));
     }

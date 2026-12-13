@@ -1,25 +1,32 @@
 import { readFile, writeFile } from 'node:fs/promises'
 
-const spec = new URL('../backend/target/openapi/openapi.json', import.meta.url)
+const spec = new URL('../backend/src/main/resources/META-INF/openapi.json', import.meta.url)
 const output = new URL('../app/shared/api/generated/stockify.ts', import.meta.url)
+const document = JSON.parse(await readFile(spec, 'utf8'))
 const {
-  components: { schemas },
   paths,
-} = JSON.parse(await readFile(spec, 'utf8'))
-const nameOf = (key) => (key === 'java.math.BigDecimal' ? 'Decimal' : key)
+  components: { schemas },
+} = document
 const entries = (obj) =>
   Object.keys(obj)
     .sort()
     .map((key) => [key, obj[key]])
 
-// Stockify returns complete JSON records, including null properties. Request builders
-// select their writable fields separately. Fail CI on unsupported schema constructs.
+function resolve(item) {
+  if (!item.$ref) return item
+  const parts = item.$ref.split('/')
+  if (parts.shift() !== '#') throw new Error('Expected a local reference ' + item.$ref)
+  const target = parts.reduce((node, key) => node?.[key], document)
+  if (!target) throw new Error('Unresolved OpenAPI reference ' + item.$ref)
+  return target
+}
+
 function typeOf(schema) {
   if (schema.$ref) {
-    const key = schema.$ref.split('/').pop()
-    if (!schemas[key]) throw new Error('Unresolved OpenAPI reference ' + schema.$ref)
-    return nameOf(key)
+    resolve(schema)
+    return schema.$ref.split('/').pop()
   }
+  if (schema.format === 'binary') return 'Blob'
   if (schema.enum) return schema.enum.map((item) => JSON.stringify(item)).join(' | ')
   if (schema.anyOf || schema.oneOf) return (schema.anyOf || schema.oneOf).map(typeOf).join(' | ')
   if (Array.isArray(schema.type)) return schema.type.map((type) => typeOf({ ...schema, type })).join(' | ')
@@ -35,36 +42,59 @@ function typeOf(schema) {
       return 'Array<' + typeOf(schema.items) + '>'
     case 'object': {
       if (schema.additionalProperties) return 'Record<string, ' + typeOf(schema.additionalProperties) + '>'
-      return (
-        '{\n' +
-        entries(schema.properties)
-          .map(([key, value]) => '  ' + key + ': ' + typeOf(value))
-          .join('\n') +
-        '\n}'
+      const properties = entries(schema.properties).map(
+        ([key, value]) => '  ' + key + (schema.required?.includes(key) ? ': ' : '?: ') + typeOf(value),
       )
+      return '{\n' + properties.join('\n') + '\n}'
     }
     default:
       throw new Error('Unsupported OpenAPI schema ' + JSON.stringify(schema))
   }
 }
 
-const models = entries(schemas).map(([key, schema]) => 'export type ' + nameOf(key) + ' = ' + typeOf(schema))
-const queries = []
+function parameters(params, location) {
+  const values = params.filter((p) => p.in === location)
+  if (!values.length) return location + '?: never'
+  const fields = values.map((p) => p.name + (p.required ? ': ' : '?: ') + typeOf(p.schema))
+  return location + (values.some((p) => p.required) ? '' : '?') + ': { ' + fields.join('; ') + ' }'
+}
+
+function contentType(body) {
+  if (!body?.content) return 'void'
+  return [...new Set(Object.values(body.content).map((media) => typeOf(media.schema)))].join(' | ')
+}
+
+const models = entries(schemas).map(([key, schema]) => 'export type ' + key + ' = ' + typeOf(schema))
+const ids = new Set()
+const routes = []
+const requests = []
+const responses = []
 for (const [path, methods] of entries(paths)) {
   for (const [method, operation] of entries(methods)) {
-    const params = operation.parameters?.filter((parameter) => parameter.in === 'query')
-    if (!params?.length) continue
-    const key = JSON.stringify(method.toUpperCase() + ' ' + path)
-    const fields = params
-      .map((p) => '    ' + JSON.stringify(p.name) + (p.required ? ': ' : '?: ') + typeOf(p.schema))
-      .sort()
-    queries.push('  ' + key + ': {\n' + fields.join('\n') + '\n  }')
+    const { operationId: id, requestBody: body } = operation
+    if (!id || ids.has(id)) throw new Error('Missing or duplicate operationId at ' + method + ' ' + path)
+    ids.add(id)
+    const params = (operation.parameters ?? []).map(resolve)
+    const success = entries(operation.responses).filter(([status]) => status.startsWith('2'))
+    if (!success.length) throw new Error('No success response for ' + id)
+    for (const response of Object.values(operation.responses)) resolve(response)
+    if (operation.deprecated) continue
+    const fields = [
+      parameters(params, 'path'),
+      parameters(params, 'query'),
+      body ? 'body' + (body.required ? ': ' : '?: ') + contentType(body) : 'body?: never',
+    ]
+    routes.push('  ' + id + ": { method: '" + method.toUpperCase() + "', path: '" + path + "' },")
+    requests.push('  ' + id + ': { ' + fields.join('; ') + ' }')
+    responses.push('  ' + id + ': ' + success.map(([, value]) => contentType(resolve(value))).join(' | '))
   }
 }
 const code = [
-  '// Generated from Quarkus OpenAPI by npm run api:generate. Do not edit.',
+  '// Generated from META-INF/openapi.json by npm run api:generate. Do not edit.',
   ...models,
-  'export interface ApiQueries {\n' + queries.join('\n') + '\n}\n',
+  'export const operations = {\n' + routes.join('\n') + '\n} as const',
+  'export interface ApiRequests {\n' + requests.join('\n') + '\n}',
+  'export interface ApiResponses {\n' + responses.join('\n') + '\n}\n',
 ].join('\n\n')
 if (process.argv.includes('--check')) {
   if (code !== (await readFile(output, 'utf8'))) throw new Error('API types are stale. Run npm run api:generate.')

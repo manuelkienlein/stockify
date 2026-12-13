@@ -1,3 +1,4 @@
+import { checkApi } from './check-api.mjs'
 import { checkMarketEvents } from './check-market-events.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -12,17 +13,17 @@ assert.ok(
 const credentials = { email: process.env.STOCKIFY_SMOKE_EMAIL, password: process.env.STOCKIFY_SMOKE_PASSWORD }
 assert.ok(credentials.email && credentials.password, 'Set STOCKIFY_SMOKE_EMAIL and STOCKIFY_SMOKE_PASSWORD for a disposable database.')
 
-const authPath = '/api/v1/auth'
 const portfolioCollection = '/api/v1/portfolios'
 let adminSession
 
 async function request(path, {
-  method = 'GET', body, status = 200, contentType, session = adminSession, csrf = true, withHeaders = false,
+  method = 'GET', body, status = 200, contentType, bearer, session = adminSession, csrf = true, withHeaders = false,
 } = {}) {
   const headers = {}
   if (body !== undefined) headers['Content-Type'] = Buffer.isBuffer(body) ? 'application/octet-stream' : 'application/json'
   if (csrf && method !== 'GET') headers['X-Stockify-Request'] = '1'
   if (session) headers.Cookie = session
+  if (bearer) headers.Authorization = 'Bearer ' + bearer
   const response = await fetch(new URL(path, baseUrl), {
     method, headers,
     body: Buffer.isBuffer(body) || body === undefined ? body : JSON.stringify(body),
@@ -73,23 +74,23 @@ const summaryPath = `${portfolioPath}/summary?asOf=2024-12-31`
 
 const readiness = await request('/q/health/ready')
 assert.equal(readiness.status, 'UP')
-await request(`${authPath}/me`, { status: 401, session: null })
+await request('/api/v1/users/me', { status: 401, session: null })
 await request(portfolioCollection, { status: 401, session: null })
 await request(transactionsPath, { status: 401, session: null })
 await request(marketDataPath, { status: 401, session: null })
 
-const existingAdmin = await request(`${authPath}/login`, {
-  method: 'POST', body: credentials, status: [200, 401], session: null, withHeaders: true,
+const existingAdmin = await request('/api/v1/sessions', {
+  method: 'POST', body: credentials, status: [201, 401], session: null, withHeaders: true,
 })
 const createdAdmin = existingAdmin.status === 401
 const adminAuthentication = createdAdmin
-  ? await request(`${authPath}/register`, {
+  ? await request('/api/v1/registrations', {
     method: 'POST', body: credentials, status: 201, session: null, withHeaders: true,
   })
   : existingAdmin
 assert.equal(adminAuthentication.data.role, 'ADMIN')
 adminSession = sessionCookie(adminAuthentication.headers)
-assert.deepEqual(await request(`${authPath}/me`), adminAuthentication.data)
+assert.deepEqual(await request('/api/v1/users/me'), adminAuthentication.data)
 if (createdAdmin) {
   const { portfolioId: homeId } = adminAuthentication.data
   assert.match(homeId, /^depot-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/)
@@ -130,10 +131,11 @@ const importBody = {
 const bookingCount = importBody.transactions.length
 const importRequest = { method: 'POST', body: importBody }
 const deferredRequest = { method: 'POST', body: { ...importBody, transactions: importBody.transactions.filter(row => row.instrumentId) } }
-const uploaded = await request(importsPath + '/upload?filename=' + encodeURIComponent(importBody.filename), {
-  method: 'POST', body: Buffer.from('synthetic,original\r\n', 'utf8'),
+const uploaded = await request(portfolioPath + '/uploads?filename=' + encodeURIComponent(importBody.filename), {
+  method: 'POST', status: 201, body: Buffer.from('synthetic,original\r\n', 'utf8'),
 })
 assert.equal((await request(importsPath))[0].status, 'UPLOADED')
+assert.equal((await request(importsPath + '/' + uploaded.id)).status, 'UPLOADED')
 deferredRequest.body.uploadId = uploaded.id
 const deferred = await request(importsPath, deferredRequest)
 assert.equal(deferred.batchId, uploaded.id)
@@ -142,7 +144,7 @@ assert.equal(deferred.pending, bookingCount - 1)
 await request(importsPath, { ...deferredRequest, status: 409 })
 assert.equal((await request(transactionsPath)).total, 0)
 const catalogPath = '/api/v1/catalog/instruments/' + instrumentId
-await request(catalogPath, { method: 'POST', status: 204, body: {
+await request('/api/v1/catalog/instruments', { method: 'POST', status: 201, body: {
   instrument: importBody.instruments[0], issuer: 'Smoke issuer ' + suffix, industry: 'Test', secCik: '123',
   description: 'Shared profile', providerSymbol: 'SMOKE.US', quoteCurrency: 'EUR', syncEnabled: false,
 } })
@@ -161,7 +163,7 @@ await request(cikOnlyPath, { method: 'PUT', status: 204, body: {
 } })
 assert.equal((await request(cikOnlyPath)).issuer, cikOnlyStock.name)
 await request(catalogPath + '/valuations', { method: 'POST', status: 204, body: { date: '2024-06-03', source: 'MANUAL', peTtm: '14.5' } })
-const preview = await request(`${importsPath}/preview`, importRequest)
+const preview = await request(portfolioPath + '/import-previews', importRequest)
 assert.deepEqual(preview, { added: bookingCount, duplicates: 0, conflicts: 0, batchId: null, conflictReferences: [], pending: 0, pendingId: null })
 assert.equal((await request(transactionsPath)).total, 0)
 assert.equal((await request(importsPath))[0].status, 'PENDING')
@@ -179,7 +181,7 @@ for (const commit of commits) {
 }
 const batches = await request(importsPath)
 assert.deepEqual(new Set(batches.map(batch => batch.id)), new Set([uploaded.id, ...commits.map(commit => commit.batchId)]))
-const resumed = await request(portfolioPath + '/pending-imports/' + deferred.pendingId + '/resume', { method: 'POST' })
+const resumed = await request(importsPath + '/' + deferred.pendingId + '/attempts', { method: 'POST' })
 assert.equal(resumed.duplicates, bookingCount - 1)
 assert.equal(resumed.batchId, uploaded.id)
 const archived = (await request(importsPath)).find(batch => batch.id === uploaded.id)
@@ -288,7 +290,7 @@ const ratioBatch = { source: 'MANUAL', periods: [{ ...ratioPeriod, ...reportedRa
 await request(fundamentalsPath, { method: 'POST', body: ratioBatch })
 const ratioQuery = fundamentalsPath + '?source=MANUAL&currency=USD&to=2022-12-31'
 assertDecimals((await request(ratioQuery)).items[0], reportedRatios)
-await request(fundamentalsPath, { method: 'PUT', body: { ...ratioBatch, periods: [{ ...ratioPeriod, priceBook: '3.5' }] } })
+await request(fundamentalsPath, { method: 'POST', body: { ...ratioBatch, periods: [{ ...ratioPeriod, priceBook: '3.5' }] } })
 const revisedRatios = (await request(ratioQuery)).items[0]
 assertDecimals(revisedRatios, { priceBook: '3.5' })
 assert.equal(revisedRatios.dividendYield, null)
@@ -296,14 +298,14 @@ const priorAnnual = { ...annualFundamentals, fiscalYear: 2023, periodEnd: '2023-
 const providerReports = { source: 'EODHD.TEST', periods: [priorAnnual, annualFundamentals] }
 await request(fundamentalsPath, { method: 'POST', body: providerReports })
 const correction = { source: providerReports.source, periods: [{ ...priorAnnual, eps: '2.75' }] }
-await request(fundamentalsPath, { method: 'PUT', body: correction })
+await request(fundamentalsPath, { method: 'POST', body: correction })
 const edited = await request(fundamentalsPath + '?source=EODHD.TEST&currency=USD')
 assert.equal(edited.total, 2)
 assert.equal(edited.items[0].periodEnd, '2023-09-30')
 assertDecimals(edited.items[0], { eps: '2.75', revenue: '12500.75', bookValuePerShare: '16', dividendPerShare: '1.2' })
 assertDecimals(edited.items[1], { eps: annualFundamentals.eps })
 const importSelection = { previewId: 'expired', periods: [{ fiscalYear: 2024, fiscalPeriod: 'FY', currency: 'USD' }] }
-await request(fundamentalsPath + '/import', { method: 'POST', body: importSelection, status: 409 })
+await request(fundamentalsPath + '/imports', { method: 'POST', body: importSelection, status: 409 })
 const dataOverview = await request(marketDataPath)
 const dataStock = dataOverview.instruments.find(row => row.instrument.id === instrumentId)
 assert.deepEqual(dataStock.availableModes, ['PRICES', 'SEC_REPORTS', 'EODHD_REPORTS'])
@@ -316,7 +318,7 @@ assert.equal(dataStock.instrument.latestAnnualReport, '2024-12-31')
 assert.equal(dataStock.instrument.latestQuarterlyReport, '2024-06-04')
 assert.equal(dataOverview.eodhd.pricesCost, 1)
 assert.equal(dataOverview.eodhd.fundamentalsCost, 10)
-await request(marketDataPath + '/run', { method: 'POST', body: { mode: 'PRICES', instrumentIds: [] }, status: 400 })
+await request(marketDataPath + '/runs', { method: 'POST', body: { mode: 'PRICES', instrumentIds: [] }, status: 400 })
 console.log('Fiscal periods, currency filtering and exact fundamentals passed')
 
 const report = await request(`${portfolioPath}/reports/2024`)
@@ -366,7 +368,7 @@ assert.equal(missing.status, 404)
 assert.equal((await request(transactionsPath)).total, bookingCount)
 assertDecimals(await request(summaryPath), { cash: '1163', interest: '0' })
 const duplicate = await request(transactionsPath, { method: 'POST', status: 201, body: manualBody })
-const voidPath = transactionsPath + '/' + duplicate.id + '/void'
+const voidPath = transactionsPath + '/' + duplicate.id + '/cancellations'
 await request(voidPath, { method: 'POST', status: 400, body: { reason: 'E'.repeat(501) } })
 await request(voidPath, { method: 'POST', status: 204, body: { reason: 'Synthetic duplicate' } })
 assertDecimals(await request(summaryPath), { cash: '1163', interest: '0' })
@@ -416,13 +418,13 @@ const originalBookings = (await request(roundTripTransactions)).items
 const exportedRows = originalBookings.map(({ id, type, date, timestamp, amount, fee, currency, note, externalReference }) =>
   ({ existingEntryId: id, date, timestamp, type, amount, fee, currency, note, externalReference }))
 const mixedExport = { filename: 'synthetic-mixed-export.csv', source: 'CSV', transactions: exportedRows }
-const mixedPreview = await request(`${roundTripImports}/preview`, { method: 'POST', body: mixedExport })
+const mixedPreview = await request(`${roundTripPath}/import-previews`, { method: 'POST', body: mixedExport })
 assert.deepEqual([mixedPreview.added, mixedPreview.duplicates, mixedPreview.conflicts], [0, 3, 0])
 const mixedCommit = await request(roundTripImports, { method: 'POST', body: mixedExport })
 assert.deepEqual([mixedCommit.added, mixedCommit.duplicates, mixedCommit.conflicts], [0, 3, 0])
 
 const legacyMixed = { ...mixedExport, transactions: [nativeBooking, nativeTax] }
-const legacyPreview = await request(`${roundTripImports}/preview`, { method: 'POST', body: legacyMixed })
+const legacyPreview = await request(`${roundTripPath}/import-previews`, { method: 'POST', body: legacyMixed })
 assert.deepEqual([legacyPreview.added, legacyPreview.duplicates, legacyPreview.conflicts], [0, 2, 0])
 
 const changedExport = {
@@ -488,15 +490,16 @@ const secondCredentials = {
   email: `stockify-smoke-${suffix}@example.test`,
   password: randomBytes(24).toString('base64url'),
 }
-const secondAuthentication = await request(`${authPath}/register`, {
+const secondAuthentication = await request('/api/v1/registrations', {
   method: 'POST', body: secondCredentials, status: 201, session: null, withHeaders: true,
 })
+assert.equal(new URL(secondAuthentication.headers.get('location')).pathname, '/api/v1/users/me')
 const member = secondAuthentication.data
 const memberSession = sessionCookie(secondAuthentication.headers)
 assert.equal(member.role, 'USER')
 assert.notEqual(member.id, adminAuthentication.data.id)
 assert.notEqual(member.portfolioId, adminAuthentication.data.portfolioId)
-assert.deepEqual(await request(`${authPath}/me`, { session: memberSession }), member)
+assert.deepEqual(await request('/api/v1/users/me', { session: memberSession }), member)
 for (const [path, body] of [
   ['/catalog/exchange/export/zip', { ids: [] }],
   ['/catalog/exchange/export/csv', { ids: [], parts: ['PRICES'] }],
@@ -537,17 +540,17 @@ await request('/api/v1/catalog/exchange/export/zip', { method: 'POST', body: { i
 assert.deepEqual(await request(watchlistPath), [])
 assert.equal((await request(transactionsPath)).total, bookingCount + 1)
 
-await request(fundamentalsPath, { method: 'PUT', body: correction, status: 403, session: memberSession })
+await request(fundamentalsPath, { method: 'POST', body: correction, status: 403, session: memberSession })
 await request(fundamentalsPath, {
   method: 'POST', body: { source: 'MANUAL', periods: [annualFundamentals] }, status: 403, session: memberSession,
 })
-await request(fundamentalsPath + '/import-preview', {
+await request(fundamentalsPath + '/import-previews', {
   method: 'POST', body: { provider: 'SEC', cik: '320193' }, status: 403, session: memberSession,
 })
-await request(fundamentalsPath + '/import', { method: 'POST', body: importSelection, status: 403, session: memberSession })
+await request(fundamentalsPath + '/imports', { method: 'POST', body: importSelection, status: 403, session: memberSession })
 await request(marketDataPath, { status: 403, session: memberSession })
-await request(marketDataPath + '/run', { status: 403, session: memberSession })
-await request(marketDataPath + '/run', { method: 'POST', body: { mode: 'PRICES', instrumentIds: [instrumentId] }, status: 403, session: memberSession })
+await request(marketDataPath + '/runs/' + randomUUID(), { status: 403, session: memberSession })
+await request(marketDataPath + '/runs', { method: 'POST', body: { mode: 'PRICES', instrumentIds: [instrumentId] }, status: 403, session: memberSession })
 await request('/api/v1/instruments', {
   method: 'POST', status: 403, session: memberSession,
   body: { id: `smoke-denied-${suffix}`, symbol: 'DENIED', name: 'Blocked test instrument', kind: 'STOCK', currency: 'EUR' },
@@ -580,7 +583,7 @@ const originalIssuer = await request(catalogPath)
 assert.ok(originalIssuer.issuerId)
 const otherClass = { ...importBody.instruments[0], id: 'class-b-' + suffix, symbol: 'CLASSB' }
 const otherClassPath = '/api/v1/catalog/instruments/' + otherClass.id
-await request(otherClassPath, { method: 'POST', status: 204, body: {
+await request('/api/v1/catalog/instruments', { method: 'POST', status: 201, body: {
   instrument: otherClass, issuer: 'Alternative spelling ' + suffix, secCik: originalIssuer.secCik,
 } })
 assert.equal((await request(otherClassPath)).issuerId, originalIssuer.issuerId)
@@ -591,8 +594,8 @@ const annualQuery = '?source=MANUAL&currency=USD&from=2024-12-31&to=2024-12-31'
 const before = (await request(fundamentalsPath + annualQuery)).items[0]
 const shareEdit = { source: 'MANUAL', scope: 'SHARE', expectedRevision: before.shareRevision,
   periods: [{ ...annualFundamentals, revenue: '999999', eps: '12' }] }
-await request(fundamentalsPath, { method: 'PUT', body: shareEdit })
-await request(fundamentalsPath, { method: 'PUT', body: shareEdit, status: 409 })
+await request(fundamentalsPath, { method: 'POST', body: shareEdit })
+await request(fundamentalsPath, { method: 'POST', body: shareEdit, status: 409 })
 const after = (await request(fundamentalsPath + annualQuery)).items[0]
 assert.equal(after.companyRevision, before.companyRevision)
 assert.equal(after.eps, '12')
@@ -616,17 +619,20 @@ console.log('Issuer identity, class isolation, revision checks and consistent qu
 console.log('Roles, private ledger and watchlist, shared prices and portfolio P/E comparison passed')
 
 await checkMarketEvents(request, assertDecimals, memberSession)
+await checkApi(request, { adminSession, memberSession, member, portfolioPath, instrumentId })
 
-await request(`${authPath}/logout`, { method: 'POST', status: [200, 204], session: memberSession })
-await request(`${authPath}/me`, { status: 401, session: memberSession })
+await request('/api/v1/sessions/current', { method: 'DELETE', status: 204, session: memberSession })
+await request('/api/v1/users/me', { status: 401, session: memberSession })
 await request(memberTransactions, { status: 401, session: memberSession })
-const login = await request(`${authPath}/login`, {
-  method: 'POST', body: secondCredentials, session: null, withHeaders: true,
+const login = await request('/api/v1/sessions', {
+  method: 'POST', body: secondCredentials, session: null, withHeaders: true, status: 201,
 })
+assert.equal(new URL(login.headers.get('location')).pathname, '/api/v1/sessions/current')
 assert.deepEqual(login.data, member)
 const newSession = sessionCookie(login.headers)
 assert.equal(newSession === memberSession, false, 'Login must issue a new session token')
-assert.deepEqual(await request(`${authPath}/me`, { session: newSession }), member)
-await request(`${authPath}/logout`, { method: 'POST', status: [200, 204], session: newSession })
-await request(`${authPath}/logout`, { method: 'POST', status: [200, 204] })
+assert.deepEqual(await request('/api/v1/users/me', { session: newSession }), member)
+assert.deepEqual(await request('/api/v1/sessions/current', { session: newSession }), member)
+await request('/api/v1/sessions/current', { method: 'DELETE', status: 204, session: newSession })
+await request('/api/v1/sessions/current', { method: 'DELETE', status: 204 })
 console.log('Logout revoked the session and login issued a new token')

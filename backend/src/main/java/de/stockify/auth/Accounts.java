@@ -11,10 +11,13 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
+
+import static de.stockify.shared.Jdbc.*;
 
 @ApplicationScoped
 class Accounts {
@@ -36,44 +39,112 @@ class Accounts {
         this.database = database;
     }
 
+    record UserCreation(String email, String password, Role role) {}
+    record UserUpdate(String email, Role role) {}
+
     Login register(String email, String password, String previousToken) {
         String normalized = email(email);
+        String hash = passwordHash(password);
+        return changeUsers(null, connection -> {
+            Role role = firstAccount(connection) ? Role.ADMIN : Role.USER;
+            return newSession(connection, insertUser(connection, normalized, hash, role), previousToken);
+        });
+    }
+
+    User provision(UUID actor, UserCreation input) {
+        if (input == null) throw ApiProblem.badRequest("User details are required.");
+        String normalized = email(input.email());
+        String hash = passwordHash(input.password());
+        Role role = input.role() == null ? Role.USER : input.role();
+        return changeUsers(actor, connection -> insertUser(connection, normalized, hash, role));
+    }
+
+    private static String passwordHash(String password) {
         if (password == null || password.length() < 12 || password.length() > 128) {
             throw ApiProblem.badRequest("Use a password of 12 to 128 characters.");
         }
-        String hash = PasswordHash.create(password);
+        return PasswordHash.create(password);
+    }
+
+    private static User insertUser(Connection connection, String email, String hash, Role role) throws SQLException {
+        UUID id = UUID.randomUUID();
+        User user = new User(id, email, role, "depot-" + id);
+        update(connection, """
+                INSERT INTO "user" (id, email, password_hash, role, portfolio_id) VALUES (?, ?, ?, ?, ?)
+                """, id, email, hash, role.name(), user.portfolioId());
+        update(connection, """
+                INSERT INTO portfolio (id, name, base_currency_id, owner_id)
+                VALUES (?, 'Trade Republic', resolve_currency('EUR'), ?)
+                """, user.portfolioId(), id);
+        return user;
+    }
+
+    private static final String USERS = """
+            SELECT id, email, role, portfolio_id FROM "user"
+            """;
+
+    List<User> users(int offset, int limit) {
+        if (offset < 0 || limit < 1 || limit > 1000) throw ApiProblem.badRequest("Invalid user page.");
+        return rows(database, USERS + " ORDER BY email LIMIT ? OFFSET ?", Accounts::user, limit, offset);
+    }
+
+    User get(UUID id) {
+        return withConnection(connection -> findUser(connection, id));
+    }
+
+    private static User findUser(Connection connection, UUID id) throws SQLException {
+        try (var statement = query(connection, USERS + " WHERE id = ?", id);
+             var result = statement.executeQuery()) {
+            if (!result.next()) throw ApiProblem.notFound("User not found.");
+            return user(result);
+        }
+    }
+
+    User replace(UUID actor, UUID id, UserUpdate input) {
+        if (actor.equals(id)) throw ApiProblem.forbidden("Cannot edit your own account here.");
+        if (input == null || input.role() == null) throw ApiProblem.badRequest("Email and role are required.");
+        String normalized = email(input.email());
+        return changeUsers(actor, connection -> {
+            User previous = findUser(connection, id);
+            if (previous.email().equals(normalized) && previous.role() == input.role()) return previous;
+            update(connection, "UPDATE \"user\" SET email = ?, role = ? WHERE id = ?", normalized, input.role().name(), id);
+            update(connection, "DELETE FROM sessions WHERE user_id = ?", id);
+            update(connection, "DELETE FROM access_token WHERE user_id = ?", id);
+            return new User(id, normalized, input.role(), previous.portfolioId());
+        });
+    }
+
+    void delete(UUID actor, UUID id) {
+        if (actor.equals(id)) throw ApiProblem.forbidden("Cannot delete your own account.");
+        changeUsers(actor, connection -> {
+            User user = findUser(connection, id);
+            // The default-portfolio FK is deferred. Any activity or extra portfolio blocks this transaction.
+            update(connection, "DELETE FROM portfolio WHERE owner_id = ? AND id = ?", id, user.portfolioId());
+            update(connection, "DELETE FROM \"user\" WHERE id = ?", id);
+            return null;
+        });
+    }
+
+    private <T> T changeUsers(UUID actor, Query<T> operation) {
         return withConnection(connection -> {
             connection.setAutoCommit(false);
             try {
-                // Exactly one account becomes the initial administrator, even with concurrent signups.
+                // Serialize first registration and admin changes. Two admins cannot demote each other concurrently.
                 try (var lock = connection.prepareStatement("SELECT pg_advisory_xact_lock(930114256)")) {
                     lock.execute();
                 }
-                boolean first = firstAccount(connection);
-                var id = UUID.randomUUID();
-                var user = new User(id, normalized, first ? Role.ADMIN : Role.USER, "depot-" + id);
-                try (var insert = connection.prepareStatement("""
-                        INSERT INTO "user" (id, email, password_hash, role, portfolio_id)
-                        VALUES (?, ?, ?, ?, ?) ON CONFLICT (email) DO NOTHING
-                        """)) {
-                    insert.setObject(1, id);
-                    insert.setString(2, normalized);
-                    insert.setString(3, hash);
-                    insert.setString(4, user.role().name());
-                    insert.setString(5, user.portfolioId());
-                    if (insert.executeUpdate() == 0) throw ApiProblem.conflict("This email address is already registered.");
+                if (actor != null && findUser(connection, actor).role() != Role.ADMIN) {
+                    throw ApiProblem.forbidden("Administrator access is required.");
                 }
-                try (var portfolio = connection.prepareStatement("""
-                        INSERT INTO portfolio (id, name, base_currency_id, owner_id) VALUES (?, 'Trade Republic', resolve_currency('EUR'), ?)
-                        """)) {
-                    portfolio.setString(1, user.portfolioId());
-                    portfolio.setObject(2, id);
-                    portfolio.executeUpdate();
-                }
-                Login login = newSession(connection, user, previousToken);
+                T result = operation.run(connection);
                 connection.commit();
-                return login;
-            } catch (RuntimeException | SQLException error) {
+                return result;
+            } catch (SQLException error) {
+                connection.rollback();
+                if ("23505".equals(error.getSQLState())) throw ApiProblem.conflict("This email address is already registered.");
+                if ("23503".equals(error.getSQLState())) throw ApiProblem.conflict("This account still owns data or is referenced by history.");
+                throw error;
+            } catch (RuntimeException error) {
                 connection.rollback();
                 throw error;
             }
@@ -88,7 +159,7 @@ class Accounts {
             try {
                 User user;
                 try (var statement = connection.prepareStatement("""
-                        SELECT id, email, role, portfolio_id, password_hash FROM "user" WHERE email = ?
+                        SELECT id, email, role, portfolio_id, password_hash FROM "user" WHERE email = ? FOR SHARE
                         """)) {
                     statement.setString(1, normalized);
                     try (var result = statement.executeQuery()) {
@@ -182,6 +253,10 @@ class Accounts {
 
     private static byte[] tokenHash(String token) {
         if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) return null;
+        return digest(token);
+    }
+
+    static byte[] digest(String token) {
         try {
             return MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII));
         } catch (NoSuchAlgorithmException error) {
@@ -196,7 +271,7 @@ class Accounts {
         }
     }
 
-    private static User user(ResultSet result) throws SQLException {
+    static User user(ResultSet result) throws SQLException {
         return new User(result.getObject("id", UUID.class), result.getString("email"),
                 Role.valueOf(result.getString("role")), result.getString("portfolio_id"));
     }

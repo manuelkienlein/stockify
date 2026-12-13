@@ -39,7 +39,7 @@ test('manual foreign trades submit exact units and prices plus an explicit settl
     }
     await api.add({ ...trade, foreign })
     await api.add(trade)
-    assert.equal(requests[0]?.path, '/api/v1/portfolios/fx-test/transactions/foreign')
+    assert.equal(requests[0]?.path, '/api/v1/portfolios/fx-test/foreign-transactions')
     assert.equal(requests[0]?.body.eurPerUnit, '0.901234567890123456')
     assert.deepEqual(requests[0]?.body.booking, { ...requests[1]?.body, currency: 'USD', ...exact })
     assert.equal(requests[1]?.path, '/api/v1/portfolios/fx-test/transactions')

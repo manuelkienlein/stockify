@@ -1,12 +1,12 @@
 package de.stockify.synchronization;
 
 import de.stockify.auth.AccountContext;
+import de.stockify.auth.TokenAccess;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 
-import static de.stockify.catalog.CatalogService.*;
-
+@TokenAccess(TokenAccess.Area.CATALOG)
 @Path("/api/v1/catalog")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)
@@ -20,11 +20,9 @@ public class CatalogSyncResource {
         this.account = account;
     }
 
-    @POST
-    @Path("instruments/{id}/sync")
+    @POST @Path("instruments/{id}/sync-runs")
     public MarketSync.Run sync(@PathParam("id") String id) {
         account.requireAdmin();
         return sync.runConfigured(id);
     }
-
 }

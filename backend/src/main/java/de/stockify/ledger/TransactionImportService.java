@@ -56,6 +56,10 @@ class TransactionImportService {
         return repository.withConnection(connection -> importBatch(connection, portfolioId, body, true, null));
     }
 
+    public ImportBatch batch(String portfolioId, UUID id) {
+        return repository.withConnection(connection -> batches.batch(connection, portfolioId, id));
+    }
+
     public List<ImportBatch> imports(String portfolioId, int limit, int offset) {
         LedgerService.checkPage(limit, offset);
         return repository.withConnection(connection -> {

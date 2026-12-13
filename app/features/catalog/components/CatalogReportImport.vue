@@ -10,7 +10,6 @@ const props = defineProps<{ id: string; knownCik?: string }>()
 const emit = defineEmits<{ imported: [report: FinancialPeriod] }>()
 const apiBase = useApiBase()
 const api = catalogClient(apiBase)
-const path = computed(() => '/api/v1/instruments/' + encodeURIComponent(props.id) + '/fundamentals')
 const provider = ref<'SEC' | 'EODHD'>('SEC')
 const cik = ref('')
 const preview = ref<Preview>()
@@ -40,8 +39,8 @@ async function fetchReports() {
   clearPreview()
   busy.value = 'preview'
   try {
-    const result = await api<Preview>(path.value + '/import-preview', {
-      method: 'POST',
+    const result = await api('previewReportImport', {
+      path: { instrumentId: props.id },
       body: { provider: provider.value, cik: provider.value === 'SEC' ? cik.value || props.knownCik : undefined },
     })
     preview.value = result
@@ -61,8 +60,8 @@ async function saveReports() {
     const { previewId, source } = preview.value
     const rows = preview.value.periods.filter((row) => selected.value.includes(periodKey(row)))
     const periods = rows.map(({ fiscalYear, fiscalPeriod, currency }) => ({ fiscalYear, fiscalPeriod, currency }))
-    const { upserted } = await api<{ upserted: number }>(path.value + '/import', {
-      method: 'POST',
+    const { upserted } = await api('createReportImport', {
+      path: { instrumentId: props.id },
       body: { previewId, periods },
     })
     clearPreview()

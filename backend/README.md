@@ -14,46 +14,53 @@ Der [Compose-Schnellstart](../README.md#mit-docker-compose-starten) startet die 
 
 ## REST-API
 
-Alle fachlichen Endpunkte beginnen mit `/api/v1`. Nach Anmeldung oder Registrierung liefert `/auth/me` die Standard-Depot-ID des Kontos. Verwende diese für `{portfolioId}`. Browser- und CLI-Clients senden für Änderungen `X-Stockify-Request: 1` sowie das HttpOnly-Sitzungscookie. Der Marktdatenabgleich verwendet seine eigene Bearer-Authentifizierung.
+Die [OpenAPI-Beschreibung](src/main/resources/META-INF/openapi.json) definiert die Schnittstelle unter `/api/v1`. Der [Leitfaden für externe Systeme](../docs/api.md) zeigt Anmeldung, Token-Ausstellung, Abfragen und Buchungen. Die folgenden Pfade sind relativ zu `/api/v1`. Für `{portfolioId}` liefert `GET /users/me` das Standarddepot.
 
 | Methode und Pfad | Funktion |
 |---|---|
-| `POST /auth/register`, `POST /auth/login` | Konto erstellen oder anmelden |
-| `GET /auth/me`, `POST /auth/logout` | Angemeldetes Konto lesen oder Sitzung beenden |
+| `POST /registrations`, `POST /sessions` | Eigenes Konto registrieren oder anmelden |
+| `GET`, `POST /users`, `GET`, `PUT`, `DELETE /users/{userId}` | Als Admin Nutzer verwalten, ohne die eigene Sitzung zu wechseln. Für Tokens ist `USER_ADMIN` erforderlich. |
+| `GET /users/me`, `DELETE /sessions/current` | Angemeldetes Konto lesen oder Sitzung beenden |
+| `GET`, `POST /users/me/access-tokens`, `GET`, `DELETE /users/me/access-tokens/{tokenId}` | In der Kontositzung persönliche Tokens auflisten, ausstellen, abrufen und widerrufen |
 | `GET`, `POST /portfolios` | Depots auflisten oder anlegen |
 | `GET /portfolios/{portfolioId}` | Depot und Basiswährung lesen |
 | `GET`, `POST /portfolios/{portfolioId}/transactions` | Buchungen filtern oder manuell erfassen. `GET` unterstützt `from`, `to`, `type`, `instrumentId`, `q`, `limit`, `offset` und `newestFirst` (Standard `false`). |
 | `GET /portfolios/{portfolioId}/transactions/overview` | Anzahl, Volumina, Erträge, früheste Buchung, Jahre und Instrument-IDs aller aktiven Buchungen im Depot |
-| `POST /portfolios/{portfolioId}/transactions/foreign` | Fremdwährungsbuchung mit Originalwerten und verbindlichem Abrechnungskurs anlegen |
+| `POST /portfolios/{portfolioId}/foreign-transactions` | Fremdwährungsbuchung mit Originalwerten und verbindlichem Abrechnungskurs anlegen |
 | `GET /portfolios/{portfolioId}/corporate-actions` | Splitvorschläge, Vorbestand, Zielbestand und Buchungsstatus lesen |
-| `POST /portfolios/{portfolioId}/corporate-actions/{actionId}/apply` | Split mit geprüftem Vorbestand buchen |
+| `PUT /portfolios/{portfolioId}/corporate-actions/{actionId}/booking` | Split mit geprüftem Vorbestand buchen |
 | `GET`, `POST /catalog/corporate-actions`, `DELETE /catalog/corporate-actions/{id}` | Splits lesen, als Admin anlegen oder ungenutzte Einträge entfernen |
 | `GET`, `POST /catalog/fx-rates` | Wechselkurse lesen und als Admin pro Währung, Datum und Quelle pflegen |
 | `GET`, `DELETE /portfolios/{portfolioId}/transactions/{id}` | Buchung lesen oder aus dem aktiven Buch ausbuchen |
-| `POST /portfolios/{portfolioId}/transactions/{id}/void` | Buchung stornieren, optional mit `{"reason":"Doppelte Erfassung"}` bis 500 Zeichen |
-| `POST /portfolios/{portfolioId}/imports/preview` | Normalisierte Buchungen prüfen |
+| `POST /portfolios/{portfolioId}/transactions/{id}/cancellations` | Buchung stornieren, optional mit `{"reason":"Doppelte Erfassung"}` bis 500 Zeichen |
+| `POST /portfolios/{portfolioId}/import-previews` | Normalisierte Buchungen prüfen |
 | `GET`, `POST /portfolios/{portfolioId}/imports` | Importläufe abrufen oder einen Import speichern |
+| `GET /portfolios/{portfolioId}/imports/{id}`, `POST /portfolios/{portfolioId}/imports/{id}/attempts` | Status prüfen oder nach einer Zuordnung ausstehende Buchungen übernehmen |
 | `GET /portfolios/{portfolioId}/summary` | Cash, Positionen, FIFO-Ergebnisse und Bewertung zum Stichtag |
 | `GET /portfolios/{portfolioId}/history?from=2025-12-31&to=2026-03-31` | Tägliche Depotwerte mit Rendite, Drawdown und Kennzeichnung von Datenlücken |
 | `GET /portfolios/{portfolioId}/reports` | Jahresvergleich mit Stichtagsvermögen, Wertänderung, Ein- und Auszahlungen, Kursgewinn/-verlust, Rendite und Steuern |
 | `GET /portfolios/{portfolioId}/reports/{year}` | Gebuchte Jahres- und Monatsergebnisse mit realisierten Trades |
 | `GET`, `POST /instruments` | Instrumente abfragen oder als Admin erfassen |
-| `POST /instruments/lookup` | Katalogeinträge für 1 bis 500 exakte IDs als JSON-Array lesen. Die Abfrage benötigt wie alle POST-Anfragen den Header `X-Stockify-Request: 1`. |
+| `POST /instruments/lookup` | Katalogeinträge für 1 bis 500 exakte IDs als JSON-Array lesen. Bei Cookie-Anmeldung benötigt die Abfrage den Header `X-Stockify-Request: 1`. |
+| `GET`, `POST /catalog/instruments`, `GET`, `PUT`, `DELETE /catalog/instruments/{id}` | Vollständige Instrumentenprofile suchen und pflegen |
+| `GET`, `POST /catalog/organizations`, `GET`, `PUT`, `DELETE /catalog/organizations/{id}` | Gesellschaften über eine öffentliche UUID verwalten |
+| `GET`, `POST /catalog/{sammlung}`, `GET`, `PUT`, `DELETE /catalog/{sammlung}/{code}` | [Katalog pflegen](../docs/api.md#katalog-pflegen) für `currencies`, `countries`, `sectors`, `industries`, `providers` und `exchanges` |
+| `POST /catalog/instruments/{id}/identifier-mappings`, `POST /catalog/instruments/{id}/sync-runs` | Brokerkennung zuordnen oder Kurse abrufen |
 | `GET /instruments/{id}` | Instrument lesen |
 | `GET`, `POST /instruments/{id}/prices` | Gemeinsame Kursreihen lesen. Mit `preferred=true` je Währung und Tag den bevorzugten Feed wählen. Admins können manuelle und Anbieterkurse speichern. |
-| `GET`, `POST`, `PUT /instruments/{id}/fundamentals` | Jahres- und Quartalskennzahlen lesen oder als Admin speichern |
+| `GET`, `POST /instruments/{id}/fundamentals` | Jahres- und Quartalskennzahlen lesen oder als Admin speichern |
 | `GET /instruments/{id}/fundamentals/history?year=2024&period=FY&currency=EUR&source=MANUAL` | Als Admin die Fassungen beider Berichtsteile mit Herkunft und Belegen abrufen |
-| `POST /instruments/{id}/fundamentals/import-preview` | Unternehmenszahlen vom Anbieter abrufen und als Admin prüfen |
-| `POST /instruments/{id}/fundamentals/import` | Als Admin ausgewählte Berichte aus der Vorschau speichern |
+| `POST /instruments/{id}/fundamentals/import-previews` | Unternehmenszahlen vom Anbieter abrufen und als Admin prüfen |
+| `POST /instruments/{id}/fundamentals/imports` | Als Admin ausgewählte Berichte aus der Vorschau speichern |
 | `GET /catalog/exchange/templates.zip` | CSV-Vorlagen für alle Marktdatenarten |
 | `POST /catalog/exchange/export/{format}` | Auswahl als `zip` oder `csv` herunterladen |
 | `POST /catalog/exchange/import/{format}` | Marktdaten als `zip` oder `csv` einlesen. `?preview=true` prüft ohne Übernahme. |
-| `GET /admin/market-data`, `GET`, `POST /admin/market-data/run` | Als Admin Datenstand prüfen, Sammelabruf starten und verfolgen |
+| `GET /admin/market-data`, `POST /admin/market-data/runs`, `GET /admin/market-data/runs/{runId}` | Als Admin Datenstand prüfen, Sammelabruf starten und verfolgen |
 | `GET`, `POST /instruments/{id}/market-sync` | Status und manueller EODHD-Abgleich für konfigurierte Instrumente |
 | `GET /portfolios/{portfolioId}/watchlist` | Beobachtete Instrumente abrufen |
 | `PUT`, `DELETE /portfolios/{portfolioId}/watchlist/{instrumentId}` | Instrument auf die Watchlist setzen oder entfernen |
 
-Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa `"123.45"`. Die Buchungsbeträge sind positiv und der Buchungstyp bestimmt das Vorzeichen. Beim Split beschreibt die Stückzahl eine vorzeichenbehaftete Bestandsänderung. Gebühren sind eigene Buchungen oder Teil einer Handelsbuchung. Die Weboberfläche archiviert die Originaldatei nach Bestätigung über `POST /portfolios/{portfolioId}/imports/upload?filename=…` als Binärdaten. Beim Buchen übergibt sie normalisierte JSON-Daten und die erhaltene `uploadId`.
+Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa `"123.45"`. Die Buchungsbeträge sind positiv und der Buchungstyp bestimmt das Vorzeichen. Beim Split beschreibt die Stückzahl eine vorzeichenbehaftete Bestandsänderung. Gebühren sind eigene Buchungen oder Teil einer Handelsbuchung. Die Weboberfläche archiviert die Originaldatei nach Bestätigung über `POST /portfolios/{portfolioId}/uploads?filename=…` als Binärdaten. Beim Buchen übergibt sie normalisierte JSON-Daten und die erhaltene `uploadId`.
 
 ## Datenmodell und Berechnung
 
@@ -71,11 +78,12 @@ Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa
 
 V13 übernimmt bekannte Namen und Codes wie Deutschland und DE in denselben Länderdatensatz. Für nicht zuordenbare Länder bleibt der Code offen. Das ZIP enthält portable Codes, für individuelle Freitexte bleibt der ursprüngliche Name erhalten. Ab V14 speichern Fachtabellen nur die Währungs-ID. API und ZIP lesen den Code aus dem Währungsstamm.
 
-Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](../docs/Stockify-Schema-Audit.pdf) beschreiben den Ausgangsstand V14. Die folgende Übersicht berücksichtigt die Migrationen bis V23.
+Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](../docs/Stockify-Schema-Audit.pdf) beschreiben den Ausgangsstand V14. Die folgende Übersicht berücksichtigt die Migrationen bis V25.
 
 | Tabellen | Aufgabe |
 | --- | --- |
 | `"user"`, `sessions` | Konto, Standarddepot und Anmeldesitzungen |
+| `access_token` | Persönliche API-Zugänge mit Name, Inhaber, Berechtigungsbereich, Hash und Ablaufzeit |
 | `import_batch` | Ein Datensatz je Depot-Upload mit Eingangszeit, Originaldatei (`bytea`), Status und Ergebniszählern. Offene Buchungen bleiben bis zum Fortsetzen in `pending_payload`. Alte und reine JSON-Importe haben keine Originaldatei. |
 | `import_instrument_match` | Zuordnung eines im konkreten Import fehlenden Wertpapiers. Die Import-ID bindet sie an das Depot. |
 | `instrument_broker_alias` | Dauerhafte Übersetzung einer Brokerkennung ohne ISIN in ein Kataloginstrument. Weitere Importe verwenden die bereits bestätigte Zuordnung. |
@@ -89,7 +97,7 @@ Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](..
 | `report_revision`, `company_figures`, `share_figures` | Fortlaufende Fassungen, Veröffentlichungs- und Erfassungszeit, Herkunft, Bearbeiter bei manuellen Änderungen sowie verfügbare Belege. Die Beträge bleiben exakte Dezimalwerte. |
 | `api_report_sync`, `api_eodhd_feed`, `api_eodhd_quota` | Letzter erfolgreicher Berichtsabruf je Instrument und Quelle sowie Feed-Konfiguration und gemeinsam genutztes EODHD-Kontingent. |
 
-### Upgrade auf V23
+### Upgrade auf V25
 
 1. Vor dem Versionswechsel alle schreibenden Instanzen einschließlich Zeitplänen anhalten. [Dump erstellen und Wiederherstellung testen](#backup-und-wiederherstellung). Vor dem Wechsel von V11 auf V12 müssen die privaten Altkurse in der bisherigen Admin-Oberfläche geprüft sein.
 2. Auf einer V14-Kopie die [zehn Bestandsprüfungen](../docs/Stockify-V14-Pruefungen.sql) ausführen. Die Datei erwartet die V14-Spalten. Unvereinbare Periodenenden, abweichende Importquellen und doppelte aktive Importreferenzen vor dem Upgrade klären. Bei mehrfach belegten CIKs vor dem Upgrade festhalten, zu welcher Gesellschaft die jeweilige Kennung gehört. Ältere Depots ohne Eigentümer gezielt zuordnen. Danach lässt sich die zunächst nur für neue oder geänderte Zeilen geltende Regel mit `ALTER TABLE portfolio VALIDATE CONSTRAINT portfolio_owner_required` validieren.
@@ -100,7 +108,9 @@ Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](..
 7. V21 gibt der schreibgeschützten Archivtabelle den Namen `financial_report`. Eigene SQL-Abfragen, die ab V18 über `financial_report` aktuelle Berichte gelesen haben, müssen nun `financial_report_export` verwenden.
 8. V22 ergänzt die Sektoren „Zyklischer Konsum“ (`CONSUMER_DISCRETIONARY`) und „Nichtzyklischer Konsum“ (`CONSUMER_STAPLES`). Bereits automatisch angelegte Einträge erhalten ihren Code bzw. Anzeigenamen unter derselben ID. Falls Code und Name schon zu verschiedenen Einträgen gehören, bleiben beide erhalten. Der allgemeine Sektor `CONSUMER` bleibt unverändert.
 9. V23 bleibt für bereits migrierte Installationen erhalten. Der CSV-Austausch nutzt weder die Instrumenten-UUID noch die Aliastabelle.
-10. Die Anwendung erst nach erfolgreicher Probe mit der neuen Version produktiv starten und Schreibzugriffe wieder öffnen. Für den Rückweg vor Freigabe den geprüften Dump mit der dazu passenden Backend-Version verwenden. Nach neuen Buchungen oder Revisionen zunächst die neuen Daten sichern und die zwischenzeitlichen Änderungen abgleichen. Eine ältere Sicherung allein enthält diese Änderungen nicht.
+10. V24 legt die Tabelle `access_token` an. Bestehende Sitzungen und Konten bleiben unverändert. Es werden keine Tokens automatisch ausgestellt.
+11. V25 erlaubt die neue Berechtigung `USER_ADMIN`. Bestehende Tokens behalten ihre Rechte.
+12. Die Anwendung erst nach erfolgreicher Probe mit der neuen Version produktiv starten und Schreibzugriffe wieder öffnen. Für den Rückweg vor Freigabe den geprüften Dump mit der dazu passenden Backend-Version verwenden. Nach neuen Buchungen oder Revisionen zunächst die neuen Daten sichern und die zwischenzeitlichen Änderungen abgleichen. Eine ältere Sicherung allein enthält diese Änderungen nicht.
 
 Die Tabelle `financial_report` bewahrt den Stand vor der Einführung der Berichtsrevisionen einschließlich des ursprünglichen Erstellungsdatums. Die Sicht `reported_fundamentals_archive` ordnet diese Archivwerte den heute verknüpften Aktien zu. Für aktuelle Werte je Aktie bleibt `reported_fundamentals` zuständig.
 
@@ -178,7 +188,7 @@ WHERE u.email = 'nutzer@example.org'
 ORDER BY i.name;
 ```
 
-Der API-Endpunkt `GET /portfolios/{portfolioId}/stock-comparison` verwendet dieselbe Funktion mit der authentifizierten Benutzer-ID. Schreibzugriffe auf `/catalog/instruments/{id}`, Bewertungen und Zuordnungen verlangen eine Admin-Sitzung. SQL-Direktzugriffe benötigen eine separat berechtigte Datenbankverbindung.
+Der API-Endpunkt `GET /portfolios/{portfolioId}/stock-comparison` verwendet dieselbe Funktion mit der authentifizierten Benutzer-ID. Schreibzugriffe auf `/catalog/instruments/{id}`, Bewertungen und Zuordnungen verlangen eine Admin-Sitzung oder ein persönliches Token mit `CATALOG_WRITE`. SQL-Direktzugriffe benötigen eine separat berechtigte Datenbankverbindung.
 
 ## Unternehmensberichte per API importieren
 
@@ -252,7 +262,7 @@ python3 backend/scripts/check-catalog-exchange.py
 
 Für einen direkten Lauf ohne Docker kann `STOCKIFY_TEST_DB=stockify_test_migration` auf eine bereits angelegte isolierte PostgreSQL-Datenbank zeigen. Der Migrationstest baut darin ein eigenes Schema mit befüllten Altversionen auf und rollt die Transaktion zurück. Die HTTP-Tests akzeptieren `STOCKIFY_API_URL` für einen lokalen Quarkus-Server, etwa `http://127.0.0.1:18086`. Dafür eine eigene leere Testdatenbank mit `STOCKIFY_JDBC_URL` konfigurieren. Die HTTP-Tests ändern auch gemeinsame Katalogdaten.
 
-Der API-Test legt separate Depots mit synthetischen Testbuchungen an und ruft `check-market-events.mjs` für Fremdwährungsabrechnung, Stichtagsbewertung, Splitkonkurrenz, Reverse Splits und Brokerduplikate auf. Der enthaltene GitHub-Actions-Workflow führt Frontend- und Backend-Prüfungen, Docker-Smoke-Test und Wiederherstellungsprobe in einer temporären Umgebung aus.
+Der [Verwaltungstest](scripts/check-administration.mjs) prüft Nutzer- und Katalogpflege, abgewiesene Löschungen und den Widerruf von Zugängen. Der API-Test vergleicht den veröffentlichten OpenAPI-Vertrag mit der Projektdatei und prüft Ausstellung, Berechtigungen und Widerruf von Tokens. Er legt separate Depots mit synthetischen Testbuchungen an und ruft `check-market-events.mjs` für Fremdwährungsabrechnung, Stichtagsbewertung, Splitkonkurrenz, Reverse Splits und Brokerduplikate auf. Der enthaltene GitHub-Actions-Workflow führt Frontend- und Backend-Prüfungen, Docker-Smoke-Test und Wiederherstellungsprobe in einer temporären Umgebung aus.
 
 ## Katalog zwischen Instanzen übertragen
 
@@ -332,7 +342,7 @@ Beim Import genügen `industry_name,sector_name`. Beide Codes dürfen auch als S
 
 ### API
 
-Alle Endpunkte erfordern eine Admin-Sitzung. POST-Anfragen unter `/api/v1` benötigen zusätzlich `X-Stockify-Request: 1`. Über Nuxt beginnt der Pfad mit `/backend/api/v1`.
+Alle Endpunkte erfordern eine Admin-Sitzung oder ein persönliches Token mit `CATALOG_WRITE`. POST-Anfragen mit Sitzungscookie benötigen zusätzlich `X-Stockify-Request: 1`. Über Nuxt beginnt der Pfad mit `/backend/api/v1`.
 
 `POST /catalog/exchange/export/csv` exportiert eine Datenart. Für ein Paket mit mehreren Datenarten unterstützt `POST /catalog/exchange/export/zip` beispielsweise diese Auswahl.
 

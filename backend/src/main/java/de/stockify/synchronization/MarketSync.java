@@ -27,7 +27,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
-import org.eclipse.microprofile.openapi.annotations.media.Schema;
 
 import static de.stockify.marketdata.MarketModels.FundamentalsBatchInput;
 import static de.stockify.marketdata.MarketModels.InstrumentKind;
@@ -271,10 +270,10 @@ public class MarketSync {
             LocalDate from,
             LocalDate to,
             Instant startedAt,
-            @Schema(nullable = true) Instant finishedAt,
+            Instant finishedAt,
             int pricesUpserted,
             int fundamentalsUpserted,
-            @Schema(nullable = true) Failure failure) {}
+            Failure failure) {}
 
     public record Status(String instrumentId, String symbol, String source, String quoteCurrency,
                          boolean fundamentalsEnabled, Run lastRun) {}

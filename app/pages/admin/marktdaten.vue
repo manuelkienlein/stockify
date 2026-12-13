@@ -10,8 +10,6 @@ const { items: assets, error: catalogIssue } = useAdminCatalogList()
 const { currencies, loadCurrencies } = useCurrencyCodes()
 const api = catalogClient(apiBase)
 const toast = useToast()
-const actionsPath = '/api/v1/catalog/corporate-actions'
-const ratesPath = '/api/v1/catalog/fx-rates'
 const today = new Date().toLocaleDateString('sv-SE')
 const split = reactive({ instrumentId: '', exDate: today, newUnits: 2, oldUnits: 1 })
 const rate = reactive({ currency: 'USD', date: today, value: '' })
@@ -27,11 +25,11 @@ const foreign = computed(() => currencies.value.filter((code) => code !== 'EUR')
 async function readRates() {
   const currency = rate.currency
   rates.value = []
-  const rows = await api<Rate[]>(ratesPath, { query: { currency } })
+  const rows = await api('listFxRates', { query: { currency } })
   if (currency === rate.currency) rates.value = rows
 }
 async function readActions() {
-  actions.value = await api<Action[]>(actionsPath)
+  actions.value = await api('listCorporateActions', {})
 }
 async function run(work: () => Promise<unknown>) {
   if (busy.value) return
@@ -57,8 +55,7 @@ watch(
 )
 
 async function saveSplit() {
-  const { changed } = await api<{ changed: number }>(actionsPath, {
-    method: 'POST',
+  const { changed } = await api('createCorporateAction', {
     body: { ...split, source: 'MANUAL' },
   })
   toast.add({ title: changed ? 'Split zur Prüfung freigegeben' : 'Split bereits vorhanden' })
@@ -67,7 +64,7 @@ async function saveSplit() {
 function remove(action: Action) {
   if (!window.confirm(`Split für ${action.name} vom ${longDate(action.exDate)} entfernen?`)) return
   run(async () => {
-    await api(actionsPath + '/' + action.id, { method: 'DELETE' })
+    await api('deleteCorporateAction', { path: { id: action.id } })
     await readActions()
   })
 }
@@ -77,8 +74,7 @@ async function saveRate() {
     issue.value = 'Gib einen positiven Wechselkurs in EUR je Einheit an.'
     return
   }
-  const { changed } = await api<{ changed: number }>(ratesPath, {
-    method: 'POST',
+  const { changed } = await api('upsertFxRates', {
     body: { currency: rate.currency, source: 'MANUAL', rates: [{ date: rate.date, eurPerUnit }] },
   })
   toast.add({ title: changed ? 'Wechselkurs gespeichert' : 'Wechselkurs unverändert' })

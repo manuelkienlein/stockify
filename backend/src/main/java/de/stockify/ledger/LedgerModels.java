@@ -6,7 +6,6 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
-import org.eclipse.microprofile.openapi.annotations.media.Schema;
 
 public final class LedgerModels {
     private LedgerModels() {
@@ -43,7 +42,7 @@ public final class LedgerModels {
             String currency,
             BigDecimal amount,
             BigDecimal fee,
-            @Schema(nullable = true) BigDecimal unitPrice,
+            BigDecimal unitPrice,
             BigDecimal eurPerUnit) {}
     public record Split(
             UUID actionId,
@@ -55,28 +54,28 @@ public final class LedgerModels {
             String beforeUnits,
             String afterUnits,
             String state,
-            @Schema(nullable = true) UUID entryId) {}
+            UUID entryId) {}
     public record ApplySplit(BigDecimal expectedUnits) {}
 
     public record Entry(
             UUID id,
             long sequence,
             String portfolioId,
-            @Schema(nullable = true) String instrumentId,
+            String instrumentId,
             LocalDate date,
-            @Schema(nullable = true) OffsetDateTime timestamp,
+            OffsetDateTime timestamp,
             BookingType type,
             BigDecimal amount,
             BigDecimal fee,
-            @Schema(nullable = true) BigDecimal quantity,
-            @Schema(nullable = true) BigDecimal unitPrice,
+            BigDecimal quantity,
+            BigDecimal unitPrice,
             String currency,
             Source source,
-            @Schema(nullable = true) String externalReference,
-            @Schema(nullable = true) String note,
-            @Schema(nullable = true) UUID importBatchId,
-            @Schema(nullable = true) Settlement settlement,
-            @Schema(nullable = true) UUID corporateActionId) {
+            String externalReference,
+            String note,
+            UUID importBatchId,
+            Settlement settlement,
+            UUID corporateActionId) {
         EntryInput input() {
             return new EntryInput(instrumentId, date, timestamp, type, amount, fee, quantity, unitPrice,
                 currency, externalReference, note);
@@ -91,7 +90,7 @@ public final class LedgerModels {
             BigDecimal buys,
             BigDecimal sales,
             BigDecimal income,
-            @Schema(nullable = true) LocalDate firstBookingDate,
+            LocalDate firstBookingDate,
             List<Integer> years,
             List<String> instrumentIds) {}
 
@@ -110,10 +109,10 @@ public final class LedgerModels {
             int added,
             int duplicates,
             int conflicts,
-            @Schema(nullable = true) UUID batchId,
+            UUID batchId,
             List<String> conflictReferences,
             int pending,
-            @Schema(nullable = true) UUID pendingId) {
+            UUID pendingId) {
     }
 
     public record ImportBatch(UUID id, String portfolioId, Source source, String filename, OffsetDateTime receivedAt,

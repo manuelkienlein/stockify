@@ -8,7 +8,10 @@ import java.util.UUID;
 public class AccountContext {
     private Accounts.User user;
 
-    void authenticate(Accounts.User user) {
+    private AccessTokens.TokenScope scope;
+
+    void authenticate(Accounts.User user, AccessTokens.TokenScope scope) {
+        this.scope = scope;
         this.user = user;
     }
 
@@ -22,6 +25,16 @@ public class AccountContext {
     }
 
     public void requireAdmin() {
-        if (user().role() != Accounts.Role.ADMIN) throw ApiProblem.forbidden("Administrator access is required.");
+        requireAdmin(AccessTokens.TokenScope.CATALOG_WRITE);
+    }
+
+    void requireUserAdmin() {
+        requireAdmin(AccessTokens.TokenScope.USER_ADMIN);
+    }
+
+    private void requireAdmin(AccessTokens.TokenScope allowed) {
+        if (user().role() != Accounts.Role.ADMIN || scope != null && scope != allowed) {
+            throw ApiProblem.forbidden("Administrator access is required.");
+        }
     }
 }

@@ -47,5 +47,6 @@ Der Browser spricht mit dem Nuxt-Server. Dieser leitet Anfragen unter `/backend`
 ## Weiterführende Dokumentation
 
 - [Bedienung, Depotbewertung und Trade-Republic-Import](docs/nutzung.md)
+- [Externe Systeme anbinden, API-Token ausstellen und Depot abrufen](docs/api.md)
 - [Lokale Entwicklung und Tests](docs/entwicklung.md)
 - [Backend, REST-API, Marktdatenanbieter und Datenmodell](backend/README.md)

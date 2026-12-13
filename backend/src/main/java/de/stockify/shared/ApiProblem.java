@@ -38,6 +38,10 @@ public final class ApiProblem extends RuntimeException {
         return new ApiProblem(502, "Bad Gateway", detail);
     }
 
+    public static ApiProblem unavailable(String detail) {
+        return new ApiProblem(503, "Service Unavailable", detail);
+    }
+
     public int status() {
         return status;
     }

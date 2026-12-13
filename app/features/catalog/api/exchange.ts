@@ -1,7 +1,5 @@
-import type { DatasetSummary, Selection } from '../../../shared/api/generated/stockify'
-import { createApiClient } from '../../../shared/api/http.ts'
-
-const market = '/api/v1/catalog/exchange'
+import { operations, type Selection } from '../../../shared/api/generated/stockify.ts'
+import { apiPath, createApiClient } from '../../../shared/api/http.ts'
 
 export function uploadIssue(file: File) {
   if (!/\.(zip|csv)$/i.test(file.name)) return 'Bitte eine CSV- oder ZIP-Datei auswählen.'
@@ -13,8 +11,8 @@ export function uploadIssue(file: File) {
 export function exchangeApi(base: string) {
   const api = createApiClient(base, 31 * 60 * 1000)
   async function exportData(selection: Selection, format: 'csv' | 'zip') {
-    const response = await fetch(base.replace(/\/$/, '') + market + '/export/' + format, {
-      method: 'POST',
+    const response = await fetch(base.replace(/\/$/, '') + apiPath('exportCatalog', { format }), {
+      method: operations.exportCatalog.method,
       credentials: 'include',
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json', 'X-Stockify-Request': '1' },
@@ -35,12 +33,7 @@ export function exchangeApi(base: string) {
     exportData,
     importData(file: File, preview: boolean) {
       const format = /\.csv$/i.test(file.name) ? 'csv' : 'zip'
-      return api<DatasetSummary[]>(market + '/import/' + format, {
-        method: 'POST',
-        query: { preview },
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: file,
-      })
+      return api('importCatalog', { path: { format }, query: { preview }, body: file })
     },
   }
 }

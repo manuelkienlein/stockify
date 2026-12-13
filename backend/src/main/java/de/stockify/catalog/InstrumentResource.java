@@ -1,6 +1,7 @@
 package de.stockify.catalog;
 
 import de.stockify.auth.AccountContext;
+import de.stockify.auth.TokenAccess;
 import de.stockify.marketdata.MarketValidation;
 import de.stockify.marketdata.PriceRepository;
 import de.stockify.shared.ApiProblem;
@@ -15,15 +16,10 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
-import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import java.time.LocalDate;
 import java.util.List;
-import org.eclipse.microprofile.openapi.annotations.Operation;
-import org.eclipse.microprofile.openapi.annotations.media.Content;
-import org.eclipse.microprofile.openapi.annotations.media.Schema;
-import org.eclipse.microprofile.openapi.annotations.responses.APIResponse;
-import org.eclipse.microprofile.openapi.annotations.tags.Tag;
+import org.jboss.resteasy.reactive.RestResponse;
 
 import static de.stockify.marketdata.MarketModels.Instrument;
 import static de.stockify.marketdata.MarketModels.InstrumentInput;
@@ -32,10 +28,10 @@ import static de.stockify.marketdata.MarketModels.Price;
 import static de.stockify.marketdata.MarketModels.PriceBatchInput;
 import static de.stockify.marketdata.MarketModels.PriceBatchResult;
 
+@TokenAccess(TokenAccess.Area.CATALOG)
 @Path("/api/v1/instruments")
 @Consumes(MediaType.APPLICATION_JSON)
 @Produces(MediaType.APPLICATION_JSON)
-@Tag(name = "Instruments and prices")
 public class InstrumentResource {
     private final InstrumentRepository market;
     private final AccountContext account;
@@ -49,7 +45,6 @@ public class InstrumentResource {
     }
 
     @GET
-    @Operation(summary = "Search the instrument catalogue by name, symbol, ISIN or ID")
     public Page<Instrument> instruments(
             @QueryParam("q") String query,
             @QueryParam("offset") @DefaultValue("0") int offset,
@@ -61,7 +56,7 @@ public class InstrumentResource {
 
     @POST
     @Path("/lookup")
-    @Operation(summary = "Read a bounded set of instruments by exact ID")
+    @TokenAccess(TokenAccess.Area.READ)
     public List<Instrument> lookup(List<String> ids) {
         if (ids == null || ids.isEmpty() || ids.size() > 500) {
             throw ApiProblem.badRequest("Provide between 1 and 500 instrument IDs.");
@@ -70,25 +65,21 @@ public class InstrumentResource {
     }
 
     @POST
-    @Operation(summary = "Create an instrument")
-    @APIResponse(responseCode = "201", description = "Instrument created",
-            content = @Content(schema = @Schema(implementation = Instrument.class)))
-    public Response createInstrument(InstrumentInput input, @Context UriInfo uriInfo) {
+    public RestResponse<Instrument> createInstrument(InstrumentInput input, @Context UriInfo uriInfo) {
         account.requireAdmin();
         Instrument instrument = market.createInstrument(MarketValidation.instrument(input));
-        return Response.created(uriInfo.getAbsolutePathBuilder().path(instrument.id()).build()).entity(instrument).build();
+        var location = uriInfo.getAbsolutePathBuilder().path(instrument.id()).build();
+        return RestResponse.ResponseBuilder.<Instrument>created(location).entity(instrument).build();
     }
 
     @GET
     @Path("/{instrumentId}")
-    @Operation(summary = "Get an instrument")
     public Instrument instrument(@PathParam("instrumentId") String instrumentId) {
         return market.instrument(MarketValidation.instrumentId(instrumentId));
     }
 
     @GET
     @Path("/{instrumentId}/prices")
-    @Operation(summary = "List observed price data; dates are inclusive and ordered ascending")
     public Page<Price> prices(
             @PathParam("instrumentId") String instrumentId,
             @QueryParam("from") String from,
@@ -114,9 +105,6 @@ public class InstrumentResource {
 
     @POST
     @Path("/{instrumentId}/prices")
-    @Operation(summary = "Create or update a batch of daily prices for a single source and currency",
-            description = "MANUAL prices may include recordedAt as an ISO-8601 offset timestamp on the quote date. "
-                    + "A new value replaces an existing price from the same source, date and currency.")
     public PriceBatchResult upsertPrices(@PathParam("instrumentId") String instrumentId, PriceBatchInput input) {
         String id = MarketValidation.instrumentId(instrumentId);
         PriceBatchInput batch = MarketValidation.priceBatch(input);

@@ -1,5 +1,6 @@
 package de.stockify.shared;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.container.ResourceInfo;
 import jakarta.ws.rs.core.Context;
@@ -42,6 +43,11 @@ public class RequestSizeLimit implements ReaderInterceptor {
                 return skipped;
             }
         });
-        return context.proceed();
+        try {
+            return context.proceed();
+        } catch (JsonProcessingException malformed) {
+            // Jackson diagnostics may contain credentials or other input values.
+            throw ApiProblem.badRequest("Invalid JSON or field type.");
+        }
     }
 }

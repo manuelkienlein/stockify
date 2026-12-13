@@ -9,9 +9,9 @@ const profile = ref<CatalogProfile>()
 const valuations = ref<Valuation[]>([])
 const issue = ref('')
 onMounted(async () => {
-  const path = '/api/v1/catalog/instruments/' + encodeURIComponent(props.id)
+  const path = { id: props.id }
   try {
-    const [p, history] = await Promise.all([api<CatalogProfile>(path), api<Valuation[]>(path + '/valuations')])
+    const [p, history] = await Promise.all([api('getInstrumentProfile', { path }), api('listValuations', { path })])
     profile.value = p
     valuations.value = history
   } catch (e) {

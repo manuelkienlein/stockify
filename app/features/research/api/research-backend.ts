@@ -1,4 +1,4 @@
-import { readPages, type Page } from '../../../shared/api/http.ts'
+import { createApiClient, readPages } from '../../../shared/api/http.ts'
 import type { PricePoint } from '../../../shared/domain/portfolio-data'
 import type { Price as PriceRow, Fundamentals } from '../../../shared/api/generated/stockify'
 
@@ -31,27 +31,6 @@ function groupBy<T>(items: T[], keyFor: (item: T) => string) {
   return groups
 }
 
-async function instrumentRows<T>(
-  baseURL: string,
-  id: string,
-  resource: 'prices' | 'fundamentals',
-  limit: number,
-  signal: AbortSignal,
-  currency?: string,
-) {
-  const path = `/api/v1/instruments/${encodeURIComponent(id)}/${resource}`
-  return readPages<T>((offset) =>
-    $fetch<Page<T>>(path, {
-      baseURL,
-      credentials: 'include',
-      retry: 0,
-      timeout: 20_000,
-      signal,
-      query: { offset, limit, currency, preferred: resource === 'prices' ? true : undefined },
-    }),
-  )
-}
-
 export async function fetchMarketQuotes(
   baseURL: string,
   id: string,
@@ -60,8 +39,17 @@ export async function fetchMarketQuotes(
   valuationSource?: string,
   initialCurrency = 'EUR',
 ): Promise<MarketQuotes | null> {
-  const preferred = await instrumentRows<PriceRow>(baseURL, id, 'prices', 200, signal, initialCurrency)
-  const rows = preferred.length ? preferred : await instrumentRows<PriceRow>(baseURL, id, 'prices', 200, signal)
+  const api = createApiClient(baseURL)
+  const prices = (currency?: string) =>
+    readPages<PriceRow>((offset) =>
+      api('listPrices', {
+        path: { instrumentId: id },
+        query: { currency, offset, limit: 200, preferred: true },
+        signal,
+      }),
+    )
+  const preferred = await prices(initialCurrency)
+  const rows = preferred.length ? preferred : await prices()
   const sources = [...groupBy(rows, (row) => `${row.currency}:${row.source}`).values()]
   sources.sort(
     (left, right) =>
@@ -106,7 +94,10 @@ export async function fetchFinancialSeries(
   id: string,
   signal: AbortSignal,
 ): Promise<FinancialSeries[]> {
-  const rows = await instrumentRows<FinancialPeriod>(baseURL, id, 'fundamentals', 100, signal)
+  const api = createApiClient(baseURL)
+  const rows = await readPages<FinancialPeriod>((offset) =>
+    api('listFundamentals', { path: { instrumentId: id }, query: { offset, limit: 100 }, signal }),
+  )
   return [...groupBy(rows, (row) => JSON.stringify([row.source, row.currency])).entries()]
     .flatMap(([key, periods]) => {
       const first = periods[0]

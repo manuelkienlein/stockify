@@ -1,7 +1,9 @@
 package de.stockify.portfolio;
 
+import de.stockify.auth.TokenAccess;
 import de.stockify.shared.ApiProblem;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -12,12 +14,10 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.List;
-import org.eclipse.microprofile.openapi.annotations.Operation;
-import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 
+@TokenAccess(TokenAccess.Area.PORTFOLIO)
 @Path("/api/v1/portfolios/{portfolioId}")
 @Produces(MediaType.APPLICATION_JSON)
-@Tag(name = "Portfolio analytics")
 public class PortfolioReadResource {
     @Inject PortfolioRepository repository;
 
@@ -27,13 +27,12 @@ public class PortfolioReadResource {
     @GET @Path("/stock-comparison")
     public List<de.stockify.catalog.ValuationRepository.Comparison> compare(@PathParam("portfolioId") String portfolio,
             @QueryParam("from") String from,@QueryParam("to") String to,@QueryParam("source") String source,
-            @QueryParam("adjusted") boolean adjusted) {
+            @QueryParam("adjusted") @DefaultValue("false") boolean adjusted) {
         return catalog.compare(account.ownerId(),portfolio,date(from,"from"),date(to,"to"),source,adjusted);
     }
 
     @GET
     @Path("/summary")
-    @Operation(summary = "Calculate cash, FIFO results and the latest available position valuations")
     public PortfolioViews.Summary summary(@PathParam("portfolioId") String portfolioId, @QueryParam("asOf") String asOf) {
         LocalDate date = asOf == null ? today() : date(asOf, "asOf");
         var snapshot = repository.load(portfolioId, date, true);
@@ -42,9 +41,6 @@ public class PortfolioReadResource {
 
     @GET
     @Path("/history")
-    @Operation(summary = "Calculate a daily portfolio history from stored EUR closing prices and ledger bookings",
-            description = "The dates are inclusive. Quotes may carry forward for up to four calendar days. "
-                    + "Missing valuations interrupt the period's return and drawdown series.")
     public PortfolioViews.History history(@PathParam("portfolioId") String portfolioId, @QueryParam("from") String from,
                                           @QueryParam("to") String to) {
         LocalDate start = date(from, "from");
@@ -58,7 +54,6 @@ public class PortfolioReadResource {
 
     @GET
     @Path("/reports")
-    @Operation(summary = "Compare yearly wealth, change, return, contributions and taxes before opening a detailed report")
     public List<PortfolioViews.AnnualComparison> annualComparison(@PathParam("portfolioId") String portfolioId) {
         LocalDate now = today();
         var snapshot = repository.annualHistory(portfolioId, now);
@@ -67,7 +62,6 @@ public class PortfolioReadResource {
 
     @GET
     @Path("/reports/{year}")
-    @Operation(summary = "Aggregate a calendar year's booked flows and realized FIFO trades")
     public PortfolioViews.AnnualReport annualReport(@PathParam("portfolioId") String portfolioId, @PathParam("year") String value) {
         LocalDate now = today();
         if (!value.matches("\\d{4}")) throw ApiProblem.badRequest("The report year must have four digits.");

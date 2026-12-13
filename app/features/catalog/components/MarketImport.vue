@@ -2,7 +2,7 @@
 import { exchangeApi, uploadIssue } from '~/features/catalog/api/exchange'
 import { apiError } from '~/shared/api/http'
 import { datasets, importTotals, fileSize } from '~/features/catalog/utils/exchange'
-import type { DatasetSummary } from '~/shared/api/generated/stockify'
+import { operations, type DatasetSummary } from '~/shared/api/generated/stockify'
 
 const busy = defineModel<boolean>('busy', { required: true })
 const apiBase = useApiBase()
@@ -196,7 +196,7 @@ async function submit() {
           <span>Tageskurse <small>prices.csv</small></span>
           <UIcon name="i-lucide-download" class="ml-auto size-4 text-muted" />
         </a>
-        <a class="template-link" :href="apiBase.replace(/\/$/, '') + '/api/v1/catalog/exchange/templates.zip'" download>
+        <a class="template-link" :href="apiBase.replace(/\/$/, '') + operations.getCatalogTemplates.path" download>
           <UIcon name="i-lucide-file-archive" class="size-5 shrink-0 text-primary" />
           <span
             >Alle Vorlagen <small>ZIP · {{ Object.keys(datasets).length }} CSV-Dateien</small></span

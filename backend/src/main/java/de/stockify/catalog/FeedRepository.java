@@ -9,7 +9,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.*;
 import javax.sql.DataSource;
-import org.eclipse.microprofile.openapi.annotations.media.Schema;
 
 import static de.stockify.marketdata.MarketModels.*;
 import static de.stockify.shared.Jdbc.*;
@@ -27,18 +26,18 @@ public class FeedRepository {
             String id,
             String name,
             String symbol,
-            @Schema(nullable = true) String isin,
+            String isin,
             InstrumentKind kind,
-            @Schema(nullable = true) String providerSymbol,
-            @Schema(nullable = true) String providerCurrency,
+            String providerSymbol,
+            String providerCurrency,
             boolean scheduled,
-            @Schema(nullable = true) Quote latestQuote,
-            @Schema(nullable = true) LocalDate latestProviderQuote,
-            @Schema(nullable = true) LocalDate latestAnnualReport,
-            @Schema(nullable = true) LocalDate latestQuarterlyReport,
-            @Schema(nullable = true) String secCik,
+            Quote latestQuote,
+            LocalDate latestProviderQuote,
+            LocalDate latestAnnualReport,
+            LocalDate latestQuarterlyReport,
+            String secCik,
             boolean ambiguousSecCik,
-            @Schema(nullable = true) Instant lastReportImport) {}
+            Instant lastReportImport) {}
 
     public record Quote(LocalDate date, String close, String currency, String source) {}
 

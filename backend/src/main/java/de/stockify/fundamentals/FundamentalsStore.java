@@ -23,7 +23,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import javax.sql.DataSource;
-import org.eclipse.microprofile.openapi.annotations.media.Schema;
 
 import static de.stockify.marketdata.MarketJdbc.decimalText;
 import static de.stockify.marketdata.MarketJdbc.requireInstrument;
@@ -162,10 +161,10 @@ public class FundamentalsStore {
             String scope,
             int version,
             String origin,
-            @Schema(nullable = true) LocalDate publishedOn,
+            LocalDate publishedOn,
             java.time.Instant recordedAt,
-            @Schema(nullable = true) String documents,
-            @Schema(nullable = true) LocalDate periodStart, java.util.Map<String,
+            String documents,
+            LocalDate periodStart, java.util.Map<String,
             String> values) {}
 
     public List<Revision> history(String id, int year, FiscalPeriod period, String currency, String source) {

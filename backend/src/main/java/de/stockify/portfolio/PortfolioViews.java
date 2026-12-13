@@ -4,7 +4,6 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
-import org.eclipse.microprofile.openapi.annotations.media.Schema;
 
 public final class PortfolioViews {
     private PortfolioViews() {}
@@ -14,11 +13,11 @@ public final class PortfolioViews {
             String currency,
             LocalDate asOf,
             BigDecimal cash,
-            @Schema(nullable = true) BigDecimal marketValue,
-            @Schema(nullable = true) BigDecimal totalValue,
+            BigDecimal marketValue,
+            BigDecimal totalValue,
             BigDecimal netContributions,
             BigDecimal realizedProfit,
-            @Schema(nullable = true) BigDecimal unrealizedProfit,
+            BigDecimal unrealizedProfit,
             BigDecimal dividends,
             BigDecimal interest,
             BigDecimal taxPaid,
@@ -37,18 +36,18 @@ public final class PortfolioViews {
             String name,
             String kind,
             BigDecimal quantity,
-            @Schema(nullable = true) BigDecimal costBasis,
-            @Schema(nullable = true) BigDecimal marketValue,
+            BigDecimal costBasis,
+            BigDecimal marketValue,
             BigDecimal realizedProfit,
-            @Schema(nullable = true) BigDecimal unrealizedProfit,
+            BigDecimal unrealizedProfit,
             boolean basisComplete,
-            @Schema(nullable = true) Valuation valuation) {}
+            Valuation valuation) {}
 
     public record AssetResult(
             String instrumentId,
             BigDecimal quantity,
             BigDecimal realizedProfit,
-            @Schema(nullable = true) BigDecimal unrealizedProfit,
+            BigDecimal unrealizedProfit,
             BigDecimal dividends,
             BigDecimal interest,
             BigDecimal taxPaid,
@@ -57,7 +56,7 @@ public final class PortfolioViews {
             BigDecimal tradeFees,
             BigDecimal buyCosts,
             BigDecimal soldProceeds,
-            @Schema(nullable = true) BigDecimal totalProfit,
+            BigDecimal totalProfit,
             boolean basisComplete,
             List<OpenLot> openLots) {}
 
@@ -65,8 +64,8 @@ public final class PortfolioViews {
             LocalDate date,
             BigDecimal quantity,
             BigDecimal unitCost,
-            @Schema(nullable = true) BigDecimal unrealizedProfit,
-            @Schema(nullable = true) BigDecimal returnPct) {}
+            BigDecimal unrealizedProfit,
+            BigDecimal returnPct) {}
 
     public record FxConversion(String currency, BigDecimal originalPrice, BigDecimal eurPerUnit,
                                LocalDate rateDate, String source) {}
@@ -74,10 +73,10 @@ public final class PortfolioViews {
     public record Valuation(
             BigDecimal price,
             LocalDate date,
-            @Schema(enumeration = {"MARKET", "TRADE"}) String kind,
+            String kind,
             String source,
             boolean splitAdjusted,
-            @Schema(nullable = true) FxConversion fx) {
+            FxConversion fx) {
         Valuation(BigDecimal price, LocalDate date, String kind, String source, boolean splitAdjusted) {
             this(price, date, kind, source, splitAdjusted, null);
         }
@@ -85,10 +84,10 @@ public final class PortfolioViews {
 
     public record Warning(
             String code,
-            @Schema(nullable = true) UUID transactionId,
-            @Schema(nullable = true) String instrumentId,
+            UUID transactionId,
+            String instrumentId,
             LocalDate date,
-            @Schema(nullable = true) BigDecimal quantity) {}
+            BigDecimal quantity) {}
 
     public record RealizedTrade(
             UUID transactionId, String instrumentId, LocalDate date, BigDecimal quantity,
@@ -110,39 +109,39 @@ public final class PortfolioViews {
             int year,
             LocalDate through,
             boolean completeYear,
-            @Schema(nullable = true) BigDecimal closingValue,
-            @Schema(nullable = true) BigDecimal change,
-            @Schema(nullable = true) BigDecimal changePct,
-            @Schema(nullable = true) BigDecimal returnPct,
+            BigDecimal closingValue,
+            BigDecimal change,
+            BigDecimal changePct,
+            BigDecimal returnPct,
             BigDecimal netContributions,
             BigDecimal taxPaid,
             BigDecimal taxRefunded,
             BigDecimal deposits,
             BigDecimal withdrawals,
-            @Schema(nullable = true) BigDecimal priceProfit) {}
+            BigDecimal priceProfit) {}
 
     public record HistoryPoint(
             LocalDate date,
-            @Schema(nullable = true) BigDecimal value,
+            BigDecimal value,
             BigDecimal cash,
-            @Schema(nullable = true) BigDecimal marketValue,
+            BigDecimal marketValue,
             BigDecimal netContributions,
             BigDecimal dividends,
             BigDecimal interest,
-            @Schema(nullable = true) BigDecimal returnPct,
-            @Schema(nullable = true) BigDecimal drawdownPct,
+            BigDecimal returnPct,
+            BigDecimal drawdownPct,
             boolean complete) {}
 
     public record HistoryStatistics(
-            @Schema(nullable = true) BigDecimal openingValue,
-            @Schema(nullable = true) BigDecimal closingValue,
+            BigDecimal openingValue,
+            BigDecimal closingValue,
             int incompleteDays,
-            @Schema(nullable = true) BigDecimal returnPct,
+            BigDecimal returnPct,
             BigDecimal netFlows,
-            @Schema(nullable = true) BigDecimal maxDrawdown,
-            @Schema(nullable = true) BigDecimal volatility,
+            BigDecimal maxDrawdown,
+            BigDecimal volatility,
             int volatilityMonths,
-            @Schema(nullable = true) BigDecimal profit) {}
+            BigDecimal profit) {}
 
     public record History(LocalDate from, LocalDate to, List<HistoryPoint> points, List<Warning> warnings,
                           HistoryStatistics statistics) {}

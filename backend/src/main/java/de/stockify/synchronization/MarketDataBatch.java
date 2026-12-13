@@ -15,12 +15,12 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.jboss.logging.Logger;
-import org.eclipse.microprofile.openapi.annotations.media.Schema;
 
 @ApplicationScoped
 class MarketDataBatch {
@@ -189,10 +189,8 @@ class MarketDataBatch {
     }
 
     enum Mode { PRICES, SEC_REPORTS, EODHD_REPORTS }
-    @Schema(name = "BatchState")
     enum State { RUNNING, FINISHED, STOPPED }
     enum ItemState { SAVED, NO_DATA, FAILED }
-    @Schema(name = "BatchRequest")
     record Request(Mode mode, List<String> instrumentIds) {}
     record InstrumentStatus(FeedRepository.MarketData instrument, List<Mode> availableModes) {}
     record Overview(
@@ -200,22 +198,23 @@ class MarketDataBatch {
             boolean eodhdConfigured,
             boolean secConfigured,
             EodhdQuota.Snapshot eodhd,
-            @Schema(nullable = true) Run latest) {}
-    record Outcome(String instrumentId, ItemState state, int saved, @Schema(nullable = true) String message) {}
-    @Schema(name = "BatchRun")
+            Run latest) {}
+    record Outcome(String instrumentId, ItemState state, int saved, String message) {}
     record Run(
+            UUID id,
             Mode mode,
             State state,
             Instant startedAt,
-            @Schema(nullable = true) Instant finishedAt,
+            Instant finishedAt,
             List<String> instrumentIds,
-            @Schema(nullable = true) String currentId,
-            @Schema(nullable = true) Instant waitingUntil,
+            String currentId,
+            Instant waitingUntil,
             List<Outcome> outcomes,
-            @Schema(nullable = true) String stopReason) {}
+            String stopReason) {}
     private record Result(Outcome outcome, boolean stop, Instant retryAt) {}
 
     private static final class Progress {
+        final UUID id = UUID.randomUUID();
         final Mode mode;
         final List<String> instrumentIds;
         final Instant startedAt = Instant.now();
@@ -232,7 +231,7 @@ class MarketDataBatch {
         }
 
         Run snapshot() {
-            return new Run(mode, state, startedAt, finishedAt, instrumentIds, currentId, waitingUntil, List.copyOf(outcomes), stopReason);
+            return new Run(id, mode, state, startedAt, finishedAt, instrumentIds, currentId, waitingUntil, List.copyOf(outcomes), stopReason);
         }
     }
 }

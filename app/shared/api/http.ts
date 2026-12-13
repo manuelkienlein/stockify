@@ -1,5 +1,18 @@
+import { operations, type ApiRequests, type ApiResponses, type ProblemDetail } from './generated/stockify.ts'
+
+type Operation = keyof ApiRequests
+
+export function apiPath<K extends Operation>(key: K, path: ApiRequests[K]['path']) {
+  const values: Record<string, string> = path ?? {}
+  return operations[key].path.replace(/\{(\w+)\}/g, (_, name: string) => {
+    const value = values[name]
+    if (!value || value === '.' || value === '..') throw new Error('Invalid API path parameter ' + name)
+    return encodeURIComponent(value)
+  })
+}
+
 export function createApiClient(baseURL: string, timeout = 20_000) {
-  return $fetch.create({
+  const request = $fetch.create({
     baseURL,
     retry: 0,
     timeout,
@@ -7,6 +20,20 @@ export function createApiClient(baseURL: string, timeout = 20_000) {
     cache: 'no-store',
     headers: { 'X-Stockify-Request': '1' },
   })
+
+  return function call<K extends Operation>(
+    key: K,
+    input: ApiRequests[K] & { signal?: AbortSignal },
+  ): Promise<ApiResponses[K]> {
+    const { path, body, query, signal } = input
+    return request<ApiResponses[K]>(apiPath(key, path), {
+      method: operations[key].method,
+      query,
+      signal,
+      body,
+      ...(body instanceof Blob ? { headers: { 'Content-Type': 'application/octet-stream' } } : {}),
+    })
+  }
 }
 
 export interface Page<T> {
@@ -24,7 +51,7 @@ export async function readPages<T>(load: (offset: number) => Promise<Page<T>>) {
 }
 
 export function apiError(e: unknown) {
-  const error = e as { statusCode?: number; response?: { status: number }; data?: { detail?: string } } | null
+  const error = e as { statusCode?: number; response?: { status: number }; data?: Partial<ProblemDetail> } | null
   const status = error?.response?.status ?? error?.statusCode
   if (error?.data?.detail) return error.data.detail
   if (status === 401) return 'Die Sitzung ist abgelaufen. Bitte erneut anmelden.'

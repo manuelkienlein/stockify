@@ -3,6 +3,7 @@ package de.stockify.ledger;
 import de.stockify.shared.ApiProblem;
 import jakarta.enterprise.context.ApplicationScoped;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -60,21 +61,40 @@ class ImportBatchRepository {
         }
     }
 
+    private static final String BATCHES = """
+            SELECT id, portfolio_id, source, filename, received_at, inserted_count, duplicate_count,
+                   conflict_count, status, original_csv IS NOT NULL AS has_original
+            FROM import_batch WHERE portfolio_id = ?
+            """;
+
+    ImportBatch batch(Connection connection, String portfolioId, UUID id) throws SQLException {
+        try (var statement = connection.prepareStatement(BATCHES + " AND id = ?")) {
+            statement.setString(1, portfolioId);
+            statement.setObject(2, id);
+            try (var rows = statement.executeQuery()) {
+                if (!rows.next()) throw ApiProblem.notFound("Import not found.");
+                return read(rows);
+            }
+        }
+    }
+
+    private static ImportBatch read(ResultSet row) throws SQLException {
+        return new ImportBatch(row.getObject("id", UUID.class), row.getString("portfolio_id"),
+                Source.valueOf(row.getString("source")), row.getString("filename"),
+                row.getObject("received_at", OffsetDateTime.class), row.getInt("inserted_count"),
+                row.getInt("duplicate_count"), row.getInt("conflict_count"), row.getString("status"),
+                row.getBoolean("has_original"));
+    }
+
     List<ImportBatch> batches(Connection connection, String portfolioId, int limit, int offset) throws SQLException {
-        try (var statement = connection.prepareStatement("""
-            SELECT id, portfolio_id, source, filename, received_at, inserted_count, duplicate_count, conflict_count, status, original_csv IS NOT NULL AS has_original
-            FROM import_batch WHERE portfolio_id = ? ORDER BY received_at DESC, id LIMIT ? OFFSET ?
-            """)) {
+        try (var statement = connection.prepareStatement(BATCHES + " ORDER BY received_at DESC, id LIMIT ? OFFSET ?")) {
             statement.setString(1, portfolioId);
             statement.setInt(2, limit);
             statement.setInt(3, offset);
             try (var rows = statement.executeQuery()) {
                 List<ImportBatch> result = new ArrayList<>();
                 while (rows.next()) {
-                    result.add(new ImportBatch(rows.getObject("id", UUID.class), rows.getString("portfolio_id"),
-                        Source.valueOf(rows.getString("source")), rows.getString("filename"),
-                        rows.getObject("received_at", OffsetDateTime.class), rows.getInt("inserted_count"),
-                        rows.getInt("duplicate_count"), rows.getInt("conflict_count"), rows.getString("status"), rows.getBoolean("has_original")));
+                    result.add(read(rows));
                 }
                 return List.copyOf(result);
             }

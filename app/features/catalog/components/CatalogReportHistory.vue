@@ -27,12 +27,10 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    revisions.value = await api<Revision[]>(
-      '/api/v1/instruments/' + encodeURIComponent(props.id) + '/fundamentals/history',
-      {
-        query: { year: row.fiscalYear, period: row.fiscalPeriod, currency: row.currency, source: row.source },
-      },
-    )
+    revisions.value = await api('listReportRevisions', {
+      path: { instrumentId: props.id },
+      query: { year: row.fiscalYear, period: row.fiscalPeriod, currency: row.currency, source: row.source },
+    })
   } catch (e) {
     error.value = apiError(e)
   } finally {

@@ -20,7 +20,7 @@ test('manual EUR marks fill or override individual days without hiding the impor
   ]
   const runtime = globalThis as typeof globalThis & { $fetch: unknown }
   const previous = runtime.$fetch
-  runtime.$fetch = async () => ({ items, total: items.length })
+  runtime.$fetch = { create: () => async () => ({ items, total: items.length }) } as unknown as typeof $fetch
   context.after(() => {
     runtime.$fetch = previous
   })
@@ -54,10 +54,12 @@ test('research uses the selected daily prices even when the preferred feed chang
   ]
   const runtime = globalThis as typeof globalThis & { $fetch: unknown }
   const old = runtime.$fetch
-  runtime.$fetch = async (_path: string, opts: { query: { preferred: boolean } }) => {
-    assert.equal(opts.query.preferred, true)
-    return { items, total: items.length }
-  }
+  runtime.$fetch = {
+    create: () => async (_path: string, opts: { query: { preferred: boolean } }) => {
+      assert.equal(opts.query.preferred, true)
+      return { items, total: items.length }
+    },
+  } as unknown as typeof $fetch
   context.after(() => {
     runtime.$fetch = old
   })

@@ -18,7 +18,6 @@ export function useAuth() {
   const status = useState<SessionStatus>('stockify-session-status', () => 'unknown')
   const generation = useState('stockify-session-generation', () => 0)
   const request = createApiClient(baseURL, 8000)
-  const unsafe = { method: 'POST' as const }
 
   function setSession(next: AuthUser | null) {
     generation.value++
@@ -32,7 +31,7 @@ export function useAuth() {
     if (pending) return pending
 
     const revision = generation.value
-    const check = request<AuthUser>('/api/v1/auth/me')
+    const check = request('getCurrentUser', {})
       .then((current) => {
         if (revision === generation.value) setSession(current)
         return user.value
@@ -52,17 +51,17 @@ export function useAuth() {
   }
 
   async function logIn(email: string, password: string) {
-    const current = await request<AuthUser>('/api/v1/auth/login', { ...unsafe, body: { email, password } })
+    const current = await request('createSession', { body: { email, password } })
     setSession(current)
   }
 
   async function register(email: string, password: string) {
-    const current = await request<AuthUser>('/api/v1/auth/register', { ...unsafe, body: { email, password } })
+    const current = await request('createRegistration', { body: { email, password } })
     setSession(current)
   }
 
   async function logOut() {
-    await request('/api/v1/auth/logout', unsafe)
+    await request('deleteSession', {})
     setSession(null)
   }
 

@@ -1,4 +1,12 @@
-// Generated from Quarkus OpenAPI by npm run api:generate. Do not edit.
+// Generated from META-INF/openapi.json by npm run api:generate. Do not edit.
+
+export type AccessToken = {
+  createdAt: Instant
+  expiresAt: Instant
+  id: UUID
+  name: string
+  scope: TokenScope
+}
 
 export type Action = {
   exDate: LocalDate
@@ -13,8 +21,8 @@ export type Action = {
 export type ActionInput = {
   exDate: LocalDate
   instrumentId: string
-  newUnits: Decimal
-  oldUnits: Decimal
+  newUnits: number
+  oldUnits: number
   source: string
 }
 
@@ -79,6 +87,7 @@ export type BatchRequest = {
 export type BatchRun = {
   currentId: string | null
   finishedAt: Instant | null
+  id: UUID
   instrumentIds: Array<string>
   mode: Mode
   outcomes: Array<Outcome>
@@ -113,15 +122,31 @@ export type Comparison = {
   peBefore: Decimal
 }
 
+export type Country = {
+  code: string
+  name: string
+}
+
 export type Credentials = {
   email: string
   password: string
 }
 
+export type Currency = {
+  code: string
+  name: string
+  symbol?: string | null
+}
+
 export type CurrencyOption = {
   code: string
   name: string
-  symbol: string
+  symbol: string | null
+}
+
+export type DataProvider = {
+  code: string
+  name: string
 }
 
 export type DatasetSummary = {
@@ -130,6 +155,8 @@ export type DatasetSummary = {
   skipped: number
   updated: number
 }
+
+export type Decimal = string
 
 export type Entry = {
   amount: Decimal
@@ -153,18 +180,18 @@ export type Entry = {
 }
 
 export type EntryInput = {
-  amount: Decimal
-  currency: string
+  amount?: Decimal | null
+  currency?: string | null
   date: LocalDate
-  existingEntryId: UUID
-  externalReference: string
-  fee: Decimal
-  instrumentId: string
-  note: string
-  quantity: Decimal
-  timestamp: OffsetDateTime
+  existingEntryId?: UUID | null
+  externalReference?: string | null
+  fee?: Decimal | null
+  instrumentId?: string | null
+  note?: string | null
+  quantity?: Decimal | null
+  timestamp?: OffsetDateTime | null
   type: BookingType
-  unitPrice: Decimal
+  unitPrice?: Decimal | null
 }
 
 export type EntryPage = {
@@ -172,6 +199,12 @@ export type EntryPage = {
   limit: number
   offset: number
   total: number
+}
+
+export type Exchange = {
+  code: string
+  mic?: string | null
+  name?: string | null
 }
 
 export type Failure = {
@@ -188,41 +221,41 @@ export type ForeignBooking = {
 }
 
 export type Fundamentals = {
-  bookValuePerShare: string
-  companyPublishedOn: LocalDate
-  companyRevision: string
+  bookValuePerShare: string | null
+  companyPublishedOn: LocalDate | null
+  companyRevision: string | null
   corrected: boolean
   currency: string
-  dividendPerShare: string
-  dividendYield: string
-  eps: string
+  dividendPerShare: string | null
+  dividendYield: string | null
+  eps: string | null
   fiscalPeriod: FiscalPeriod
   fiscalYear: number
-  freeCashFlow: string
-  freeCashFlowMargin: string
+  freeCashFlow: string | null
+  freeCashFlowMargin: string | null
   instrumentId: string
-  netIncome: string
-  netMargin: string
-  operatingIncome: string
-  operatingMargin: string
-  pe: string
+  netIncome: string | null
+  netMargin: string | null
+  operatingIncome: string | null
+  operatingMargin: string | null
+  pe: string | null
   periodEnd: LocalDate
-  periodEndClose: string
-  priceBook: string
-  publishedOn: LocalDate
-  revenue: string
-  revenueGrowth: string
-  sharePublishedOn: LocalDate
-  shareRevision: string
+  periodEndClose: string | null
+  priceBook: string | null
+  publishedOn: LocalDate | null
+  revenue: string | null
+  revenueGrowth: string | null
+  sharePublishedOn: LocalDate | null
+  shareRevision: string | null
   source: string
-  totalAssets: string
-  yearEndPe: string
+  totalAssets: string | null
+  yearEndPe: string | null
 }
 
 export type FundamentalsBatchInput = {
-  expectedRevision: number
+  expectedRevision?: number | string | null
   periods: Array<FundamentalsInput>
-  scope: ReportScope
+  scope?: ReportScope | null
   source: string
 }
 
@@ -231,28 +264,28 @@ export type FundamentalsBatchResult = {
 }
 
 export type FundamentalsInput = {
-  bookValuePerShare: Decimal
+  bookValuePerShare?: Decimal | null
   currency: string
-  dividendPerShare: Decimal
-  dividendYield: Decimal
-  documentRefs: string
-  eps: Decimal
+  dividendPerShare?: Decimal | null
+  dividendYield?: Decimal | null
+  documentRefs?: string | null
+  eps?: Decimal | null
   fiscalPeriod: FiscalPeriod
   fiscalYear: number
-  freeCashFlow: Decimal
-  freeCashFlowMargin: Decimal
-  netIncome: Decimal
-  netMargin: Decimal
-  operatingIncome: Decimal
-  operatingMargin: Decimal
-  pe: Decimal
+  freeCashFlow?: Decimal | null
+  freeCashFlowMargin?: Decimal | null
+  netIncome?: Decimal | null
+  netMargin?: Decimal | null
+  operatingIncome?: Decimal | null
+  operatingMargin?: Decimal | null
+  pe?: Decimal | null
   periodEnd: LocalDate
-  periodStart: LocalDate
-  priceBook: Decimal
-  publishedOn: LocalDate
-  revenue: Decimal
-  revenueGrowth: Decimal
-  totalAssets: Decimal
+  periodStart?: LocalDate | null
+  priceBook?: Decimal | null
+  publishedOn?: LocalDate | null
+  revenue?: Decimal | null
+  revenueGrowth?: Decimal | null
+  totalAssets?: Decimal | null
 }
 
 export type FxConversion = {
@@ -298,7 +331,7 @@ export type HistoryStatistics = {
 
 export type Identifier = {
   brokerId: string
-  isin: string | null
+  isin?: string | null
   name: string
   source: string
 }
@@ -318,10 +351,10 @@ export type ImportBatch = {
 
 export type ImportInput = {
   filename: string
-  instruments: Array<InstrumentInput>
-  source: Source
+  instruments?: Array<InstrumentInput> | null
+  source: "CSV" | "TRADE_REPUBLIC"
   transactions: Array<EntryInput>
-  uploadId: UUID
+  uploadId?: UUID | null
 }
 
 export type ImportPreview = {
@@ -332,7 +365,7 @@ export type ImportPreview = {
 }
 
 export type ImportRequest = {
-  cik: string
+  cik?: string | null
   provider: Provider
 }
 
@@ -349,6 +382,12 @@ export type ImportResult = {
 export type ImportSelection = {
   periods: Array<PeriodKey>
   previewId: string
+}
+
+export type Industry = {
+  code: string
+  name: string
+  sectorCode?: string | null
 }
 
 export type IndustryOption = {
@@ -378,13 +417,13 @@ export type Instrument = {
 }
 
 export type InstrumentInput = {
-  country: string
+  country?: string | null
   currency: string
   id: string
-  isin: string
+  isin?: string | null
   kind: InstrumentKind
   name: string
-  sector: string
+  sector?: string | null
   symbol: string
 }
 
@@ -393,6 +432,11 @@ export type InstrumentKind = "STOCK" | "ETF" | "BOND_ETF" | "FUND" | "ETC" | "CR
 export type InstrumentStatus = {
   availableModes: Array<Mode>
   instrument: MarketData
+}
+
+export type IssuedToken = {
+  secret: string
+  token: AccessToken
 }
 
 export type ItemState = "SAVED" | "NO_DATA" | "FAILED"
@@ -445,12 +489,22 @@ export type OpenLot = {
 }
 
 export type Organization = {
-  country: string
-  description: string
+  country: string | null
+  countryCode: string | null
+  description: string | null
   id: UUID
-  industry: string
+  industry: string | null
+  industryCode: string | null
   name: string
   secCik: string | null
+}
+
+export type OrganizationInput = {
+  countryCode?: string | null
+  description?: string | null
+  industryCode?: string | null
+  name: string
+  secCik?: string | null
 }
 
 export type Outcome = {
@@ -489,6 +543,13 @@ export type PagePrice = {
   total: number
 }
 
+export type PageProfile = {
+  items: Array<Profile>
+  limit: number
+  offset: number
+  total: number
+}
+
 export type PendingSummary = {
   filename: string
   id: UUID
@@ -508,7 +569,7 @@ export type Portfolio = {
 }
 
 export type PortfolioInput = {
-  baseCurrency: string
+  baseCurrency: "EUR"
   id: string
   name: string
 }
@@ -535,7 +596,7 @@ export type Price = {
   instrumentId: string
   low: string | null
   open: string | null
-  recordedAt: Instant
+  recordedAt: Instant | null
   source: string
   volume: string | null
 }
@@ -551,33 +612,41 @@ export type PriceBatchResult = {
 }
 
 export type PriceInput = {
-  adjustedClose: Decimal
+  adjustedClose?: Decimal | null
   close: Decimal
   date: LocalDate
-  high: Decimal
-  low: Decimal
-  open: Decimal
-  recordedAt: OffsetDateTime
-  volume: Decimal
+  high?: Decimal | null
+  low?: Decimal | null
+  open?: Decimal | null
+  recordedAt?: OffsetDateTime | null
+  volume?: Decimal | null
+}
+
+export type ProblemDetail = {
+  detail: string
+  instance: string
+  status: number
+  title: string
+  type: string
 }
 
 export type Profile = {
-  benchmark: string
-  companyDescription: string
-  description: string
-  distribution: string
-  expenseRatio: Decimal | null
-  industry: string
+  benchmark?: string | null
+  companyDescription?: string | null
+  description?: string | null
+  distribution?: string | null
+  expenseRatio?: Decimal | null
+  industry?: string | null
   instrument: InstrumentInput
-  issuer: string
-  issuerCountry: string
-  issuerId: UUID | null
-  providerSymbol: string
-  quoteCurrency: string
-  replication: string
-  secCik: string | null
-  syncEnabled: boolean
-  syncFundamentals: boolean
+  issuer?: string | null
+  issuerCountry?: string | null
+  issuerId?: UUID | null
+  providerSymbol?: string | null
+  quoteCurrency?: string | null
+  replication?: string | null
+  secCik?: string | null
+  syncEnabled?: boolean
+  syncFundamentals?: boolean
 }
 
 export type Provider = "SEC" | "EODHD"
@@ -632,9 +701,9 @@ export type References = {
 export type ReportScope = "COMPANY" | "SHARE"
 
 export type Request = {
-  from: LocalDate
-  fundamentals: boolean
-  to: LocalDate
+  from?: LocalDate
+  fundamentals?: boolean
+  to?: LocalDate
 }
 
 export type Revision = {
@@ -662,10 +731,15 @@ export type Run = {
   to: LocalDate
 }
 
+export type Sector = {
+  code: string
+  name: string
+}
+
 export type Selection = {
   ids: Array<string>
-  includeDependencies: boolean
-  parts: Array<CatalogExchangeData>
+  includeDependencies?: boolean
+  parts?: Array<CatalogExchangeData>
 }
 
 export type Settlement = {
@@ -708,7 +782,7 @@ export type State = "RUNNING" | "SUCCESS" | "NO_DATA" | "PARTIAL" | "FAILED"
 export type Status = {
   fundamentalsEnabled: boolean
   instrumentId: string
-  lastRun: Run
+  lastRun: Run | null
   quoteCurrency: string
   source: string
   symbol: string
@@ -736,6 +810,14 @@ export type Summary = {
   valuationComplete: boolean
   warnings: Array<Warning>
 }
+
+export type TokenInput = {
+  expiresInDays?: number
+  name: string
+  scope?: TokenScope
+}
+
+export type TokenScope = "READ_ONLY" | "PORTFOLIO_WRITE" | "CATALOG_WRITE" | "USER_ADMIN"
 
 export type Totals = {
   deposits: Decimal
@@ -765,6 +847,17 @@ export type User = {
   role: Role
 }
 
+export type UserCreation = {
+  email: string
+  password: string
+  role?: Role
+}
+
+export type UserUpdate = {
+  email: string
+  role: Role
+}
+
 export type Valuation = {
   date: LocalDate
   fx: FxConversion | null
@@ -775,7 +868,7 @@ export type Valuation = {
 }
 
 export type VoidRequest = {
-  reason: string
+  reason?: string | null
 }
 
 export type Warning = {
@@ -786,72 +879,344 @@ export type Warning = {
   transactionId: UUID | null
 }
 
-export type Decimal = string
+export const operations = {
+  getMarketDataOverview: { method: 'GET', path: '/api/v1/admin/market-data' },
+  createMarketDataRun: { method: 'POST', path: '/api/v1/admin/market-data/runs' },
+  getMarketDataRun: { method: 'GET', path: '/api/v1/admin/market-data/runs/{runId}' },
+  listCorporateActions: { method: 'GET', path: '/api/v1/catalog/corporate-actions' },
+  createCorporateAction: { method: 'POST', path: '/api/v1/catalog/corporate-actions' },
+  deleteCorporateAction: { method: 'DELETE', path: '/api/v1/catalog/corporate-actions/{id}' },
+  listCountries: { method: 'GET', path: '/api/v1/catalog/countries' },
+  createCountry: { method: 'POST', path: '/api/v1/catalog/countries' },
+  deleteCountry: { method: 'DELETE', path: '/api/v1/catalog/countries/{code}' },
+  getCountry: { method: 'GET', path: '/api/v1/catalog/countries/{code}' },
+  replaceCountry: { method: 'PUT', path: '/api/v1/catalog/countries/{code}' },
+  listCurrencies: { method: 'GET', path: '/api/v1/catalog/currencies' },
+  createCurrency: { method: 'POST', path: '/api/v1/catalog/currencies' },
+  deleteCurrency: { method: 'DELETE', path: '/api/v1/catalog/currencies/{code}' },
+  getCurrency: { method: 'GET', path: '/api/v1/catalog/currencies/{code}' },
+  replaceCurrency: { method: 'PUT', path: '/api/v1/catalog/currencies/{code}' },
+  exportCatalog: { method: 'POST', path: '/api/v1/catalog/exchange/export/{format}' },
+  importCatalog: { method: 'POST', path: '/api/v1/catalog/exchange/import/{format}' },
+  getCatalogTemplates: { method: 'GET', path: '/api/v1/catalog/exchange/templates.zip' },
+  listExchanges: { method: 'GET', path: '/api/v1/catalog/exchanges' },
+  createExchange: { method: 'POST', path: '/api/v1/catalog/exchanges' },
+  deleteExchange: { method: 'DELETE', path: '/api/v1/catalog/exchanges/{code}' },
+  getExchange: { method: 'GET', path: '/api/v1/catalog/exchanges/{code}' },
+  replaceExchange: { method: 'PUT', path: '/api/v1/catalog/exchanges/{code}' },
+  listFxRates: { method: 'GET', path: '/api/v1/catalog/fx-rates' },
+  upsertFxRates: { method: 'POST', path: '/api/v1/catalog/fx-rates' },
+  listIndustries: { method: 'GET', path: '/api/v1/catalog/industries' },
+  createIndustry: { method: 'POST', path: '/api/v1/catalog/industries' },
+  deleteIndustry: { method: 'DELETE', path: '/api/v1/catalog/industries/{code}' },
+  getIndustry: { method: 'GET', path: '/api/v1/catalog/industries/{code}' },
+  replaceIndustry: { method: 'PUT', path: '/api/v1/catalog/industries/{code}' },
+  listInstrumentProfiles: { method: 'GET', path: '/api/v1/catalog/instruments' },
+  createInstrumentProfile: { method: 'POST', path: '/api/v1/catalog/instruments' },
+  deleteInstrument: { method: 'DELETE', path: '/api/v1/catalog/instruments/{id}' },
+  getInstrumentProfile: { method: 'GET', path: '/api/v1/catalog/instruments/{id}' },
+  replaceInstrumentProfile: { method: 'PUT', path: '/api/v1/catalog/instruments/{id}' },
+  createIdentifierMapping: { method: 'POST', path: '/api/v1/catalog/instruments/{id}/identifier-mappings' },
+  createInstrumentSyncRun: { method: 'POST', path: '/api/v1/catalog/instruments/{id}/sync-runs' },
+  listValuations: { method: 'GET', path: '/api/v1/catalog/instruments/{id}/valuations' },
+  upsertValuation: { method: 'POST', path: '/api/v1/catalog/instruments/{id}/valuations' },
+  listOrganizations: { method: 'GET', path: '/api/v1/catalog/organizations' },
+  createOrganization: { method: 'POST', path: '/api/v1/catalog/organizations' },
+  deleteOrganization: { method: 'DELETE', path: '/api/v1/catalog/organizations/{id}' },
+  getOrganization: { method: 'GET', path: '/api/v1/catalog/organizations/{id}' },
+  replaceOrganization: { method: 'PUT', path: '/api/v1/catalog/organizations/{id}' },
+  listPendingIdentifiers: { method: 'GET', path: '/api/v1/catalog/pending-identifiers' },
+  listProviders: { method: 'GET', path: '/api/v1/catalog/providers' },
+  createDataProvider: { method: 'POST', path: '/api/v1/catalog/providers' },
+  deleteDataProvider: { method: 'DELETE', path: '/api/v1/catalog/providers/{code}' },
+  getDataProvider: { method: 'GET', path: '/api/v1/catalog/providers/{code}' },
+  replaceDataProvider: { method: 'PUT', path: '/api/v1/catalog/providers/{code}' },
+  getReferenceData: { method: 'GET', path: '/api/v1/catalog/references' },
+  listSectors: { method: 'GET', path: '/api/v1/catalog/sectors' },
+  createSector: { method: 'POST', path: '/api/v1/catalog/sectors' },
+  deleteSector: { method: 'DELETE', path: '/api/v1/catalog/sectors/{code}' },
+  getSector: { method: 'GET', path: '/api/v1/catalog/sectors/{code}' },
+  replaceSector: { method: 'PUT', path: '/api/v1/catalog/sectors/{code}' },
+  listInstruments: { method: 'GET', path: '/api/v1/instruments' },
+  createInstrument: { method: 'POST', path: '/api/v1/instruments' },
+  lookupInstruments: { method: 'POST', path: '/api/v1/instruments/lookup' },
+  getInstrument: { method: 'GET', path: '/api/v1/instruments/{instrumentId}' },
+  listFundamentals: { method: 'GET', path: '/api/v1/instruments/{instrumentId}/fundamentals' },
+  upsertFundamentals: { method: 'POST', path: '/api/v1/instruments/{instrumentId}/fundamentals' },
+  listReportRevisions: { method: 'GET', path: '/api/v1/instruments/{instrumentId}/fundamentals/history' },
+  previewReportImport: { method: 'POST', path: '/api/v1/instruments/{instrumentId}/fundamentals/import-previews' },
+  createReportImport: { method: 'POST', path: '/api/v1/instruments/{instrumentId}/fundamentals/imports' },
+  getMarketSyncStatus: { method: 'GET', path: '/api/v1/instruments/{instrumentId}/market-sync' },
+  createMarketSync: { method: 'POST', path: '/api/v1/instruments/{instrumentId}/market-sync' },
+  listPrices: { method: 'GET', path: '/api/v1/instruments/{instrumentId}/prices' },
+  upsertPrices: { method: 'POST', path: '/api/v1/instruments/{instrumentId}/prices' },
+  listPortfolios: { method: 'GET', path: '/api/v1/portfolios' },
+  createPortfolio: { method: 'POST', path: '/api/v1/portfolios' },
+  getPortfolio: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}' },
+  listPortfolioSplits: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/corporate-actions' },
+  bookSplit: { method: 'PUT', path: '/api/v1/portfolios/{portfolioId}/corporate-actions/{actionId}/booking' },
+  createForeignTransaction: { method: 'POST', path: '/api/v1/portfolios/{portfolioId}/foreign-transactions' },
+  getPortfolioHistory: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/history' },
+  previewImport: { method: 'POST', path: '/api/v1/portfolios/{portfolioId}/import-previews' },
+  listImports: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/imports' },
+  createImport: { method: 'POST', path: '/api/v1/portfolios/{portfolioId}/imports' },
+  getImport: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/imports/{id}' },
+  retryImport: { method: 'POST', path: '/api/v1/portfolios/{portfolioId}/imports/{id}/attempts' },
+  listPendingImports: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/pending-imports' },
+  listAnnualReports: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/reports' },
+  getAnnualReport: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/reports/{year}' },
+  compareStocks: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/stock-comparison' },
+  getPortfolioSummary: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/summary' },
+  listTransactions: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/transactions' },
+  createTransaction: { method: 'POST', path: '/api/v1/portfolios/{portfolioId}/transactions' },
+  getLedgerOverview: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/transactions/overview' },
+  deleteTransaction: { method: 'DELETE', path: '/api/v1/portfolios/{portfolioId}/transactions/{transactionId}' },
+  getTransaction: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/transactions/{transactionId}' },
+  cancelTransaction: { method: 'POST', path: '/api/v1/portfolios/{portfolioId}/transactions/{transactionId}/cancellations' },
+  createUpload: { method: 'POST', path: '/api/v1/portfolios/{portfolioId}/uploads' },
+  getWatchlist: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/watchlist' },
+  deleteWatchlistItem: { method: 'DELETE', path: '/api/v1/portfolios/{portfolioId}/watchlist/{instrumentId}' },
+  addWatchlistItem: { method: 'PUT', path: '/api/v1/portfolios/{portfolioId}/watchlist/{instrumentId}' },
+  createRegistration: { method: 'POST', path: '/api/v1/registrations' },
+  createSession: { method: 'POST', path: '/api/v1/sessions' },
+  deleteSession: { method: 'DELETE', path: '/api/v1/sessions/current' },
+  getSession: { method: 'GET', path: '/api/v1/sessions/current' },
+  listUsers: { method: 'GET', path: '/api/v1/users' },
+  createUser: { method: 'POST', path: '/api/v1/users' },
+  getCurrentUser: { method: 'GET', path: '/api/v1/users/me' },
+  listAccessTokens: { method: 'GET', path: '/api/v1/users/me/access-tokens' },
+  createAccessToken: { method: 'POST', path: '/api/v1/users/me/access-tokens' },
+  revokeAccessToken: { method: 'DELETE', path: '/api/v1/users/me/access-tokens/{tokenId}' },
+  getAccessToken: { method: 'GET', path: '/api/v1/users/me/access-tokens/{tokenId}' },
+  deleteUser: { method: 'DELETE', path: '/api/v1/users/{userId}' },
+  getUser: { method: 'GET', path: '/api/v1/users/{userId}' },
+  replaceUser: { method: 'PUT', path: '/api/v1/users/{userId}' },
+} as const
 
-export interface ApiQueries {
-  "POST /api/v1/catalog/exchange/import/{format}": {
-    "preview"?: boolean
-  }
-  "GET /api/v1/catalog/fx-rates": {
-    "currency"?: string
-    "to"?: string
-  }
-  "GET /api/v1/instruments": {
-    "limit"?: number
-    "offset"?: number
-    "q"?: string
-  }
-  "GET /api/v1/instruments/{instrumentId}/fundamentals": {
-    "currency"?: string
-    "from"?: string
-    "limit"?: number
-    "offset"?: number
-    "source"?: string
-    "to"?: string
-  }
-  "GET /api/v1/instruments/{instrumentId}/fundamentals/history": {
-    "currency"?: string
-    "period"?: FiscalPeriod
-    "source"?: string
-    "year"?: number
-  }
-  "GET /api/v1/instruments/{instrumentId}/prices": {
-    "currency"?: string
-    "from"?: string
-    "limit"?: number
-    "offset"?: number
-    "preferred"?: boolean
-    "source"?: string
-    "to"?: string
-  }
-  "GET /api/v1/portfolios/{portfolioId}/history": {
-    "from"?: string
-    "to"?: string
-  }
-  "GET /api/v1/portfolios/{portfolioId}/imports": {
-    "limit"?: number
-    "offset"?: number
-  }
-  "POST /api/v1/portfolios/{portfolioId}/imports/upload": {
-    "filename"?: string
-  }
-  "GET /api/v1/portfolios/{portfolioId}/stock-comparison": {
-    "adjusted"?: boolean
-    "from"?: string
-    "source"?: string
-    "to"?: string
-  }
-  "GET /api/v1/portfolios/{portfolioId}/summary": {
-    "asOf"?: string
-  }
-  "GET /api/v1/portfolios/{portfolioId}/transactions": {
-    "from"?: string
-    "instrumentId"?: string
-    "limit"?: number
-    "newestFirst"?: boolean
-    "offset"?: number
-    "q"?: string
-    "to"?: string
-    "type"?: string
-  }
+export interface ApiRequests {
+  getMarketDataOverview: { path?: never; query?: never; body?: never }
+  createMarketDataRun: { path?: never; query?: never; body: BatchRequest }
+  getMarketDataRun: { path: { runId: UUID }; query?: never; body?: never }
+  listCorporateActions: { path?: never; query?: never; body?: never }
+  createCorporateAction: { path?: never; query?: never; body: ActionInput }
+  deleteCorporateAction: { path: { id: UUID }; query?: never; body?: never }
+  listCountries: { path?: never; query?: never; body?: never }
+  createCountry: { path?: never; query?: never; body: Country }
+  deleteCountry: { path: { code: string }; query?: never; body?: never }
+  getCountry: { path: { code: string }; query?: never; body?: never }
+  replaceCountry: { path: { code: string }; query?: never; body: Country }
+  listCurrencies: { path?: never; query?: never; body?: never }
+  createCurrency: { path?: never; query?: never; body: Currency }
+  deleteCurrency: { path: { code: string }; query?: never; body?: never }
+  getCurrency: { path: { code: string }; query?: never; body?: never }
+  replaceCurrency: { path: { code: string }; query?: never; body: Currency }
+  exportCatalog: { path: { format: "csv" | "zip" }; query?: never; body: Selection }
+  importCatalog: { path: { format: "csv" | "zip" }; query?: { preview?: boolean }; body: Blob }
+  getCatalogTemplates: { path?: never; query?: never; body?: never }
+  listExchanges: { path?: never; query?: never; body?: never }
+  createExchange: { path?: never; query?: never; body: Exchange }
+  deleteExchange: { path: { code: string }; query?: never; body?: never }
+  getExchange: { path: { code: string }; query?: never; body?: never }
+  replaceExchange: { path: { code: string }; query?: never; body: Exchange }
+  listFxRates: { path?: never; query?: { currency?: string; to?: string }; body?: never }
+  upsertFxRates: { path?: never; query?: never; body: RatesInput }
+  listIndustries: { path?: never; query?: never; body?: never }
+  createIndustry: { path?: never; query?: never; body: Industry }
+  deleteIndustry: { path: { code: string }; query?: never; body?: never }
+  getIndustry: { path: { code: string }; query?: never; body?: never }
+  replaceIndustry: { path: { code: string }; query?: never; body: Industry }
+  listInstrumentProfiles: { path?: never; query?: { limit?: number; offset?: number; q?: string }; body?: never }
+  createInstrumentProfile: { path?: never; query?: never; body: Profile }
+  deleteInstrument: { path: { id: string }; query?: never; body?: never }
+  getInstrumentProfile: { path: { id: string }; query?: never; body?: never }
+  replaceInstrumentProfile: { path: { id: string }; query?: never; body: Profile }
+  createIdentifierMapping: { path: { id: string }; query?: never; body: Identifier }
+  createInstrumentSyncRun: { path: { id: string }; query?: never; body?: never }
+  listValuations: { path: { id: string }; query?: never; body?: never }
+  upsertValuation: { path: { id: string }; query?: never; body: CatalogValuation }
+  listOrganizations: { path?: never; query?: never; body?: never }
+  createOrganization: { path?: never; query?: never; body: OrganizationInput }
+  deleteOrganization: { path: { id: UUID }; query?: never; body?: never }
+  getOrganization: { path: { id: UUID }; query?: never; body?: never }
+  replaceOrganization: { path: { id: UUID }; query?: never; body: OrganizationInput }
+  listPendingIdentifiers: { path?: never; query?: never; body?: never }
+  listProviders: { path?: never; query?: never; body?: never }
+  createDataProvider: { path?: never; query?: never; body: DataProvider }
+  deleteDataProvider: { path: { code: string }; query?: never; body?: never }
+  getDataProvider: { path: { code: string }; query?: never; body?: never }
+  replaceDataProvider: { path: { code: string }; query?: never; body: DataProvider }
+  getReferenceData: { path?: never; query?: never; body?: never }
+  listSectors: { path?: never; query?: never; body?: never }
+  createSector: { path?: never; query?: never; body: Sector }
+  deleteSector: { path: { code: string }; query?: never; body?: never }
+  getSector: { path: { code: string }; query?: never; body?: never }
+  replaceSector: { path: { code: string }; query?: never; body: Sector }
+  listInstruments: { path?: never; query?: { limit?: number; offset?: number; q?: string }; body?: never }
+  createInstrument: { path?: never; query?: never; body: InstrumentInput }
+  lookupInstruments: { path?: never; query?: never; body: Array<string> }
+  getInstrument: { path: { instrumentId: string }; query?: never; body?: never }
+  listFundamentals: { path: { instrumentId: string }; query?: { currency?: string; from?: string; limit?: number; offset?: number; source?: string; to?: string }; body?: never }
+  upsertFundamentals: { path: { instrumentId: string }; query?: never; body: FundamentalsBatchInput }
+  listReportRevisions: { path: { instrumentId: string }; query: { currency: string; period: FiscalPeriod; source: string; year: number }; body?: never }
+  previewReportImport: { path: { instrumentId: string }; query?: never; body: ImportRequest }
+  createReportImport: { path: { instrumentId: string }; query?: never; body: ImportSelection }
+  getMarketSyncStatus: { path: { instrumentId: string }; query?: never; body?: never }
+  createMarketSync: { path: { instrumentId: string }; query?: never; body?: Request }
+  listPrices: { path: { instrumentId: string }; query?: { currency?: string; from?: string; limit?: number; offset?: number; preferred?: boolean; source?: string; to?: string }; body?: never }
+  upsertPrices: { path: { instrumentId: string }; query?: never; body: PriceBatchInput }
+  listPortfolios: { path?: never; query?: never; body?: never }
+  createPortfolio: { path?: never; query?: never; body: PortfolioInput }
+  getPortfolio: { path: { portfolioId: string }; query?: never; body?: never }
+  listPortfolioSplits: { path: { portfolioId: string }; query?: never; body?: never }
+  bookSplit: { path: { actionId: UUID; portfolioId: string }; query?: never; body: ApplySplit }
+  createForeignTransaction: { path: { portfolioId: string }; query?: never; body: ForeignBooking }
+  getPortfolioHistory: { path: { portfolioId: string }; query: { from: string; to: string }; body?: never }
+  previewImport: { path: { portfolioId: string }; query?: never; body: ImportInput }
+  listImports: { path: { portfolioId: string }; query?: { limit?: number; offset?: number }; body?: never }
+  createImport: { path: { portfolioId: string }; query?: never; body: ImportInput }
+  getImport: { path: { portfolioId: string; id: UUID }; query?: never; body?: never }
+  retryImport: { path: { id: UUID; portfolioId: string }; query?: never; body?: never }
+  listPendingImports: { path: { portfolioId: string }; query?: never; body?: never }
+  listAnnualReports: { path: { portfolioId: string }; query?: never; body?: never }
+  getAnnualReport: { path: { portfolioId: string; year: string }; query?: never; body?: never }
+  compareStocks: { path: { portfolioId: string }; query: { adjusted?: boolean; from: string; source: string; to: string }; body?: never }
+  getPortfolioSummary: { path: { portfolioId: string }; query?: { asOf?: string }; body?: never }
+  listTransactions: { path: { portfolioId: string }; query?: { from?: string; instrumentId?: string; limit?: number; newestFirst?: boolean; offset?: number; q?: string; to?: string; type?: BookingType }; body?: never }
+  createTransaction: { path: { portfolioId: string }; query?: never; body: EntryInput }
+  getLedgerOverview: { path: { portfolioId: string }; query?: never; body?: never }
+  deleteTransaction: { path: { portfolioId: string; transactionId: UUID }; query?: never; body?: never }
+  getTransaction: { path: { portfolioId: string; transactionId: UUID }; query?: never; body?: never }
+  cancelTransaction: { path: { portfolioId: string; transactionId: UUID }; query?: never; body?: VoidRequest }
+  createUpload: { path: { portfolioId: string }; query: { filename: string }; body: Blob }
+  getWatchlist: { path: { portfolioId: string }; query?: never; body?: never }
+  deleteWatchlistItem: { path: { instrumentId: string; portfolioId: string }; query?: never; body?: never }
+  addWatchlistItem: { path: { instrumentId: string; portfolioId: string }; query?: never; body?: never }
+  createRegistration: { path?: never; query?: never; body: Credentials }
+  createSession: { path?: never; query?: never; body: Credentials }
+  deleteSession: { path?: never; query?: never; body?: never }
+  getSession: { path?: never; query?: never; body?: never }
+  listUsers: { path?: never; query?: { limit?: number; offset?: number }; body?: never }
+  createUser: { path?: never; query?: never; body: UserCreation }
+  getCurrentUser: { path?: never; query?: never; body?: never }
+  listAccessTokens: { path?: never; query?: never; body?: never }
+  createAccessToken: { path?: never; query?: never; body: TokenInput }
+  revokeAccessToken: { path: { tokenId: UUID }; query?: never; body?: never }
+  getAccessToken: { path: { tokenId: UUID }; query?: never; body?: never }
+  deleteUser: { path: { userId: UUID }; query?: never; body?: never }
+  getUser: { path: { userId: UUID }; query?: never; body?: never }
+  replaceUser: { path: { userId: UUID }; query?: never; body: UserUpdate }
+}
+
+export interface ApiResponses {
+  getMarketDataOverview: Overview
+  createMarketDataRun: BatchRun
+  getMarketDataRun: BatchRun
+  listCorporateActions: Array<Action>
+  createCorporateAction: Changes
+  deleteCorporateAction: void
+  listCountries: Array<Country>
+  createCountry: Country
+  deleteCountry: void
+  getCountry: Country
+  replaceCountry: Country
+  listCurrencies: Array<Currency>
+  createCurrency: Currency
+  deleteCurrency: void
+  getCurrency: Currency
+  replaceCurrency: Currency
+  exportCatalog: Blob
+  importCatalog: Array<DatasetSummary>
+  getCatalogTemplates: Blob
+  listExchanges: Array<Exchange>
+  createExchange: Exchange
+  deleteExchange: void
+  getExchange: Exchange
+  replaceExchange: Exchange
+  listFxRates: Array<Rate>
+  upsertFxRates: Changes
+  listIndustries: Array<Industry>
+  createIndustry: Industry
+  deleteIndustry: void
+  getIndustry: Industry
+  replaceIndustry: Industry
+  listInstrumentProfiles: PageProfile
+  createInstrumentProfile: Profile
+  deleteInstrument: void
+  getInstrumentProfile: Profile
+  replaceInstrumentProfile: void
+  createIdentifierMapping: void
+  createInstrumentSyncRun: Run
+  listValuations: Array<CatalogValuation>
+  upsertValuation: void
+  listOrganizations: Array<Organization>
+  createOrganization: Organization
+  deleteOrganization: void
+  getOrganization: Organization
+  replaceOrganization: Organization
+  listPendingIdentifiers: Array<Identifier>
+  listProviders: Array<DataProvider>
+  createDataProvider: DataProvider
+  deleteDataProvider: void
+  getDataProvider: DataProvider
+  replaceDataProvider: DataProvider
+  getReferenceData: References
+  listSectors: Array<Sector>
+  createSector: Sector
+  deleteSector: void
+  getSector: Sector
+  replaceSector: Sector
+  listInstruments: PageInstrument
+  createInstrument: Instrument
+  lookupInstruments: Array<Instrument>
+  getInstrument: Instrument
+  listFundamentals: PageFundamentals
+  upsertFundamentals: FundamentalsBatchResult
+  listReportRevisions: Array<Revision>
+  previewReportImport: ImportPreview
+  createReportImport: FundamentalsBatchResult
+  getMarketSyncStatus: Status
+  createMarketSync: Run
+  listPrices: PagePrice
+  upsertPrices: PriceBatchResult
+  listPortfolios: Array<Portfolio>
+  createPortfolio: Portfolio
+  getPortfolio: Portfolio
+  listPortfolioSplits: Array<Split>
+  bookSplit: Entry
+  createForeignTransaction: Entry
+  getPortfolioHistory: History
+  previewImport: ImportResult
+  listImports: Array<ImportBatch>
+  createImport: ImportResult
+  getImport: ImportBatch
+  retryImport: ImportResult
+  listPendingImports: Array<PendingSummary>
+  listAnnualReports: Array<AnnualComparison>
+  getAnnualReport: AnnualReport
+  compareStocks: Array<Comparison>
+  getPortfolioSummary: Summary
+  listTransactions: EntryPage
+  createTransaction: Entry
+  getLedgerOverview: LedgerOverview
+  deleteTransaction: void
+  getTransaction: Entry
+  cancelTransaction: void
+  createUpload: Upload
+  getWatchlist: Array<string>
+  deleteWatchlistItem: void
+  addWatchlistItem: void
+  createRegistration: User
+  createSession: User
+  deleteSession: void
+  getSession: User
+  listUsers: Array<User>
+  createUser: User
+  getCurrentUser: User
+  listAccessTokens: Array<AccessToken>
+  createAccessToken: IssuedToken
+  revokeAccessToken: void
+  getAccessToken: AccessToken
+  deleteUser: void
+  getUser: User
+  replaceUser: User
 }

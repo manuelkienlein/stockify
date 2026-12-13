@@ -25,7 +25,6 @@ public class ValuationRepository {
         this.market = market;
     }
 
-    @org.eclipse.microprofile.openapi.annotations.media.Schema(name = "CatalogValuation")
     public record Valuation(LocalDate date, String source, BigDecimal peTtm) {
     }
 

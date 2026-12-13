@@ -16,17 +16,17 @@ export async function checkMarketEvents(request, assertDecimals, memberSession) 
     type: 'BUY', date: '2021-01-04', instrumentId: id, quantity: '4', unitPrice: '25',
     amount: '100', fee: '1.05', currency: 'USD', externalReference: 'buy-' + id,
   }
-  const foreign = transactions + '/foreign'
+  const foreign = portfolio + '/foreign-transactions'
   const payload = { booking: buy, eurPerUnit: '0.9' }
   await post(foreign, { ...payload, eurPerUnit: '0' }, 400)
   await post(foreign, { ...payload, booking: { ...buy, currency: 'EUR' } }, 400)
   await post(foreign, { ...payload, booking: { ...buy, currency: 'ZZZ' } }, 400)
-  const saved = await post(foreign, payload)
+  const saved = await post(foreign, payload, 201)
   assert.equal(saved.currency, 'EUR')
   assertDecimals(saved, { amount: '90', fee: '0.95', unitPrice: '22.5' })
   assert.equal(saved.settlement.currency, 'USD')
   assertDecimals(saved.settlement, { amount: '100', fee: '1.05', eurPerUnit: '0.9', unitPrice: '25' })
-  assert.equal((await post(foreign, payload)).id, saved.id)
+  assert.equal((await post(foreign, payload, 201)).id, saved.id)
   await post(foreign, { ...payload, booking: { ...buy, currency: 'CHF' } }, 409)
 
   const fx = (date, eurPerUnit) => ({ currency: 'USD', source: 'MANUAL', rates: [{ date, eurPerUnit }] })
@@ -69,21 +69,22 @@ export async function checkMarketEvents(request, assertDecimals, memberSession) 
   const future = { ...action, exDate: '2100-01-01' }
   await post(catalog, future)
   const futureId = (await request(catalog)).find(item => item.instrumentId === id && item.exDate === future.exDate).id
+  const book = (id, expectedUnits, status = 200) =>
+    request(splits + '/' + id + '/booking', { method: 'PUT', body: { expectedUnits }, status })
   const [offer, waiting, upcoming] = await request(splits)
   assert.equal(upcoming.state, 'UPCOMING')
-  await post(splits + '/' + futureId + '/apply', { expectedUnits: '4' }, 409)
+  await book(futureId, '4', 409)
   await request(catalog + '/' + futureId, { method: 'DELETE', session: memberSession, status: 403 })
   await request(catalog + '/' + futureId, { method: 'DELETE', status: 204 })
   assert.equal(waiting.state, 'WAITING')
-  await post(splits + '/' + waiting.actionId + '/apply', { expectedUnits: '4' }, 409)
+  await book(waiting.actionId, '4', 409)
   assert.equal(offer.state, 'AVAILABLE')
   assertDecimals(offer, { beforeUnits: '4', afterUnits: '8' })
-  const apply = splits + '/' + offer.actionId + '/apply'
-  await post(apply, { expectedUnits: '3' }, 409)
+  await book(offer.actionId, '3', 409)
   const sale = { type: 'SELL', instrumentId: id, date: action.exDate, timestamp: '2021-01-07T10:00:00Z',
     quantity: '2', unitPrice: '20', amount: '40', currency: 'EUR' }
   await post(transactions, sale, 201)
-  const [first, retry] = await Promise.all([1, 2].map(() => post(apply, { expectedUnits: '4' })))
+  const [first, retry] = await Promise.all([1, 2].map(() => book(offer.actionId, '4')))
   assert.equal(first.id, retry.id)
   assert.equal(first.corporateActionId, offer.actionId)
   assertDecimals(first, { quantity: '4', amount: '0' })
@@ -99,13 +100,13 @@ export async function checkMarketEvents(request, assertDecimals, memberSession) 
   assert.equal((await csv(brokerSplit)).duplicates, 1)
   assert.equal((await csv({ ...brokerSplit, quantity: '5' })).conflicts, 1)
   const reverse = (await request(splits))[1]
-  const reversed = await post(splits + '/' + reverse.actionId + '/apply', { expectedUnits: reverse.beforeUnits })
+  const reversed = await book(reverse.actionId, reverse.beforeUnits)
   assertDecimals(reversed, { quantity: '-3' })
   assertDecimals((await summary(reverse.exDate)).positions[0], { quantity: '3', costBasis: '68.2125' })
   await request(transactions + '/' + reversed.id, { method: 'DELETE', status: 204 })
   assert.equal((await csv({ ...brokerSplit, date: reverse.exDate, externalReference: 'tr:reverse-' + id, quantity: '-3' })).added, 1)
   assert.equal((await request(splits))[1].state, 'BOOKED')
-  await post(splits + '/' + reverse.actionId + '/apply', { expectedUnits: '6' }, 409)
+  await book(reverse.actionId, '6', 409)
   await post(catalog, { ...action, exDate: '2021-01-09', newUnits: 1, oldUnits: 7 })
   assert.equal((await request(splits))[2].state, 'REVIEW')
   console.log('Foreign settlements, historical FX, split entitlement, FIFO, duplicate imports and role checks passed')

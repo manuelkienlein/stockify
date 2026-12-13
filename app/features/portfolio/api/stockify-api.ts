@@ -1,27 +1,13 @@
-import type {
-  ApiQueries,
-  Entry as ApiEntry,
-  EntryPage,
-  ImportBatch,
-  ImportResult,
-  LedgerOverview,
-  Upload,
-} from '../../../shared/api/generated/stockify'
+import type { ApiRequests, Entry as ApiEntry } from '../../../shared/api/generated/stockify'
 import { toInstrument } from '../../catalog/api/instruments.ts'
 import { createApiClient, readPages } from '../../../shared/api/http.ts'
 
 import { apiTypes, toEntry, withImportReferences } from '../../transactions/api/booking-mapper.ts'
 import type { Transaction, TransactionDraft } from '../../../shared/domain/portfolio-data'
 import type { CsvPreview } from '../../transactions/utils/transaction-csv'
-import type {
-  AnnualComparison as ApiAnnualComparison,
-  AnnualReport as ApiAnnualReport,
-  History as ApiPortfolioHistory,
-  Summary as ApiSummary,
-} from '../../../shared/api/generated/stockify'
 
 const transactionTypes = new Map(Object.entries(apiTypes).map(([local, api]) => [api, local as Transaction['type']]))
-export type EntryQuery = ApiQueries['GET /api/v1/portfolios/{portfolioId}/transactions']
+export type EntryQuery = NonNullable<ApiRequests['listTransactions']['query']>
 
 export function ledgerFilters(term: string, kind: string, year: string): EntryQuery {
   const type = Object.hasOwn(apiTypes, kind) ? apiTypes[kind as keyof typeof apiTypes] : undefined
@@ -66,7 +52,7 @@ export function stockifyApi(baseURL: string, activePortfolio?: () => string | un
   function portfolioPath() {
     const id = activePortfolio?.()
     if (!id) throw new Error('Das angemeldete Depot ist nicht verfügbar.')
-    return `/api/v1/portfolios/${encodeURIComponent(id)}`
+    return { portfolioId: id }
   }
 
   async function submitImport(preview: CsvPreview, filename: string, previewOnly = false, uploadId?: string) {
@@ -74,8 +60,8 @@ export function stockifyApi(baseURL: string, activePortfolio?: () => string | un
     const native =
       preview.format === 'trade-republic' ||
       (rows.length > 0 && rows.every((row) => row.externalReference?.startsWith('tr:')))
-    return request<ImportResult>(`${portfolioPath()}/imports${previewOnly ? '/preview' : ''}`, {
-      method: 'POST',
+    return request(previewOnly ? 'previewImport' : 'createImport', {
+      path: portfolioPath(),
       body: {
         filename,
         uploadId,
@@ -88,68 +74,60 @@ export function stockifyApi(baseURL: string, activePortfolio?: () => string | un
 
   return {
     async transactionPage(query: EntryQuery, signal?: AbortSignal) {
-      const page = await request<EntryPage>(portfolioPath() + '/transactions', { query, signal })
+      const page = await request('listTransactions', { path: portfolioPath(), query, signal })
       return { total: page.total, items: page.items.map(fromEntry) }
     },
     async transactions(filters: EntryQuery = {}, signal?: AbortSignal) {
-      const path = portfolioPath() + '/transactions'
+      const path = portfolioPath()
       const entries = await readPages<ApiEntry>((offset) =>
-        request<EntryPage>(path, { query: { ...filters, offset, limit: 200 }, signal }),
+        request('listTransactions', { path, query: { ...filters, offset, limit: 200 }, signal }),
       )
       return entries.map(fromEntry)
     },
     overview() {
-      return request<LedgerOverview>(portfolioPath() + '/transactions/overview')
+      return request('getLedgerOverview', { path: portfolioPath() })
     },
     watchlist() {
-      return request<string[]>(portfolioPath() + '/watchlist')
+      return request('getWatchlist', { path: portfolioPath() })
     },
     async latestImport() {
-      const imports = await request<ImportBatch[]>(portfolioPath() + '/imports')
+      const imports = await request('listImports', { path: portfolioPath() })
       const latest = imports.find((batch) => batch.source === 'TRADE_REPUBLIC' && batch.added > 0)
       return latest ? { date: latest.receivedAt, filename: latest.filename, added: latest.added } : null
     },
     summary() {
-      return request<ApiSummary>(`${portfolioPath()}/summary`, { cache: 'no-store' })
+      return request('getPortfolioSummary', { path: portfolioPath() })
     },
     annualComparison(signal?: AbortSignal) {
-      return request<ApiAnnualComparison[]>(`${portfolioPath()}/reports`, { signal })
+      return request('listAnnualReports', { path: portfolioPath(), signal })
     },
     annualReport(year: number, signal?: AbortSignal) {
-      return request<ApiAnnualReport>(`${portfolioPath()}/reports/${year}`, { signal })
+      return request('getAnnualReport', { path: { ...portfolioPath(), year: String(year) }, signal })
     },
     history(from: string, to: string, signal?: AbortSignal) {
-      return request<ApiPortfolioHistory>(`${portfolioPath()}/history`, { query: { from, to }, signal })
+      return request('getPortfolioHistory', { path: portfolioPath(), query: { from, to }, signal })
     },
     archiveUpload(file: File) {
-      return request<Upload>(portfolioPath() + '/imports/upload', {
-        method: 'POST',
-        query: { filename: file.name },
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: file,
-      })
+      return request('createUpload', { path: portfolioPath(), query: { filename: file.name }, body: file })
     },
     submitImport,
     async add(row: TransactionDraft) {
-      const path = `${portfolioPath()}/transactions`
+      const path = portfolioPath()
       const booking = toEntry(row, row.reference, row.exactAmounts)
       if (row.foreign) {
         booking.currency = row.foreign.currency
-        return request<ApiEntry>(path + '/foreign', {
-          method: 'POST',
-          body: { booking, eurPerUnit: row.foreign.eurPerUnit },
-        })
+        return request('createForeignTransaction', { path, body: { booking, eurPerUnit: row.foreign.eurPerUnit } })
       }
-      return request<ApiEntry>(path, { method: 'POST', body: booking })
+      return request('createTransaction', { path, body: booking })
     },
     remove(id: string, reason?: string) {
-      const path = `${portfolioPath()}/transactions/${encodeURIComponent(id)}`
-      return reason
-        ? request(path + '/void', { method: 'POST', body: { reason } })
-        : request(path, { method: 'DELETE' })
+      const path = { ...portfolioPath(), transactionId: id }
+      return reason ? request('cancelTransaction', { path, body: { reason } }) : request('deleteTransaction', { path })
     },
     setWatched(id: string, value: boolean) {
-      return request(`${portfolioPath()}/watchlist/${encodeURIComponent(id)}`, { method: value ? 'PUT' : 'DELETE' })
+      return request(value ? 'addWatchlistItem' : 'deleteWatchlistItem', {
+        path: { ...portfolioPath(), instrumentId: id },
+      })
     },
   }
 }

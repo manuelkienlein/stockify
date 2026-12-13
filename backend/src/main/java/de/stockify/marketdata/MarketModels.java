@@ -7,7 +7,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
-import org.eclipse.microprofile.openapi.annotations.media.Schema;
 
 public final class MarketModels {
     private MarketModels() {
@@ -25,20 +24,20 @@ public final class MarketModels {
 
     public record Instrument(
             String id,
-            @Schema(nullable = true) String isin,
+            String isin,
             String symbol,
             String name,
             InstrumentKind kind,
             String currency,
-            @Schema(nullable = true) String sector,
-            @Schema(nullable = true) String country,
+            String sector,
+            String country,
             Instant createdAt,
-            @Schema(nullable = true) String description,
-            @Schema(nullable = true) BigDecimal peTtm,
-            @Schema(nullable = true) BigDecimal close,
-            @Schema(nullable = true) LocalDate quoteDate,
-            @Schema(nullable = true) String quoteCurrency,
-            @Schema(nullable = true) String quoteSource) {
+            String description,
+            BigDecimal peTtm,
+            BigDecimal close,
+            LocalDate quoteDate,
+            String quoteCurrency,
+            String quoteSource) {
     }
 
     public record PriceInput(
@@ -62,11 +61,11 @@ public final class MarketModels {
             LocalDate date,
             String source,
             String currency,
-            @Schema(nullable = true) String open,
-            @Schema(nullable = true) String high,
-            @Schema(nullable = true) String low,
+            String open,
+            String high,
+            String low,
             String close,
-            @Schema(nullable = true) String volume,
+            String volume,
             @JsonFormat(shape = JsonFormat.Shape.STRING) Instant recordedAt) {
     }
 

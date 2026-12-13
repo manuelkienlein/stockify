@@ -1,6 +1,7 @@
 package de.stockify.marketdata;
 
 import de.stockify.auth.AccountContext;
+import de.stockify.auth.TokenAccess;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
@@ -9,6 +10,7 @@ import java.util.UUID;
 
 import static de.stockify.marketdata.MarketEventsService.*;
 
+@TokenAccess(TokenAccess.Area.CATALOG)
 @Path("/api/v1/catalog")
 @Produces(MediaType.APPLICATION_JSON)
 @Consumes(MediaType.APPLICATION_JSON)

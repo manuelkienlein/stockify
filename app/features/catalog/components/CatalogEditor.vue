@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { blankProfile, catalogClient, type CatalogProfile } from '~/features/catalog/api/catalog'
+import { blankProfile, catalogClient } from '~/features/catalog/api/catalog'
 import { apiError } from '~/shared/api/http'
 import { choices } from '~/features/catalog/utils/catalog-options'
-import type { Organization, References, Run } from '~/shared/api/generated/stockify'
+import type { Organization, References } from '~/shared/api/generated/stockify'
 
 const props = defineProps<{ id?: string }>()
 const apiBase = useApiBase()
@@ -31,7 +31,6 @@ const busy = ref(false)
 const issue = ref('')
 const saved = ref('')
 const fund = computed(() => ['FUND', 'ETF', 'BOND_ETF'].includes(profile.value.instrument.kind))
-const path = computed(() => '/api/v1/catalog/instruments/' + encodeURIComponent(profile.value.instrument.id))
 const references = ref<References>({ currencies: [], countries: [], sectors: [], industries: [] })
 const currencies = computed(() =>
   choices([
@@ -59,8 +58,8 @@ async function loadOrganizations() {
   issuerError.value = ''
   try {
     ;[organizations.value, references.value] = await Promise.all([
-      api<Organization[]>('/api/v1/catalog/organizations'),
-      api<References>('/api/v1/catalog/references'),
+      api('listOrganizations', {}),
+      api('getReferenceData', {}),
     ])
   } catch (e) {
     issuerError.value = apiError(e)
@@ -70,10 +69,9 @@ async function loadProfile() {
   loading.value = true
   issue.value = ''
   try {
-    if (props.id)
-      profile.value = await api<CatalogProfile>('/api/v1/catalog/instruments/' + encodeURIComponent(props.id))
-    savedCik.value = profile.value.secCik
-    savedIssuer.value = profile.value.issuerId
+    if (props.id) profile.value = await api('getInstrumentProfile', { path: { id: props.id } })
+    savedCik.value = profile.value.secCik ?? null
+    savedIssuer.value = profile.value.issuerId ?? null
     ready.value = true
   } catch (e) {
     issue.value = apiError(e)
@@ -90,20 +88,19 @@ async function submit(kind: 'profile' | 'sync') {
   issue.value = saved.value = ''
   try {
     if (kind === 'sync') {
-      const result = await api<Run>(path.value + '/sync', { method: 'POST' })
+      const result = await api('createInstrumentSyncRun', { path: { id: profile.value.instrument.id } })
       saved.value = result.pricesUpserted + ' Kursbeobachtungen übernommen.'
       issue.value = result.failure?.message || ''
       return
     }
     if (kind === 'profile') {
-      await api(path.value, {
-        method: props.id ? 'PUT' : 'POST',
-        body: {
-          ...profile.value,
-          syncFundamentals: profile.value.instrument.kind === 'STOCK' && profile.value.syncFundamentals,
-          expenseRatio: String(profile.value.expenseRatio ?? '').trim() || null,
-        },
-      })
+      const body = {
+        ...profile.value,
+        syncFundamentals: profile.value.instrument.kind === 'STOCK' && profile.value.syncFundamentals,
+        expenseRatio: String(profile.value.expenseRatio ?? '').trim() || null,
+      }
+      if (props.id) await api('replaceInstrumentProfile', { path: { id: props.id }, body })
+      else await api('createInstrumentProfile', { body })
     }
     if (props.id) await Promise.all([loadProfile(), loadOrganizations()])
     saved.value = 'Gespeichert.'

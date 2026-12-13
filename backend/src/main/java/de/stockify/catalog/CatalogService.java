@@ -9,7 +9,6 @@ import java.math.BigDecimal;
 import java.sql.*;
 import java.util.*;
 import javax.sql.DataSource;
-import org.eclipse.microprofile.openapi.annotations.media.Schema;
 
 import static de.stockify.marketdata.MarketModels.*;
 import static de.stockify.shared.Jdbc.*;
@@ -33,20 +32,19 @@ public class CatalogService {
             String companyDescription,
             String issuerCountry,
             String benchmark,
-            @Schema(nullable = true) BigDecimal expenseRatio,
+            BigDecimal expenseRatio,
             String distribution,
             String replication,
             String providerSymbol,
             String quoteCurrency,
             boolean syncEnabled,
             boolean syncFundamentals,
-            @Schema(nullable = true) String secCik,
-            @Schema(nullable = true) UUID issuerId) {
+            String secCik,
+            UUID issuerId) {
     }
 
-    public Profile profile(String id) {
-        return rows(db, """
-            SELECT i.isin,i.symbol,i.name,i.kind,i.description,currency_code(i.currency_id) AS currency,
+    private static final String PROFILES = """
+            SELECT i.id, i.isin,i.symbol,i.name,i.kind,i.description,currency_code(i.currency_id) AS currency,
                    sct.name sector,dom.name country,o.public_id AS issuer_uid,o.sec_cik,o.name issuer,
                    b.name industry_name,o.description company_description,oc.name issuer_country,
                    fp.benchmark,fp.expense_ratio_pct,fp.distribution,fp.replication,series.external_key provider_symbol,
@@ -55,14 +53,66 @@ public class CatalogService {
             LEFT JOIN sector sct ON sct.id=i.sector_id LEFT JOIN country dom ON dom.id=i.country_id
             LEFT JOIN industry b ON b.id=o.industry_id LEFT JOIN country oc ON oc.id=o.country_id
             LEFT JOIN fund_profile fp ON fp.instrument_id=i.id LEFT JOIN api_eodhd_feed s ON s.instrument_id=i.id
-            LEFT JOIN market_price_feed f ON f.id=s.feed_id LEFT JOIN source_catalog series ON series.id=f.source_id LEFT JOIN market_listing l ON l.id=f.listing_id WHERE i.id=?
-            """, row -> new Profile(new InstrumentInput(id, row.getString("isin"), row.getString("symbol"), row.getString("name"),
+            LEFT JOIN market_price_feed f ON f.id=s.feed_id LEFT JOIN source_catalog series ON series.id=f.source_id LEFT JOIN market_listing l ON l.id=f.listing_id
+            """;
+
+    private static Profile readProfile(ResultSet row) throws SQLException {
+        return new Profile(new InstrumentInput(row.getString("id"), row.getString("isin"), row.getString("symbol"), row.getString("name"),
                 InstrumentKind.valueOf(row.getString("kind")), row.getString("currency"), row.getString("sector"), row.getString("country")),
                 row.getString("description"), row.getString("issuer"), row.getString("industry_name"), row.getString("company_description"),
                 row.getString("issuer_country"), row.getString("benchmark"), row.getBigDecimal("expense_ratio_pct"), row.getString("distribution"),
                 row.getString("replication"), row.getString("provider_symbol"), row.getString("quote_currency"), row.getBoolean("enabled"),
-                row.getBoolean("fundamentals"), row.getString("sec_cik"), row.getObject("issuer_uid",UUID.class)),
-                id).stream().findFirst().orElseThrow(() -> ApiProblem.notFound("Instrument does not exist."));
+                row.getBoolean("fundamentals"), row.getString("sec_cik"), row.getObject("issuer_uid",UUID.class));
+    }
+
+    public Profile profile(String id) {
+        return rows(db, PROFILES + " WHERE i.id = ?", CatalogService::readProfile, id).stream()
+                .findFirst().orElseThrow(() -> ApiProblem.notFound("Instrument does not exist."));
+    }
+
+    public Page<Profile> profiles(String term, int offset, int limit) {
+        MarketValidation.page(offset, limit);
+        String search = MarketValidation.query(term);
+        // Page the matching identifiers before joining the full issuer, fund and listing data.
+        String sql = """
+                WITH filtered AS (
+                    SELECT id, name FROM instrument
+                    WHERE strpos(lower(name), ?) > 0 OR strpos(lower(symbol), ?) > 0
+                       OR strpos(lower(coalesce(isin, '')), ?) > 0 OR strpos(lower(id), ?) > 0
+                ), page AS (SELECT id FROM filtered ORDER BY lower(name), id LIMIT ? OFFSET ?),
+                profiles AS (
+                """ + PROFILES + """
+                    JOIN page ON page.id = i.id
+                )
+                SELECT profiles.*, totals.total FROM (SELECT count(*) AS total FROM filtered) totals
+                LEFT JOIN profiles ON true ORDER BY lower(profiles.name), profiles.id
+                """;
+        try (var connection = db.getConnection();
+             var statement = query(connection, sql, search, search, search, search, limit, offset);
+             var result = statement.executeQuery()) {
+            return de.stockify.marketdata.MarketJdbc.page(result, "id", CatalogService::readProfile, offset, limit);
+        } catch (SQLException error) {
+            throw new IllegalStateException("Cannot list instrument profiles.", error);
+        }
+    }
+
+    @Transactional
+    public void delete(String id) {
+        MarketValidation.instrumentId(id);
+        try (var connection = db.getConnection()) {
+            // Remove only dependent configuration. Foreign keys from prices, reports, watchlists
+            // and ledger entries reject the whole transaction if this instrument is still used.
+            update(connection, "DELETE FROM fund_profile WHERE instrument_id = ?", id);
+            update(connection, "DELETE FROM api_eodhd_feed WHERE instrument_id = ?", id);
+            update(connection, """
+                    DELETE FROM market_price_feed f USING market_listing l
+                    WHERE f.listing_id = l.id AND l.instrument_id = ?
+                    """, id);
+            update(connection, "DELETE FROM market_listing WHERE instrument_id = ?", id);
+            CatalogWrites.change(connection, "DELETE FROM instrument WHERE id = ?", id);
+        } catch (SQLException error) {
+            throw CatalogWrites.failure(error);
+        }
     }
 
     @Transactional

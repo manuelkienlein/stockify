@@ -23,6 +23,22 @@ Falls die Compose-Weboberfläche bereits läuft, gibt `docker compose stop front
 
 Die GitHub-Prüfungen bauen zusätzlich den Compose-Stack und testen unter anderem die Verbindung von der Weboberfläche zur API, den Katalogaustausch und die Wiederherstellung einer Datenbanksicherung. [CI-Workflow](../.github/workflows/ci.yml)
 
+## Browser-URLs
+
+Nuxt erzeugt die Seiten aus `app/pages`. Verwende englische, kleingeschriebene Pfade mit Bindestrichen für mehrteilige Namen. Die Beschriftungen in der Oberfläche bleiben deutsch. Für Links und Navigation stehen die Pfade in [page-paths.ts](../app/shared/utils/page-paths.ts). Übergib Instrumenten-IDs unkodiert an die dortigen Funktionen.
+
+| Bereich | Browserpfade |
+| --- | --- |
+| Übersicht und Anmeldung | `/`, `/login`, `/register` |
+| Depot | `/portfolio/positions`, `/portfolio/transactions`, `/portfolio/taxes` |
+| Auswertungen | `/analytics/performance`, `/analytics/annual-reports?year=2025#details` |
+| Research und Watchlist | `/research`, `/research/:id`, `/watchlist` |
+| Persönliche Einstellungen | `/settings/account`, `/settings/api-keys` |
+| Benutzer und Instrumente | `/admin/users`, `/admin/instruments`, `/admin/instruments/new`, `/admin/instruments/:id/edit` |
+| Datenverwaltung | `/admin/import-export`, `/admin/market-data`, `/admin/data-sync`, `/admin/instrument-mappings` |
+
+Auf der Transaktionsseite öffnen `?action=new` und `?action=import` den jeweiligen Dialog. Beim Schließen entfällt nur der Aktionsparameter. Bei Umbenennungen die Weiterleitungen in [router.options.ts](../app/router.options.ts) und die [Tests für bestehende Links](../tests/page-paths.test.ts) ergänzen. Die Zugriffsprüfung gilt für die Zielseite.
+
 ## API-Vertrag ändern
 
 Für eine neue Funktion zuerst den [OpenAPI-Vertrag](../backend/src/main/resources/META-INF/openapi.json) ändern. Quarkus liefert ihn direkt unter `/q/openapi` aus. Der [Generator](../scripts/generate-api.mjs) liest dieselbe Datei und funktioniert ohne laufendes Backend und ohne Maven-Build.

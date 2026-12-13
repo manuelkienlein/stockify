@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
+
 useSeoMeta({ title: 'Wertpapier-Research | Stockify' })
 
 const { catalogAssets: assets, positions, watchlist, toggleWatchlist } = usePortfolio()
@@ -36,7 +38,7 @@ function resetFilters() {
         <h1>Wertpapier-Research</h1>
         <p class="view-subtitle">Aktien und ETFs finden, Kursverläufe ansehen und Kennzahlen prüfen.</p>
       </div>
-      <UButton color="neutral" variant="outline" icon="i-lucide-star" to="/watchlist">Watchlist</UButton>
+      <UButton color="neutral" variant="outline" icon="i-lucide-star" :to="pagePaths.watchlist">Watchlist</UButton>
     </header>
 
     <div class="research-summary">
@@ -81,7 +83,7 @@ function resetFilters() {
         <UIcon name="i-lucide-upload" />
         <h3>Wertpapierkatalog ist leer</h3>
         <p>Hier erscheinen die von der Administration gepflegten Instrumente.</p>
-        <UButton color="neutral" variant="outline" to="/transaktionen?import=1">CSV importieren</UButton>
+        <UButton color="neutral" variant="outline" :to="pagePaths.importTransactions">CSV importieren</UButton>
       </div>
       <div v-else class="empty-state research-empty">
         <UIcon name="i-lucide-search-x" />

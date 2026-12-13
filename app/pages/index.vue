@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import type { EChartsOption } from 'echarts'
 import { transactionLabels } from '~/shared/domain/portfolio-data'
 import { longDate, money, numberFormat, percent, shortDate, tone } from '~/shared/utils/format'
@@ -121,13 +122,13 @@ function signedMoney(value: number | null) {
       </div>
       <div class="overview-actions">
         <UButton
-          to="/transaktionen?import=1"
+          :to="pagePaths.importTransactions"
           color="neutral"
           variant="outline"
           icon="i-lucide-upload"
           label="Export importieren"
         />
-        <UButton to="/transaktionen?new=1" icon="i-lucide-plus" label="Neue Transaktion" />
+        <UButton :to="pagePaths.newTransaction" icon="i-lucide-plus" label="Neue Transaktion" />
       </div>
     </header>
 
@@ -201,7 +202,7 @@ function signedMoney(value: number | null) {
           <h2 id="positions-title">Größte Positionen</h2>
           <p>Nach aktuellem Marktwert</p>
         </div>
-        <UButton to="/portfolio" color="neutral" variant="outline" label="Alle Positionen" />
+        <UButton :to="pagePaths.positions" color="neutral" variant="outline" label="Alle Positionen" />
       </header>
       <div v-if="leadingPositions.length" class="overview-table-wrap">
         <table class="data-table overview-table">
@@ -217,7 +218,7 @@ function signedMoney(value: number | null) {
           <tbody>
             <tr v-for="position in leadingPositions" :key="position.asset.id">
               <td>
-                <NuxtLink :to="`/research/${position.asset.id}`" class="asset-link">
+                <NuxtLink :to="pagePaths.researchInstrument(position.asset.id)" class="asset-link">
                   <span class="asset-mark" :style="{ '--asset-color': position.asset.color }" aria-hidden="true">{{
                     position.asset.initials
                   }}</span>
@@ -253,7 +254,7 @@ function signedMoney(value: number | null) {
           <h2 id="activity-title">Letzte Transaktionen</h2>
           <p>Die jüngsten Buchungen im Depot</p>
         </div>
-        <UButton to="/transaktionen" color="neutral" variant="outline" label="Alle Transaktionen" />
+        <UButton :to="pagePaths.transactions" color="neutral" variant="outline" label="Alle Transaktionen" />
       </header>
       <ul v-if="recentTransactions.length" class="activity-list">
         <li v-for="transaction in recentTransactions" :key="transaction.id">

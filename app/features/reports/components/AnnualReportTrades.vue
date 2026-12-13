@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import { longDate, numberFormat, percent, tone } from '~/shared/utils/format'
 import type { ApiAnnualReport } from '~/features/portfolio/api/portfolio-api-model'
 
@@ -136,7 +137,7 @@ const insights = computed(() => [
           <h3 :id="`annual-trade-${group.id}`"><UIcon :name="group.icon" />{{ group.title }}</h3>
           <ol v-if="group.items.length">
             <li v-for="trade in group.items" :key="trade.transactionId" class="trade-entry">
-              <NuxtLink class="trade-link" :to="`/research/${trade.asset.id}`">
+              <NuxtLink class="trade-link" :to="pagePaths.researchInstrument(trade.asset.id)">
                 <span class="symbol-tile" :style="{ '--asset-color': trade.asset.color }" aria-hidden="true">{{
                   trade.asset.initials
                 }}</span>

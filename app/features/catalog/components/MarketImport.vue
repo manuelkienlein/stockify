@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import { exchangeApi, uploadIssue } from '~/features/catalog/api/exchange'
 import { apiError } from '~/shared/api/http'
 import { datasets, importTotals, fileSize } from '~/features/catalog/utils/exchange'
@@ -183,7 +184,9 @@ async function submit() {
         <UIcon name="i-lucide-arrow-left-right" class="mt-0.5 size-4 shrink-0" />
         <span
           >Trade-Republic-Dateien kannst du unter
-          <NuxtLink class="font-medium text-primary underline" to="/transaktionen?import=1">Transaktionen</NuxtLink>
+          <NuxtLink class="font-medium text-primary underline" :to="pagePaths.importTransactions"
+            >Transaktionen</NuxtLink
+          >
           importieren.</span
         >
       </div>

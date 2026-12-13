@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import { blankProfile, catalogClient } from '~/features/catalog/api/catalog'
 import { apiError } from '~/shared/api/http'
 import { choices } from '~/features/catalog/utils/catalog-options'
@@ -104,7 +105,7 @@ async function submit(kind: 'profile' | 'sync') {
     }
     if (props.id) await Promise.all([loadProfile(), loadOrganizations()])
     saved.value = 'Gespeichert.'
-    if (!props.id) await navigateTo('/admin/katalog/' + encodeURIComponent(profile.value.instrument.id) + '/bearbeiten')
+    if (!props.id) await navigateTo(pagePaths.editInstrument(profile.value.instrument.id))
   } catch (e) {
     issue.value = apiError(e)
   } finally {

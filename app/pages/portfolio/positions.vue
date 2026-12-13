@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import { chartColors } from '~/shared/domain/portfolio-data'
 import { money, percent, tone } from '~/shared/utils/format'
 import { decimalNumber } from '~/features/portfolio/api/portfolio-api-model'
@@ -74,7 +75,7 @@ const shareFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 10 }
         <h1>Positionen</h1>
         <p class="view-subtitle">Bestände, Einstandskurse und Gewichtung im Depot.</p>
       </div>
-      <UButton to="/transaktionen?new=1" icon="i-lucide-plus" label="Neue Transaktion" />
+      <UButton :to="pagePaths.newTransaction" icon="i-lucide-plus" label="Neue Transaktion" />
     </header>
 
     <UAlert
@@ -143,7 +144,7 @@ const shareFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 10 }
           <tbody>
             <tr v-for="position in visiblePositions" :key="position.asset.id">
               <td>
-                <NuxtLink class="holding-link" :to="`/research/${position.asset.id}`">
+                <NuxtLink class="holding-link" :to="pagePaths.researchInstrument(position.asset.id)">
                   <span class="symbol-tile" :style="{ '--asset-color': position.asset.color }">{{
                     position.asset.initials
                   }}</span>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import { authErrorStatus } from '~/features/auth/composables/useAuth'
 import { authReturnPath } from '~/features/auth/utils/auth-navigation'
 
@@ -59,7 +60,7 @@ async function submit() {
       <UButton type="submit" :loading="submitting" block>Konto erstellen</UButton>
     </form>
     <p class="mt-5 text-sm text-muted">
-      <NuxtLink :to="{ path: '/login', query: { redirect } }" class="font-semibold text-primary hover:underline"
+      <NuxtLink :to="{ path: pagePaths.login, query: { redirect } }" class="font-semibold text-primary hover:underline"
         >Zur Anmeldung</NuxtLink
       >
     </p>

@@ -11,7 +11,7 @@ import { keyExpiry, keyLifetimes, keyList, keyRole } from '../app/features/auth/
 
 test('settings separate personal pages and administration, including direct links', () => {
   const personal = settingsNavigation('USER').flatMap((group) => group.items.map((item) => item.path))
-  assert.deepEqual(personal, ['/einstellungen', '/einstellungen/api-schluessel'])
+  assert.deepEqual(personal, ['/settings/account', '/settings/api-keys'])
   assert.ok(personal.every((path) => isSettingsPage(path) && !isAdminPage(path)))
   assert.deepEqual(settingsNavigation(), settingsNavigation('USER'))
 
@@ -22,20 +22,20 @@ test('settings separate personal pages and administration, including direct link
     personal,
   )
   for (const path of [
-    '/admin/katalog',
+    '/admin/instruments',
     '/admin/import-export',
-    '/admin/benutzer',
-    '/admin/datenabrufe',
-    '/admin/marktdaten',
-    '/admin/freigaben',
+    '/admin/users',
+    '/admin/data-sync',
+    '/admin/market-data',
+    '/admin/instrument-mappings',
   ]) {
     assert.ok(admin.includes(path))
   }
-  assert.ok(isAdminPage('/ADMIN/katalog/acme/bearbeiten'))
-  assert.ok(isSettingsPage('/einstellungen?from=portfolio'))
-  assert.equal(isSettingsPage('/einstellungen-alt'), false)
-  assert.equal(isSettingsPage('/portfolio?redirect=/admin/katalog'), false)
-  assert.equal(authReturnPath('/einstellungen/api-schluessel'), '/einstellungen/api-schluessel')
+  assert.ok(isAdminPage('/ADMIN/instruments/acme/edit'))
+  assert.ok(isSettingsPage('/settings/account?from=portfolio'))
+  assert.equal(isSettingsPage('/settings-other'), false)
+  assert.equal(isSettingsPage('/portfolio/positions?redirect=/admin/instruments'), false)
+  assert.equal(authReturnPath('/settings/api-keys'), '/settings/api-keys')
 })
 
 test('new keys only receive admin rights when an administrator explicitly requests them', () => {

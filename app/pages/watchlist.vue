@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
+
 useSeoMeta({ title: 'Watchlist | Stockify' })
 
 const { catalogAssets: assets, watchlist, toggleWatchlist } = usePortfolio()
@@ -35,7 +37,9 @@ async function addSelected() {
         <h1>Watchlist</h1>
         <p class="view-subtitle">Behalte Wertpapiere im Blick, die für dein Portfolio interessant sind.</p>
       </div>
-      <UButton color="neutral" variant="outline" icon="i-lucide-search" to="/research">Research öffnen</UButton>
+      <UButton color="neutral" variant="outline" icon="i-lucide-search" :to="pagePaths.research"
+        >Research öffnen</UButton
+      >
     </header>
 
     <div class="watch-summary">
@@ -75,7 +79,7 @@ async function addSelected() {
         <h3>Deine Watchlist ist leer</h3>
         <p v-if="assets.length">Wähle oben ein Wertpapier oder markiere es direkt im Research.</p>
         <p v-else>Importiere einen Trade-Republic-Export, um Wertpapiere zu deiner Watchlist hinzuzufügen.</p>
-        <UButton v-if="!assets.length" color="neutral" variant="outline" to="/transaktionen?import=1"
+        <UButton v-if="!assets.length" color="neutral" variant="outline" :to="pagePaths.importTransactions"
           >CSV importieren</UButton
         >
       </div>

@@ -1,13 +1,20 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import type { DropdownMenuItem } from '@nuxt/ui'
-import { authReturnPath, isAdminPage, isSettingsPage, settingsNavigation } from '~/features/auth/utils/auth-navigation'
+import {
+  authReturnPath,
+  isAdminPage,
+  isSettingsPage,
+  settingsNavigation,
+  type NavigationGroup,
+} from '~/features/auth/utils/auth-navigation'
 import { longDate } from '~/shared/utils/format'
 
 // The layout decides whether NuxtPage mounts. Its deferred route would stall if the depot failed to load.
 const route = useRouter().currentRoute
 const auth = useAuth()
 const settingsPage = computed(() => isSettingsPage(route.value.path))
-const workspacePath = ref('/')
+const workspacePath = ref<string>(pagePaths.home)
 const toast = useToast()
 const { catalog, loadCatalog, searchCatalog } = useInstrumentCatalog()
 const { backendStatus, initializeBackend, checkBackend, refreshBackend, resetPortfolio, serverSummary } = usePortfolio()
@@ -18,23 +25,23 @@ const search = ref('')
 const signingOut = ref(false)
 let healthTimer: number | undefined
 
-const workspaceGroups = [
+const workspaceGroups: NavigationGroup[] = [
   {
     title: 'PORTFOLIO',
     items: [
-      { title: 'Übersicht', path: '/', icon: 'i-lucide-layout-dashboard' },
-      { title: 'Positionen', path: '/portfolio', icon: 'i-lucide-wallet' },
-      { title: 'Transaktionen', path: '/transaktionen', icon: 'i-lucide-arrow-left-right' },
-      { title: 'Steuern', path: '/steuern', icon: 'i-lucide-receipt-text' },
+      { title: 'Übersicht', path: pagePaths.home, icon: 'i-lucide-layout-dashboard' },
+      { title: 'Positionen', path: pagePaths.positions, icon: 'i-lucide-wallet' },
+      { title: 'Transaktionen', path: pagePaths.transactions, icon: 'i-lucide-arrow-left-right' },
+      { title: 'Steuern', path: pagePaths.taxes, icon: 'i-lucide-receipt-text' },
     ],
   },
   {
     title: 'ANALYSE',
     items: [
-      { title: 'Performance', path: '/analyse', icon: 'i-lucide-chart-no-axes-combined' },
-      { title: 'Jahresberichte', path: '/jahresberichte', icon: 'i-lucide-calendar-range' },
-      { title: 'Research', path: '/research', icon: 'i-lucide-search' },
-      { title: 'Watchlist', path: '/watchlist', icon: 'i-lucide-bookmark' },
+      { title: 'Performance', path: pagePaths.performance, icon: 'i-lucide-chart-no-axes-combined' },
+      { title: 'Jahresberichte', path: pagePaths.annualReports, icon: 'i-lucide-calendar-range' },
+      { title: 'Research', path: pagePaths.research, icon: 'i-lucide-search' },
+      { title: 'Watchlist', path: pagePaths.watchlist, icon: 'i-lucide-bookmark' },
     ],
   },
 ]
@@ -42,11 +49,13 @@ const groups = computed(() => (settingsPage.value ? settingsNavigation(auth.user
 
 function isActive(path: string) {
   const active = route.value.path.toLowerCase().replace(/\/$/, '') || '/'
-  return active === path || (path !== '/einstellungen' && active.startsWith(`${path}/`))
+  return active === path || active.startsWith(`${path}/`)
 }
 
 const current = computed(() => groups.value.flatMap((group) => group.items).find((item) => isActive(item.path)))
-const requiresCatalog = computed(() => route.value.path.startsWith('/research') || route.value.path === '/watchlist')
+const requiresCatalog = computed(
+  () => current.value?.path === pagePaths.research || current.value?.path === pagePaths.watchlist,
+)
 const canShowPage = computed(() => {
   if (settingsPage.value)
     return !!auth.user.value && (!isAdminPage(route.value.path) || auth.user.value.role === 'ADMIN')
@@ -150,7 +159,7 @@ if (import.meta.client) {
       if (!id) {
         resetPortfolio()
         void navigateTo(
-          { path: '/login', query: { redirect: authReturnPath(route.value.fullPath) } },
+          { path: pagePaths.login, query: { redirect: authReturnPath(route.value.fullPath) } },
           { replace: true },
         )
       } else if (!settings) {
@@ -158,9 +167,9 @@ if (import.meta.client) {
       } else {
         if (previousId && previousId !== id) {
           resetPortfolio()
-          workspacePath.value = '/'
+          workspacePath.value = pagePaths.home
         }
-        if (isAdminPage(route.value.path) && role !== 'ADMIN') void navigateTo('/einstellungen', { replace: true })
+        if (isAdminPage(route.value.path) && role !== 'ADMIN') void navigateTo(pagePaths.account, { replace: true })
       }
     },
     { immediate: true },
@@ -193,7 +202,7 @@ watch(backendStatus, (status) => {
   <div class="workspace">
     <button v-if="menuOpen" class="nav-backdrop" aria-label="Menü schließen" @click="menuOpen = false" />
     <aside id="workspace-navigation" class="sidebar" :class="{ 'sidebar--open': menuOpen }">
-      <NuxtLink class="brand" to="/" aria-label="Stockify – Übersicht">
+      <NuxtLink class="brand" :to="pagePaths.home" aria-label="Stockify – Übersicht">
         <span class="brand-mark"><UIcon name="i-lucide-chart-no-axes-combined" /></span>
         <span>Stockify</span>
       </NuxtLink>
@@ -222,7 +231,7 @@ watch(backendStatus, (status) => {
       </nav>
 
       <div v-if="auth.user.value" class="sidebar-foot">
-        <NuxtLink v-if="!settingsPage" to="/einstellungen" class="nav-item mb-2">
+        <NuxtLink v-if="!settingsPage" :to="pagePaths.account" class="nav-item mb-2">
           <UIcon name="i-lucide-settings" class="nav-icon" />Einstellungen
         </NuxtLink>
         <UDropdownMenu
@@ -332,7 +341,7 @@ watch(backendStatus, (status) => {
           <NuxtLink
             v-for="asset in searchResults"
             :key="asset.id"
-            :to="`/research/${asset.id}`"
+            :to="pagePaths.researchInstrument(asset.id)"
             class="search-result"
             @click="searchOpen = false"
           >

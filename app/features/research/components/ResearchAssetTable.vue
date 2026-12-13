@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import { longDate, money, numberFormat, percent, tone } from '~/shared/utils/format'
 import type { Asset } from '~/shared/domain/portfolio-data'
 
@@ -78,7 +79,7 @@ const savedIds = computed(() => new Set(props.saved))
       <tbody>
         <tr v-for="asset in sorted" :key="asset.id">
           <td class="col-name">
-            <NuxtLink :to="`/research/${asset.id}`" class="asset-link">
+            <NuxtLink :to="pagePaths.researchInstrument(asset.id)" class="asset-link">
               <span class="asset-mark" :style="{ '--asset-color': asset.color }">{{ asset.initials }}</span>
               <span class="asset-name">
                 <strong>{{ asset.name }}</strong>

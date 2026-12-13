@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import type { EChartsOption } from 'echarts'
 import { longDate, money, percent, shortDate, tone } from '~/shared/utils/format'
 import { decimalNumber, type ApiPortfolioHistory } from '~/features/portfolio/api/portfolio-api-model'
@@ -316,7 +317,7 @@ const chart = computed<EChartsOption>(() => {
       <p>
         Importiere deinen Trade-Republic-Export, um den Cashbestand und die Nettoeinzahlungen im Zeitverlauf zu sehen.
       </p>
-      <UButton to="/transaktionen?import=1" icon="i-lucide-upload" size="sm" label="CSV importieren" />
+      <UButton :to="pagePaths.importTransactions" icon="i-lucide-upload" size="sm" label="CSV importieren" />
     </div>
     <div v-else-if="status === 'error'" class="empty-state history-empty">
       <p role="status">Der Vermögensverlauf konnte nicht geladen werden.</p>

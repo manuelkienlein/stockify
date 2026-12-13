@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import { money, numberFormat, percent, tone, longDate } from '~/shared/utils/format'
 import { selectPeriod, type Period } from '~/features/research/utils/research'
 import { fetchMarketQuotes, type MarketQuotes } from '~/features/research/api/research-backend'
@@ -69,7 +70,9 @@ const quoteMoney = (value: number, decimals = 2) => money(value, decimals, quote
 
 <template>
   <div v-if="asset" class="asset-page">
-    <NuxtLink to="/research" class="catalog-link"> <UIcon name="i-lucide-chevron-left" /> Wertpapierkatalog </NuxtLink>
+    <NuxtLink :to="pagePaths.research" class="catalog-link">
+      <UIcon name="i-lucide-chevron-left" /> Wertpapierkatalog
+    </NuxtLink>
     <header class="view-heading">
       <div class="detail-title">
         <span class="detail-mark" :style="{ '--asset-color': asset.color }">{{ asset.initials }}</span>
@@ -176,7 +179,7 @@ const quoteMoney = (value: number, decimals = 2) => money(value, decimals, quote
                 <dd>{{ percent(position.weight) }}</dd>
               </div>
             </dl>
-            <UButton size="sm" color="neutral" variant="outline" to="/portfolio">Portfolio ansehen</UButton>
+            <UButton size="sm" color="neutral" variant="outline" :to="pagePaths.positions">Portfolio ansehen</UButton>
           </template>
           <p v-else class="info-empty">Dieses Wertpapier ist aktuell nicht im Portfolio.</p>
         </section>
@@ -207,7 +210,7 @@ const quoteMoney = (value: number, decimals = 2) => money(value, decimals, quote
     <UIcon name="i-lucide-search-x" />
     <h1>Wertpapier nicht gefunden</h1>
     <p>Das gewählte Depot enthält kein Wertpapier mit dieser Kennung.</p>
-    <UButton color="neutral" variant="outline" to="/research">Zum Wertpapierkatalog</UButton>
+    <UButton color="neutral" variant="outline" :to="pagePaths.research">Zum Wertpapierkatalog</UButton>
   </div>
 </template>
 

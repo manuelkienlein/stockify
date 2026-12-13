@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import { cashMovement, transactionLabels, type Transaction } from '~/shared/domain/portfolio-data'
 import { longDate, money, numberFormat, shortDate } from '~/shared/utils/format'
 import { apiError } from '~/shared/api/http'
@@ -7,8 +8,8 @@ const { assets, overview, removeTransaction } = usePortfolio()
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
-const manualOpen = ref(false)
-const importOpen = ref(false)
+const manualOpen = actionDialog('new')
+const importOpen = actionDialog('import')
 const deleteOpen = ref(false)
 const voidReason = ref('')
 const deleteCandidate = ref<Transaction>()
@@ -72,20 +73,6 @@ const stats = computed(() => [
 watch(yearOptions, (options) => {
   if (!options.some((option) => option.value === year.value)) year.value = 'all'
 })
-watch(
-  () => [route.query.new, route.query.import],
-  ([manual, csv]) => {
-    if (manual === '1') manualOpen.value = true
-    else if (csv === '1') importOpen.value = true
-  },
-  { immediate: true },
-)
-watch(manualOpen, (value) => {
-  if (!value) closeQuery('new')
-})
-watch(importOpen, (value) => {
-  if (!value) closeQuery('import')
-})
 watch(deleteOpen, (value) => {
   if (!value) deleteCandidate.value = undefined
 })
@@ -96,11 +83,14 @@ function resetFilters() {
   year.value = 'all'
 }
 
-function closeQuery(key: 'new' | 'import') {
-  if (route.query[key] !== '1') return
-  const query = { ...route.query }
-  delete query[key]
-  void router.replace({ query })
+function actionDialog(action: 'new' | 'import') {
+  return computed({
+    get: () => route.query.action === action,
+    set(open: boolean) {
+      if (!open && route.query.action !== action) return
+      void router.replace({ query: { ...route.query, action: open ? action : undefined }, hash: route.hash })
+    },
+  })
 }
 
 function assetFor(transaction: Transaction) {
@@ -239,9 +229,11 @@ async function deleteEntry() {
                     ><UIcon :name="styleFor[transaction.type].icon"
                   /></span>
                   <div class="transaction-asset-label">
-                    <NuxtLink v-if="assetFor(transaction)" :to="`/research/${transaction.assetId}`">{{
-                      assetFor(transaction)?.name
-                    }}</NuxtLink>
+                    <NuxtLink
+                      v-if="transaction.assetId && assetFor(transaction)"
+                      :to="pagePaths.researchInstrument(transaction.assetId)"
+                      >{{ assetFor(transaction)?.name }}</NuxtLink
+                    >
                     <strong v-else>Verrechnungskonto</strong>
                     <small v-if="transaction.settlement" class="transaction-original">
                       Brutto {{ transaction.settlement.amount }} {{ transaction.settlement.currency }}

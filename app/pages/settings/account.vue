@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import { authErrorStatus } from '~/features/auth/composables/useAuth'
 
 useSeoMeta({ title: 'Konto & Sicherheit | Stockify' })
@@ -68,9 +69,7 @@ async function save() {
           <p>Du bleibst in diesem Browser angemeldet. Alle anderen Sitzungen werden beendet.</p>
           <p class="mt-2">
             Deine
-            <NuxtLink to="/einstellungen/api-schluessel" class="font-medium text-primary hover:underline"
-              >API-Schlüssel</NuxtLink
-            >
+            <NuxtLink :to="pagePaths.apiKeys" class="font-medium text-primary hover:underline">API-Schlüssel</NuxtLink>
             bleiben gültig.
           </p>
         </div>

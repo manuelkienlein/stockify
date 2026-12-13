@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
+
 useSeoMeta({ title: 'Instrumentenkatalog verwalten | Stockify' })
 const { items, loading, error, search, visible, load } = useAdminCatalogList()
-const editPath = (id: string) => '/admin/katalog/' + encodeURIComponent(id) + '/bearbeiten'
 function openInstrument(id: string) {
-  return navigateTo(editPath(id))
+  return navigateTo(pagePaths.editInstrument(id))
 }
 </script>
 
@@ -11,7 +12,7 @@ function openInstrument(id: string) {
   <div class="grid gap-5">
     <header class="view-heading">
       <h1>Instrumentenkatalog</h1>
-      <UButton to="/admin/katalog/neu" icon="i-lucide-plus">Instrument anlegen</UButton>
+      <UButton :to="pagePaths.newInstrument" icon="i-lucide-plus">Instrument anlegen</UButton>
     </header>
     <section class="surface catalog-list" aria-label="Alle Instrumente">
       <div class="list-tools">
@@ -43,7 +44,9 @@ function openInstrument(id: string) {
           <tbody>
             <tr v-for="item in visible" :key="item.id" @click="openInstrument(item.id)">
               <td>
-                <NuxtLink :to="editPath(item.id)" class="instrument-link" @click.stop>{{ item.name }}</NuxtLink>
+                <NuxtLink :to="pagePaths.editInstrument(item.id)" class="instrument-link" @click.stop>{{
+                  item.name
+                }}</NuxtLink>
               </td>
               <td>{{ item.category }}</td>
               <td>{{ item.symbol }}</td>

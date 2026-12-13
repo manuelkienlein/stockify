@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import { money, percent, tone } from '~/shared/utils/format'
 import { decimalNumber } from '~/features/portfolio/api/portfolio-api-model'
 
@@ -82,7 +83,7 @@ function signedMoney(value: number | null) {
 
 <template>
   <section
-    :id="props.compact ? undefined : 'ergebnisse'"
+    :id="props.compact ? undefined : 'results'"
     class="surface outcome-card"
     :aria-labelledby="props.compact ? 'outcome-overview-title' : 'outcome-title'"
   >
@@ -94,10 +95,10 @@ function signedMoney(value: number | null) {
         <p>{{ props.compact ? 'Seit der ersten Buchung' : 'Gesamtertrag aus offenen und geschlossenen Positionen' }}</p>
       </div>
       <div class="outcome-actions">
-        <UButton v-if="props.compact" to="/portfolio#ergebnisse" color="neutral" variant="outline" size="sm"
+        <UButton v-if="props.compact" :to="pagePaths.positionResults" color="neutral" variant="outline" size="sm"
           >Je Wertpapier</UButton
         >
-        <UButton to="/steuern" color="neutral" variant="outline" size="sm" icon="i-lucide-receipt-text"
+        <UButton :to="pagePaths.taxes" color="neutral" variant="outline" size="sm" icon="i-lucide-receipt-text"
           >Steuern</UButton
         >
       </div>
@@ -143,7 +144,7 @@ function signedMoney(value: number | null) {
           <tbody>
             <tr v-for="result in visible" :key="result.assetId">
               <td>
-                <NuxtLink class="outcome-asset" :to="`/research/${result.assetId}`">
+                <NuxtLink class="outcome-asset" :to="pagePaths.researchInstrument(result.assetId)">
                   <span class="symbol-tile" :style="{ '--asset-color': result.asset.color }" aria-hidden="true">{{
                     result.asset.initials
                   }}</span>

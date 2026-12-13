@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import { longDate, money, numberFormat, percent, tone } from '~/shared/utils/format'
 import { decimalNumber, type ApiAnnualComparison } from '~/features/portfolio/api/portfolio-api-model'
 
@@ -29,12 +30,12 @@ watch(
 const years = computed(() => comparison.value.map((row) => ({ value: row.year, label: String(row.year) })))
 
 function reportLocation(year: number) {
-  return { query: { ...route.query, jahr: String(year) }, hash: '#jahresdetail' }
+  return { query: { ...route.query, year: String(year) }, hash: '#details' }
 }
 
 const selectedYear = computed<number | undefined>({
   get() {
-    const requested = Number(typeof route.query.jahr === 'string' ? route.query.jahr : NaN)
+    const requested = Number(typeof route.query.year === 'string' ? route.query.year : NaN)
     return comparison.value.some((row) => row.year === requested) ? requested : undefined
   },
   set(year) {
@@ -185,7 +186,12 @@ function printReport() {
       </template>
       <div v-else class="empty-state">
         <p>Importiere einen Trade-Republic-Export, um einen Jahresbericht zu erstellen.</p>
-        <UButton to="/transaktionen?import=1" class="mt-3" color="neutral" variant="outline" icon="i-lucide-upload"
+        <UButton
+          :to="pagePaths.importTransactions"
+          class="mt-3"
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-upload"
           >CSV importieren</UButton
         >
       </div>
@@ -193,7 +199,7 @@ function printReport() {
 
     <section
       v-if="selectedYear !== undefined"
-      id="jahresdetail"
+      id="details"
       class="report-detail"
       aria-labelledby="annual-detail-heading"
     >

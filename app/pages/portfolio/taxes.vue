@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import type { EChartsOption } from 'echarts'
 import { longDate, money, numberFormat, tone } from '~/shared/utils/format'
 import { decimalNumber } from '~/features/portfolio/api/portfolio-api-model'
@@ -361,9 +362,10 @@ function signedMoney(value: number | null) {
             <tr v-for="row in taxRows" :key="row.id">
               <td>{{ longDate(row.date) }}</td>
               <td>
-                <NuxtLink v-if="row.assetId && assetById.has(row.assetId)" :to="`/research/${row.assetId}`">{{
-                  assetById.get(row.assetId)?.name
-                }}</NuxtLink
+                <NuxtLink
+                  v-if="row.assetId && assetById.has(row.assetId)"
+                  :to="pagePaths.researchInstrument(row.assetId)"
+                  >{{ assetById.get(row.assetId)?.name }}</NuxtLink
                 ><span v-else>Ohne Zuordnung</span>
               </td>
               <td>{{ row.type === 'taxRefund' ? 'Steuererstattung' : row.note || '–' }}</td>

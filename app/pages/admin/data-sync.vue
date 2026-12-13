@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import { catalogClient } from '~/features/catalog/api/catalog'
 import { apiError } from '~/shared/api/http'
 import { longDate, money } from '~/shared/utils/format'
@@ -343,9 +344,7 @@ onBeforeUnmount(() => {
                   />
                 </td>
                 <th scope="row">
-                  <NuxtLink :to="`/admin/katalog/${encodeURIComponent(row.id)}/bearbeiten`" class="instrument-link">{{
-                    row.name
-                  }}</NuxtLink>
+                  <NuxtLink :to="pagePaths.editInstrument(row.id)" class="instrument-link">{{ row.name }}</NuxtLink>
                   <small>{{ row.symbol }} · {{ typeLabel[row.kind] ?? row.kind }}</small>
                 </th>
                 <td>

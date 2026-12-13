@@ -2,7 +2,7 @@ package de.stockify.synchronization;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import de.stockify.catalog.SecIdentifier;
+import de.stockify.marketdata.SecIdentifier;
 import de.stockify.marketdata.MarketModels;
 import de.stockify.shared.ApiProblem;
 import java.math.BigDecimal;

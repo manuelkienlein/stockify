@@ -463,6 +463,15 @@ BEGIN
     ASSERT (SELECT name='Nichtzyklischer Konsum' FROM sector WHERE code='CONSUMER_STAPLES');
     ASSERT (SELECT name='Konsum' FROM sector WHERE code='CONSUMER');
 END $$;
+SQL
+  cat "$migrations"/V23__portable_instrument_identity.sql
+  cat <<'SQL'
+DO $$
+BEGIN
+    ASSERT (SELECT count(DISTINCT public_id)=count(*) FROM instrument);
+    INSERT INTO instrument_alias(public_id,instrument_id) VALUES(gen_random_uuid(),'example');
+    ASSERT (SELECT count(*)=1 FROM instrument_alias WHERE instrument_id='example');
+END $$;
 ROLLBACK;
 SQL
 } | run_psql

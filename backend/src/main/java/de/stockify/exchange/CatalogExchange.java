@@ -16,6 +16,8 @@ import org.postgresql.PGConnection;
 
 @ApplicationScoped
 public class CatalogExchange {
+    public record DatasetSummary(CatalogExchangeData dataset, int added, int updated, int skipped) {}
+
     private final DataSource db;
     private final TransactionSynchronizationRegistry transaction;
 
@@ -25,12 +27,9 @@ public class CatalogExchange {
         this.transaction = transaction;
     }
 
-    public record Counts(int added, int existing) {}
-    public record Result(Counts instruments, Counts prices, Counts reports, Counts valuations, Counts splits, Counts fxRates) {}
-
     @Transactional
     @TransactionConfiguration(timeout = 1800)
-    public void export(List<String> ids, Set<CatalogExchangeData> parts, boolean csv, Path path) {
+    public void export(List<String> ids, ExportPlan plan, boolean csv, Path path) {
         try (var c = db.getConnection(); var st = c.createStatement()) {
             st.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
             selection(st);
@@ -43,7 +42,8 @@ public class CatalogExchange {
                     if (ps.executeUpdate() != wanted.size()) throw ApiProblem.badRequest("Ein ausgewähltes Instrument fehlt im Katalog.");
                 }
             }
-            CatalogFiles.write(c.unwrap(PGConnection.class).getCopyAPI(), parts, csv, path);
+            plan.select(st, !ids.isEmpty());
+            CatalogFiles.write(c.unwrap(PGConnection.class).getCopyAPI(), plan.files(), csv, path);
         } catch (SQLException | IOException e) {
             throw new IllegalStateException("Katalogexport fehlgeschlagen", e);
         }
@@ -52,6 +52,7 @@ public class CatalogExchange {
     private static void selection(Statement st) throws SQLException {
         st.execute("SET LOCAL TIME ZONE 'UTC'");
         st.execute("SET LOCAL DateStyle TO 'ISO, YMD'");
+        st.execute("CREATE TEMP TABLE exchange_scope(kind text,ref bigint,PRIMARY KEY(kind,ref)) ON COMMIT DROP");
         st.execute("CREATE TEMP TABLE exchange_selection (id varchar(96) PRIMARY KEY) ON COMMIT DROP");
     }
 
@@ -78,21 +79,25 @@ public class CatalogExchange {
 
     @Transactional
     @TransactionConfiguration(timeout = 1800)
-    public Result load(Path path, boolean csv, UUID actor, boolean preview) {
+    public List<DatasetSummary> load(Path path, boolean csv, UUID actor, boolean preview) {
         try (var c = db.getConnection(); var st = c.createStatement()) {
+            st.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
             selection(st);
-            for (var part : CatalogExchangeData.values()) createStage(st, part);
             var copy = c.unwrap(PGConnection.class).getCopyAPI();
-            var parts = CatalogFiles.read(copy::copyIn, path, csv);
-            st.execute("LOCK TABLE instrument IN SHARE ROW EXCLUSIVE MODE");
+            var staged = EnumSet.noneOf(CatalogExchangeData.class);
+            var parts = CatalogFiles.read((part,sql,input) -> {
+                if (staged.add(part)) createStage(st,part);
+                return copy.copyIn(sql,input);
+            }, path, csv);
             var result = CatalogExchangeMerge.apply(st, parts, actor);
-            // Exercise the same constraints, triggers and identity resolution on both paths.
             if (preview) transaction.setRollbackOnly();
             return result;
         } catch (IOException e) {
             throw ApiProblem.badRequest("Die Datei konnte nicht vollständig gelesen werden. Bitte Format und ZIP prüfen.");
         } catch (SQLException e) {
             String state = Objects.toString(e.getSQLState(), "");
+            if (state.equals("40001") || state.equals("40P01"))
+                throw ApiProblem.conflict("Daten wurden gleichzeitig geändert. Bitte erneut prüfen.");
             if (state.startsWith("22") || state.startsWith("23") || state.equals("P0001") || state.equals("21000"))
                 throw ApiProblem.badRequest("Ungültige oder widersprüchliche Katalogdaten. Der Import wurde zurückgerollt.");
             throw new IllegalStateException("Katalogimport fehlgeschlagen", e);

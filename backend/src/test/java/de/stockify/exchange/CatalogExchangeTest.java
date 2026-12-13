@@ -18,65 +18,97 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CatalogExchangeTest {
-    @Test void catalogAcceptsBomAndReorderedRequiredColumns() {
-        assertEquals("name,id,currency,kind,symbol", CATALOG.importColumns(fields("\uFEFFname;id;currency;kind;symbol", ';')));
-        assertThrows(ApiProblem.class, () -> CATALOG.importColumns(fields("id,name,symbol,currency", ',')));
-        assertThrows(ApiProblem.class, () -> CATALOG.importColumns(fields("id,name,symbol,currency,kind,id", ',')));
-        assertThrows(ApiProblem.class, () -> CATALOG.importColumns(fields("id,name,symbol,currency,kind,password_hash", ',')));
-    }
-
-    @Test void canonicalFilesHaveDistinctCompleteHeaders() {
-        for (var part : CatalogExchangeData.values()) {
-            String header = String.join(",", part.columns);
-            assertEquals(header, part.importColumns(fields(header, ',')));
+    @Test void publicFilesAreRecognizableWithoutFilenamesOrInternalKeys() {
+        for (var part : values()) {
+            String header = String.join(",",part.columns);
+            assertEquals(header,part.importColumns(fields(header,',')));
+            assertEquals(part,detect(part.columns));
+            for (var column : part.columns) {
+                assertFalse(column.matches(".*(^|_)(id|uid|uuid)$"),column);
+            }
+            assertFalse(part.query.contains("public_id"));
         }
-        assertThrows(ApiProblem.class, () -> PRICES.importColumns(fields("instrument_id,close_price", ',')));
     }
 
-    @Test void priceSchemaIncludesBothIdentifiersAndSupportsPartialImports() {
-        assertTrue(PRICES.columns.containsAll(List.of("instrument_id", "isin")));
-        assertEquals("instrument_id,isin,currency,source,quote_date,close_price",
-                PRICES.importColumns(fields("instrument_id,isin,currency,source,quote_date,close_price", ',')));
+    @Test void allInstrumentFilesUseTheSameExternalKeys() {
+        for (var part : List.of(INSTRUMENTS,PRICES,SPLITS,VALUATIONS,REPORTS))
+            assertEquals(List.of("isin","symbol"),part.columns.subList(0,2));
+        for (var part : List.of(INSTRUMENTS,ORGANIZATIONS,REPORTS))
+            assertTrue(part.columns.containsAll(List.of("organization_name","sec_cik")));
+        assertTrue(PRICES.query.contains("nullif(l.symbol,i.id)"));
     }
 
-    @Test void catalogAcceptsSeparateNamesForUncodedReferences() {
-        var withNames = "id,name,kind,symbol,currency,sector_name,industry_name,country_name,issuer_country_name";
-        assertEquals(withNames, CATALOG.importColumns(fields(withNames, ',')));
-    }
-
-    @Test void oldReportsCanOmitPortableIssuerId() {
-        String legacy = String.join(",",REPORTS.columns).replace(",issuer_uid","");
-        assertEquals(legacy,REPORTS.importColumns(fields(legacy,',')));
-        assertTrue(CATALOG.columns.contains("issuer_uid"));
-        assertTrue(REPORTS.columns.contains("issuer_uid"));
-        assertThrows(ApiProblem.class, () -> REPORTS.importColumns(fields(legacy.replace(",source",""),',')));
-    }
-
-    @Test void standaloneFilesDetectedByColumnsAndValidatedAgainstFixedSchema() {
-        for (var part : values()) assertEquals(part, detect(part.columns));
-        for (var key : List.of("isin", "instrument_id")) {
-            var header = fields("\uFEFF\"" + key + "\";CURRENCY;SOURCE;quote_date;close_price", ';');
+    @Test void minimalThirdPartyQuotesNeedOnlyFourColumns() {
+        for (var key : List.of("isin","symbol")) {
+            var header = fields("\uFEFF\"" + key + "\";CURRENCY;quote_date;close_price", ';');
             assertEquals(PRICES, detect(header));
-            assertEquals(key + ",currency,source,quote_date,close_price", PRICES.importColumns(header));
+            assertEquals(key + ",currency,quote_date,close_price", PRICES.importColumns(header));
         }
-        assertThrows(ApiProblem.class, () -> PRICES.importColumns(fields("currency,source,quote_date,close_price", ',')));
+        for (var header : List.of("currency,quote_date,close_price","isin,quote_date,currency",
+                "instrument_id,quote_date,currency,close_price","isin,source,quote_date,currency,close_price,isin"))
+            assertThrows(ApiProblem.class, () -> PRICES.importColumns(fields(header,',')));
+    }
+
+    @Test void instrumentsAndReportsAllowReorderedFieldsAndOptionalCompanyInformation() {
+        for (var header : List.of("symbol,name,kind,currency","isin,name,kind,symbol,currency,organization_name,sec_cik",
+                "symbol,period_end,currency,fiscal_year,fiscal_period,revenue,eps",
+                "organization_name,sec_cik,fiscal_period,fiscal_year,period_end,currency,revenue")) {
+            var columns = fields(header,',');
+            assertEquals(header,detect(columns).importColumns(columns));
+        }
+        assertThrows(ApiProblem.class, () -> REPORTS.importColumns(fields("period_end,currency,fiscal_year,fiscal_period,revenue",',')));
         assertThrows(ApiProblem.class, () -> detect(fields("datetime,date,account_type,category,type,symbol", ',')));
-        assertThrows(ApiProblem.class, () -> CATALOG.importColumns(fields("id,name,kind,symbol,currency,id) FROM STDIN--", ',')));
+        assertThrows(ApiProblem.class, () -> INSTRUMENTS.importColumns(fields("name,kind,symbol,currency,id) FROM STDIN--", ',')));
     }
 
     @Test void acceptsFinderMetadataButNoNestedPathsOrUnexpectedData() {
         assertNull(CatalogFiles.filename("__MACOSX/._stockify-data"));
         assertNull(CatalogFiles.filename(DIRECTORY + ".DS_Store"));
-        assertEquals("catalog.csv", CatalogFiles.filename(DIRECTORY + "catalog.csv"));
-        for (String name : List.of("../prices.csv", "stockify-data/nested/catalog.csv", "user.csv", "a/prices.csv", "prices-foo.csv"))
+        assertEquals("instruments.csv", CatalogFiles.filename(DIRECTORY + "instruments.csv"));
+        for (String name : List.of("../prices.csv", "stockify-data/nested/instruments.csv", "user.csv", "a/prices.csv", "prices-foo.csv"))
             assertThrows(ApiProblem.class, () -> CatalogFiles.filename(name));
     }
 
     @Test void exportSelectionDefaultsToAllPartsAndRequiresInstrumentScope() {
-        var standard = new CatalogExchangeResource.Selection(List.of(), null);
+        var standard = new CatalogExchangeResource.Selection(List.of(), null,null);
         assertEquals(values().length, standard.contents().size());
-        assertThrows(ApiProblem.class, () -> new CatalogExchangeResource.Selection(null, null).contents());
-        assertThrows(ApiProblem.class, () -> new CatalogExchangeResource.Selection(List.of(), List.of()).contents());
+        assertThrows(ApiProblem.class, () -> new CatalogExchangeResource.Selection(null, null,null).contents());
+        assertThrows(ApiProblem.class, () -> new CatalogExchangeResource.Selection(List.of(), List.of(),null).contents());
+    }
+
+    @Test void referenceCsvHasAnUnambiguousHeader(@TempDir Path temp) throws Exception {
+        var path = temp.resolve("custom.csv");
+        Files.writeString(path,"sector_code,sector_name\nTEST,Test\n");
+        CatalogFiles.CsvSink copy = (part,sql,input) -> {
+            assertEquals(SECTORS,part);
+            assertTrue(sql.startsWith("COPY exchange_sectors(sector_code,sector_name)"));
+            return input.transferTo(OutputStream.nullOutputStream());
+        };
+        assertEquals(Set.of(SECTORS),CatalogFiles.read(copy,path,true));
+        Files.writeString(path,"code,name\nTEST,Test\n");
+        assertThrows(ApiProblem.class, () -> CatalogFiles.read(copy,path,true));
+    }
+
+    @Test void industriesAcceptNamesWithoutCodesAndKeepTheSameExportColumns() {
+        assertEquals(List.of("industry_code","industry_name","sector_code","sector_name"),INDUSTRIES.columns);
+        for (String header : List.of("industry_name,sector_name","industry_name",
+                "industry_name,sector_code","sector_name,industry_code,industry_name,sector_code")) {
+            var columns = fields(header,',');
+            assertEquals(INDUSTRIES,detect(columns));
+            assertEquals(header,INDUSTRIES.importColumns(columns));
+        }
+        assertThrows(ApiProblem.class, () -> INDUSTRIES.importColumns(fields("industry_code,sector_name",',')));
+        assertEquals(ORGANIZATIONS,detect(fields("organization_name,industry_name",',')));
+    }
+
+    @Test void dependencyClosureAddsOnlyRequiredTypesAndCanBeDisabled() {
+        assertEquals(Set.of(PRICES),ExportPlan.of(Set.of(PRICES),false).files());
+        assertEquals(Set.of(PRICES,INSTRUMENTS,ORGANIZATIONS,COUNTRIES,CURRENCIES,SECTORS,INDUSTRIES,
+                PROVIDERS,EXCHANGES),ExportPlan.of(Set.of(PRICES),true).files());
+        assertEquals(Set.of(FX_RATES,CURRENCIES,PROVIDERS),ExportPlan.of(Set.of(FX_RATES),true).files());
+        assertEquals(Set.of(INDUSTRIES,SECTORS),ExportPlan.of(Set.of(INDUSTRIES),true).files());
+        assertEquals(Set.of(ORGANIZATIONS,COUNTRIES,SECTORS,INDUSTRIES),
+                ExportPlan.of(Set.of(ORGANIZATIONS),true).files());
     }
 
     @Test void templatesUseTheExactPublicSchema(@TempDir Path temp) throws Exception {
@@ -100,7 +132,7 @@ class CatalogExchangeTest {
         var header = "\uFEFF\"isin\";source;currency;quote_date;close_price\r\n";
         var data = "DE0000000001;BULK;EUR;2024-01-02;5.000000000000000001\r\n";
         var records = new ArrayList<String>();
-        CatalogFiles.CsvSink copy = (sql, input) -> {
+        CatalogFiles.CsvSink copy = (part, sql, input) -> {
             assertTrue(sql.startsWith("COPY exchange_prices(isin,source,currency,quote_date,close_price)"));
             assertTrue(sql.contains("DELIMITER ';'"));
             records.add(new String(input.readAllBytes(), UTF_8));
@@ -124,9 +156,9 @@ class CatalogExchangeTest {
         for (boolean duplicate : List.of(true, false)) {
             try (var zip = new ZipOutputStream(Files.newOutputStream(path))) {
                 zip.setLevel(0);
-                for (String name : duplicate ? List.of("catalog.csv", DIRECTORY + "catalog.csv") : List.of("catalog.csv")) {
+                for (String name : duplicate ? List.of("instruments.csv", DIRECTORY + "instruments.csv") : List.of("instruments.csv")) {
                     zip.putNextEntry(new ZipEntry(name));
-                    zip.write("id,name,kind,symbol,currency\na,Example,STOCK,ABC,EUR\n".getBytes(UTF_8));
+                    zip.write("isin,name,kind,symbol,currency\n,Example,STOCK,ABC,EUR\n".getBytes(UTF_8));
                     zip.closeEntry();
                 }
             }
@@ -137,7 +169,7 @@ class CatalogExchangeTest {
                 bytes[offset] = 'Z';
                 Files.write(path, bytes);
             }
-            assertThrows(ApiProblem.class, () -> CatalogFiles.read((sql, input) -> input.transferTo(OutputStream.nullOutputStream()), path, false));
+            assertThrows(ApiProblem.class, () -> CatalogFiles.read((part, sql, input) -> input.transferTo(OutputStream.nullOutputStream()), path, false));
         }
     }
 

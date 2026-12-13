@@ -3,7 +3,7 @@ package de.stockify.synchronization;
 import de.stockify.catalog.CatalogService;
 import de.stockify.catalog.FeedMapping;
 import de.stockify.catalog.FeedRepository;
-import de.stockify.catalog.SecIdentifier;
+import de.stockify.marketdata.SecIdentifier;
 import de.stockify.fundamentals.FundamentalsStore;
 import de.stockify.shared.ApiProblem;
 import jakarta.enterprise.context.ApplicationScoped;

@@ -92,7 +92,7 @@ final class CatalogFiles {
 
     @FunctionalInterface
     interface CsvSink {
-        long copyIn(String sql, InputStream input) throws IOException, SQLException;
+        long copyIn(CatalogExchangeData part, String sql, InputStream input) throws IOException, SQLException;
     }
 
     static Set<CatalogExchangeData> read(CsvSink copy, Path path, boolean csv) throws IOException, SQLException {
@@ -143,7 +143,7 @@ final class CatalogFiles {
         var part = filename == null ? detect(fields) : forFile(filename);
         String columns = part.importColumns(fields);
         try {
-            copy.copyIn("COPY " + part.table + "(" + columns + ") FROM STDIN WITH (FORMAT CSV, DELIMITER '" + delimiter
+            copy.copyIn(part, "COPY " + part.table + "(" + columns + ") FROM STDIN WITH (FORMAT CSV, DELIMITER '" + delimiter
                     + "', FORCE_NULL (" + columns + "), ENCODING 'UTF8')", input);
         } catch (PSQLException e) {
             boolean precision = "23514".equals(e.getSQLState());

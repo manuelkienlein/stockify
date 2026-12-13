@@ -8,7 +8,7 @@ import zipfile
 from datetime import date, timedelta
 from http.cookiejar import CookieJar
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import build_opener, HTTPCookieProcessor, Request
 
 base = os.environ.get("STOCKIFY_API_URL", "http://127.0.0.1:8080").rstrip("/")
@@ -33,179 +33,214 @@ def post(path, body, content_type="application/json", expected=200):
         return payload
 
 
-def upload(data, expected=200):
-    return json.loads(post("/catalog/exchange/import/zip", data, "application/octet-stream", expected))
+prefix = "stockify-data/"
+types = {"countries", "currencies", "sectors", "industries", "organizations", "instruments", "providers",
+         "exchanges", "prices", "valuations", "reports", "splits", "fx_rates"}
 
 
-def export_zip(ids):
-    raw = post("/catalog/exchange/export/zip", {"ids": ids})
+def upload(data, expected=200, fmt="zip", **params):
+    path = "/catalog/exchange/import/" + fmt + "?" + urlencode(params)
+    return json.loads(post(path, data, "application/octet-stream", expected))
+
+
+def counts(response, dataset):
+    return next(row for row in response if row["dataset"] == dataset.upper())
+
+
+def export(ids, parts=None, dependencies=True):
+    selection = {"ids": ids, "includeDependencies": dependencies}
+    if parts:
+        selection["parts"] = [part.upper() for part in parts]
+    raw = post("/catalog/exchange/export/zip", selection)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-        assert set(archive.namelist()) == {"stockify-data/" + n + ".csv" for n in ("catalog", "prices", "reports", "valuations", "splits", "fx_rates")}
-        return {name: list(csv.reader(io.StringIO(archive.read(name).decode()))) for name in archive.namelist()}
+        assert all(name.startswith(prefix) for name in archive.namelist())
+        return {name[len(prefix):-4]: archive.read(name) for name in archive.namelist()}
 
 
-def pack(tables):
+def rows(files, part):
+    return list(csv.DictReader(io.StringIO(files[part].decode("utf-8-sig"))))
+
+
+def csv_bytes(*records):
+    body = io.StringIO(newline="")
+    writer = csv.DictWriter(body, fieldnames=list(dict.fromkeys(k for row in records for k in row)))
+    writer.writeheader()
+    writer.writerows(records)
+    return body.getvalue().encode()
+
+
+def pack(files, finder=False):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, rows in tables.items():
-            text = io.StringIO(newline="")
-            csv.writer(text).writerows(rows)
-            archive.writestr(name, text.getvalue())
+        if finder:
+            archive.writestr(prefix, b"")
+            archive.writestr("__MACOSX/._stockify-data", b"metadata")
+            archive.writestr(prefix + ".DS_Store", b"metadata")
+            archive.writestr(prefix + "._instruments.csv", b"metadata")
+        for key, body in files.items():
+            archive.writestr(prefix + key + ".csv", body)
     return out.getvalue()
 
 
 post("/auth/login", {"email": os.environ["STOCKIFY_SMOKE_EMAIL"], "password": os.environ["STOCKIFY_SMOKE_PASSWORD"]})
 tag = uuid.uuid4().hex[:12]
-local, remote, stock = [prefix + tag for prefix in ("local-", "friend-", "stock-")]
+local = "local-" + tag
 isin = "DE" + str(uuid.uuid4().int % 10**10).zfill(10)
 issuer = "Example " + tag
-csv_file = f'\ufeffid;name;kind;symbol;currency;isin;issuer;benchmark\r\n{local};"Welt; ETF";ETF;WET;EUR;{isin};{issuer};Testindex\r\n'
-seed = io.BytesIO()
-with zipfile.ZipFile(seed, "w") as archive:
-    archive.writestr("catalog.csv", csv_file.encode())
-assert upload(seed.getvalue())["instruments"]["added"] == 1
-finder_zip = io.BytesIO()
-with zipfile.ZipFile(finder_zip, "w") as archive:
-    archive.writestr("stockify-data/", b"")
-    archive.writestr("__MACOSX/._stockify-data", b"Finder metadata")
-    archive.writestr("stockify-data/catalog.csv", csv_file.encode())
-    archive.writestr("__MACOSX/stockify-data/._catalog.csv", b"Finder metadata")
-    archive.writestr("stockify-data/.DS_Store", b"Finder metadata")
-    archive.writestr("stockify-data/._catalog.csv", b"AppleDouble sidecar")
-assert upload(finder_zip.getvalue())["instruments"]["existing"] == 1
-assert "Unbekannte Datei im Stockify-ZIP" in upload(pack({"stockify-data/unknown.csv": [["unknown"]]}), 400)["detail"]
-tables = export_zip([local])
-catalog = tables["stockify-data/catalog.csv"]
-assert len(catalog) == 2 and catalog[1][catalog[0].index("name")] == "Welt; ETF"
-catalog[1][catalog[0].index("id")] = remote
-catalog[1][catalog[0].index("name")] = "Foreign display name"
+ticker = "ST" + tag.upper()
+sector, industry, provider, venue = [p + tag.upper() for p in ("SECTOR_", "BRANCH_", "BATCH_", "EX_")]
 
 
-def add(part, **data):
-    rows = tables["stockify-data/" + part + ".csv"]
-    assert set(data) <= set(rows[0])
-    rows.append([data.get(key, "") for key in rows[0]])
+def lookup(symbol):
+    with client.open(base + "/instruments?" + urlencode({"q": symbol})) as response:
+        return [r for r in json.load(response)["items"] if r["symbol"] == symbol]
 
 
-add("catalog", id=stock, name="Test Stock", kind="STOCK", symbol="ST", currency="EUR", issuer=issuer, country="Deutschland", sector="TECHNOLOGY", industry="Halbleiter")
-add("prices", instrument_id=remote, isin=isin, venue="XETRA", symbol="WET", currency="EUR", source="EODHD.WET.XETRA",
-    quote_date="2024-12-30", open_price="18", high_price="21", low_price="17", close_price="20", volume="1234", adjusted_close="19.75")
-add("reports", issuer=issuer, fiscal_year="2024", fiscal_period="FY", period_start="2024-01-01", period_end="2024-12-31", source="MANUAL", currency="EUR", revenue="1500")
-add("valuations", instrument_id=stock, source="MANUAL", as_of_date="2024-12-30", pe_ttm="11.25")
-add("splits", instrument_id=stock, ex_date="2025-01-03", new_units=2, old_units=1, source="MANUAL")
-add("fx_rates", currency="USD", rate_date="2024-12-30", eur_per_unit="0.97", source="BATCH." + tag.upper())
-preview = json.loads(post("/catalog/exchange/import/zip?preview=true", pack(tables), "application/octet-stream"))
-post("/catalog/exchange/export/zip", {"ids": [stock]}, expected=400)
-result = upload(pack(tables))
-assert preview == result
-assert result["instruments"] == {"added": 1, "existing": 1}
-assert all(result[k]["added"] == 1 for k in ("prices", "reports", "valuations", "splits", "fxRates"))
-assert all(v["added"] == 0 for v in upload(pack(tables)).values())
-result_tables = export_zip([local, stock])
-catalog_rows = result_tables["stockify-data/catalog.csv"]
-stock_row = next(dict(zip(catalog_rows[0], row)) for row in catalog_rows[1:] if row[catalog_rows[0].index("id")] == stock)
-assert (stock_row["country"], stock_row["sector"], stock_row["industry"]) == ("DE", "TECHNOLOGY", "SEMICONDUCTORS")
-assert not any(stock_row[key] for key in ("country_name", "sector_name", "industry_name"))
-# Exchange known classifications as codes and preserve uncoded labels separately.
-consumer, custom = "consumer-" + tag, "custom-" + tag
-samples = [
-    ["id", "name", "kind", "symbol", "currency", "sector", "issuer", "industry"],
-    [consumer, "Example", "STOCK", "CC", "EUR", "Zyklischer Konsum", "", ""],
-    [custom, "Custom", "STOCK", "CS", "EUR", "Eigener Sektor", "Custom " + tag, "Eigene Branche"],
-]
-assert upload(pack({"catalog.csv": samples}))["instruments"]["added"] == 2
-classifications = export_zip([consumer, custom])["stockify-data/catalog.csv"]
-by_id = {row[0]: dict(zip(classifications[0], row)) for row in classifications[1:]}
-assert by_id[consumer]["sector"] == "CONSUMER_DISCRETIONARY" and not by_id[consumer]["sector_name"]
-assert not by_id[custom]["sector"] and by_id[custom]["sector_name"] == "Eigener Sektor"
-assert not by_id[custom]["industry"] and by_id[custom]["industry_name"] == "Eigene Branche"
-assert upload(pack({"catalog.csv": classifications}))["instruments"]["existing"] == 2
-conflicting = [classifications[0], [by_id[custom][key] for key in classifications[0]]]
-conflicting[1][conflicting[0].index("sector")] = "TECHNOLOGY"
-upload(pack({"catalog.csv": conflicting}), 409)
-quotes = result_tables["stockify-data/prices.csv"]
-quote = dict(zip(quotes[0], quotes[1]))
-assert quote["isin"] == isin
-assert quote["instrument_id"] == local and quote["venue"] == "XETRA" and float(quote["adjusted_close"]) == 19.75
-assert stock_row["issuer_uid"] == catalog[1][catalog[0].index("issuer_uid")]
-assert "Welt; ETF" in str(result_tables["stockify-data/catalog.csv"])
-assert issuer in str(result_tables["stockify-data/reports.csv"])
-assert "2024-01-01" in str(result_tables["stockify-data/reports.csv"])
-assert stock in str(result_tables["stockify-data/splits.csv"])
-assert "BATCH." + tag.upper() in str(result_tables["stockify-data/fx_rates.csv"])
-for table in result_tables.values():
-    assert not set(table[0]).intersection({"recorded_by", "password_hash", "portfolio_id", "original_csv", "email"})
-csv_export = post("/catalog/exchange/export/csv", {"ids": [local], "parts": ["PRICES"]})
-standalone = list(csv.reader(io.StringIO(csv_export.decode())))
-assert standalone == quotes
-price_zip = post("/catalog/exchange/export/zip", {"ids": [local], "parts": ["PRICES"]})
-with zipfile.ZipFile(io.BytesIO(price_zip)) as archive:
-    assert archive.namelist() == ["stockify-data/prices.csv"]
-    assert archive.read("stockify-data/prices.csv") == csv_export
-standalone[1][standalone[0].index("instrument_id")] = remote
-assert upload(pack({"prices.csv": standalone}))["prices"] == {"added": 0, "existing": 1}
-standalone[1][standalone[0].index("instrument_id")] = stock
-upload(pack({"prices.csv": standalone}), 409)
-post("/catalog/exchange/export/csv", {"ids": [stock], "parts": ["PRICES", "REPORTS"]}, expected=400)
-partial = post("/catalog/exchange/export/zip", {"ids": [stock], "parts": ["REPORTS"]})
-with zipfile.ZipFile(io.BytesIO(partial)) as archive:
-    assert archive.namelist() == ["stockify-data/reports.csv"]
-assert upload(partial)["reports"]["existing"] == 1
-# A V14 archive has no issuer_uid. The name fallback still resolves the same reports.
-legacy_reports = [row[:-1] for row in result_tables["stockify-data/reports.csv"]]
-assert upload(pack({"reports.csv": legacy_reports}))["reports"]["existing"] == 1
-# The stable issuer UUID also wins when the incoming display label is stale.
-renamed_reports = [row[:] for row in result_tables["stockify-data/reports.csv"]]
-renamed_reports[1][renamed_reports[0].index("issuer")] = "Previous label " + tag
-assert upload(pack({"reports.csv": renamed_reports}))["reports"]["existing"] == 1
-# A new UUID alone must never merge two companies on the basis of their labels.
-other_uid = str(uuid.uuid4())
-foreign_reports = [row[:] for row in result_tables["stockify-data/reports.csv"]]
-foreign_reports[1][-1] = other_uid
-upload(pack({"reports.csv": foreign_reports}), 400)
-# Once an independent registry key confirms the link, the foreign ID survives renames.
-catalog_only = [row[:] for row in catalog_rows]
-for row in catalog_only[1:]:
-    row[catalog_only[0].index("sec_cik")] = "0000754321"
-assert upload(pack({"catalog.csv": catalog_only}))["instruments"]["added"] == 0
-for row in catalog_only[1:]:
-    row[catalog_only[0].index("issuer_uid")] = other_uid
-assert upload(pack({"catalog.csv": catalog_only}))["instruments"]["added"] == 0
-foreign_reports[1][foreign_reports[0].index("issuer")] = "Renamed abroad " + tag
-assert upload(pack({"reports.csv": foreign_reports}))["reports"]["existing"] == 1
-second = list(quotes[1])
-second[quotes[0].index("quote_date")] = "2024-12-31"
-assert upload(pack({"prices.csv": quotes, "prices-0002.csv": [quotes[0], second]}))["prices"] == {"added": 1, "existing": 1}
-# An invalid reference rolls back the preceding insertion of a new instrument.
-extra = "rollback-" + tag
-add("catalog", id=extra, name="Rollback", kind="STOCK", symbol="R", currency="EUR")
-add("prices", instrument_id="unlisted-" + tag, currency="EUR", source="TEST", quote_date="2024-01-01", close_price=10)
-upload(pack(tables), 409)
-post("/catalog/exchange/export/zip", {"ids": [extra]}, expected=400)
-# A standalone service batch can use just ISIN without a local ID. Recheck on final import.
-batch = f'\ufeff"isin";"source";"currency";"quote_date";"close_price"\r\n{isin};BATCH;EUR;2024-12-25;10.123456789012345678\r\n'.encode()
-for suffix, added in [("?preview=true", 1), ("", 1), ("", 0)]:
-    result = json.loads(post("/catalog/exchange/import/csv" + suffix, batch, "text/csv"))
-    assert result["prices"] == {"added": added, "existing": 1 - added}
+# This local primary key must never be needed by a sender, or returned in a file.
+post("/instruments", dict(id=local, symbol="WET", name="Welt; ETF", kind="ETF", currency="EUR", isin=isin), expected=201)
+assert "Unbekannte Datei" in upload(pack({"unknown": b"test"}), 400)["detail"]
+upload(b"instrument_id,quote_date,currency,close_price\nprivate,2024-12-30,EUR,10\n", 400, fmt="csv")
+upload(b"email,password_hash\na@b.c,x", 400, fmt="csv")
+
+# Reverse dependency order. A company with per-share data must export as one useful report row.
+quote = dict(isin=isin, venue=venue, listing_symbol="WET.DE", currency="EUR", source=provider + ".WET",
+             quote_date="2024-12-30", open_price="18", high_price="21", low_price="17", close_price="20",
+             volume="1234", adjusted_close="19.75")
+asset = dict(name="Test Stock", kind="STOCK", symbol=ticker, currency="EUR", organization_name=issuer,
+             sector_code="CONSUMER_DISCRETIONARY", country_code="DE", sec_cik="754321")
+company = dict(organization_name=issuer, country_code="ZZ", industry_code=industry, sec_cik="754321")
+report = dict(symbol=ticker, fiscal_year="2024", fiscal_period="FY", period_start="2024-01-01",
+              period_end="2024-12-31", source="MANUAL", currency="EUR", revenue="1500", eps="3.75")
+files = {
+    "prices": csv_bytes(quote),
+    "reports": csv_bytes(report),
+    "valuations": csv_bytes(dict(symbol=ticker, as_of_date="2024-12-30", source="MANUAL", pe_ttm="11.25")),
+    "splits": csv_bytes(dict(symbol=ticker, ex_date="2025-01-03", new_units=2, old_units=1, source="MANUAL")),
+    "fx_rates": csv_bytes(dict(currency="ZZZ", rate_date="2024-12-30", eur_per_unit="0.97", source=provider)),
+    "instruments": csv_bytes(dict(name="Welt; ETF", kind="ETF", symbol="WET", currency="EUR", isin=isin,
+                                  benchmark="Testindex"), asset),
+    "organizations": csv_bytes(company),
+    "industries": csv_bytes(dict(industry_code=industry, industry_name="Branch " + tag, sector_code=sector)),
+    "sectors": csv_bytes(dict(sector_code=sector, sector_name="Sector " + tag)),
+    "exchanges": csv_bytes(dict(venue=venue, venue_name="Venue " + tag, mic="")),
+    "providers": csv_bytes(dict(provider_code=provider, provider_name="Provider " + tag)),
+    "countries": csv_bytes(dict(country_code="ZZ", country_name="Test country")),
+    "currencies": csv_bytes(dict(currency_code="ZZZ", currency_name="Test currency", symbol="Z")),
+}
+assert set(files) == types
+upload(files["fx_rates"], 400, fmt="csv")
+upload(files["organizations"], 400, fmt="csv")
+body = pack(files, finder=True)
+preview = upload(body, preview="true")
+assert counts(preview, "instruments")["updated"] == 1 and counts(preview, "instruments")["added"] == 1, preview
+assert not lookup(ticker)
+assert upload(body) == preview
+assert all(not r["added"] and not r["updated"] for r in upload(body))
+stock = lookup(ticker)[0]["id"]
+result = export([local, stock])
+assert set(result) == types
+assert all(not r["added"] and not r["updated"] for r in upload(pack(result)))
+by_symbol = {r["symbol"]: r for r in rows(result, "instruments")}
+assert by_symbol["WET"]["name"] == "Welt; ETF" and by_symbol["WET"]["benchmark"] == "Testindex"
+assert by_symbol[ticker]["sector_code"] == "CONSUMER_DISCRETIONARY"
+assert rows(result, "industries") == [dict(industry_code=industry, industry_name="Branch " + tag,
+                                           sector_code=sector, sector_name="Sector " + tag)]
+assert {r["country_code"] for r in rows(result, "countries")} == {"ZZ", "DE"}
+assert {r["sector_code"] for r in rows(result, "sectors")} == {sector, "CONSUMER_DISCRETIONARY"}
+merged, = rows(result, "reports")
+assert merged["period_start"] == "2024-01-01" and merged["symbol"] == ticker
+assert float(merged["eps"]) == 3.75 and float(merged["revenue"]) == 1500
+for r in (merged, by_symbol[ticker], rows(result, "organizations")[0]):
+    assert r["organization_name"] == issuer and r["sec_cik"] == "0000754321"
+exported_quote, = rows(result, "prices")
+assert exported_quote["symbol"] == "WET" and exported_quote["isin"] == isin
+assert exported_quote["listing_symbol"] == "WET.DE" and float(exported_quote["adjusted_close"]) == 19.75
+for part in types:
+    standalone = post("/catalog/exchange/export/csv", {"ids": [local, stock], "parts": [part.upper()]})
+    assert standalone.splitlines()[0] == result[part].splitlines()[0]
+    assert local.encode() not in standalone and stock.encode() not in standalone
+    assert not any(c.split("_")[-1] in {"id", "uid", "uuid"} for c in standalone.decode().splitlines()[0].split(","))
+    assert not set(standalone.decode().splitlines()[0].split(",")).intersection(
+        {"recorded_by", "password_hash", "original_csv", "email"})
+    assert all(not r["added"] and not r["updated"] for r in upload(standalone, fmt="csv", preview="true"))
+
+post("/catalog/exchange/export/csv", {"ids": [], "parts": ["PRICES", "REPORTS"]}, expected=400)
+assert set(export([local], ["prices"])) == types - {"reports", "valuations", "splits", "fx_rates"}
+assert set(export([stock], ["industries"])) == {"industries", "sectors"}
+assert export([local], ["prices"], False) == {"prices": result["prices"]}
+
+# A single industries.csv is readable and sufficient even without a separate sector file.
+custom = dict(industry_name="New industry " + tag, sector_name="New sector " + tag)
+named = dict(industry_name="Named " + tag, sector_name="Named sector " + tag,
+             industry_code="IND_" + tag.upper(), sector_code="SEC_" + tag.upper())
+for entry in (custom, named):
+    data = csv_bytes(entry)
+    assert counts(upload(data, fmt="csv"), "industries")["added"] == 1
+    assert counts(upload(data, fmt="csv"), "industries")["skipped"] == 1
+industry_rows = rows(export([], ["industries"], False), "industries")
+assert dict(custom, industry_code="", sector_code="") in industry_rows
+assert named in industry_rows
+assert dict(industry_code="SEMICONDUCTORS", industry_name="Halbleiter",
+            sector_code="TECHNOLOGY", sector_name="Technologie") in industry_rows
+upload(csv_bytes(dict(custom, sector_name="Technologie")), 409, fmt="csv")
+upload(csv_bytes(dict(industry_name="Unknown " + tag, sector_code="UNKNOWN_" + tag.upper())), 400, fmt="csv")
+
+# Existing observations remain intact. Contradictions within a batch and unsafe splits fail atomically.
+changed = csv_bytes(dict(quote, close_price="20.5"))
+assert counts(upload(changed, fmt="csv"), "prices")["skipped"] == 1
+assert export([local], ["prices"], False)["prices"] == result["prices"]
+upload(pack({"prices": changed, "prices-0002": files["prices"]}), 409)
+assert counts(upload(pack({"prices": changed, "prices-0002": csv_bytes(dict(quote, quote_date="2024-12-31"))})),
+              "prices")["added"] == 1
+split = dict(rows(result, "splits")[0], new_units="3")
+upload(csv_bytes(split), 409, fmt="csv")
+upload(csv_bytes(dict(company, sec_cik="111111")), 409, fmt="csv")
+upload(csv_bytes(dict(report, organization_name="Other company")), 409, fmt="csv")
+
+# Roll back a new instrument on a later error. Do not silently fall back to a symbol when a supplied ISIN is unknown.
+extra = "ROLLBACK" + tag
+bad = {"instruments": csv_bytes(dict(asset, symbol=extra)),
+       "prices": csv_bytes(dict(quote, symbol=ticker, isin="DE0000000000"))}
+upload(pack(bad), 409)
+assert not lookup(extra)
+
+# A four-column third-party file, including exact precision, UTF-8 BOM and semicolons.
+batch = f'\ufeff"isin";"currency";"quote_date";"close_price"\r\n{isin};EUR;2024-12-25;10.123456789012345678\r\n'.encode()
+for preview, added in [("true", 1), ("false", 1), ("false", 0)]:
+    assert counts(upload(batch, fmt="csv", preview=preview), "prices")["added"] == added
+default_quote = next(r for r in rows(export([local], ["prices"], False), "prices") if r["source"] == "CSV")
+assert not default_quote["venue"] and not default_quote["listing_symbol"]
+assert default_quote["close_price"] == "10.123456789012345678"
+assert counts(upload(csv_bytes(default_quote), fmt="csv"), "prices")["skipped"] == 1
 for invalid in [b"invalid", b"NaN", b"Infinity", b"10.1234567890123456789"]:
-    post("/catalog/exchange/import/csv", batch.replace(b"10.123456789012345678", invalid), "text/csv", 400)
-post("/catalog/exchange/import/csv", b"email,password_hash\na@b.c,x", "text/csv", 400)
-conflict = list(second)
-conflict[quotes[0].index("close_price")] = "20.5"
-upload(pack({"prices.csv": [quotes[0], second], "prices-0002.csv": [quotes[0], conflict]}), 409)
-split = result_tables["stockify-data/splits.csv"]
-split[1][split[0].index("new_units")] = "3"
-upload(pack({"splits.csv": split}), 409)
-# A bulk COPY export under 256 MiB stays in a single price file and replays unchanged.
-many = "instrument_id,currency,source,quote_date,close_price\n" + "".join(
-    f"{stock},USD,BULK,{date(1950, 1, 1) + timedelta(days=n)},21.34\n" for n in range(16000)
+    upload(batch.replace(b"10.123456789012345678", invalid), 400, fmt="csv")
+many = "symbol,currency,source,quote_date,close_price\n" + "".join(
+    f"{ticker},USD,BULK,{date(1950, 1, 1) + timedelta(days=n)},21.34\n" for n in range(16000)
 )
-assert json.loads(post("/catalog/exchange/import/csv", many.encode(), "application/octet-stream"))["prices"]["added"] == 16000
-raw = post("/catalog/exchange/export/zip", {"ids": [stock], "parts": ["PRICES"]})
-with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-    assert archive.namelist() == ["stockify-data/prices.csv"]
-    rows = csv.DictReader(io.StringIO(archive.read("stockify-data/prices.csv").decode()))
-    assert rows.fieldnames == quotes[0]
-    assert all(row["instrument_id"] == stock and row["isin"] == "" for row in rows)
-assert upload(raw)["prices"] == {"added": 0, "existing": 16000}
-print("Market ZIP and CSV, preview, bulk prices, identifier remapping, local precedence, replay and rollback passed.")
+assert counts(upload(many.encode(), fmt="csv"), "prices")["added"] == 16000
+bulk = export([stock], ["prices"], False)
+assert all(r["symbol"] == ticker and not r["isin"] for r in rows(bulk, "prices"))
+assert counts(upload(pack(bulk)), "prices")["skipped"] == 16000
+
+# Multiple share classes share company metrics but retain their own EPS. This also covers
+# independent reports for an organization that has no active share class in the catalog.
+other = ticker + "B"
+orphan = "Independent " + tag
+standalone_report = dict(organization_name=orphan, fiscal_year="2024", fiscal_period="FY",
+                         period_end="2024-12-31", currency="EUR", revenue="2500")
+second_class = dict(asset, symbol=other, name="Test Stock B")
+new_report = dict(report, symbol=other, eps="0.75")
+extra_files = {"instruments": csv_bytes(second_class),
+               "organizations": csv_bytes(dict(organization_name=orphan)),
+               "reports": csv_bytes(new_report, standalone_report)}
+assert counts(upload(pack(extra_files)), "reports")["added"] == 2
+shares = rows(export([stock, lookup(other)[0]["id"]], ["reports"]), "reports")
+assert {r["symbol"]: float(r["eps"]) for r in shares} == {ticker: 3.75, other: 0.75}
+assert all(float(r["revenue"]) == 1500 and r["organization_name"] == issuer for r in shares)
+reports = rows(export([], ["reports"]), "reports")
+assert any(r["organization_name"] == orphan and not r["symbol"] and float(r["revenue"]) == 2500 for r in reports)
+upload(csv_bytes(report, dict(new_report, revenue="9999")), 409, fmt="csv")
+upload(csv_bytes(asset, asset), 409, fmt="csv")
+post("/instruments", dict(id="other-" + tag, symbol=ticker, name="Other stock", kind="STOCK", currency="EUR"), expected=201)
+upload(many.encode(), 409, fmt="csv")
+print("Standalone CSVs, public keys, reports, references, replay, rollback, ambiguous symbols and bulk COPY passed.")

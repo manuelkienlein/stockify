@@ -1,3 +1,12 @@
+import {
+  datasets,
+  datasetGroups,
+  allDatasets,
+  toggleMatches,
+  exportFormat,
+  importTotals,
+  fileSize,
+} from '../app/features/catalog/utils/exchange.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { exchangeApi, uploadIssue } from '../app/features/catalog/api/exchange.ts'
@@ -45,4 +54,45 @@ test('market uploads send the original file to the selected preview or import ro
   } finally {
     globalThis.$fetch = original
   }
+})
+
+test('all exchange datasets are selectable once', () => {
+  const groups = datasetGroups.flatMap((group) => group.parts)
+  assert.deepEqual([...groups].sort(), Object.keys(datasets).sort())
+  assert.deepEqual([...allDatasets].sort(), groups.sort())
+  assert.equal(datasetGroups[0]?.parts[0], 'PRICES')
+})
+
+test('one click selects all datasets and switches to ZIP, single exports can still be zipped', () => {
+  const all = toggleMatches(['PRICES'], allDatasets)
+  assert.equal(all.length, 13)
+  assert.deepEqual(all, allDatasets)
+  assert.equal(exportFormat(all, false), 'zip')
+  assert.deepEqual(toggleMatches(all, allDatasets), [])
+  assert.equal(exportFormat(['REPORTS'], false), 'csv')
+  assert.equal(exportFormat(['REPORTS'], true), 'zip')
+})
+
+test('partial groups and filtered search results toggle across pages without losing other checks', () => {
+  const ids = Array.from({ length: 63 }, (_, i) => String(i))
+  const selected = toggleMatches(['outside', '0', '30'], ids)
+  assert.equal(selected.length, 64)
+  assert.ok(selected.includes('62'))
+  assert.deepEqual(toggleMatches(selected, ids), ['outside'])
+  assert.deepEqual(toggleMatches(selected, []), selected)
+  assert.deepEqual(toggleMatches(['PRICES', 'COUNTRIES'], ['PRICES', 'REPORTS']), ['PRICES', 'COUNTRIES', 'REPORTS'])
+})
+
+test('preview totals separate changed and skipped rows, including small files', () => {
+  assert.deepEqual(
+    importTotals([
+      { added: 2, updated: 1, skipped: 9 },
+      { added: 0, updated: 3, skipped: 5 },
+    ]),
+    { added: 2, updated: 4, skipped: 14 },
+  )
+  assert.deepEqual(importTotals([]), { added: 0, updated: 0, skipped: 0 })
+  assert.equal(fileSize(250), '250 B')
+  assert.equal(fileSize(1536), '1,5 KiB')
+  assert.equal(fileSize(512 * 1024 * 1024), '512 MiB')
 })

@@ -46,7 +46,9 @@ public class CatalogService {
 
     public Profile profile(String id) {
         return rows(db, """
-            SELECT i.*,currency_code(i.currency_id) AS currency,sct.name sector,dom.name country,o.public_id,o.sec_cik,o.name issuer,b.name industry_name,o.description company_description,oc.name issuer_country,
+            SELECT i.isin,i.symbol,i.name,i.kind,i.description,currency_code(i.currency_id) AS currency,
+                   sct.name sector,dom.name country,o.public_id AS issuer_uid,o.sec_cik,o.name issuer,
+                   b.name industry_name,o.description company_description,oc.name issuer_country,
                    fp.benchmark,fp.expense_ratio_pct,fp.distribution,fp.replication,series.external_key provider_symbol,
                    currency_code(l.currency_id) quote_currency,s.enabled,s.fundamentals
             FROM instrument i LEFT JOIN organization_profile o ON o.id=i.issuer_id
@@ -59,7 +61,7 @@ public class CatalogService {
                 row.getString("description"), row.getString("issuer"), row.getString("industry_name"), row.getString("company_description"),
                 row.getString("issuer_country"), row.getString("benchmark"), row.getBigDecimal("expense_ratio_pct"), row.getString("distribution"),
                 row.getString("replication"), row.getString("provider_symbol"), row.getString("quote_currency"), row.getBoolean("enabled"),
-                row.getBoolean("fundamentals"), row.getString("sec_cik"), row.getObject("public_id",UUID.class)),
+                row.getBoolean("fundamentals"), row.getString("sec_cik"), row.getObject("issuer_uid",UUID.class)),
                 id).stream().findFirst().orElseThrow(() -> ApiProblem.notFound("Instrument does not exist."));
     }
 

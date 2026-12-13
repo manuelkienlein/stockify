@@ -1,4 +1,4 @@
-import type { Result, Selection } from '../../../shared/api/generated/stockify'
+import type { DatasetSummary, Selection } from '../../../shared/api/generated/stockify'
 import { createApiClient } from '../../../shared/api/http.ts'
 
 const market = '/api/v1/catalog/exchange'
@@ -35,7 +35,7 @@ export function exchangeApi(base: string) {
     exportData,
     importData(file: File, preview: boolean) {
       const format = /\.csv$/i.test(file.name) ? 'csv' : 'zip'
-      return api<Result>(market + '/import/' + format, {
+      return api<DatasetSummary[]>(market + '/import/' + format, {
         method: 'POST',
         query: { preview },
         headers: { 'Content-Type': 'application/octet-stream' },

@@ -22,7 +22,7 @@ public class CatalogExchangeResource {
         this.exchange = exchange;
     }
 
-    public record Selection(List<String> ids, List<CatalogExchangeData> parts) {
+    public record Selection(List<String> ids, List<CatalogExchangeData> parts, Boolean includeDependencies) {
         Set<CatalogExchangeData> contents() {
             if (ids == null) throw ApiProblem.badRequest("Instrumentenauswahl fehlt.");
             if (parts == null) return EnumSet.allOf(CatalogExchangeData.class);
@@ -40,7 +40,8 @@ public class CatalogExchangeResource {
         boolean csv = format.equals("csv");
         if (csv && parts.size() != 1) throw ApiProblem.badRequest("Für CSV genau einen Inhalt auswählen.");
         var name = csv ? parts.iterator().next().filename : "stockify-market-data.zip";
-        return ExchangeFiles.download(name, file -> exchange.export(selection.ids(), parts, csv, file));
+        var plan = ExportPlan.of(parts, !csv && !Boolean.FALSE.equals(selection.includeDependencies()));
+        return ExchangeFiles.download(name, file -> exchange.export(selection.ids(), plan, csv, file));
     }
 
     @GET @Path("templates.zip") @Produces("application/zip")
@@ -52,8 +53,9 @@ public class CatalogExchangeResource {
     @AdminFileUpload
     @POST @Path("import/{format:zip|csv}") @Consumes({MediaType.APPLICATION_OCTET_STREAM, "text/csv", "application/zip"})
     @Produces(MediaType.APPLICATION_JSON)
-    public CatalogExchange.Result upload(InputStream file, @PathParam("format") String format,
-                                          @QueryParam("preview") @DefaultValue("false") boolean preview) throws IOException {
+    public List<CatalogExchange.DatasetSummary> upload(InputStream file, @PathParam("format") String format,
+                                                        @QueryParam("preview") @DefaultValue("false") boolean preview)
+            throws IOException {
         account.requireAdmin();
         return ExchangeFiles.upload(file, path -> exchange.load(path, format.equals("csv"), account.ownerId(), preview));
     }

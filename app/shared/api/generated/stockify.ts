@@ -92,7 +92,7 @@ export type BatchState = "RUNNING" | "FINISHED" | "STOPPED"
 
 export type BookingType = "BUY" | "SELL" | "DIVIDEND" | "INTEREST" | "DEPOSIT" | "WITHDRAWAL" | "FEE" | "TAX" | "TAX_REFUND" | "SPLIT"
 
-export type CatalogExchangeData = "CATALOG" | "PRICES" | "REPORTS" | "VALUATIONS" | "SPLITS" | "FX_RATES"
+export type CatalogExchangeData = "COUNTRIES" | "CURRENCIES" | "SECTORS" | "INDUSTRIES" | "EXCHANGES" | "PROVIDERS" | "ORGANIZATIONS" | "INSTRUMENTS" | "PRICES" | "REPORTS" | "VALUATIONS" | "SPLITS" | "FX_RATES"
 
 export type CatalogValuation = {
   date: LocalDate
@@ -113,11 +113,6 @@ export type Comparison = {
   peBefore: Decimal
 }
 
-export type Counts = {
-  added: number
-  existing: number
-}
-
 export type Credentials = {
   email: string
   password: string
@@ -127,6 +122,13 @@ export type CurrencyOption = {
   code: string
   name: string
   symbol: string
+}
+
+export type DatasetSummary = {
+  added: number
+  dataset: CatalogExchangeData
+  skipped: number
+  updated: number
 }
 
 export type Entry = {
@@ -635,15 +637,6 @@ export type Request = {
   to: LocalDate
 }
 
-export type Result = {
-  fxRates: Counts
-  instruments: Counts
-  prices: Counts
-  reports: Counts
-  splits: Counts
-  valuations: Counts
-}
-
 export type Revision = {
   documents: string | null
   id: string
@@ -671,6 +664,7 @@ export type Run = {
 
 export type Selection = {
   ids: Array<string>
+  includeDependencies: boolean
   parts: Array<CatalogExchangeData>
 }
 

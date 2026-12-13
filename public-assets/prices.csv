@@ -1,1 +1,1 @@
-instrument_id,venue,symbol,currency,source,quote_date,open_price,high_price,low_price,close_price,adjusted_close,volume,recorded_at,isin
+isin,symbol,quote_date,currency,close_price,source,venue,listing_symbol,open_price,high_price,low_price,adjusted_close,volume,recorded_at

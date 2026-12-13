@@ -1,5 +1,6 @@
 package de.stockify.catalog;
 
+import de.stockify.marketdata.SecIdentifier;
 import de.stockify.shared.ApiProblem;
 import java.sql.Connection;
 import java.sql.SQLException;

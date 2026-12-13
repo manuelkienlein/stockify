@@ -67,10 +67,45 @@ Stockify liest die Datei im Browser und sendet die erkannten Buchungen zur Vorsc
 
 ## Marktdaten teilen
 
-1. Gehe zu **Admin → Import & Export → Exportieren**. Wähle ZIP für mehrere Datenarten oder CSV für eine einzelne Tabelle.
-2. Lass beim ersten Austausch die **Stammdaten** aktiviert. So kann Stockify fehlende Instrumente anlegen. Jede exportierte Kursdatei enthält die Spalten `instrument_id` und `isin`. Die ISIN hilft bei der Zuordnung, wenn sich die lokalen IDs unterscheiden. Ohne ISIN bleibt das Feld leer. Finanzberichte enthalten die aktuell wirksamen Zahlen einschließlich Korrekturen.
-3. Verwende **Gesamter Katalog** oder **Auswahl**. In der Auswahl markiert **Alle Treffer** auch die weiteren Seiten des aktuellen Suchergebnisses. Die Auswahl bleibt bei einer neuen Suche erhalten. Wechselkurse gelten immer für alle Währungen der Instanz.
-4. Lade die Datei herunter. Im ZIP liegen die CSV-Dateien im Ordner `stockify-data/`. Stockify teilt große Kursreihen automatisch in Dateien mit jeweils höchstens 256 MiB vor der Komprimierung auf. Der Marktdatenexport enthält weder private Depots noch Benutzerkonten. Prüfe vor dem Teilen selbst verfasste Beschreibungen auf persönliche Angaben.
-5. Der Empfänger öffnet **Importieren**, wählt die CSV oder das ZIP aus und klickt auf **Datei prüfen**. **Jetzt importieren** prüft die Daten erneut und übernimmt alle gültigen Änderungen zusammen. Vorhandene Werte haben Vorrang. Neue Splits erscheinen als Vorschläge und lösen keine Depotbuchung aus.
+Unter **Admin → Import & Export → Exportieren** sind die **Tageskurse** des gesamten Katalogs als CSV voreingestellt. Mit **Alle auswählen** markierst du alle 13 Datenarten auf einmal. Anschließend kannst du das ZIP herunterladen. Über die Kästchen neben **Marktdaten** und **Stammdaten** wählst du ganze Gruppen aus oder ab. Bei mehreren Datenarten wechselt Stockify automatisch zu ZIP.
 
-Eigene Kursdateien lassen sich mit der [CSV-Vorlage](../public-assets/prices.csv) erstellen. Die ISIN muss bereits im Katalog stehen. Bei Kryptowährungen ohne ISIN verwende die Spalte `instrument_id` mit der Stockify-ID. [Spalten und Beispiele für Batch-Importe](../backend/README.md#katalog-zwischen-instanzen-übertragen)
+Für einzelne Wertpapiere wählst du unter **Instrumente** die Option **Auswahl**. Du kannst einen Suchbegriff eingeben und alle Treffer über sämtliche Seiten hinweg markieren. Die Auswahl bleibt erhalten, wenn du weiter suchst oder andere Datenarten auswählst. Mit **Gesamter Katalog** exportierst du wieder alle Instrumente. Wechselkurse umfassen immer alle Währungen.
+
+Konten, Depots, API-Zugänge und interne Datenbankkennungen bleiben lokal. Prüfe eigene Beschreibungen vor der Weitergabe auf persönliche Angaben.
+
+### Kurse aus einer anderen Anwendung importieren
+
+Eine CSV mit diesen vier Spalten genügt für ein bereits bekanntes Wertpapier.
+
+```csv
+isin,quote_date,currency,close_price
+DE0000000001,2025-01-02,EUR,101.25
+DE0000000001,2025-01-03,EUR,101.375
+```
+
+Die ISIN im Beispiel ist fiktiv. Ohne ISIN kannst du die Spalte `symbol` verwenden, wenn das Symbol im Zielkatalog eindeutig ist. Mit `source` kannst du verschiedene Anbieter trennen. Fehlt die Quelle, verwendet Stockify `CSV`. Die [Kursvorlage](../public-assets/prices.csv) enthält auch die optionalen Spalten.
+
+1. Wähle **Importieren** und lade eine CSV oder ein ZIP hoch. Stockify erkennt einzelne CSVs anhand ihrer Spalten.
+2. **Datei prüfen** zeigt je Datenart, wie viele Zeilen neu sind, leere Stammdatenfelder ergänzen oder übersprungen werden. Bereits vorhandene Kurse und Berichte bleiben auch bei abweichenden Werten erhalten.
+3. Bestätige den Import in der Vorschau. Die Schaltfläche zeigt die Anzahl der neuen und ergänzten Zeilen. Bei unbekannten Instrumenten, mehrdeutigen Symbolen oder widersprüchlichen Splitverhältnissen wird die gesamte Lieferung zurückgewiesen. Splits lösen keine Depotbuchung aus.
+
+### Kurse und Unternehmensdaten weitergeben
+
+Für einen Empfänger mit eigenem Katalog genügt oft eine CSV. Fehlen ihm die Instrumente, wähle **ZIP** und aktiviere **Benötigte Stammdaten mitliefern**. Bei Auswahl aller Datenarten sind die Stammdaten bereits enthalten. Für Jahres- und Quartalszahlen wähle zusätzlich **Finanzberichte**. Eine Zeile in `reports.csv` enthält die Unternehmenszahlen und die Kennzahlen der jeweiligen Aktie zusammen. Name und SEC-CIK stehen in denselben Spalten wie in den Stammdaten.
+
+Die Dateien liegen unter `stockify-data/`. Bei 256 MiB vor Komprimierung beginnt eine weitere Kursdatei mit derselben Kopfzeile. Einzelne CSVs bleiben ungeteilt.
+
+Bei der Ersteinrichtung legt Stockify Länder, Währungen, Sektoren, eine erste Auswahl an Branchen sowie die Anbieter SEC, EODHD und MANUAL an. Unternehmen und Handelsplätze kommen mit der Katalogpflege und den importierten Daten hinzu. Neue Länder und Währungen benötigen ihre eigene CSV.
+
+### Eigene Branchen importieren
+
+Für `industries.csv` reichen die Namen. Stockify legt fehlende Branchen und Sektoren an und verknüpft sie.
+
+```csv
+industry_name,sector_name
+Quantencomputer,Technologie
+```
+
+Der Export zeigt beide Namen und ergänzt vorhandene Codes. Der Sektorname bleibt nur leer, wenn der Branche noch kein Sektor zugeordnet ist.
+
+[Dateiformate und Beispiele für automatisierte Lieferungen](../backend/README.md#katalog-zwischen-instanzen-übertragen)

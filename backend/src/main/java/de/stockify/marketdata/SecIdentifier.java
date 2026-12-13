@@ -1,4 +1,4 @@
-package de.stockify.catalog;
+package de.stockify.marketdata;
 
 import de.stockify.shared.ApiProblem;
 

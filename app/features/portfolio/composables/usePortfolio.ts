@@ -20,6 +20,7 @@ export function usePortfolio() {
   const backendStatus = useState<'idle' | 'loading' | 'ready' | 'error'>('portfolio-backend-status', () => 'idle')
   const syncGeneration = useState('portfolio-backend-generation', () => 0)
   const refreshing = useState('portfolio-backend-refreshing', () => false)
+  const stale = useState('portfolio-stale', () => false)
   const checking = useState('portfolio-backend-checking', () => false)
   const backendRevision = useState('portfolio-backend-revision', () => 0)
 
@@ -37,6 +38,7 @@ export function usePortfolio() {
   )
 
   function clearSnapshot() {
+    stale.value = false
     invalidateCatalog()
     pendingWatchlist.value = []
     snapshotOwner.value = null
@@ -52,6 +54,11 @@ export function usePortfolio() {
   }
 
   function disconnect() {
+    // Preserve the active form during a transient outage, only for the current account.
+    if (activeBook.value) {
+      stale.value = true
+      return
+    }
     clearSnapshot()
     backendStatus.value = 'error'
   }
@@ -80,6 +87,7 @@ export function usePortfolio() {
       serverBook.value = book
       serverSummary.value = summary
       snapshotOwner.value = userId
+      stale.value = false
       backendStatus.value = 'ready'
       backendRevision.value++
     } catch (error) {
@@ -111,13 +119,13 @@ export function usePortfolio() {
     // A snapshot started after this probe owns the newer connection state.
     if (generation !== syncGeneration.value) return
     if (auth.status.value === 'unavailable') disconnect()
-    else if (user && backendStatus.value !== 'ready') await refreshBackend()
+    else if (user && (stale.value || backendStatus.value !== 'ready')) await refreshPortfolio(true)
   }
 
   async function previewImport(preview: CsvPreview, filename: string) {
     return preview.rows.length
       ? api.submitImport(preview, filename, true)
-      : { added: 0, duplicates: 0, conflicts: 0, pending: 0 }
+      : { added: 0, duplicates: 0, conflicts: 0, pending: 0, differences: [] }
   }
 
   async function importTransactions(preview: CsvPreview, filename: string, uploadId: string) {
@@ -171,10 +179,12 @@ export function usePortfolio() {
     readTransactionPage: api.transactionPage,
     readLatestImport: api.latestImport,
     archiveUpload: api.archiveUpload,
+    importStatus: api.importStatus,
     previewImport,
     importTransactions,
     apiBase,
     backendStatus,
+    stale,
     backendRevision,
     serverSummary: activeSummary,
     initializeBackend,

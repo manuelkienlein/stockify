@@ -67,12 +67,12 @@ class PortfolioRepository {
     Snapshot load(String portfolioId, LocalDate through, boolean includePrices) {
         return readSnapshot(portfolioId, (connection, currency) -> new Snapshot(currency,
                 entries(connection, portfolioId, through),
-                includePrices ? prices(connection, portfolioId, through) : Map.of()));
+                includePrices ? prices(connection, portfolioId, through, through) : Map.of()));
     }
 
     HistorySnapshot history(String portfolioId, LocalDate from, LocalDate to) {
         return readSnapshot(portfolioId, (connection, currency) -> new HistorySnapshot(entries(connection, portfolioId, to),
-                dailyPrices(connection, portfolioId, from.minusDays(PortfolioHistory.MAX_QUOTE_AGE_DAYS), to)));
+                dailyPrices(connection, portfolioId, from, to)));
     }
 
     HistorySnapshot annualHistory(String portfolioId, LocalDate to) {
@@ -80,8 +80,7 @@ class PortfolioRepository {
             var ledger = entries(connection, portfolioId, to);
             if (ledger.isEmpty()) return new HistorySnapshot(ledger, List.of());
             var start = PortfolioAnnualComparison.openingDate(ledger.getFirst().date().getYear());
-            return new HistorySnapshot(ledger, dailyPrices(connection, portfolioId,
-                    start.minusDays(PortfolioHistory.MAX_QUOTE_AGE_DAYS), to));
+            return new HistorySnapshot(ledger, dailyPrices(connection, portfolioId, start, to));
         });
     }
 
@@ -139,10 +138,11 @@ class PortfolioRepository {
         return entries;
     }
 
-    private Map<String, Valuation> prices(Connection connection, String portfolioId, LocalDate through) throws SQLException {
+    private Map<String, Valuation> prices(Connection connection, String portfolioId, LocalDate quoteThrough,
+                                          LocalDate ledgerThrough) throws SQLException {
         var prices = new HashMap<String, Valuation>();
         try (var statement = connection.prepareStatement(PRICES)) {
-            bindPrices(statement, portfolioId, through);
+            bindPrices(statement, portfolioId, quoteThrough, ledgerThrough);
             try (var result = statement.executeQuery()) {
                 while (result.next()) {
                     prices.put(result.getString("instrument_id"), marketPrice(result));
@@ -155,8 +155,12 @@ class PortfolioRepository {
     private List<PortfolioHistory.Quote> dailyPrices(Connection connection, String portfolioId,
                                                      LocalDate from, LocalDate to) throws SQLException {
         var quotes = new ArrayList<PortfolioHistory.Quote>();
+        // Seed each instrument with just its most recent earlier quote, including instruments
+        // first bought during this range. Both reads share the same database snapshot.
+        prices(connection, portfolioId, from.minusDays(1), to)
+                .forEach((id, mark) -> quotes.add(new PortfolioHistory.Quote(id, mark)));
         try (var statement = connection.prepareStatement(DAILY_PRICES)) {
-            bindPrices(statement, portfolioId, to);
+            bindPrices(statement, portfolioId, to, to);
             statement.setObject(4, from);
             try (var result = statement.executeQuery()) {
                 while (result.next()) quotes.add(new PortfolioHistory.Quote(result.getString("instrument_id"), marketPrice(result)));
@@ -165,11 +169,11 @@ class PortfolioRepository {
         return quotes;
     }
 
-    private static void bindPrices(PreparedStatement statement, String portfolioId, LocalDate to)
-            throws SQLException {
-        statement.setObject(1, to);
+    private static void bindPrices(PreparedStatement statement, String portfolioId, LocalDate quoteThrough,
+                                   LocalDate ledgerThrough) throws SQLException {
+        statement.setObject(1, quoteThrough);
         statement.setString(2, portfolioId);
-        statement.setObject(3, to);
+        statement.setObject(3, ledgerThrough);
     }
 
     private static Valuation marketPrice(ResultSet result) throws SQLException {

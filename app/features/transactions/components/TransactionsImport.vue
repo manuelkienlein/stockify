@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { apiError } from '~/shared/api/http'
+import { changedFields } from '~/features/transactions/utils/import-conflicts'
 import { numberFormat } from '~/shared/utils/format'
 import { parseTransactionCsv, type CsvPreview } from '~/features/transactions/utils/transaction-csv'
 
 const open = defineModel<boolean>('open', { required: true })
 const { loadCatalog } = useInstrumentCatalog()
-const { archiveUpload, previewImport, importTransactions } = usePortfolio()
+const { archiveUpload, previewImport, importTransactions, importStatus, refreshBackend } = usePortfolio()
 const toast = useToast()
 const filename = ref('')
 const uploadId = ref('')
+const needsCheck = ref(false)
 const original = shallowRef<File>()
 const preview = ref<CsvPreview>()
 const issue = ref('')
@@ -22,10 +24,14 @@ const pendingRows = computed(() => plan.value?.pending ?? 0)
 const brokerFile = computed(() => preview.value?.format === 'trade-republic')
 let fileRead = 0
 
-watch(open, () => reset())
+// A closed dialog can be reopened to resolve an interrupted import on this page.
+watch(open, () => {
+  if (!uploadId.value) reset()
+})
 
 function reset() {
   fileRead += 1
+  needsCheck.value = false
   filename.value = uploadId.value = ''
   original.value = undefined
   preview.value = undefined
@@ -37,7 +43,7 @@ function reset() {
 }
 
 async function load(file?: File) {
-  if (!file || saving.value) return
+  if (!file || saving.value || needsCheck.value) return
   reset()
   const request = fileRead
   filename.value = file.name
@@ -84,9 +90,40 @@ function onDrop(event: DragEvent) {
   void load(event.dataTransfer?.files[0])
 }
 
+async function checkStatus() {
+  const file = preview.value
+  if (!file || !uploadId.value || saving.value) return
+  saving.value = true
+  issue.value = ''
+  try {
+    const batch = await importStatus(uploadId.value)
+    if (batch.status === 'UPLOADED') {
+      plan.value = await previewImport(file, filename.value)
+      needsCheck.value = false
+      return
+    }
+    if (batch.status !== 'COMPLETED' && batch.status !== 'PENDING') {
+      issue.value = 'Der Buchungsstand ist noch unbekannt. Bitte später erneut prüfen.'
+      return
+    }
+    toast.add({
+      title: batch.status === 'PENDING' ? 'Import vorgemerkt' : 'Import abgeschlossen',
+      description: `${batch.added} gebucht · ${batch.duplicates} Duplikate · ${batch.conflicts} Konflikte`,
+      color: 'success',
+    })
+    reset()
+    open.value = false
+    await refreshBackend()
+  } catch (error) {
+    issue.value = apiError(error)
+  } finally {
+    saving.value = false
+  }
+}
+
 async function commit() {
   const file = preview.value
-  if (!file || !original.value || (!newRows.value && !pendingRows.value) || saving.value) return
+  if (needsCheck.value || !file || !original.value || (!newRows.value && !pendingRows.value) || saving.value) return
   issue.value = ''
   saving.value = true
   try {
@@ -107,9 +144,13 @@ async function commit() {
       color: added ? 'success' : 'warning',
       icon: added ? 'i-lucide-circle-check' : 'i-lucide-info',
     })
+    reset()
     open.value = false
   } catch (error) {
-    issue.value = apiError(error)
+    needsCheck.value = !!uploadId.value
+    issue.value = uploadId.value
+      ? apiError(error)
+      : 'Archivierung nicht bestätigt. Keine Buchungen übermittelt. ' + apiError(error)
   } finally {
     saving.value = false
   }
@@ -155,6 +196,20 @@ async function commit() {
         </button>
 
         <UAlert
+          v-if="uploadId"
+          :color="needsCheck ? 'warning' : 'info'"
+          variant="subtle"
+          title="Originaldatei gespeichert"
+          role="status"
+          :description="
+            needsCheck
+              ? 'Buchungsstand unklar. Prüfe den Status, bevor du den Import erneut startest.'
+              : saving
+                ? 'Buchungen werden übermittelt …'
+                : 'Noch keine Buchung bestätigt. Die Vorschau wurde aktualisiert. Beim Fortsetzen wird das gespeicherte Original verwendet.'
+          "
+        />
+        <UAlert
           v-if="issue"
           color="error"
           variant="subtle"
@@ -175,7 +230,14 @@ async function commit() {
                 </p>
               </div>
             </div>
-            <UButton color="neutral" variant="ghost" label="Andere Datei" :disabled="saving" @click="reset()" />
+            <UButton
+              v-if="!needsCheck"
+              color="neutral"
+              variant="ghost"
+              label="Andere Datei"
+              :disabled="saving"
+              @click="reset()"
+            />
           </div>
           <div class="import-summary" aria-label="Importübersicht" aria-live="polite">
             <div class="import-stat stat-new">
@@ -206,7 +268,7 @@ async function commit() {
             </div>
           </div>
           <p v-if="pendingRows" role="status">
-            Für diesen Import fehlen Katalogzuordnungen. {{ pendingRows }} Buchungen werden vorgemerkt. Zugehörige
+            Die Verwaltung muss noch Instrumente zuordnen. {{ pendingRows }} Buchungen werden vorgemerkt. Zugehörige
             Steuerbuchungen bleiben beim Vorgang. Nach der Zuordnung kannst du den Import unter Transaktionen
             fortsetzen.
           </p>
@@ -220,10 +282,38 @@ async function commit() {
           <div v-if="plan.conflicts" class="import-issues" role="status">
             <strong><UIcon name="i-lucide-triangle-alert" /> Abweichende Buchungen</strong>
             <p>
-              Zu diesen Buchungs-IDs oder Referenzen liegen andere Buchungsdaten vor. Prüfe die vorhandenen Buchungen im
-              Transaktionsbuch.
+              Diese Buchungen und zugehörige Steuerzeilen werden ausgelassen. Vergleiche die Datei mit dem bisherigen
+              Stand im Depot oder einer früheren Dateizeile.
             </p>
+            <p v-if="!plan.differences?.length">
+              Die Einzelwerte sind nicht verfügbar. Prüfe die Referenzen im Transaktionsbuch.
+            </p>
+            <details v-for="diff in plan.differences" :key="diff.inputIndex" class="mt-2">
+              <summary>
+                Zeile {{ preview.sourceLines[diff.inputIndex] }} ·
+                {{ diff.incoming.externalReference || diff.incoming.existingEntryId }} · Wird ausgelassen
+              </summary>
+              <table class="w-full table-fixed text-left mt-1">
+                <thead>
+                  <tr>
+                    <th>Merkmal</th>
+                    <th>Bisher</th>
+                    <th>Datei</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="field in changedFields(diff)" :key="field.label">
+                    <th scope="row">{{ field.label }}</th>
+                    <td>{{ field.previous }}</td>
+                    <td>{{ field.incoming }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </details>
           </div>
+          <p v-if="preview.issues.length && (newRows || pendingRows)" class="text-sm">
+            Teilimport möglich. Beim Bestätigen werden nur die neuen und vorgemerkten Buchungen übernommen.
+          </p>
           <details v-if="preview.issues.length" class="import-issues" open>
             <summary>
               <UIcon name="i-lucide-triangle-alert" /> {{ preview.issues.length }}
@@ -244,7 +334,7 @@ async function commit() {
           <div>
             <strong>Trade Republic und Stockify-CSV</strong>
             <p>
-              Lade den Export unverändert hoch, auch bei überlappenden Zeiträumen. Das Format wird automatisch erkannt.
+              Für die Vorschau senden wir den Dateinamen, die erkannten Instrumente und Buchungsdaten an den Server.
               Erst beim Bestätigen wird die Originaldatei in deinem Depot gespeichert.
             </p>
           </div>
@@ -255,20 +345,23 @@ async function commit() {
     <template #footer>
       <div class="import-actions">
         <UButton
-          :label="preview && !newRows && !pendingRows ? 'Schließen' : 'Abbrechen'"
+          :label="uploadId || (preview && !newRows && !pendingRows) ? 'Schließen' : 'Abbrechen'"
           color="neutral"
           variant="outline"
           :disabled="saving"
           @click="open = false"
         />
+        <UButton v-if="needsCheck" :loading="saving" @click="checkStatus">Buchungsstand prüfen</UButton>
         <UButton
-          v-if="!preview || newRows || pendingRows"
+          v-else-if="!preview || newRows || pendingRows"
           :label="
-            pendingRows
-              ? 'Import und Vormerkung speichern'
-              : newRows
-                ? `${numberFormat(newRows, 0)} ${newRows === 1 ? 'Buchung' : 'Buchungen'} importieren`
-                : 'Import abschließen'
+            uploadId
+              ? 'Fehlende Buchungen übernehmen'
+              : pendingRows
+                ? 'Import und Vormerkung speichern'
+                : newRows
+                  ? `${numberFormat(newRows, 0)} ${newRows === 1 ? 'Buchung' : 'Buchungen'} importieren`
+                  : 'Import abschließen'
           "
           icon="i-lucide-import"
           :disabled="!preview?.rows.length || !plan || loading || saving"
@@ -450,6 +543,13 @@ async function commit() {
   width: 100%;
 }
 @media (max-width: 500px) {
+  .import-actions,
+  .import-file {
+    flex-wrap: wrap;
+  }
+  .import-actions :deep(button) {
+    white-space: normal;
+  }
   .import-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

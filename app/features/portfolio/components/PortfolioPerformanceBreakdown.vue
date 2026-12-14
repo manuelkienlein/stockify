@@ -68,8 +68,8 @@ const metrics = computed(() => [
   },
   {
     label: 'Steuern netto',
-    value: taxPaid.value,
-    description: 'Steuerabzüge abzüglich Erstattungen',
+    value: taxPaid.value === null ? null : -taxPaid.value,
+    description: 'Erstattungen abzüglich Steuerabzügen',
     icon: 'i-lucide-receipt-text',
     color: '#a46628',
   },
@@ -109,7 +109,7 @@ function signedMoney(value: number | null) {
         <div class="outcome-label">
           <UIcon :name="metric.icon" :style="{ color: metric.color }" /> {{ metric.label }}
         </div>
-        <strong :class="tone(metric.value)">{{ money(metric.value) }}</strong>
+        <strong :class="tone(metric.value)">{{ signedMoney(metric.value) }}</strong>
         <span>{{ metric.description }}</span>
       </div>
     </div>
@@ -129,8 +129,8 @@ function signedMoney(value: number | null) {
         </div>
         <USelect v-model="order" :items="orders" aria-label="Wertpapierergebnisse sortieren" />
       </div>
-      <div v-if="visible.length" class="outcome-scroll" tabindex="0" aria-label="Wertpapierergebnisse">
-        <table class="data-table outcome-table">
+      <ResponsiveTable v-if="visible.length" class="outcome-scroll" label="Wertpapierergebnisse">
+        <table class="data-table row-cards outcome-table">
           <thead>
             <tr>
               <th scope="col">Wertpapier</th>
@@ -165,18 +165,22 @@ function signedMoney(value: number | null) {
                   >
                 </NuxtLink>
               </td>
-              <td class="numeric" :class="tone(result.realized)">{{ signedMoney(result.realized) }}</td>
-              <td class="numeric" :class="tone(result.unrealized)">{{ signedMoney(result.unrealized) }}</td>
-              <td class="numeric">{{ money(result.dividends) }}</td>
-              <td class="numeric">{{ money(result.taxes + result.fees) }}</td>
-              <td class="numeric" :class="tone(result.total)">
+              <td data-label="Realisiert" class="numeric" :class="tone(result.realized)">
+                {{ signedMoney(result.realized) }}
+              </td>
+              <td data-label="Unrealisiert" class="numeric" :class="tone(result.unrealized)">
+                {{ signedMoney(result.unrealized) }}
+              </td>
+              <td data-label="Dividenden" class="numeric">{{ money(result.dividends) }}</td>
+              <td data-label="Steuern und sonstige Kosten" class="numeric">{{ money(result.taxes + result.fees) }}</td>
+              <td data-label="Gesamt" class="numeric" :class="tone(result.total)">
                 <strong>{{ signedMoney(result.total) }}</strong
                 ><small>{{ result.returnPct === null ? '–' : percent(result.returnPct, 2, true) }}</small>
               </td>
             </tr>
           </tbody>
         </table>
-      </div>
+      </ResponsiveTable>
       <p v-else class="empty-state">Keine Wertpapiere für diesen Filter.</p>
       <footer class="outcome-footer">
         <p>

@@ -9,13 +9,35 @@ const props = defineProps<{ id?: string }>()
 const apiBase = useApiBase()
 const api = catalogClient(apiBase)
 const profile = ref(blankProfile())
+const route = useRoute()
+const fromMapping = !props.id && route.query.from === 'mapping'
+if (fromMapping) {
+  if (typeof route.query.isin === 'string') profile.value.instrument.isin = route.query.isin.slice(0, 12)
+  if (typeof route.query.name === 'string') profile.value.instrument.name = route.query.name.slice(0, 200)
+}
 const savedCik = ref<string | null>(null)
+const issuerChoice = ref('none')
+let issuerBaseline = ''
+function issuerSnapshot() {
+  const { issuer, industry, issuerCountry, secCik, companyDescription } = profile.value
+  return JSON.stringify([issuer, industry, issuerCountry, secCik, companyDescription])
+}
 const savedIssuer = ref<string | null>(null)
 const linkingIssuer = computed(() => !!profile.value.issuerId && savedIssuer.value !== profile.value.issuerId)
 
 const organizations = ref<Organization[]>([])
-function selectIssuer() {
-  const match = organizations.value.find((item) => item.id === profile.value.issuerId)
+function selectIssuer(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const match = organizations.value.find((item) => item.id === select.value)
+  if (
+    issuerSnapshot() !== issuerBaseline &&
+    !window.confirm('Ungespeicherte Angaben zur Gesellschaft gehen beim Wechsel verloren. Änderungen verwerfen?')
+  ) {
+    select.value = issuerChoice.value
+    return
+  }
+  issuerChoice.value = select.value
+  profile.value.issuerId = match?.id ?? null
   profile.value.secCik = match?.secCik ?? ''
   Object.assign(profile.value, {
     issuer: match?.name ?? '',
@@ -23,6 +45,7 @@ function selectIssuer() {
     issuerCountry: match?.country ?? '',
     companyDescription: match?.description ?? '',
   })
+  issuerBaseline = issuerSnapshot()
 }
 const manualPriceOpen = ref(false)
 const loading = ref(false)
@@ -72,6 +95,8 @@ async function loadProfile() {
   try {
     if (props.id) profile.value = await api('getInstrumentProfile', { path: { id: props.id } })
     savedCik.value = profile.value.secCik ?? null
+    issuerChoice.value = profile.value.issuerId || (profile.value.issuer || profile.value.secCik ? 'new' : 'none')
+    issuerBaseline = issuerSnapshot()
     savedIssuer.value = profile.value.issuerId ?? null
     ready.value = true
   } catch (e) {
@@ -105,7 +130,8 @@ async function submit(kind: 'profile' | 'sync') {
     }
     if (props.id) await Promise.all([loadProfile(), loadOrganizations()])
     saved.value = 'Gespeichert.'
-    if (!props.id) await navigateTo(pagePaths.editInstrument(profile.value.instrument.id))
+    if (fromMapping) await navigateTo(pagePaths.instrumentMappings)
+    else if (!props.id) await navigateTo(pagePaths.editInstrument(profile.value.instrument.id))
   } catch (e) {
     issue.value = apiError(e)
   } finally {
@@ -124,15 +150,21 @@ async function submit(kind: 'profile' | 'sync') {
     <p v-if="saved" role="status">{{ saved }}</p>
     <form v-if="ready" class="surface" @submit.prevent="submit('profile')">
       <h2>{{ id ? profile.instrument.name : 'Stammdaten' }}</h2>
+      <p>Felder mit * sind Pflichtfelder.</p>
+      <p v-if="fromMapping">Prüfe die Angaben aus dem Import. Nach dem Speichern kannst du das Instrument zuordnen.</p>
       <fieldset :disabled="busy">
         <label
-          >Katalog-ID<input
+          >Katalog-ID *<input
             v-model.trim="profile.instrument.id"
             required
             pattern="[a-z0-9][a-z0-9._\-]{0,95}"
             :disabled="!!id"
-        /></label>
-        <label>Name<input v-model.trim="profile.instrument.name" required maxlength="200" /></label>
+          /><small v-if="!id"
+            >1–96 Zeichen. Beginne mit einem Kleinbuchstaben (a–z) oder einer Ziffer. Danach sind auch Punkt,
+            Unterstrich und Bindestrich erlaubt.</small
+          ></label
+        >
+        <label>Name *<input v-model.trim="profile.instrument.name" required maxlength="200" /></label>
         <label
           >Instrumententyp<select v-model="profile.instrument.kind">
             <option value="STOCK">Aktie</option>
@@ -143,10 +175,10 @@ async function submit(kind: 'profile' | 'sync') {
             <option value="CRYPTO">Krypto</option>
           </select></label
         >
-        <label>Symbol<input v-model.trim="profile.instrument.symbol" required /></label>
+        <label>Symbol *<input v-model.trim="profile.instrument.symbol" required /></label>
         <label>ISIN<input v-model.trim="profile.instrument.isin" maxlength="12" /></label>
         <label
-          >Instrumentenwährung<select v-model="profile.instrument.currency" required>
+          >Instrumentenwährung *<select v-model="profile.instrument.currency" required>
             <option value="">Bitte wählen</option>
             <option v-for="item in currencies" :key="item" :value="item">
               {{ item
@@ -174,7 +206,13 @@ async function submit(kind: 'profile' | 'sync') {
         Katalogoptionen konnten nicht geladen werden. {{ issuerError }}
         <UButton type="button" variant="link" @click="loadOrganizations">Erneut laden</UButton>
       </p>
-      <p>Die Angaben gelten für alle Instrumente derselben Gesellschaft.</p>
+      <p v-if="issuerChoice === 'none'">Beim Speichern hat dieses Instrument keine zugeordnete Gesellschaft.</p>
+      <p v-else-if="profile.issuerId && !linkingIssuer">
+        Änderungen an „{{ profile.issuer }}“ gelten für alle Instrumente dieser Gesellschaft.
+      </p>
+      <p v-else-if="issuerChoice === 'new'">
+        Gib den Namen oder bei Aktien die SEC-CIK ein. Bei einem Treffer wird die bestehende Gesellschaft zugeordnet.
+      </p>
       <p v-if="profile.instrument.kind === 'STOCK' && profile.secCik && !profile.issuer">
         Ohne eingetragenen Gesellschaftsnamen verwendet Stockify beim Speichern den Namen des Instruments oder die zuvor
         zugeordnete Gesellschaft.
@@ -182,8 +220,15 @@ async function submit(kind: 'profile' | 'sync') {
       <fieldset :disabled="busy">
         <label
           >Gesellschaft zuordnen
-          <select v-model="profile.issuerId" @change="selectIssuer">
-            <option :value="null">Neue oder keine Gesellschaft</option>
+          <select :value="issuerChoice" @change="selectIssuer">
+            <option value="none">Keine Zuordnung</option>
+            <option value="new">Gesellschaft anlegen</option>
+            <option
+              v-if="profile.issuerId && !organizations.some((item) => item.id === profile.issuerId)"
+              :value="profile.issuerId"
+            >
+              {{ profile.issuer }}
+            </option>
             <option v-for="o in organizations" :key="o.id" :value="o.id">
               {{ o.name }}{{ o.secCik ? ' · ' + o.secCik : '' }}
             </option>
@@ -191,9 +236,12 @@ async function submit(kind: 'profile' | 'sync') {
         </label>
       </fieldset>
       <p v-if="linkingIssuer">Speichere zuerst die Zuordnung. Anschließend kannst du die gemeinsamen Angaben ändern.</p>
-      <fieldset :disabled="busy || linkingIssuer">
+      <fieldset v-if="issuerChoice !== 'none'" :disabled="busy || linkingIssuer">
         <label
-          >Name der Gesellschaft<input v-model.trim="profile.issuer" maxlength="200" :required="!!profile.issuerId"
+          >Name der Gesellschaft<input
+            v-model.trim="profile.issuer"
+            maxlength="200"
+            :required="!!profile.issuerId || !profile.secCik"
         /></label>
         <label
           >Branche<select v-model="profile.industry">

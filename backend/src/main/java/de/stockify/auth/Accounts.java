@@ -96,9 +96,14 @@ class Accounts {
             SELECT id, email, role, portfolio_id FROM "user"
             """;
 
-    List<User> users(int offset, int limit) {
+    List<User> users(int offset, int limit, String query, Role role) {
         if (offset < 0 || limit < 1 || limit > 1000) throw ApiProblem.badRequest("Invalid user page.");
-        return rows(database, USERS + " ORDER BY email LIMIT ? OFFSET ?", Accounts::user, limit, offset);
+        String search = query == null ? "" : query.strip();
+        if (search.length() > 320) throw ApiProblem.badRequest("Search term is too long.");
+        return rows(database, USERS + """
+                WHERE strpos(lower(email), lower(?)) > 0 AND role = coalesce(?, role)
+                ORDER BY email LIMIT ? OFFSET ?
+                """, Accounts::user, search, role == null ? null : role.name(), limit, offset);
     }
 
     User get(UUID id) {

@@ -8,7 +8,6 @@ const toast = useToast()
 const currentPassword = ref('')
 const newPassword = ref('')
 const confirmation = ref('')
-const visible = ref(false)
 const saving = ref(false)
 const issue = ref('')
 
@@ -28,7 +27,6 @@ async function save() {
   try {
     await auth.changePassword(currentPassword.value, newPassword.value)
     currentPassword.value = newPassword.value = confirmation.value = ''
-    visible.value = false
     toast.add({ title: 'Passwort geändert', description: 'Andere Sitzungen wurden beendet.', color: 'success' })
   } catch (error) {
     const status = authErrorStatus(error)
@@ -77,9 +75,9 @@ async function save() {
       <form class="grid min-w-0 gap-4" @submit.prevent="save" @input="issue = ''">
         <input type="hidden" name="username" autocomplete="username" :value="auth.user.value?.email" />
         <UFormField label="Aktuelles Passwort" name="currentPassword">
-          <UInput
+          <PasswordInput
+            label="Aktuelles Passwort"
             v-model="currentPassword"
-            :type="visible ? 'text' : 'password'"
             autocomplete="current-password"
             maxlength="128"
             required
@@ -88,9 +86,9 @@ async function save() {
           />
         </UFormField>
         <UFormField label="Neues Passwort" name="newPassword" hint="12 bis 128 Zeichen">
-          <UInput
+          <PasswordInput
+            label="Neues Passwort"
             v-model="newPassword"
-            :type="visible ? 'text' : 'password'"
             autocomplete="new-password"
             minlength="12"
             maxlength="128"
@@ -100,9 +98,9 @@ async function save() {
           />
         </UFormField>
         <UFormField label="Neues Passwort bestätigen" name="confirmation">
-          <UInput
+          <PasswordInput
+            label="Passwortbestätigung"
             v-model="confirmation"
-            :type="visible ? 'text' : 'password'"
             autocomplete="new-password"
             minlength="12"
             maxlength="128"
@@ -111,7 +109,6 @@ async function save() {
             class="w-full"
           />
         </UFormField>
-        <UCheckbox v-model="visible" label="Passwörter anzeigen" />
         <UAlert v-if="issue" color="error" variant="subtle" :description="issue" role="alert" />
         <UButton type="submit" class="mt-2 justify-self-start" :loading="saving">Passwort ändern</UButton>
       </form>

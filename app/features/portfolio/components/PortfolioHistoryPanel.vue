@@ -3,16 +3,20 @@ import { pagePaths } from '~/shared/utils/page-paths'
 import type { EChartsOption } from 'echarts'
 import { longDate, money, percent, shortDate, tone } from '~/shared/utils/format'
 import { decimalNumber, type ApiPortfolioHistory } from '~/features/portfolio/api/portfolio-api-model'
+import { isStaleFxWarning, isStaleMarketWarning } from '~/features/portfolio/utils/display'
 import { historyRange } from '~/features/portfolio/utils/portfolio-history'
 
 const props = defineProps<{ year?: number; compact?: boolean }>()
-const { backendRevision, backendStatus, readHistory, refreshBackend, serverSummary, overview } = usePortfolio()
+const { assets, backendRevision, backendStatus, readHistory, refreshBackend, serverSummary, overview } = usePortfolio()
 const periods = [
   { value: 3, label: '3 M' },
   { value: 12, label: '1 J' },
   { value: 60, label: '5 J' },
 ]
-const period = ref(12)
+const route = useRoute()
+const period = ref(
+  periods.find((item) => !props.compact && !props.year && String(item.value) === route.query.months)?.value ?? 12,
+)
 const status = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 const metric = ref<'value' | 'monthlyChange' | 'income' | 'returnPct' | 'drawdownPct'>('value')
 const display = ref<'bar' | 'line'>(props.compact ? 'bar' : 'line')
@@ -53,6 +57,29 @@ watch(
 )
 
 const points = computed(() => history.value?.points ?? [])
+const carriedPrices = computed(() => {
+  const warnings = history.value?.warnings.filter((item) => isStaleMarketWarning(item) || isStaleFxWarning(item)) ?? []
+  if (!warnings.length) return []
+  const names = new Map(assets.value.map((asset) => [asset.id, asset.name]))
+  return warnings
+    .filter(
+      (item) =>
+        !props.compact ||
+        !serverSummary.value?.warnings.some(
+          (current) => current.code === item.code && current.instrumentId === item.instrumentId,
+        ),
+    )
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((item) => ({
+      name: item.instrumentId && names.get(item.instrumentId),
+      type: isStaleFxWarning(item) ? 'Wechselkurs' : 'Wertpapierkurs',
+      date: item.date,
+    }))
+})
+const returnRestarts = computed(
+  () => history.value?.warnings.filter((item) => item.code === 'RETURN_RESTART').map((item) => item.date) ?? [],
+)
+const gaps = computed(() => points.value.filter((point) => !point.complete))
 const lastPoint = computed(() => points.value.at(-1))
 const hasInvestedMark = computed(() =>
   points.value.some((point) => point.complete && (decimalNumber(point.marketValue) ?? 0) > 0),
@@ -132,11 +159,11 @@ const legend = computed(() => {
     return [
       hasInvestedMark.value
         ? { label: 'Depotwert', color: colors.value, dashed: false }
-        : { label: 'Cashbestand', color: colors.cash, dashed: false },
+        : { label: 'Verrechnungskonto', color: colors.cash, dashed: false },
     ]
   return [
     ...(hasInvestedMark.value ? [{ label: 'Depotwert', color: colors.value, dashed: false }] : []),
-    { label: 'Cashbestand', color: colors.cash, dashed: false },
+    { label: 'Verrechnungskonto', color: colors.cash, dashed: false },
     { label: 'Nettoeinzahlungen', color: colors.contributions, dashed: true },
   ]
 })
@@ -144,7 +171,7 @@ const legend = computed(() => {
 const chartLabel = computed(() => {
   if (isValueBar.value) {
     const interval = barInterval.value === 'month' ? 'Monatliche' : 'Jährliche'
-    return `${interval} ${hasInvestedMark.value ? 'Depotwerte' : 'Cashbestände'} als Balken`
+    return `${interval} ${hasInvestedMark.value ? 'Depotwerte' : 'Kontostände'} als Balken`
   }
   if (metric.value === 'income') return 'Monatlich gebuchte Zinsen und Dividenden als Balken'
   if (metric.value === 'monthlyChange') return 'Monatliche Veränderung des Depotwerts als Balken'
@@ -185,7 +212,7 @@ const chart = computed<EChartsOption>(() => {
     series = [
       {
         type: 'bar',
-        name: hasInvestedMark.value ? 'Depotwert' : 'Cashbestand',
+        name: hasInvestedMark.value ? 'Depotwert' : 'Verrechnungskonto',
         barMaxWidth: 42,
         itemStyle: { color: hasInvestedMark.value ? colors.value : colors.cash },
         data: valueBars.value.map((point) =>
@@ -240,7 +267,7 @@ const chart = computed<EChartsOption>(() => {
           ]
         : []),
       line(
-        'Cashbestand',
+        'Verrechnungskonto',
         points.value.map((point) => decimalNumber(point.cash)),
         colors.cash,
         'step',
@@ -315,7 +342,8 @@ const chart = computed<EChartsOption>(() => {
     </div>
     <div v-else-if="!firstBookingDate" class="empty-state history-empty">
       <p>
-        Importiere deinen Trade-Republic-Export, um den Cashbestand und die Nettoeinzahlungen im Zeitverlauf zu sehen.
+        Importiere deinen Trade-Republic-Export, um den Saldo des Verrechnungskontos und die Nettoeinzahlungen im
+        Zeitverlauf zu sehen.
       </p>
       <UButton :to="pagePaths.importTransactions" icon="i-lucide-upload" size="sm" label="CSV importieren" />
     </div>
@@ -327,9 +355,39 @@ const chart = computed<EChartsOption>(() => {
       Vermögensverlauf wird geladen …
     </p>
     <template v-else-if="lastPoint">
-      <dl class="history-metrics">
+      <details v-if="carriedPrices.length" class="my-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+        <summary class="cursor-pointer font-medium">
+          Kurse älter als vier Tage berücksichtigt · erstmals am {{ longDate(carriedPrices[0]!.date) }}
+        </summary>
+        <p class="mt-2">
+          Bis zum nächsten Kurs gilt der letzte bekannte Wert. Hier siehst du den ersten betroffenen Tag je Position.
+        </p>
+        <ul class="mt-2 max-h-32 overflow-auto" tabindex="0" aria-label="Ältere Kurse im Zeitraum">
+          <li v-for="(item, index) in carriedPrices" :key="index">
+            {{ longDate(item.date) }} · {{ item.type }}<template v-if="item.name"> · {{ item.name }}</template>
+          </li>
+        </ul>
+      </details>
+      <details v-if="gaps.length" class="my-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+        <summary class="cursor-pointer font-medium">
+          {{ gaps.length === 1 ? '1 Tag ohne Bewertung' : gaps.length + ' Tage ohne Bewertung' }} · ab
+          {{ longDate(gaps[0]!.date) }}
+        </summary>
+        <p class="mt-2">
+          Für diese Tage fehlt eine Kursnotierung in EUR oder der Bestand ist unklar. Die Kurve setzt wieder ein, sobald
+          eine Bewertung möglich ist.
+        </p>
+        <ul class="mt-2 flex max-h-32 flex-wrap gap-3 overflow-auto" tabindex="0" aria-label="Tage ohne Bewertung">
+          <li v-for="gap in gaps" :key="gap.date">{{ longDate(gap.date) }}</li>
+        </ul>
+      </details>
+      <p v-if="returnRestarts.length && !compact" class="my-3 text-sm text-amber-950" role="status">
+        Rendite und Drawdown beginnen am {{ returnRestarts.map(longDate).join(', ') }} neu. Für den gesamten Zeitraum
+        fehlt eine durchgehende Berechnungsgrundlage.
+      </p>
+      <dl v-if="!compact" class="history-metrics">
         <div>
-          <dt>Gebuchter Cashbestand</dt>
+          <dt>Verrechnungskonto</dt>
           <dd>{{ money(decimalNumber(lastPoint.cash)) }}</dd>
         </div>
         <div>
@@ -368,7 +426,7 @@ const chart = computed<EChartsOption>(() => {
           </template>
         </template>
       </dl>
-      <div class="history-controls">
+      <div v-if="!compact" class="history-controls">
         <div v-if="metricChoices.length > 1" class="choice-bar" role="group" aria-label="Zeitreihe auswählen">
           <button
             v-for="key in metricChoices"
@@ -414,13 +472,18 @@ const chart = computed<EChartsOption>(() => {
         {{ barInterval === 'month' ? 'Werte am Monatsende.' : 'Werte am Jahresende.' }} Der laufende Zeitraum endet am
         Stichtag.
       </p>
+      <p v-else-if="metric === 'returnPct'" class="history-caption">
+        Die zeitgewichtete Rendite rechnet Ein- und Auszahlungen heraus.
+      </p>
       <p v-if="metric === 'value' && !hasInvestedMark" class="history-caption">
         Depotwerte erscheinen, sobald EUR-Kurse für die gehaltenen Positionen vorliegen.
       </p>
-      <p v-else-if="metric !== 'income' && stats?.incompleteDays" class="history-caption">
-        An {{ stats.incompleteDays }} Tagen fehlen frische EUR-Kurse oder Bestandsdaten. Die Renditereihe endet an der
-        ersten Lücke.
-      </p>
+      <NuxtLink
+        v-if="compact"
+        class="mt-3 inline-flex items-center gap-1 text-sm font-medium text-primary"
+        :to="{ path: pagePaths.performance, query: { months: period } }"
+        >Performance öffnen <UIcon name="i-lucide-arrow-right"
+      /></NuxtLink>
     </template>
     <p v-else class="empty-state">Für den gewählten Zeitraum liegen keine Daten vor.</p>
   </section>

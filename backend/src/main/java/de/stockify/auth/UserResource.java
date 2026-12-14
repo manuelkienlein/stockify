@@ -21,9 +21,10 @@ public class UserResource {
 
     @GET
     public List<User> list(@QueryParam("limit") @DefaultValue("100") int limit,
-                           @QueryParam("offset") @DefaultValue("0") int offset) {
+                           @QueryParam("offset") @DefaultValue("0") int offset,
+                           @QueryParam("q") String query, @QueryParam("role") Role role) {
         account.requireAdmin();
-        return accounts.users(offset, limit);
+        return accounts.users(offset, limit, query, role);
     }
 
     @POST

@@ -5,6 +5,7 @@ import de.stockify.marketdata.MarketModels.InstrumentKind;
 import de.stockify.shared.ApiProblem;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -151,8 +152,13 @@ class LedgerRepository {
             : "booking_date, (corporate_action_id IS NULL), booked_at NULLS LAST, sequence";
         String sql = """
             WITH filtered AS (SELECT * FROM ledger_entry %s)
-            SELECT page.*, result.total
-            FROM (SELECT count(*) AS total FROM filtered) result
+            SELECT page.*, result.total, result.net_amount
+            FROM (
+                SELECT count(*) AS total,
+                       coalesce(sum(CASE WHEN type IN ('BUY', 'WITHDRAWAL', 'TAX', 'FEE') THEN -amount
+                                         WHEN type = 'SPLIT' THEN 0 ELSE amount END - fee), 0) AS net_amount
+                FROM filtered
+            ) result
             LEFT JOIN LATERAL (
                 SELECT %s FROM filtered ORDER BY %s LIMIT ? OFFSET ?
             ) page ON true
@@ -167,13 +173,15 @@ class LedgerRepository {
             try (var rows = statement.executeQuery()) {
                 List<Entry> items = new ArrayList<>();
                 long total = 0;
+                BigDecimal net = BigDecimal.ZERO;
                 while (rows.next()) {
                     total = rows.getLong("total");
+                    net = rows.getBigDecimal("net_amount");
                     if (rows.getObject("id") != null) {
                         items.add(entry(rows));
                     }
                 }
-                return new EntryPage(List.copyOf(items), total, filter.limit(), filter.offset());
+                return new EntryPage(List.copyOf(items), total, filter.limit(), filter.offset(), net);
             }
         }
     }

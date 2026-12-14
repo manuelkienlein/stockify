@@ -90,9 +90,16 @@ class TransactionImportService {
             .map(row -> ImportPlan.group(body.source(), row.externalReference())).collect(Collectors.toSet());
         var waiting = new ArrayList<EntryInput>();
         var entries = new ArrayList<EntryInput>();
-        for (var entry : normalizedEntries) {
-            if (unresolvedGroups.contains(ImportPlan.group(body.source(), entry.externalReference()))) waiting.add(entry);
-            else entries.add(catalog.resolve(entry));
+        // Preserve the request order even when pending groups are excluded from comparison.
+        var inputIndices = new ArrayList<Integer>();
+        for (int index = 0; index < normalizedEntries.size(); index++) {
+            var entry = normalizedEntries.get(index);
+            if (unresolvedGroups.contains(ImportPlan.group(body.source(), entry.externalReference()))) {
+                waiting.add(entry);
+            } else {
+                entries.add(catalog.resolve(entry));
+                inputIndices.add(index);
+            }
         }
         UUID batchId = resumeId;
         if (commit && batchId == null) {
@@ -106,8 +113,10 @@ class TransactionImportService {
             pendingId = batchId;
         }
         ImportPlan plan = compare(connection, portfolioId, body.source(), entries);
+        var differences = plan.differences().stream()
+            .map(d -> new ImportConflict(inputIndices.get(d.inputIndex()), d.previous(), d.incoming())).toList();
         ImportResult result = new ImportResult(plan.entries().size(), plan.duplicates(), plan.conflicts(),
-            batchId, plan.conflictReferences(), waiting.size(), pendingId);
+            batchId, plan.conflictReferences(), differences, waiting.size(), pendingId);
 
         if (commit) {
             batches.finishBatch(connection, portfolioId, batchId, body.source(), result);

@@ -10,6 +10,7 @@ useSeoMeta({ title: 'Steuern | Stockify' })
 
 const { assets, overview, investmentPerformance, serverSummary } = usePortfolio()
 const today = new Date().toLocaleDateString('sv-SE')
+const showScenario = ref(false)
 const year = ref(today.slice(0, 4))
 const {
   transactions,
@@ -107,7 +108,7 @@ const summaries = computed(() => [
     icon: 'i-lucide-chart-no-axes-combined',
     label: 'Unrealisiertes Ergebnis',
     value: unrealized.value,
-    hint: 'Offene Positionen zum Bewertungsstichtag',
+    hint: serverSummary.value ? 'Offene Positionen am ' + longDate(serverSummary.value.asOf) : 'Aktueller Bestand',
     accent: 'blue',
     signed: true,
   },
@@ -177,6 +178,8 @@ const candidates = computed(() =>
     .flatMap((asset) => {
       const performance = investmentPerformance.value.get(asset.id)
       return asset.category === 'Aktie' &&
+        asset.valuationKind &&
+        asset.priceCurrency === 'EUR' &&
         asset.price > 0 &&
         performance &&
         performance.basisComplete !== false &&
@@ -280,110 +283,120 @@ function signedMoney(value: number | null) {
         ><UButton size="sm" color="neutral" variant="outline" @click="reload">Erneut laden</UButton></template
       >
     </UAlert>
-    <div class="tax-grid-metrics" :aria-busy="reportStatus === 'loading'">
-      <article v-for="item in summaries" :key="item.label" class="surface tax-metric">
-        <span class="tax-icon" :data-accent="item.accent"><UIcon :name="item.icon" /></span>
-        <span class="tax-metric-label">{{ item.label }}</span>
-        <strong :class="item.signed ? tone(item.value) : ''">{{
-          item.signed ? signedMoney(item.value) : money(item.value)
-        }}</strong>
-        <small>{{ item.hint }}</small>
-      </article>
+    <div class="choice-bar flex-wrap justify-self-start" role="group" aria-label="Steueransicht">
+      <button :aria-pressed="!showScenario" @click="showScenario = false">Gebuchte Steuern</button>
+      <button :aria-pressed="showScenario" @click="showScenario = true">Szenario berechnen</button>
     </div>
-
-    <p v-if="ledgerStatus === 'loading'" class="empty-state" role="status">Steuerbuchungen werden geladen …</p>
-    <div v-if="ledgerStatus === 'ready'" class="tax-split">
-      <section class="surface tax-card" aria-labelledby="tax-chart-heading">
-        <div class="surface-heading tax-heading">
-          <div>
-            <h2 id="tax-chart-heading">Steuern pro Monat</h2>
-            <p>Abzüge abzüglich Erstattungen im Kalenderjahr {{ year }}</p>
-          </div>
-        </div>
-        <EChart
-          v-if="report && yearTaxes.length"
-          :option="taxChart"
-          :height="225"
-          :label="`Balkendiagramm der Nettosteuern im Jahr ${year}`"
-        />
-        <p v-else-if="reportStatus === 'loading'" class="empty-state" role="status">Die Monatswerte werden geladen …</p>
-        <p v-else-if="report" class="empty-state">Für dieses Jahr sind keine Steuerbuchungen erfasst.</p>
-      </section>
-
-      <section class="surface tax-card" aria-labelledby="tax-note-heading">
-        <div class="surface-heading tax-heading">
-          <div>
-            <h2 id="tax-note-heading">Steuern nach Buchungsart</h2>
-            <p>Steuerart laut Buchungsnotiz, soweit angegeben.</p>
-          </div>
-        </div>
-        <dl v-if="taxNotes.length" class="tax-list">
-          <div v-for="item in taxNotes" :key="item.label">
-            <dt>{{ item.label }}</dt>
-            <dd>{{ money(item.amount) }}</dd>
-          </div>
-          <div class="tax-list-total">
-            <dt>Netto {{ year }}</dt>
-            <dd>{{ money(netTaxes) }}</dd>
-          </div>
-        </dl>
-        <p v-else class="empty-state">Für {{ year }} sind keine Steuerarten ausgewiesen.</p>
-      </section>
-    </div>
-
-    <section
-      v-if="ledgerStatus === 'ready'"
-      class="surface tax-card tax-booking-card"
-      aria-labelledby="tax-booking-heading"
-    >
-      <div class="surface-heading tax-table-heading">
-        <div>
-          <h2 id="tax-booking-heading">Steuerbuchungen</h2>
-          <p>{{ taxRows.length }} Buchungen · {{ money(visiblePaid) }} netto</p>
-        </div>
-        <div class="tax-filters">
-          <USelect v-model="assetFilter" aria-label="Wertpapier filtern" :items="taxAssetOptions" />
-          <USelect v-model="sourceFilter" aria-label="Buchungsquelle filtern" :items="taxSourceOptions" />
-        </div>
+    <template v-if="!showScenario">
+      <div class="tax-grid-metrics" :aria-busy="reportStatus === 'loading'">
+        <article v-for="item in summaries" :key="item.label" class="surface tax-metric">
+          <span class="tax-icon" :data-accent="item.accent"><UIcon :name="item.icon" /></span>
+          <span class="tax-metric-label">{{ item.label }}</span>
+          <strong :class="item.signed ? tone(item.value) : ''">{{
+            item.signed ? signedMoney(item.value) : money(item.value)
+          }}</strong>
+          <small>{{ item.hint }}</small>
+        </article>
       </div>
-      <p v-if="!taxRows.length" class="empty-state">Keine passenden Steuerbuchungen.</p>
-      <div v-else class="tax-table-scroll">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th scope="col">Datum</th>
-              <th scope="col">Wertpapier</th>
-              <th scope="col">Buchungsnotiz</th>
-              <th scope="col">Quelle</th>
-              <th scope="col" class="numeric">Steuerbetrag</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in taxRows" :key="row.id">
-              <td>{{ longDate(row.date) }}</td>
-              <td>
-                <NuxtLink
-                  v-if="row.assetId && assetById.has(row.assetId)"
-                  :to="pagePaths.researchInstrument(row.assetId)"
-                  >{{ assetById.get(row.assetId)?.name }}</NuxtLink
-                ><span v-else>Ohne Zuordnung</span>
-              </td>
-              <td>{{ row.type === 'taxRefund' ? 'Steuererstattung' : row.note || '–' }}</td>
-              <td>
-                <span class="tax-source">{{ row.source }}</span>
-              </td>
-              <td class="numeric tax-amount">{{ money(taxImpact(row)) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
 
-    <section class="surface tax-card tax-scenario" aria-labelledby="tax-scenario-heading">
+      <p v-if="ledgerStatus === 'loading'" class="empty-state" role="status">Steuerbuchungen werden geladen …</p>
+      <div v-if="ledgerStatus === 'ready'" class="tax-split">
+        <section class="surface tax-card" aria-labelledby="tax-chart-heading">
+          <div class="surface-heading tax-heading">
+            <div>
+              <h2 id="tax-chart-heading">Steuern pro Monat</h2>
+              <p>Abzüge abzüglich Erstattungen im Kalenderjahr {{ year }}</p>
+            </div>
+          </div>
+          <EChart
+            v-if="report && yearTaxes.length"
+            :option="taxChart"
+            :height="225"
+            :label="`Balkendiagramm der Nettosteuern im Jahr ${year}`"
+          />
+          <p v-else-if="reportStatus === 'loading'" class="empty-state" role="status">
+            Die Monatswerte werden geladen …
+          </p>
+          <p v-else-if="report" class="empty-state">Für dieses Jahr sind keine Steuerbuchungen erfasst.</p>
+        </section>
+
+        <section class="surface tax-card" aria-labelledby="tax-note-heading">
+          <div class="surface-heading tax-heading">
+            <div>
+              <h2 id="tax-note-heading">Steuern nach Buchungsart</h2>
+              <p>Steuerart laut Buchungsnotiz, soweit angegeben.</p>
+            </div>
+          </div>
+          <dl v-if="taxNotes.length" class="tax-list">
+            <div v-for="item in taxNotes" :key="item.label">
+              <dt>{{ item.label }}</dt>
+              <dd>{{ money(item.amount) }}</dd>
+            </div>
+            <div class="tax-list-total">
+              <dt>Netto {{ year }}</dt>
+              <dd>{{ money(netTaxes) }}</dd>
+            </div>
+          </dl>
+          <p v-else class="empty-state">Für {{ year }} sind keine Steuerarten ausgewiesen.</p>
+        </section>
+      </div>
+
+      <section
+        v-if="ledgerStatus === 'ready'"
+        class="surface tax-card tax-booking-card"
+        aria-labelledby="tax-booking-heading"
+      >
+        <div class="surface-heading tax-table-heading">
+          <div>
+            <h2 id="tax-booking-heading">Steuerbuchungen</h2>
+            <p>{{ taxRows.length }} Buchungen · {{ money(visiblePaid) }} netto</p>
+          </div>
+          <div class="tax-filters">
+            <USelect v-model="assetFilter" aria-label="Wertpapier filtern" :items="taxAssetOptions" />
+            <USelect v-model="sourceFilter" aria-label="Buchungsquelle filtern" :items="taxSourceOptions" />
+          </div>
+        </div>
+        <p v-if="!taxRows.length" class="empty-state">Keine passenden Steuerbuchungen.</p>
+        <div v-else class="tax-table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Datum</th>
+                <th scope="col">Wertpapier</th>
+                <th scope="col">Buchungsnotiz</th>
+                <th scope="col">Quelle</th>
+                <th scope="col" class="numeric">Steuerbetrag</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in taxRows" :key="row.id">
+                <td>{{ longDate(row.date) }}</td>
+                <td>
+                  <NuxtLink
+                    v-if="row.assetId && assetById.has(row.assetId)"
+                    :to="pagePaths.researchInstrument(row.assetId)"
+                    >{{ assetById.get(row.assetId)?.name }}</NuxtLink
+                  ><span v-else>Ohne Zuordnung</span>
+                </td>
+                <td>{{ row.type === 'taxRefund' ? 'Steuererstattung' : row.note || '–' }}</td>
+                <td>
+                  <span class="tax-source">{{ row.source }}</span>
+                </td>
+                <td class="numeric tax-amount">{{ money(taxImpact(row)) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+    <section v-else class="surface tax-card tax-scenario" aria-labelledby="tax-scenario-heading">
       <div class="surface-heading tax-heading">
         <div>
           <h2 id="tax-scenario-heading">Verlustverkauf und Rückkauf</h2>
-          <p>Vergleiche, wie sich Verkauf, Rückkauf und eine mögliche Verlustverrechnung rechnerisch auswirken.</p>
+          <p>
+            Modellrechnung mit dem Bestand vom
+            {{ serverSummary ? longDate(serverSummary.asOf) : 'aktuellen Stichtag' }}. Dein Depot bleibt unverändert.
+          </p>
         </div>
         <span class="tag">Simulation · Deutschland</span>
       </div>

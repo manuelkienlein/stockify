@@ -79,7 +79,7 @@ BEGIN
         WHERE s.state='APPLIED' AND l.quantity<>s.after_units-s.before_units
     ) THEN RAISE EXCEPTION 'Split quantity disagrees with opening balance'; END IF;
     IF EXISTS (SELECT FROM eur_instrument_price WHERE original_currency<>'EUR'
-        AND (rate_date IS NULL OR rate_date NOT BETWEEN quote_date-4 AND quote_date))
+        AND (rate_date IS NULL OR rate_date > quote_date))
     THEN RAISE EXCEPTION 'Invalid historical FX data'; END IF;
 END $$;
 SELECT (SELECT count(*) FROM corporate_action) AS actions,

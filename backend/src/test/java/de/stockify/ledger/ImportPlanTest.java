@@ -31,6 +31,10 @@ class ImportPlanTest {
             List.of(deposit("tr:primary:buy1", "30"), tax("tr:primary:buy1:tax", "2.41"), deposit("other", "10")));
 
         assertEquals(2, plan.conflicts());
+        assertEquals(1, plan.differences().size());
+        assertEquals(1, plan.differences().getFirst().inputIndex());
+        assertEquals(previous, plan.differences().getFirst().previous());
+        assertEquals(new BigDecimal("2.41"), plan.differences().getFirst().incoming().amount());
         assertEquals(List.of("tr:primary:buy1"), plan.conflictReferences());
         assertEquals(List.of("other"), plan.entries().stream().map(EntryInput::externalReference).toList());
     }

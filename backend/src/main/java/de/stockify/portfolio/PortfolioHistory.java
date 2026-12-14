@@ -19,19 +19,26 @@ import static java.math.BigDecimal.ONE;
 import static java.math.BigDecimal.ZERO;
 
 final class PortfolioHistory {
-    static final int MAX_QUOTE_AGE_DAYS = 4;
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     private static final BigDecimal MONTHS_PER_YEAR = BigDecimal.valueOf(12);
     private static final MathContext DIVISION = MathContext.DECIMAL128;
 
-    record Quote(String instrumentId, Valuation valuation) {}
+    record Quote(String instrumentId, Valuation valuation) {
+        LocalDate date() {
+            return valuation.date();
+        }
+    }
+
+    static List<Quote> orderedQuotes(List<Quote> quotes) {
+        return quotes.stream().sorted(Comparator.comparing(Quote::date)).toList();
+    }
 
     private PortfolioHistory() {}
 
     static History calculate(LocalDate from, LocalDate to, List<Entry> ledger, List<Quote> marketQuotes) {
         var book = new PortfolioEngine.Book(Map.of());
         var entries = through(ledger, to);
-        var quotes = marketQuotes.stream().sorted(Comparator.comparing(quote -> quote.valuation().date())).toList();
+        var quotes = orderedQuotes(marketQuotes);
         var points = new ArrayList<HistoryPoint>();
         var priceWarnings = new LinkedHashMap<String, Warning>();
         var performance = new ReturnIndex();
@@ -40,15 +47,20 @@ final class PortfolioHistory {
         BigDecimal contributions = ZERO;
         int nextEntry = 0;
         int nextQuote = 0;
-        LocalDate replayStart = from.minusDays(MAX_QUOTE_AGE_DAYS);
-        while (nextEntry < entries.size() && entries.get(nextEntry).date().isBefore(replayStart)) {
+
+        // Seed the last close for each instrument. As in the summary, the ledger replay
+        // adjusts a seed only for splits strictly after its original quote date.
+        while (nextQuote < quotes.size() && quotes.get(nextQuote).date().isBefore(from)) {
+            book.observe(quotes.get(nextQuote++));
+        }
+        while (nextEntry < entries.size() && entries.get(nextEntry).date().isBefore(from)) {
             Entry entry = entries.get(nextEntry++);
             book.apply(entry);
             cash = cash.add(cashMovement(entry));
             contributions = contributions.add(externalFlow(entry));
         }
 
-        for (LocalDate day = replayStart; !day.isAfter(to); day = day.plusDays(1)) {
+        for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
             BigDecimal dailyFlow = ZERO;
             BigDecimal dividends = ZERO;
             BigDecimal interest = ZERO;
@@ -66,34 +78,35 @@ final class PortfolioHistory {
             contributions = contributions.add(dailyFlow);
 
             // End-of-day observations follow all bookings on that date, including splits.
-            while (nextQuote < quotes.size() && !quotes.get(nextQuote).valuation().date().isAfter(day)) {
+            while (nextQuote < quotes.size() && quotes.get(nextQuote).date().equals(day)) {
                 book.observe(quotes.get(nextQuote++));
             }
-            if (day.isBefore(from)) continue;
 
-            BigDecimal market = book.marketValue(day, day.minusDays(MAX_QUOTE_AGE_DAYS), priceWarnings);
+            BigDecimal market = book.marketValue(day, priceWarnings);
             BigDecimal value = market == null ? null : cash.add(market);
-            performance.record(value, dailyFlow);
+            performance.record(day, value, dailyFlow);
             points.add(new HistoryPoint(day, value, cash, market, contributions, dividends, interest,
-                    performance.totalReturn(), performance.drawdown(), market != null));
+                    value == null ? null : performance.totalReturn(), value == null ? null : performance.drawdown(), market != null));
         }
 
         var warnings = new ArrayList<>(book.warnings());
         warnings.addAll(priceWarnings.values());
-        return new History(from, to, List.copyOf(points), List.copyOf(warnings), statistics(points));
+        warnings.addAll(performance.restarts);
+        return new History(from, to, List.copyOf(points), List.copyOf(warnings),
+                statistics(points, performance.restarts.isEmpty()));
     }
 
-    private static HistoryStatistics statistics(List<HistoryPoint> points) {
+    private static HistoryStatistics statistics(List<HistoryPoint> points, boolean continuous) {
         HistoryPoint first = points.getFirst();
         HistoryPoint last = points.getLast();
         int incompleteDays = Math.toIntExact(points.stream().filter(point -> !point.complete()).count());
-        BigDecimal returnPct = last.returnPct();
+        BigDecimal returnPct = continuous ? last.returnPct() : null;
         BigDecimal netFlows = last.netContributions().subtract(first.netContributions());
         BigDecimal profit = first.value() == null || last.value() == null
                 ? null : last.value().subtract(first.value()).subtract(netFlows);
         BigDecimal maxDrawdown = returnPct == null ? null : points.stream().map(HistoryPoint::drawdownPct)
                 .filter(Objects::nonNull).min(BigDecimal::compareTo).orElse(null);
-        List<BigDecimal> returns = incompleteDays == 0 && returnPct != null ? monthlyReturns(points) : List.of();
+        List<BigDecimal> returns = monthlyReturns(points);
         return new HistoryStatistics(first.value(), last.value(), incompleteDays, returnPct, netFlows, maxDrawdown,
                 annualizedVolatility(returns), returns.size(), profit);
     }
@@ -103,7 +116,11 @@ final class PortfolioHistory {
         HistoryPoint previousMonthEnd = null;
         for (HistoryPoint point : points) {
             LocalDate date = point.date();
-            if (point.returnPct() == null || date.getDayOfMonth() != date.lengthOfMonth()) continue;
+            if (point.returnPct() == null) {
+                previousMonthEnd = null;
+                continue;
+            }
+            if (date.getDayOfMonth() != date.lengthOfMonth()) continue;
 
             LocalDate expectedBaseline = date.withDayOfMonth(1).minusDays(1);
             if (previousMonthEnd != null && previousMonthEnd.date().equals(expectedBaseline)) {
@@ -129,45 +146,60 @@ final class PortfolioHistory {
         private BigDecimal previous;
         private BigDecimal index;
         private BigDecimal high = ONE;
-        private boolean interrupted;
+        private boolean needsBaseline;
+        private final List<Warning> restarts = new ArrayList<>();
 
-        private void record(BigDecimal value, BigDecimal flow) {
-            if (interrupted) return;
-            if (value == null || value.signum() < 0) {
-                interrupted = true;
+        private void record(LocalDate day, BigDecimal value, BigDecimal flow) {
+            if (value == null) {
+                // A missing observation without an external cash flow does not change
+                // the time-weighted factor between the two known valuations.
+                if (previous == null || flow.signum() != 0) interrupt();
+                return;
+            }
+            if (value.signum() < 0) {
+                interrupt();
                 return;
             }
             if (previous == null) {
                 if (value.signum() > 0) index = ONE;
             } else if (previous.signum() > 0) {
-                multiply(value.subtract(flow).divide(previous, DIVISION));
-            } else if (previous.signum() == 0 && flow.signum() > 0 && value.signum() >= 0) {
+                BigDecimal adjusted = value.subtract(flow);
+                if (adjusted.signum() < 0) {
+                    interrupt();
+                    return;
+                }
+                multiply(adjusted.divide(previous, DIVISION));
+            } else if (flow.signum() > 0) {
                 multiply(value.divide(flow, DIVISION));
             } else if (value.signum() > 0) {
-                interrupted = true;
+                interrupt();
+                return;
             }
             previous = value;
+            if (needsBaseline && index != null) {
+                restarts.add(new Warning("RETURN_RESTART", null, null, day, null));
+                needsBaseline = false;
+            }
+        }
+
+        private void interrupt() {
+            needsBaseline = true;
+            previous = null;
+            index = null;
+            high = ONE;
         }
 
         private void multiply(BigDecimal factor) {
-            if (factor.signum() < 0) {
-                interrupted = true;
-                return;
-            }
             index = index == null ? factor : index.multiply(factor, DIVISION);
             high = high.max(index);
         }
 
         private BigDecimal totalReturn() {
-            return available() ? index.subtract(ONE).multiply(HUNDRED) : null;
+            return index == null ? null : index.subtract(ONE).multiply(HUNDRED);
         }
 
         private BigDecimal drawdown() {
-            return available() ? index.divide(high, DIVISION).subtract(ONE).multiply(HUNDRED) : null;
-        }
-
-        private boolean available() {
-            return index != null && !interrupted;
+            return index == null ? null : index.divide(high, DIVISION).subtract(ONE).multiply(HUNDRED);
         }
     }
 }

@@ -13,6 +13,7 @@ export function useTransactionTable() {
   const perPage = 10
   const retry = ref(0)
   const total = ref(0)
+  const netAmount = ref<number | null>(null)
   const loading = ref(false)
   const exporting = ref(false)
   const error = ref('')
@@ -59,6 +60,7 @@ export function useTransactionTable() {
             )
             if (controller.signal.aborted) return
             total.value = result.total
+            netAmount.value = result.netAmount == null ? null : Number(result.netAmount)
             visibleRows.value = result.items
             if (index > pageCount.value) page.value = pageCount.value
           } catch (e) {
@@ -80,7 +82,7 @@ export function useTransactionTable() {
   const download = new AbortController()
   onScopeDispose(() => download.abort())
   async function exportRows() {
-    if (exporting.value || loading.value || error.value) return
+    if (!total.value || exporting.value || loading.value || error.value) return
     exporting.value = true
     try {
       const rows = await readTransactions(filters.value, download.signal)
@@ -113,6 +115,7 @@ export function useTransactionTable() {
     total,
     pageCount,
     filteredRange,
+    netAmount,
     visibleRows,
     lastBrokerImport,
     loading,

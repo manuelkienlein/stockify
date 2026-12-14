@@ -215,7 +215,7 @@ class PortfolioEngineTest {
     }
 
     @Test
-    void a_later_market_quote_never_fills_an_earlier_gap_or_restarts_returns() {
+    void later_prices_restart_the_chart_without_backfilling_or_claiming_a_full_period_return() {
         var from = LocalDate.parse("2026-01-01");
         var to = LocalDate.parse("2026-01-08");
         var entries = List.of(entry(1, from.toString(), DEPOSIT, "100", "0", null, null),
@@ -228,21 +228,127 @@ class PortfolioEngineTest {
         assertNull(history.points().getFirst().marketValue());
         assertFalse(history.points().getFirst().complete());
         assertDecimal("100", history.points().get(5).value());
-        assertNull(history.points().get(6).value());
+        assertDecimal("100", history.points().get(6).value());
+        assertNull(history.points().getFirst().returnPct());
+        assertDecimal("0", history.points().get(1).returnPct());
         assertDecimal("125", history.points().getLast().value());
         assertTrue(history.points().getLast().complete());
-        assertNull(history.points().getLast().returnPct());
-        assertNull(history.points().getLast().drawdownPct());
-        assertEquals(List.of("MISSING_MARKET_PRICE", "STALE_MARKET_PRICE"), history.warnings().stream().map(PortfolioViews.Warning::code).toList());
+        assertDecimal("25", history.points().getLast().returnPct());
+        assertDecimal("0", history.points().getLast().drawdownPct());
+        assertNull(history.statistics().returnPct());
+        assertNull(history.statistics().maxDrawdown());
+        assertEquals(1, history.statistics().incompleteDays());
+        assertEquals(List.of("MISSING_MARKET_PRICE", "STALE_MARKET_PRICE", "RETURN_RESTART"),
+                history.warnings().stream().map(PortfolioViews.Warning::code).toList());
+        assertEquals(from.plusDays(6), history.warnings().get(1).date());
+        assertEquals(from.plusDays(1), history.warnings().getLast().date());
 
         var anchored = PortfolioHistory.calculate(from.plusDays(1), to, entries, quotes);
         assertDecimal("0", anchored.points().getFirst().returnPct());
-        assertNull(anchored.points().getLast().returnPct());
-        assertEquals(1, anchored.statistics().incompleteDays());
+        assertDecimal("25", anchored.points().getLast().returnPct());
+        assertEquals(0, anchored.statistics().incompleteDays());
         assertDecimal("25", anchored.statistics().profit());
-        assertNull(anchored.statistics().returnPct());
-        assertNull(anchored.statistics().maxDrawdown());
+        assertDecimal("25", anchored.statistics().returnPct());
+        assertDecimal("0", anchored.statistics().maxDrawdown());
         assertNull(anchored.statistics().volatility());
+    }
+
+    @Test
+    void a_year_of_returns_survives_two_five_day_quote_gaps_including_the_final_day() {
+        var from = LocalDate.parse("2025-12-14");
+        var to = LocalDate.parse("2026-12-14");
+        var entries = List.of(entry(1, "2025-12-11", DEPOSIT, "100", "0", null, null),
+                entry(2, "2025-12-11", BUY, "100", "0", "1", "100"));
+        var quotes = from.datesUntil(to.plusDays(1))
+                .filter(day -> day.isBefore(LocalDate.parse("2025-12-24")) || day.isAfter(LocalDate.parse("2025-12-28")))
+                .filter(day -> day.isBefore(LocalDate.parse("2026-12-10")))
+                .map(day -> quote(day.toString(), day.getYear() == 2025 ? "100" : "110")).toList();
+        var result = PortfolioHistory.calculate(from, to, entries, quotes);
+
+        assertEquals(366, result.points().size());
+        assertTrue(result.points().stream().allMatch(point -> point.complete()
+                && point.returnPct() != null && point.drawdownPct() != null));
+        assertEquals(1, result.warnings().size());
+        assertEquals(LocalDate.parse("2025-12-28"), result.warnings().getFirst().date());
+        assertDecimal("110", result.statistics().closingValue());
+        assertDecimal("10", result.statistics().returnPct());
+        assertDecimal("0", result.statistics().maxDrawdown());
+        assertEquals(11, result.statistics().volatilityMonths());
+        assertNotNull(result.statistics().volatility());
+    }
+
+    @Test
+    void return_and_drawdown_continue_across_missing_prices_without_inventing_daily_values() {
+        var from = LocalDate.parse("2026-01-01");
+        var entries = List.of(entry(1, "2026-01-01", DEPOSIT, "100", "0", null, null),
+                entry(2, "2026-01-02", INTEREST, "10", "0", null, null),
+                entry(3, "2026-01-03", BUY, "100", "0", "1", "100"),
+                entry(4, "2026-01-05", DEPOSIT, "15", "0", null, null));
+        var quotes = List.of(quote("2026-01-05", "89"));
+        var result = PortfolioHistory.calculate(from, from.plusDays(4), entries, quotes);
+
+        assertEquals(2, result.statistics().incompleteDays());
+        assertDecimal("10", result.points().get(1).returnPct());
+        assertNull(result.points().get(2).returnPct());
+        assertNull(result.points().get(3).drawdownPct());
+        assertDecimal("114", result.points().getLast().value());
+        assertDecimal("-1", result.statistics().returnPct());
+        assertDecimal("-10", result.statistics().maxDrawdown());
+        assertEquals(1, result.warnings().size());
+    }
+
+    @Test
+    void a_flow_during_a_gap_rebases_the_chart_and_keeps_complete_months_for_volatility() {
+        var from = LocalDate.parse("2025-12-31");
+        var entries = List.of(entry(1, "2025-12-31", DEPOSIT, "100", "0", null, null),
+                entry(2, "2026-01-15", INTEREST, "10", "0", null, null),
+                entry(3, "2026-02-01", BUY, "100", "0", "1", "100"),
+                entry(4, "2026-02-02", DEPOSIT, "10", "0", null, null));
+        var quotes = List.of(quote("2026-02-03", "80"), quote("2026-03-04", "90"));
+        var result = PortfolioHistory.calculate(from, LocalDate.parse("2026-04-30"), entries, quotes);
+
+        assertEquals(2, result.statistics().incompleteDays());
+        assertNull(result.statistics().returnPct());
+        assertNull(result.statistics().maxDrawdown());
+        assertEquals(LocalDate.parse("2026-02-03"), result.warnings().getLast().date());
+        assertEquals("RETURN_RESTART", result.warnings().getLast().code());
+        assertDecimal("0", result.points().get(34).returnPct());
+        assertDecimal("10", result.points().getLast().returnPct());
+        assertDecimal("0", result.points().getLast().drawdownPct());
+        assertEquals(3, result.statistics().volatilityMonths());
+        assertNotNull(result.statistics().volatility());
+    }
+
+    @Test
+    void old_quotes_cross_years_and_splits_before_the_requested_period_without_expiring() {
+        var from = LocalDate.parse("2026-01-01");
+        var end = LocalDate.parse("2026-12-14");
+        var entries = List.of(entry(1, "2023-12-01", DEPOSIT, "100", "0", null, null),
+                entry(2, "2023-12-01", BUY, "100", "0", "2", "50"),
+                entry(3, "2024-06-01", SPLIT, "0", "0", "2", null),
+                entry(4, "2025-01-01", SPLIT, "0", "0", "4", null));
+        var old = quote("2023-12-02", "60");
+        var quotes = List.of(quote("2026-12-15", "999"), quote("2026-11-30", "18"), old, quote("2023-12-01", "50"));
+        var result = PortfolioHistory.calculate(from, end, entries, quotes);
+
+        assertDecimal("120", result.statistics().openingValue());
+        assertDecimal("144", result.statistics().closingValue());
+        assertDecimal("20", result.statistics().returnPct());
+        assertEquals(0, result.statistics().incompleteDays());
+        assertTrue(result.points().stream().allMatch(point -> point.returnPct() != null && point.drawdownPct() != null));
+        assertEquals(1, result.warnings().size());
+        assertEquals("STALE_MARKET_PRICE", result.warnings().getFirst().code());
+        assertEquals(from, result.warnings().getFirst().date());
+        var summary = summarize("example", "EUR", from, entries, Map.of(ACME.id(), old.valuation()));
+        assertDecimal("120", summary.totalValue());
+        assertTrue(summary.valuationComplete());
+        assertEquals("STALE_MARKET_PRICE", summary.warnings().getFirst().code());
+        var years = PortfolioAnnualComparison.calculate(end, entries, quotes);
+        assertEquals(4, years.size());
+        assertTrue(years.getFirst().staleMarketPrice());
+        assertDecimal("120", years.get(1).closingValue());
+        assertDecimal("144", years.getFirst().closingValue());
+        assertDecimal("20", years.getFirst().returnPct());
     }
 
     @Test
@@ -321,9 +427,10 @@ class PortfolioEngineTest {
         assertDecimal("0", previous.taxPaid());
 
         var withoutQuote = PortfolioAnnualComparison.calculate(date, entries, List.of(quote("2025-12-30", "110"))).getFirst();
-        assertNull(withoutQuote.closingValue());
-        assertNull(withoutQuote.change());
-        assertNull(withoutQuote.priceProfit());
+        assertDecimal("1508", withoutQuote.closingValue());
+        assertDecimal("498", withoutQuote.change());
+        assertDecimal("0", withoutQuote.priceProfit());
+        assertTrue(withoutQuote.staleMarketPrice());
         assertDecimal("500", withoutQuote.deposits());
         assertDecimal("3", withoutQuote.taxPaid());
     }
@@ -354,7 +461,43 @@ class PortfolioEngineTest {
         assertDecimal("65", year.priceProfit());
         assertDecimal("4", year.taxPaid());
         assertDecimal("2", year.taxRefunded());
-        assertNull(year.returnPct());
+        assertNotNull(year.returnPct());
+        assertTrue(year.staleMarketPrice());
+    }
+
+    @Test
+    void staleFxWarnsWithoutInterruptingThePortfolioOrItsReturns() {
+        var day = LocalDate.of(2026, 1, 5);
+        var entries = List.of(entry(1, "2026-01-05", DEPOSIT, "100", "0", null, null),
+                entry(2, "2026-01-05", BUY, "100", "0", "4", "25"));
+        var fx = new PortfolioViews.FxConversion("USD", new BigDecimal("30"), new BigDecimal("0.9"),
+                day.minusDays(4), "MANUAL");
+        var first = new PortfolioViews.Valuation(new BigDecimal("27"), day, "MARKET", "TEST", false, fx);
+        var next = new PortfolioViews.Valuation(new BigDecimal("27"), day.plusDays(1), "MARKET", "TEST", false, fx);
+        var quotes = List.of(new PortfolioHistory.Quote(ACME.id(), first), new PortfolioHistory.Quote(ACME.id(), next));
+        var fresh = summarize("example", "EUR", day, entries, Map.of(ACME.id(), first));
+        assertTrue(fresh.warnings().isEmpty());
+        assertFalse(PortfolioAnnualComparison.calculate(day, entries, quotes).getFirst().staleFx());
+
+        var end = day.plusDays(2);
+        var carried = summarize("example", "EUR", end, entries, Map.of(ACME.id(), next));
+        assertTrue(carried.valuationComplete());
+        assertDecimal("108", carried.totalValue());
+        assertEquals(fx, carried.positions().getFirst().valuation().fx());
+        assertEquals("STALE_FX_RATE", carried.warnings().getFirst().code());
+        assertEquals(ACME.id(), carried.warnings().getFirst().instrumentId());
+
+        var history = PortfolioHistory.calculate(day, end, entries, quotes);
+        assertEquals(0, history.statistics().incompleteDays());
+        assertDecimal("108", history.statistics().closingValue());
+        assertDecimal("0", history.statistics().returnPct());
+        assertEquals(1, history.warnings().size());
+        assertEquals("STALE_FX_RATE", history.warnings().getFirst().code());
+        assertEquals(day.plusDays(1), history.warnings().getFirst().date());
+        var year = PortfolioAnnualComparison.calculate(end, entries, quotes).getFirst();
+        assertTrue(year.staleFx());
+        assertDecimal("108", year.closingValue());
+        assertDecimal("8", year.priceProfit());
     }
 
     @Test

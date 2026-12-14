@@ -31,7 +31,7 @@ Nuxt erzeugt die Seiten aus `app/pages`. Verwende englische, kleingeschriebene P
 | --- | --- |
 | Übersicht und Anmeldung | `/`, `/login`, `/register` |
 | Depot | `/portfolio/positions`, `/portfolio/transactions`, `/portfolio/taxes` |
-| Auswertungen | `/analytics/performance`, `/analytics/annual-reports?year=2025#details` |
+| Auswertungen | `/analytics/performance`, `/analytics/annual-reports`, `/analytics/annual-reports/2025` |
 | Research und Watchlist | `/research`, `/research/:id`, `/watchlist` |
 | Persönliche Einstellungen | `/settings/account`, `/settings/api-keys` |
 | Benutzer und Instrumente | `/admin/users`, `/admin/instruments`, `/admin/instruments/new`, `/admin/instruments/:id/edit` |

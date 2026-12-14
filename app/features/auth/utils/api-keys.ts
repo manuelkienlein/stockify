@@ -30,3 +30,16 @@ export function keyList(keys: AccessToken[], now: number, filter: KeyFilter, sea
 export function keyRole(owner: Role | undefined, adminRequested: boolean): Role {
   return owner === 'ADMIN' && adminRequested ? 'ADMIN' : 'USER'
 }
+
+export function estimatedExpiry(lifetime: TokenLifetime, now: Date) {
+  if (lifetime === 'UNLIMITED') return null
+  const date = new Date(now)
+  const count = Number(lifetime.slice(1, -1))
+  if (lifetime.endsWith('D')) date.setUTCDate(date.getUTCDate() + count)
+  else {
+    const month = date.getUTCMonth()
+    date.setUTCFullYear(date.getUTCFullYear() + count)
+    if (date.getUTCMonth() !== month) date.setUTCDate(0)
+  }
+  return date
+}

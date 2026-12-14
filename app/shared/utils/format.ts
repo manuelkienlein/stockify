@@ -17,6 +17,10 @@ export function money(value: number | null, decimals = 2, currency = 'EUR') {
   }).format(value)
 }
 
+export function signedMoney(value: number | null) {
+  return `${value !== null && value > 0 ? '+' : ''}${money(value)}`
+}
+
 export function percent(value: number | null, decimals = 2, signed = false) {
   if (value === null) return '–'
   return new Intl.NumberFormat('de-DE', {

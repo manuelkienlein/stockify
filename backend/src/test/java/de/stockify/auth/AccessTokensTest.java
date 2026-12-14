@@ -84,8 +84,8 @@ class AccessTokensTest {
         var demotion = new Accounts.UserUpdate("admin@example.test", Accounts.Role.USER);
         assertEquals(403, assertThrows(ApiProblem.class, () -> accounts.replace(user.id(), user.id(), demotion)).status());
         assertEquals(403, assertThrows(ApiProblem.class, () -> accounts.delete(user.id(), user.id())).status());
-        assertEquals(400, assertThrows(ApiProblem.class, () -> accounts.users(0, 1001)).status());
-        assertEquals(400, assertThrows(ApiProblem.class, () -> accounts.users(-1, 10)).status());
+        assertEquals(400, assertThrows(ApiProblem.class, () -> accounts.users(0, 1001, null, null)).status());
+        assertEquals(400, assertThrows(ApiProblem.class, () -> accounts.users(-1, 10, null, null)).status());
         assertEquals(400, assertThrows(ApiProblem.class, () ->
                 accounts.replace(user.id(), UUID.randomUUID(), new Accounts.UserUpdate(user.email(), null))).status());
         assertEquals(400, assertThrows(ApiProblem.class, () ->

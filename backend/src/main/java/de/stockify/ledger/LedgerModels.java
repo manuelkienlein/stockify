@@ -82,7 +82,7 @@ public final class LedgerModels {
         }
     }
 
-    public record EntryPage(List<Entry> items, long total, int limit, int offset) {
+    public record EntryPage(List<Entry> items, long total, int limit, int offset, BigDecimal netAmount) {
     }
 
     public record LedgerOverview(
@@ -105,12 +105,15 @@ public final class LedgerModels {
         }
     }
 
+    public record ImportConflict(int inputIndex, EntryInput previous, EntryInput incoming) {}
+
     public record ImportResult(
             int added,
             int duplicates,
             int conflicts,
             UUID batchId,
             List<String> conflictReferences,
+            List<ImportConflict> differences,
             int pending,
             UUID pendingId) {
     }

@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { loadPortfolio } from '../app/features/portfolio/api/load-portfolio.ts'
 import { instrumentApi } from '../app/features/catalog/api/instruments.ts'
 import { ledgerFilters, stockifyApi } from '../app/features/portfolio/api/stockify-api.ts'
+import { staleFxRates, staleMarketPrices } from '../app/features/portfolio/utils/display.ts'
 import { changeWatched } from '../app/features/watchlist/utils/watchlist.ts'
 
 type Options = { method?: string; query?: Record<string, unknown>; body?: unknown; signal?: AbortSignal }
@@ -165,4 +166,29 @@ test('incomplete catalogue responses keep all holdings, valuation gaps and FX de
   assert.equal(portfolio.positions[0]?.asset.valuationFx, fx)
   assert.equal(portfolio.positions[1]?.value, null)
   assert.equal(portfolio.totalValue, null)
+  assert.deepEqual(staleFxRates(summary), [])
+
+  const warning = { code: 'STALE_FX_RATE', date: '2025-01-08', transactionId: null, quantity: '2' }
+  const converted = { ...position, valuation: { ...position.valuation, date: warning.date } }
+  const carried: ApiSummary = {
+    ...summary,
+    asOf: warning.date,
+    valuationComplete: true,
+    marketValue: '36.8',
+    totalValue: '36.8',
+    positions: [converted, { ...converted, instrumentId: 'second' }],
+    warnings: [converted.instrumentId, 'second'].map((instrumentId) => ({ ...warning, instrumentId })),
+  }
+  assert.equal(readPortfolioSummary(carried, []).totalValue, 36.8)
+  assert.deepEqual(staleFxRates(carried), ['USD vom 02.01.2025'])
+  assert.deepEqual(staleFxRates({ ...carried, warnings: [] }), [])
+  assert.deepEqual(staleMarketPrices(carried), [])
+  assert.deepEqual(
+    staleMarketPrices({
+      ...carried,
+      asOf: '2025-01-13',
+      warnings: [{ ...warning, code: 'STALE_MARKET_PRICE', instrumentId: converted.instrumentId, date: '2025-01-13' }],
+    }),
+    ['Test stock · Kurs vom 08.01.2025'],
+  )
 })

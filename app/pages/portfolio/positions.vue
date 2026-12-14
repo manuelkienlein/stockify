@@ -88,6 +88,7 @@ const shareFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 10 }
       class="mb-4"
     />
 
+    <PortfolioValuationWarning v-if="serverSummary" :summary="serverSummary" class="mb-4" />
     <div class="position-metrics">
       <div class="surface position-metric">
         <span><UIcon name="i-lucide-wallet" /> Bewerteter Bestand</span><strong>{{ money(marketValue) }}</strong>
@@ -106,6 +107,7 @@ const shareFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 10 }
         <div>
           <h2 id="holdings-title">Depotbestand</h2>
           <p>{{ visiblePositions.length }} von {{ positions.length }} Positionen · Einstand nach FIFO</p>
+          <p v-if="search || category !== 'Alle'">Die Filter gelten nur für den Depotbestand.</p>
         </div>
         <div class="holdings-filters">
           <UInput
@@ -118,8 +120,8 @@ const shareFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 10 }
           <USelect v-model="category" :items="categories" aria-label="Anlageform filtern" />
         </div>
       </div>
-      <div v-if="visiblePositions.length" class="holdings-scroll" tabindex="0" aria-label="Tabelle der Depotpositionen">
-        <table class="data-table">
+      <ResponsiveTable v-if="visiblePositions.length" class="holdings-scroll" label="Depotbestand" sortable>
+        <table class="data-table row-cards">
           <thead>
             <tr>
               <th scope="col" :aria-sort="sortDirection('name')">
@@ -137,7 +139,9 @@ const shareFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 10 }
                 <button @click="changeSort('returnPct')">Unrealisiert <UIcon name="i-lucide-arrow-up-down" /></button>
               </th>
               <th scope="col" class="numeric" :aria-sort="sortDirection('weight')">
-                <button @click="changeSort('weight')">Depotanteil <UIcon name="i-lucide-arrow-up-down" /></button>
+                <button @click="changeSort('weight')">
+                  Anteil inkl. Konto <UIcon name="i-lucide-arrow-up-down" />
+                </button>
               </th>
             </tr>
           </thead>
@@ -154,40 +158,26 @@ const shareFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 10 }
                   >
                 </NuxtLink>
               </td>
-              <td class="numeric">
+              <td data-label="Stück" class="numeric">
                 <span v-if="position.basisComplete === false" title="Bekannter Mindestbestand">≥ </span
                 >{{ shareFormat.format(position.quantity) }}
               </td>
-              <td class="numeric">{{ money(position.averageCost) }}</td>
-              <td class="numeric">
-                {{ position.asset.price > 0 ? money(position.asset.price) : '–'
-                }}<small v-if="position.asset.priceDate"
-                  >{{ position.asset.priceDate
-                  }}<template v-if="position.asset.valuationKind">
-                    ·
-                    {{
-                      position.asset.valuationKind === 'MARKET' ? position.asset.valuationSource : 'Buchung'
-                    }}</template
-                  ></small
-                >
-                <small v-if="position.asset.valuationFx">
-                  {{ position.asset.valuationFx.originalPrice }} {{ position.asset.valuationFx.currency }} ·
-                  {{ position.asset.valuationFx.eurPerUnit }} EUR je Einheit<br />
-                  {{ position.asset.valuationFx.source }} · {{ position.asset.valuationFx.rateDate }}
-                </small>
+              <td data-label="Ø Einstand" class="numeric">{{ money(position.averageCost) }}</td>
+              <td data-label="Bewertungskurs" class="numeric">
+                <PortfolioQuote :asset="position.asset" detailed />
               </td>
-              <td class="numeric">
+              <td data-label="Marktwert" class="numeric">
                 <strong>{{ money(position.value) }}</strong>
               </td>
-              <td class="numeric" :class="tone(position.profit)">
+              <td data-label="Unrealisiert" class="numeric" :class="tone(position.profit)">
                 <strong>{{ percent(position.returnPct, 2, true) }}</strong
                 ><small>{{ money(position.profit) }}</small>
               </td>
-              <td class="numeric">{{ percent(position.weight, 1) }}</td>
+              <td data-label="Anteil inkl. Konto" class="numeric">{{ percent(position.weight, 1) }}</td>
             </tr>
           </tbody>
         </table>
-      </div>
+      </ResponsiveTable>
       <p v-else class="empty-state">
         {{ positions.length ? 'Keine Positionen für diese Filter.' : 'Noch keine offenen Positionen.' }}
       </p>
@@ -336,8 +326,8 @@ const shareFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 10 }
     display: none;
   }
   .position-metric strong {
-    font-size: clamp(13px, 3.8vw, 18px);
-    white-space: nowrap;
+    font-size: clamp(14px, 3.8vw, 18px);
+    overflow-wrap: anywhere;
   }
   .holdings-header,
   .exposure-card .surface-heading {
@@ -346,6 +336,22 @@ const shareFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 10 }
   }
   .holdings-filters {
     flex-wrap: wrap;
+    width: 100%;
+  }
+  .holdings-filters > * {
+    max-width: 100%;
+  }
+}
+@media (max-width: 360px) {
+  .position-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .position-metric:first-child {
+    grid-column: 1/-1;
+  }
+  .position-metric span {
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
   }
 }
 </style>

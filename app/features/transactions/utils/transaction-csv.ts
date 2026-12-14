@@ -12,6 +12,7 @@ interface CsvRecord {
 export interface CsvPreview {
   format: 'generic' | 'trade-republic'
   sourceRows: number
+  sourceLines: number[]
   assets: Asset[]
   rows: (TransactionDraft & { exactAmounts: BookingDecimals; existingEntryId?: string })[]
   issues: { line: number; message: string }[]
@@ -270,6 +271,7 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
   }
 
   const rows: CsvPreview['rows'] = []
+  const sourceLines: number[] = []
   const issues: CsvPreview['issues'] = []
   const assets = new Map<string, Asset>()
   const latestPrice = new Map<string, Pick<TransactionDraft, 'date' | 'timestamp'>>()
@@ -407,6 +409,7 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
               : undefined,
         unitPrice: trade ? transactionDecimal(get('price')) : undefined,
       }
+      sourceLines.push(record.line)
       rows.push({
         ...base,
         type,
@@ -420,6 +423,7 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
     }
     if (tax) {
       const exact = { amount: absoluteDecimal(transactionDecimal(get('tax')))!, fee: '0' }
+      sourceLines.push(record.line)
       rows.push({
         ...base,
         type: tax > 0 ? 'taxRefund' : 'tax',
@@ -435,6 +439,7 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
   return {
     format: 'trade-republic',
     sourceRows: records.length,
+    sourceLines,
     assets: [...assets.values()],
     rows,
     issues,
@@ -458,6 +463,7 @@ export function parseTransactionCsv(text: string, assets: readonly CsvAsset[]): 
   }
 
   const rows: CsvPreview['rows'] = []
+  const sourceLines: number[] = []
   const issues: CsvPreview['issues'] = []
   const stockifyExport = indexFor('ledgerId') !== -1
   const assetById = new Map(assets.map((asset) => [asset.id, asset]))
@@ -512,7 +518,11 @@ export function parseTransactionCsv(text: string, assets: readonly CsvAsset[]): 
       continue
     }
     if ((isTrade || type === 'dividend' || type === 'split' || assetName || instrumentId) && !asset) {
-      fail(assetName ? `Wertpapier „${assetName}“ fehlt im Instrumentenkatalog.` : 'Wertpapier fehlt.')
+      fail(
+        assetName
+          ? `Wertpapier „${assetName}“ fehlt im Instrumentenkatalog. Bitte die Verwaltung, es anzulegen.`
+          : 'Wertpapier fehlt.',
+      )
       continue
     }
 
@@ -578,6 +588,7 @@ export function parseTransactionCsv(text: string, assets: readonly CsvAsset[]): 
     }
 
     const exact = { amount: amountText!, fee: feeText!, quantity: quantityText, unitPrice: priceText }
+    sourceLines.push(record.line)
     rows.push({
       date,
       type,
@@ -595,7 +606,7 @@ export function parseTransactionCsv(text: string, assets: readonly CsvAsset[]): 
     })
   }
 
-  return { format: 'generic', sourceRows: records.length, assets: [], rows, issues }
+  return { format: 'generic', sourceRows: records.length, sourceLines, assets: [], rows, issues }
 }
 
 export function exportTransactionCsv(

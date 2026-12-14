@@ -4,10 +4,34 @@ import { pagePaths } from '~/shared/utils/page-paths'
 useSeoMeta({ title: 'Wertpapier-Research | Stockify' })
 
 const { catalogAssets: assets, positions, watchlist, toggleWatchlist } = usePortfolio()
-const query = ref('')
-const category = ref('Alle')
-const onlyPortfolio = ref(false)
-
+// Keep searches in memory for the current signed-in session only.
+const list = useState('research-list', () => ({
+  query: '',
+  category: 'Alle',
+  onlyPortfolio: false,
+  sortKey: 'name' as 'name' | 'price' | 'pe' | 'dailyChangePct',
+  direction: 'ascending' as 'ascending' | 'descending',
+  scroll: 0,
+  anchor: '',
+}))
+const { query, category, onlyPortfolio, sortKey, direction } = toRefs(list.value)
+onBeforeRouteLeave((to) => {
+  if (!list.value) return
+  list.value.scroll = window.scrollY
+  list.value.anchor = to.path.startsWith(pagePaths.research + '/') ? to.path : ''
+})
+onMounted(async () => {
+  const { scroll, anchor } = list.value
+  if (!anchor && !scroll) return
+  await nextTick()
+  window.scrollTo({ top: scroll, behavior: 'instant' })
+  if (anchor) {
+    const item = Array.from(document.querySelectorAll<HTMLAnchorElement>('.asset-catalog a')).find(
+      (link) => link.pathname === anchor,
+    )
+    item?.focus({ preventScroll: true })
+  }
+})
 const categories = computed(() => ['Alle', ...new Set(assets.value.map((asset) => asset.category))])
 const positionIds = computed(() => new Set(positions.value.map((position) => position.asset.id)))
 const filtered = computed(() => {
@@ -28,6 +52,8 @@ function resetFilters() {
   query.value = ''
   category.value = 'Alle'
   onlyPortfolio.value = false
+  sortKey.value = 'name'
+  direction.value = 'ascending'
 }
 </script>
 
@@ -60,7 +86,7 @@ function resetFilters() {
       <div class="catalog-header">
         <div>
           <h2>Wertpapierkatalog</h2>
-          <p>Instrumentenkatalog und verfügbare Depotbewertungen</p>
+          <p>Letzte Kurse in der jeweiligen Kurswährung</p>
         </div>
         <span class="catalog-count" aria-live="polite"
           >{{ filtered.length }} {{ filtered.length === 1 ? 'Ergebnis' : 'Ergebnisse' }}</span
@@ -77,8 +103,23 @@ function resetFilters() {
         />
         <USelect v-model="category" :items="categories" aria-label="Anlageklasse" class="catalog-category" />
         <UCheckbox v-model="onlyPortfolio" label="Im Portfolio" />
+        <UButton
+          v-if="filtered.length && (query || category !== 'Alle' || onlyPortfolio)"
+          variant="ghost"
+          color="neutral"
+          size="sm"
+          @click="resetFilters"
+          >Filter zurücksetzen</UButton
+        >
       </div>
-      <ResearchAssetTable v-if="filtered.length" :items="filtered" :saved="watchlist" @toggle="toggleWatchlist" />
+      <ResearchAssetTable
+        v-model:sort-key="sortKey"
+        v-model:direction="direction"
+        v-if="filtered.length"
+        :items="filtered"
+        :saved="watchlist"
+        @toggle="toggleWatchlist"
+      />
       <div v-else-if="!assets.length" class="empty-state research-empty">
         <UIcon name="i-lucide-upload" />
         <h3>Wertpapierkatalog ist leer</h3>

@@ -20,6 +20,7 @@ export function useAuth() {
   const request = createApiClient(baseURL, 8000)
 
   function setSession(next: AuthUser | null) {
+    if (user.value?.id !== next?.id) clearNuxtState('research-list')
     generation.value++
     user.value = next
     status.value = next ? 'authenticated' : 'anonymous'

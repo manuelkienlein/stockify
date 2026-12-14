@@ -43,12 +43,21 @@ export async function checkMarketEvents(request, assertDecimals, memberSession) 
   await post(prices, { source: 'MANUAL', currency: 'USD', prices: [{ date: '2021-01-05', close: '30' }] })
   const history = portfolio + '/history?from=2021-01-05&to=2021-01-05'
   if (!(await request(rates + '?currency=USD&to=2021-01-05')).some(r => r.date >= '2021-01-01')) {
-    assert.equal((await summary('2021-01-05')).positions[0].valuation.kind, 'TRADE')
-    assert.equal((await request(history)).points[0].complete, false)
+    const carried = await summary('2021-01-05')
+    assert.equal(carried.valuationComplete, true)
+    assert.equal(carried.positions[0].valuation.fx.rateDate, '2020-12-30')
+    assertDecimals(carried.positions[0], { marketValue: '84' })
+    assert.ok(carried.warnings.some(w => w.code === 'STALE_FX_RATE' && w.instrumentId === id))
+    const daily = await request(history)
+    assert.equal(daily.points[0].complete, true)
+    assertDecimals(daily.points[0], { marketValue: '84' })
+    assert.ok(daily.warnings.some(w => w.code === 'STALE_FX_RATE' && w.instrumentId === id))
   }
   await post(rates, rate)
   assert.equal((await post(rates, rate)).changed, 0)
-  const mark = (await summary('2021-01-05')).positions[0].valuation
+  const fresh = await summary('2021-01-05')
+  assert.ok(!fresh.warnings.some(w => w.code === 'STALE_FX_RATE'))
+  const mark = fresh.positions[0].valuation
   assertDecimals(mark, { price: '24' })
   assertDecimals(mark.fx, { originalPrice: '30', eurPerUnit: '0.8' })
   assert.equal(mark.fx.rateDate, '2021-01-01')

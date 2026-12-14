@@ -31,7 +31,7 @@ async function submit() {
           ? 'Zu viele Versuche. Versuche es in ein paar Minuten erneut.'
           : status === 400
             ? 'Prüfe E-Mail-Adresse und Passwort.'
-            : 'Konto konnte nicht erstellt werden. Prüfe, ob das Backend läuft.'
+            : 'Konto konnte nicht erstellt werden. Versuche es erneut. Wenn das Problem bleibt, wende dich an die Verwaltung deiner Stockify-Instanz.'
   } finally {
     submitting.value = false
   }
@@ -46,9 +46,9 @@ async function submit() {
         <UInput v-model="email" type="email" autocomplete="username" maxlength="254" required class="w-full" />
       </UFormField>
       <UFormField label="Passwort" name="password" hint="Mindestens 12 Zeichen" required>
-        <UInput
+        <PasswordInput
+          label="Passwort"
           v-model="password"
-          type="password"
           autocomplete="new-password"
           minlength="12"
           maxlength="128"

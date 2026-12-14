@@ -147,7 +147,7 @@ const quoteMoney = (value: number, decimals = 2) => money(value, decimals, quote
                 <dd>{{ numberFormat(position.quantity, 8) }}</dd>
               </div>
               <div>
-                <dt>Ø Buy-in</dt>
+                <dt>Ø Einstandskurs</dt>
                 <dd>
                   {{
                     money(position.averageCost, position.averageCost !== null && position.averageCost < 0.01 ? 8 : 2)
@@ -155,8 +155,8 @@ const quoteMoney = (value: number, decimals = 2) => money(value, decimals, quote
                 </dd>
               </div>
               <div>
-                <dt>{{ position.asset.valuationKind === 'MARKET' ? 'Marktwert' : 'Wert zum Buchungskurs' }}</dt>
-                <dd>{{ money(position.value) }}</dd>
+                <dt>{{ position.asset.valuationKind === 'TRADE' ? 'Wert zum Buchungskurs' : 'Marktwert' }}</dt>
+                <dd>{{ position.value == null ? 'Bewertung fehlt' : money(position.value) }}</dd>
               </div>
               <div>
                 <dt>Unrealisiertes Ergebnis</dt>

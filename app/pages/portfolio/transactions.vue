@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { pagePaths } from '~/shared/utils/page-paths'
 import { cashMovement, transactionLabels, type Transaction } from '~/shared/domain/portfolio-data'
-import { longDate, money, numberFormat, shortDate } from '~/shared/utils/format'
+import { bookingAmount } from '~/features/portfolio/utils/display'
+import { longDate, money, numberFormat } from '~/shared/utils/format'
 import { apiError } from '~/shared/api/http'
 
 const { assets, overview, removeTransaction } = usePortfolio()
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
+const expandOverview = import.meta.client && window.matchMedia('(min-width: 700px)').matches
 const manualOpen = actionDialog('new')
 const importOpen = actionDialog('import')
 const deleteOpen = ref(false)
@@ -22,6 +24,7 @@ const {
   total,
   pageCount,
   filteredRange,
+  netAmount,
   visibleRows,
   lastBrokerImport,
   loading,
@@ -103,13 +106,38 @@ function transactionSource(transaction: Transaction) {
     : transaction.source
 }
 
-function signedAmount(transaction: Transaction) {
-  if (transaction.type === 'split') return '—'
-  const net = cashMovement(transaction)
-  return net > 0 ? `+${money(net)}` : money(net)
+function describe(row: Transaction) {
+  return [
+    transactionLabels[row.type],
+    assetFor(row)?.name ?? 'Verrechnungskonto',
+    longDate(row.date),
+    ...(row.quantity != null && row.type !== 'split' ? [shares.format(row.quantity) + ' Stück'] : []),
+    bookingAmount(row),
+    row.reference?.startsWith('manual:') || !row.reference ? row.id.slice(0, 8) : row.reference,
+  ].join(' · ')
 }
 
+const filtered = computed(() => !!term.value.trim() || kind.value !== 'all' || year.value !== 'all')
+
+let focusedRow = 0
+const restoreRow = ref(false)
+watch(
+  [restoreRow, loading, visibleRows],
+  async () => {
+    if (!restoreRow.value || loading.value) return
+    await nextTick()
+    const rows = document.querySelectorAll<HTMLElement>('.transaction-table .cancel-booking')
+    const target = rows[Math.min(focusedRow, rows.length - 1)] ?? document.getElementById('transaction-list-heading')
+    target?.focus()
+    restoreRow.value = false
+  },
+  { flush: 'post' },
+)
+function focusCancel() {
+  document.getElementById('cancel-storno')?.focus()
+}
 function confirmDelete(transaction: Transaction) {
+  focusedRow = visibleRows.value.indexOf(transaction)
   voidReason.value = ''
   deleteCandidate.value = transaction
   deleteOpen.value = true
@@ -151,35 +179,49 @@ async function deleteEntry() {
     </header>
 
     <PortfolioSplits />
-    <div v-if="lastBrokerImport" class="surface broker-last-import">
-      <span class="transaction-icon" data-tone="green"><UIcon name="i-lucide-file-check" /></span>
-      <div>
-        <strong>Letzter Trade-Republic-Import</strong>
-        <p>
-          {{ lastImportTime }} · {{ lastBrokerImport.filename }} · {{ lastBrokerImport.added }}
-          {{ lastBrokerImport.added === 1 ? 'neue Buchung' : 'neue Buchungen' }}
-        </p>
-      </div>
-    </div>
-
-    <section class="transaction-stats" aria-label="Transaktionen im Überblick">
-      <article v-for="stat in stats" :key="stat.label" class="surface transaction-stat">
-        <span class="transaction-icon" :data-tone="stat.tone"><UIcon :name="stat.icon" /></span>
+    <PendingImports />
+    <details class="ledger-overview" :open="expandOverview">
+      <summary class="cursor-pointer text-sm font-medium text-muted">Gesamtes Depot · alle Buchungen</summary>
+      <div v-if="lastBrokerImport" class="surface broker-last-import">
+        <span class="transaction-icon" data-tone="green"><UIcon name="i-lucide-file-check" /></span>
         <div>
-          <p>{{ stat.label }}</p>
-          <strong>{{ stat.value }}</strong>
+          <strong>Letzter Trade-Republic-Import</strong>
+          <p>
+            {{ lastImportTime }} · {{ lastBrokerImport.filename }} · {{ lastBrokerImport.added }}
+            {{ lastBrokerImport.added === 1 ? 'neue Buchung' : 'neue Buchungen' }}
+          </p>
         </div>
-      </article>
-    </section>
+      </div>
 
+      <section class="transaction-stats" aria-label="Transaktionen im Überblick">
+        <article v-for="stat in stats" :key="stat.label" class="surface transaction-stat">
+          <span class="transaction-icon" :data-tone="stat.tone"><UIcon :name="stat.icon" /></span>
+          <div>
+            <p>{{ stat.label }}</p>
+            <strong>{{ stat.value }}</strong>
+          </div>
+        </article>
+      </section>
+    </details>
     <section class="surface transaction-list" aria-labelledby="transaction-list-heading">
       <div class="transaction-toolbar">
         <div>
-          <h2 id="transaction-list-heading">Transaktionsbuch</h2>
-          <p>Alle Buchungen mit ihrem Nettobetrag in EUR.</p>
+          <h2 id="transaction-list-heading" tabindex="-1">Transaktionsbuch</h2>
+          <p>
+            <span v-if="!loading && !error" role="status">
+              {{ total }}<template v-if="filtered"> von {{ overview?.total ?? total }}</template>
+              {{ (filtered ? overview?.total : total) === 1 ? 'Buchung' : 'Buchungen' }}
+              <template v-if="netAmount !== null">
+                · Netto über alle Treffer <strong>{{ money(netAmount) }}</strong></template
+              >
+            </span>
+            <span v-else>Nettobeträge in EUR</span>
+          </p>
         </div>
         <UButton
-          label="CSV exportieren"
+          :label="
+            loading || error ? 'CSV exportieren' : `${total} ${total === 1 ? 'Buchung' : 'Buchungen'} exportieren`
+          "
           icon="i-lucide-download"
           color="neutral"
           variant="outline"
@@ -194,19 +236,27 @@ async function deleteEntry() {
           v-model="term"
           maxlength="200"
           icon="i-lucide-search"
-          placeholder="Nach Wertpapier oder Notiz suchen"
+          placeholder="Wertpapier oder Notiz"
           aria-label="Transaktionen suchen"
           class="transaction-search"
         />
         <USelect v-model="kind" :items="typeOptions" aria-label="Buchungstyp filtern" class="transaction-filter" />
         <USelect v-model="year" :items="yearOptions" aria-label="Buchungsjahr filtern" class="transaction-filter" />
+        <UButton
+          v-if="filtered && (total || loading || error)"
+          color="neutral"
+          variant="ghost"
+          icon="i-lucide-x"
+          @click="resetFilters"
+          >Filter zurücksetzen</UButton
+        >
       </div>
 
       <p v-if="loading" class="empty-state" role="status">Buchungen werden geladen …</p>
       <UAlert v-else-if="error" color="error" title="Buchungen konnten nicht geladen werden" :description="error">
         <template #actions><UButton size="sm" label="Erneut laden" @click="reload" /></template>
       </UAlert>
-      <div v-else-if="visibleRows.length" class="transaction-table-wrap">
+      <ResponsiveTable v-else-if="visibleRows.length" class="transaction-table-wrap" label="Transaktionsbuch">
         <table class="data-table transaction-table">
           <thead>
             <tr>
@@ -255,35 +305,39 @@ async function deleteEntry() {
                   transactionLabels[transaction.type]
                 }}</span>
               </td>
-              <td class="transaction-number">
+              <td data-label="Stück" class="transaction-number">
                 {{
                   transaction.quantity === undefined
                     ? '—'
                     : (transaction.type === 'split' ? signedShares : shares).format(transaction.quantity)
                 }}
               </td>
-              <td class="transaction-number">{{ transaction.fee ? money(transaction.fee) : '—' }}</td>
+              <td data-label="Gebühr" class="transaction-number">
+                {{ transaction.fee ? money(transaction.fee) : '—' }}
+              </td>
               <td
                 class="transaction-number transaction-amount"
                 :class="{ 'transaction-inflow': cashMovement(transaction) > 0 }"
               >
-                {{ signedAmount(transaction) }}
+                {{ transaction.type === 'split' ? 'Kein Geldfluss' : bookingAmount(transaction) }}
               </td>
-              <td class="transaction-source">{{ transactionSource(transaction) }}</td>
+              <td data-label="Quelle" class="transaction-source">{{ transactionSource(transaction) }}</td>
               <td>
                 <UButton
                   icon="i-lucide-trash-2"
                   color="neutral"
                   variant="ghost"
                   size="sm"
-                  :aria-label="`Buchung vom ${shortDate(transaction.date)} stornieren`"
+                  :aria-label="`${describe(transaction)} stornieren`"
+                  class="cancel-booking"
                   @click="confirmDelete(transaction)"
-                />
+                  ><span class="cancel-label">Stornieren</span></UButton
+                >
               </td>
             </tr>
           </tbody>
         </table>
-      </div>
+      </ResponsiveTable>
       <div v-else class="empty-state transaction-empty">
         <span class="transaction-icon" data-tone="violet"><UIcon name="i-lucide-list-filter" /></span>
         <strong>{{ overview?.total ? 'Keine passenden Buchungen' : 'Das Transaktionsbuch ist leer' }}</strong>
@@ -330,20 +384,24 @@ async function deleteEntry() {
     </section>
 
     <TransactionsManual v-model:open="manualOpen" />
-    <PendingImports />
     <TransactionsImport v-model:open="importOpen" />
     <UModal
       v-model:open="deleteOpen"
+      @after:enter="focusCancel"
+      @after:leave="restoreRow = true"
       title="Buchung stornieren?"
       :dismissible="!deleting"
       :close="!deleting"
-      :description="
-        deleteCandidate
-          ? `${transactionLabels[deleteCandidate.type]} vom ${longDate(deleteCandidate.date)} wird storniert und bleibt im Buchungsjournal nachvollziehbar. Der Depotwert wird anschließend neu berechnet.`
-          : 'Die Buchung wird storniert und bleibt im Buchungsjournal nachvollziehbar.'
-      "
+      description="Die Buchung bleibt im Journal nachvollziehbar. Der Depotwert wird anschließend neu berechnet."
     >
       <template #body>
+        <div v-if="deleteCandidate" class="mb-4 rounded-lg bg-muted p-3 text-sm wrap-anywhere">
+          <strong>{{ describe(deleteCandidate) }}</strong>
+          <p v-if="deleteCandidate.quantity != null && deleteCandidate.type !== 'split'">
+            Gebühr {{ money(deleteCandidate.fee) }}
+          </p>
+          <p v-if="deleteCandidate.note">{{ deleteCandidate.note }}</p>
+        </div>
         <label
           >Stornogrund (optional)
           <UTextarea v-model="voidReason" maxlength="500" :disabled="deleting" class="mt-2 w-full" />
@@ -353,6 +411,7 @@ async function deleteEntry() {
         <div class="transaction-delete-actions">
           <UButton
             label="Abbrechen"
+            id="cancel-storno"
             color="neutral"
             variant="outline"
             :disabled="deleting"
@@ -372,7 +431,11 @@ async function deleteEntry() {
 </template>
 
 <style scoped>
+.ledger-overview > :not(summary) {
+  margin-top: 0.75rem;
+}
 .transactions {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 1.35rem;
 }
@@ -428,7 +491,7 @@ async function deleteEntry() {
   font-size: clamp(1.05rem, 2vw, 1.3rem);
   font-weight: 680;
   letter-spacing: -0.03em;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 .transaction-icon,
@@ -465,6 +528,7 @@ async function deleteEntry() {
 }
 .transaction-toolbar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 0.65rem;
@@ -574,6 +638,7 @@ async function deleteEntry() {
 }
 .transaction-pagination {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 0.75rem;
   align-items: center;
@@ -619,9 +684,26 @@ async function deleteEntry() {
     gap: 0.4rem;
   }
   .transaction-stat .transaction-icon {
-    width: 1.95rem;
-    height: 1.95rem;
-    font-size: 0.9rem;
+    display: none;
+  }
+  .transaction-stat strong {
+    font-size: 1rem;
+  }
+  .transaction-stat,
+  .transaction-stat > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .transaction-toolbar :deep(button) {
+    white-space: normal;
+    max-width: 100%;
+  }
+  .transaction-actions {
+    width: 100%;
+    display: grid;
+  }
+  .transaction-actions :deep(button) {
+    justify-content: center;
   }
   .transaction-stat p {
     font-size: 0.8125rem;
@@ -637,6 +719,90 @@ async function deleteEntry() {
   .transaction-pagination {
     padding-left: 0.8rem;
     padding-right: 0.8rem;
+  }
+}
+
+.cancel-label {
+  display: none;
+}
+@container (max-width: 52rem) {
+  .transaction-table-wrap:not(.show-comparison) .transaction-table,
+  .transaction-table-wrap:not(.show-comparison) .transaction-table tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.45rem 0.8rem;
+    align-items: center;
+    padding: 1rem;
+    border-top: 1px solid var(--line);
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table tr td,
+  .transaction-table-wrap:not(.show-comparison) .transaction-table tr td:first-child,
+  .transaction-table-wrap:not(.show-comparison) .transaction-table tr td:last-child {
+    padding: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border: 0;
+    min-width: 0;
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table tr td:nth-child(2) {
+    grid-area: 1/1;
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table tr .transaction-amount {
+    grid-area: 1/2;
+    font-weight: 700;
+    max-width: 38cqw;
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table tr td:first-child {
+    grid-area: 2/1;
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table tr td:nth-child(3) {
+    grid-area: 2/2;
+    justify-self: end;
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table .transaction-row-icon {
+    display: none;
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table tr td[data-label] {
+    display: flex;
+    justify-content: space-between;
+    grid-column: 1/-1;
+    font-size: 0.8rem;
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table tr td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted);
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table tr td:last-child {
+    grid-column: 1/-1;
+    justify-self: end;
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table .cancel-label {
+    display: inline;
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table .transaction-type {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 38cqw;
+  }
+  .transaction-table-wrap:not(.show-comparison) .transaction-table .transaction-asset,
+  .transaction-table-wrap:not(.show-comparison) .transaction-table .transaction-asset-label,
+  .transaction-table-wrap:not(.show-comparison) .transaction-table .transaction-asset-label small {
+    max-width: none;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 </style>

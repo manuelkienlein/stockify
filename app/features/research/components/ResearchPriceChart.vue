@@ -28,7 +28,14 @@ const endDate = ref('')
 const dragRange = shallowRef<readonly [number, number] | null>(null)
 
 const latestMarketQuote = computed(() => marketQuotes.value?.points.at(-1))
-const quotePrice = computed(() => latestMarketQuote.value?.close ?? asset.value?.price ?? 0)
+const headerQuote = computed(() => {
+  const latest = latestMarketQuote.value
+  const price = latest?.close ?? asset.value.price
+  const currency = latest ? quoteCurrency.value : asset.value.priceCurrency
+  if (!currency || !(price > 0)) return { label: 'Kein Kurs verfügbar', value: '–' }
+  const source = latest ? (latest.source === 'MANUAL' ? 'Manueller Kurs' : 'Schlusskurs') : 'Katalogkurs'
+  return { label: `${source} in ${currency}`, value: money(price, price < 0.01 ? 8 : 2, currency) }
+})
 const quoteTime = computed(() =>
   latestMarketQuote.value?.recordedAt
     ? new Intl.DateTimeFormat('de-DE', { timeStyle: 'short' }).format(new Date(latestMarketQuote.value.recordedAt))
@@ -91,6 +98,8 @@ const displayedQuotes = computed(() => {
   const commonDates = new Set(comparisonPoints.value.map((point) => point.date))
   return quotes.value.filter((quote) => commonDates.has(quote.date))
 })
+const comparisonByDate = computed(() => new Map(comparisonQuotes.value?.points.map((point) => [point.date, point])))
+const tableOpen = ref(false)
 const canShowCandles = computed(() => quotes.value.some((quote) => quote.hasOhlc))
 const canShowVolume = computed(() => displayedQuotes.value.some((quote) => quote.hasVolume))
 const canShowHoldings = computed(() =>
@@ -216,15 +225,9 @@ const chartOptions = computed(() =>
   <section class="surface quote-card">
     <div class="quote-header">
       <div>
-        <span class="quote-eyeline">{{
-          !latestMarketQuote
-            ? 'Letzter Buchungskurs in EUR'
-            : latestMarketQuote.source === 'MANUAL'
-              ? `Manueller Kurs in ${quoteCurrency}`
-              : `Schlusskurs in ${quoteCurrency}`
-        }}</span>
+        <span class="quote-eyeline">{{ headerQuote.label }}</span>
         <div class="quote-value">
-          <strong>{{ quotePrice > 0 ? quoteMoney(quotePrice, quotePrice < 0.01 ? 6 : 2) : '–' }}</strong>
+          <strong>{{ headerQuote.value }}</strong>
           <span v-if="quoteChange !== undefined" :class="['quote-change', tone(quoteChange)]">{{
             percent(quoteChange, 2, true)
           }}</span>
@@ -233,7 +236,7 @@ const chartOptions = computed(() =>
           {{ longDate(latestMarketQuote.date) }}<template v-if="quoteTime"> · {{ quoteTime }} Uhr</template> ·
           {{ latestMarketQuote.source === 'MANUAL' ? 'Manuell' : latestMarketQuote.source }}
         </p>
-        <p v-else>{{ asset.priceDate ? longDate(asset.priceDate) : 'Kein Kurs im Export vorhanden' }}</p>
+        <p v-else-if="asset.priceDate">{{ longDate(asset.priceDate) }}</p>
       </div>
       <ResearchPeriodPicker v-if="allQuotes.length" v-model="period" />
     </div>
@@ -317,8 +320,8 @@ const chartOptions = computed(() =>
           >
         </div>
         <p class="comparison-note">
-          {{ longDate(comparisonStart.date) }} bis {{ longDate(comparisonEnd.date) }} · Kursentwicklung ab 0 % ohne
-          Ausschüttungen
+          {{ longDate(comparisonStart.date) }} bis {{ longDate(comparisonEnd.date) }} ·
+          {{ comparisonPoints.length }} gemeinsame Kurstage · Kursentwicklung ab 0 % ohne Ausschüttungen
           <template v-if="comparisonCurrency !== quoteCurrency"> · ohne Währungsumrechnung</template>
         </p>
       </div>
@@ -351,6 +354,40 @@ const chartOptions = computed(() =>
     </p>
     <p v-else class="empty-state">Für diesen Zeitraum liegen keine Kursdaten vor.</p>
 
+    <details
+      v-if="displayedQuotes.length"
+      class="mt-4 text-sm"
+      @toggle="tableOpen = ($event.target as HTMLDetailsElement).open"
+    >
+      <summary class="cursor-pointer font-medium text-primary">
+        Kurse als Tabelle · {{ displayedQuotes.length }} {{ displayedQuotes.length === 1 ? 'Kurstag' : 'Kurstage' }}
+      </summary>
+      <div v-if="tableOpen" class="mt-2 max-h-80 overflow-auto" tabindex="0" role="region" aria-label="Kurstabelle">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Datum</th>
+              <th scope="col">{{ asset.name }} · {{ quoteCurrency }}</th>
+              <th v-if="comparisonVisible" scope="col">{{ comparisonAsset?.name }} · {{ comparisonCurrency }}</th>
+              <th scope="col">Quelle</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="quote in displayedQuotes" :key="quote.date">
+              <th scope="row">{{ longDate(quote.date) }}</th>
+              <td>{{ quote.close.toLocaleString('de-DE', { maximumFractionDigits: 10 }) }}</td>
+              <td v-if="comparisonVisible">
+                {{ comparisonByDate.get(quote.date)?.close.toLocaleString('de-DE', { maximumFractionDigits: 10 }) }}
+              </td>
+              <td>
+                {{ quote.source || '–'
+                }}<template v-if="comparisonVisible"> / {{ comparisonByDate.get(quote.date)?.source || '–' }}</template>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
     <section v-if="chartDates.length > 1" class="range-measure" aria-labelledby="range-measure-title">
       <div class="range-heading">
         <h2 id="range-measure-title"><UIcon name="i-lucide-ruler" /> Zeitraum messen</h2>

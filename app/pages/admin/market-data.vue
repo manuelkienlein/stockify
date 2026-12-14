@@ -14,6 +14,13 @@ const today = new Date().toLocaleDateString('sv-SE')
 const split = reactive({ instrumentId: '', exDate: today, newUnits: 2, oldUnits: 1 })
 const rate = reactive({ currency: 'USD', date: today, value: '' })
 const rates = ref<Rate[]>([])
+const rateStatus = ref<'loading' | 'ready' | 'error'>('loading')
+const currentRate = computed(() => rates.value.find((r) => r.date === rate.date && r.source === 'MANUAL'))
+let ratesRequest = 0
+const splitValid = computed(
+  () =>
+    [split.newUnits, split.oldUnits].every((n) => Number.isInteger(n) && n > 0) && split.newUnits !== split.oldUnits,
+)
 const actions = ref<Action[]>([])
 const busy = ref(false)
 const issue = ref('')
@@ -23,10 +30,18 @@ const instruments = computed(() =>
 const foreign = computed(() => currencies.value.filter((code) => code !== 'EUR'))
 
 async function readRates() {
-  const currency = rate.currency
+  const current = ++ratesRequest
+  rateStatus.value = 'loading'
   rates.value = []
-  const rows = await api('listFxRates', { query: { currency } })
-  if (currency === rate.currency) rates.value = rows
+  if (!rate.date) return
+  try {
+    const rows = await api('listFxRates', { query: { currency: rate.currency, to: rate.date } })
+    if (current !== ratesRequest) return
+    rates.value = rows
+    rateStatus.value = 'ready'
+  } catch {
+    if (current === ratesRequest) rateStatus.value = 'error'
+  }
 }
 async function readActions() {
   actions.value = await api('listCorporateActions', {})
@@ -45,15 +60,13 @@ async function run(work: () => Promise<unknown>) {
 }
 onMounted(() => run(() => Promise.all([loadCurrencies(), readActions(), readRates()])))
 watch(
-  () => rate.currency,
+  [() => rate.currency, () => rate.date],
   () => {
     rate.value = ''
-    readRates().catch((e) => {
-      issue.value = apiError(e)
-    })
+    void readRates()
   },
+  { flush: 'sync' },
 )
-
 async function saveSplit() {
   const { changed } = await api('createCorporateAction', {
     body: { ...split, source: 'MANUAL' },
@@ -69,8 +82,9 @@ function remove(action: Action) {
   })
 }
 async function saveRate() {
+  if (rateStatus.value !== 'ready') return
   const eurPerUnit = transactionDecimal(rate.value)
-  if (!eurPerUnit || Number(eurPerUnit) <= 0) {
+  if (!eurPerUnit || !Number.isFinite(Number(eurPerUnit)) || Number(eurPerUnit) <= 0) {
     issue.value = 'Gib einen positiven Wechselkurs in EUR je Einheit an.'
     return
   }
@@ -139,12 +153,24 @@ async function saveRate() {
               required
             />
           </UFormField>
+          <p class="wide rounded-lg bg-muted p-3 text-sm" role="status">
+            <template v-if="splitValid"
+              >Beispiel für 10 Stück · Danach
+              {{ ((10 * split.newUnits) / split.oldUnits).toLocaleString('de-DE', { maximumSignificantDigits: 9 }) }}
+              Stück.</template
+            >
+            <template v-else>{{
+              split.newUnits && split.newUnits === split.oldUnits
+                ? 'Die Stückzahl bleibt gleich.'
+                : 'Gib zwei unterschiedliche positive ganze Zahlen ein.'
+            }}</template>
+          </p>
           <UButton
             class="wide"
             block
             type="submit"
-            label="Split anlegen"
-            :disabled="busy || !split.instrumentId || split.newUnits === split.oldUnits"
+            :label="splitValid ? `Split ${split.newUnits} für ${split.oldUnits} anlegen` : 'Split anlegen'"
+            :disabled="busy || !split.instrumentId || !splitValid"
           />
         </form>
         <h3>Erfasste Splits</h3>
@@ -167,23 +193,56 @@ async function saveRate() {
       <section class="surface">
         <h2>Wechselkurs</h2>
         <p>
-          Ein Kurs gilt am Kurstag und bis zu vier Kalendertage danach. Eine Korrektur aktualisiert historische
-          Bewertungen. Abgerechnete Buchungen bleiben unverändert.
+          Für jeden Handelstag gilt der zuletzt verfügbare Wechselkurs. Ist er älter als vier Kalendertage, zeigt
+          Stockify einen Hinweis. Korrekturen können historische Depotwerte ändern. Abgerechnete Buchungen bleiben
+          unverändert.
         </p>
         <form @submit.prevent="run(saveRate)">
           <UFormField label="Währung" required>
             <USelectMenu v-model="rate.currency" :items="foreign" :disabled="busy" class="w-full" />
           </UFormField>
           <UFormField label="Kurstag" required>
-            <UInput v-model="rate.date" type="date" min="1900-01-01" max="2100-12-31" required class="w-full" />
+            <UInput
+              v-model="rate.date"
+              :disabled="busy"
+              type="date"
+              min="1900-01-01"
+              max="2100-12-31"
+              required
+              class="w-full"
+            />
           </UFormField>
           <UFormField class="wide" :label="`EUR je 1 ${rate.currency}`" required>
-            <UInput v-model="rate.value" inputmode="decimal" placeholder="z. B. 0,925" class="w-full" required />
+            <UInput
+              v-model="rate.value"
+              :disabled="busy"
+              inputmode="decimal"
+              placeholder="z. B. 0,925"
+              class="w-full"
+              required
+            />
           </UFormField>
-          <UButton class="wide" block type="submit" label="Wechselkurs speichern" :disabled="busy" />
+          <p v-if="currentRate" role="status" class="wide rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+            Manueller Kurs am {{ longDate(currentRate.date) }} · Bisher {{ currentRate.eurPerUnit }} EUR je 1
+            {{ currentRate.currency }}<template v-if="rate.value"> · Neu {{ rate.value }} EUR</template>
+          </p>
+          <UButton
+            class="wide"
+            block
+            type="submit"
+            :label="currentRate ? 'Manuellen Kurs aktualisieren' : 'Wechselkurs speichern'"
+            :disabled="busy || rateStatus !== 'ready'"
+          />
         </form>
-        <h3>Letzte Kurse für {{ rate.currency }}</h3>
-        <p v-if="!rates.length">Keine Kurse für diese Währung vorhanden.</p>
+        <h3>
+          Kurse für {{ rate.currency }} <template v-if="rate.date">bis {{ longDate(rate.date) }}</template>
+        </h3>
+        <p v-if="!rate.date">Wähle einen Kurstag.</p>
+        <p v-else-if="rateStatus === 'loading'" role="status">Kurse werden geladen …</p>
+        <div v-else-if="rateStatus === 'error'" role="alert">
+          Kurse konnten nicht geladen werden. <UButton variant="outline" @click="readRates()">Erneut laden</UButton>
+        </div>
+        <p v-else-if="!rates.length">Bis zu diesem Tag sind keine Kurse vorhanden.</p>
         <div v-for="item in rates.slice(0, 15)" :key="item.date + item.source" class="line">
           <div>
             {{ longDate(item.date) }}

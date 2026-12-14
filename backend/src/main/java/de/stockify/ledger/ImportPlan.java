@@ -13,14 +13,17 @@ import java.util.UUID;
 
 import static de.stockify.ledger.LedgerModels.*;
 
-record ImportPlan(List<EntryInput> entries, int duplicates, int conflicts, List<String> conflictReferences) {
+record ImportPlan(List<EntryInput> entries, int duplicates, int conflicts, List<String> conflictReferences,
+                  List<ImportConflict> differences) {
     static ImportPlan compare(Source source, Map<String, EntryInput> existing, Map<UUID, EntryInput> existingIds,
                               List<EntryInput> incoming) {
         Map<String, EntryInput> seenReferences = new HashMap<>(existing);
         Map<UUID, EntryInput> seenIds = new HashMap<>(existingIds);
+        List<ImportConflict> differences = new ArrayList<>();
         Set<String> conflicted = new LinkedHashSet<>();
         Set<UUID> conflictedIds = new HashSet<>();
-        for (EntryInput entry : incoming) {
+        for (int index = 0; index < incoming.size(); index++) {
+            EntryInput entry = incoming.get(index);
             String reference = entry.externalReference();
             UUID existingId = entry.existingEntryId();
             EntryInput byReference = seenReferences.putIfAbsent(reference, entry);
@@ -28,6 +31,7 @@ record ImportPlan(List<EntryInput> entries, int duplicates, int conflicts, List<
             boolean referenceConflict = byReference != null && !sameFinancialEntry(byReference, entry);
             boolean identityConflict = byId != null && !sameExportedEntry(byId, entry);
             if (referenceConflict || identityConflict) {
+                differences.add(new ImportConflict(index, identityConflict ? byId : byReference, entry));
                 conflicted.add(group(source, reference));
                 if (existingId != null) {
                     conflictedIds.add(existingId);
@@ -60,7 +64,7 @@ record ImportPlan(List<EntryInput> entries, int duplicates, int conflicts, List<
                 }
             }
         }
-        return new ImportPlan(List.copyOf(additions), duplicates, conflicts, List.copyOf(conflicted));
+        return new ImportPlan(List.copyOf(additions), duplicates, conflicts, List.copyOf(conflicted), List.copyOf(differences));
     }
 
     private static boolean sameExportedEntry(EntryInput stored, EntryInput incoming) {

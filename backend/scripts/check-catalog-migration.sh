@@ -622,6 +622,33 @@ BEGIN
                    pending_payload#>>'{transactions,1,externalReference}'='tr:pending'
             FROM import_batch WHERE filename='exact.csv');
 END $$;
+SQL
+  cat "$migrations"/V32__carry_forward_fx_rates.sql
+  cat <<'SQL'
+DO $$
+DECLARE
+    owner_uuid uuid := '00000000-0000-0000-0000-000000000001';
+    usd bigint := resolve_currency('USD');
+    manual bigint := resolve_source('MANUAL');
+BEGIN
+    -- The V29 fixture contains a USD quote of 150 on January 6.
+    INSERT INTO fx_rate(currency_id,rate_date,source_id,eur_per_unit,recorded_by)
+    VALUES (usd,'2024-01-07',manual,0.5,owner_uuid);
+    ASSERT NOT EXISTS (SELECT FROM eur_instrument_price
+        WHERE instrument_id='example' AND quote_date='2024-01-06' AND original_currency='USD');
+    INSERT INTO fx_rate(currency_id,rate_date,source_id,eur_per_unit,recorded_by) VALUES
+        (usd,'2022-01-01',manual,0.6,owner_uuid),
+        (usd,'2023-01-01',manual,0.8,owner_uuid),
+        (usd,'2023-01-01',resolve_source('EODHD.FX'),0.9,owner_uuid);
+    ASSERT (SELECT rate_date=DATE '2023-01-01' AND close_price=120 AND fx_source='MANUAL'
+        FROM eur_instrument_price
+        WHERE instrument_id='example' AND quote_date='2024-01-06' AND original_currency='USD');
+    INSERT INTO fx_rate(currency_id,rate_date,source_id,eur_per_unit,recorded_by)
+    VALUES (usd,'2024-01-06',resolve_source('EODHD.FX'),0.9,owner_uuid);
+    ASSERT (SELECT rate_date=DATE '2024-01-06' AND close_price=135
+        FROM eur_instrument_price
+        WHERE instrument_id='example' AND quote_date='2024-01-06' AND original_currency='USD');
+END $$;
 ROLLBACK;
 SQL
 } | run_psql

@@ -17,9 +17,31 @@ const settingsPage = computed(() => isSettingsPage(route.value.path))
 const workspacePath = ref<string>(pagePaths.home)
 const toast = useToast()
 const { catalog, loadCatalog, searchCatalog } = useInstrumentCatalog()
-const { backendStatus, initializeBackend, checkBackend, refreshBackend, resetPortfolio, serverSummary } = usePortfolio()
+const { stale, backendStatus, initializeBackend, checkBackend, refreshBackend, resetPortfolio, serverSummary } =
+  usePortfolio()
 const searchOpen = ref(false)
 const menuOpen = ref(false)
+const sidebar = useTemplateRef<HTMLElement>('sidebar')
+function closeNavigation() {
+  menuOpen.value = false
+  nextTick(() => document.querySelector<HTMLElement>('.mobile-menu')?.focus())
+}
+watch(menuOpen, async (open, _, cleanup) => {
+  if (!open) return
+  const desktop = window.matchMedia('(min-width:761px)')
+  const resize = () => {
+    if (desktop.matches) menuOpen.value = false
+  }
+  desktop.addEventListener('change', resize)
+  cleanup(() => desktop.removeEventListener('change', resize))
+  await nextTick()
+  if (!menuOpen.value) return
+  const active =
+    sidebar.value?.querySelector<HTMLElement>('.nav-item--active') ??
+    sidebar.value?.querySelector<HTMLElement>('.nav-item')
+  active?.focus({ preventScroll: true })
+  active?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+})
 const accountMenuOpen = ref(false)
 const search = ref('')
 const signingOut = ref(false)
@@ -116,6 +138,7 @@ function openSearch() {
 function handleShortcut(event: KeyboardEvent) {
   if (
     !settingsPage.value &&
+    !menuOpen.value &&
     backendStatus.value === 'ready' &&
     (event.metaKey || event.ctrlKey) &&
     event.key.toLowerCase() === 'k'
@@ -123,7 +146,22 @@ function handleShortcut(event: KeyboardEvent) {
     event.preventDefault()
     openSearch()
   }
-  if (event.key === 'Escape' && !accountMenuOpen.value) menuOpen.value = false
+  if (!menuOpen.value || accountMenuOpen.value || event.defaultPrevented) return
+  if (event.key === 'Escape') closeNavigation()
+  if (event.key === 'Tab' && sidebar.value) {
+    const focusable = [...sidebar.value.querySelectorAll<HTMLElement>('a[href],button:not(:disabled)')].filter(
+      (el) => el.offsetWidth,
+    )
+    const first = focusable.at(0),
+      last = focusable.at(-1)
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault()
+      last?.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first?.focus()
+    }
+  }
 }
 
 function checkVisibleBackend() {
@@ -190,7 +228,10 @@ onBeforeUnmount(() => {
 })
 watch(route, (to, from) => {
   if (isSettingsPage(to.path) && !isSettingsPage(from.path)) workspacePath.value = authReturnPath(from.fullPath)
-  menuOpen.value = false
+  if (menuOpen.value) {
+    menuOpen.value = false
+    nextTick(() => document.getElementById('main-content')?.focus())
+  }
   searchOpen.value = false
 })
 watch(backendStatus, (status) => {
@@ -200,9 +241,31 @@ watch(backendStatus, (status) => {
 
 <template>
   <div class="workspace">
-    <button v-if="menuOpen" class="nav-backdrop" aria-label="Menü schließen" @click="menuOpen = false" />
-    <aside id="workspace-navigation" class="sidebar" :class="{ 'sidebar--open': menuOpen }">
-      <NuxtLink class="brand" :to="pagePaths.home" aria-label="Stockify – Übersicht">
+    <div v-if="menuOpen" class="nav-backdrop" aria-hidden="true" @click="closeNavigation" />
+    <aside
+      ref="sidebar"
+      id="workspace-navigation"
+      :role="menuOpen ? 'dialog' : undefined"
+      :aria-modal="menuOpen || undefined"
+      aria-label="Navigation"
+      class="sidebar"
+      :class="{ 'sidebar--open': menuOpen }"
+    >
+      <UButton
+        v-if="menuOpen"
+        class="absolute top-5 right-2"
+        aria-label="Menü schließen"
+        variant="ghost"
+        color="neutral"
+        icon="i-lucide-x"
+        @click="closeNavigation"
+      />
+      <NuxtLink
+        class="brand"
+        :to="pagePaths.home"
+        @click="menuOpen && route.fullPath === pagePaths.home && closeNavigation()"
+        aria-label="Stockify – Übersicht"
+      >
         <span class="brand-mark"><UIcon name="i-lucide-chart-no-axes-combined" /></span>
         <span>Stockify</span>
       </NuxtLink>
@@ -222,6 +285,7 @@ watch(backendStatus, (status) => {
             :key="item.path"
             :to="item.path"
             class="nav-item"
+            @click="menuOpen && route.fullPath === item.path && closeNavigation()"
             :class="{ 'nav-item--active': isActive(item.path) }"
             :aria-current="isActive(item.path) ? 'page' : undefined"
           >
@@ -252,7 +316,7 @@ watch(backendStatus, (status) => {
       </div>
     </aside>
 
-    <div class="work-area">
+    <div class="work-area" :inert="menuOpen">
       <header class="topbar">
         <div class="topbar-start">
           <UButton
@@ -281,12 +345,28 @@ watch(backendStatus, (status) => {
             <UIcon name="i-lucide-search" /><span>Wertpapier suchen</span><kbd>⌘ K</kbd>
           </button>
           <div v-if="serverSummary" class="market-date" title="Stand der Depotbewertung in EUR">
-            <span /> {{ longDate(serverSummary.asOf) }}
+            <UIcon name="i-lucide-calendar-days" aria-hidden="true" /> {{ longDate(serverSummary.asOf) }}
           </div>
         </div>
       </header>
 
-      <main :key="`${auth.user.value?.id}-${auth.user.value?.role}`" class="main-content" id="main-content">
+      <main
+        :key="`${auth.user.value?.id}-${auth.user.value?.role}`"
+        class="main-content"
+        id="main-content"
+        tabindex="-1"
+      >
+        <UAlert
+          v-if="stale && !settingsPage"
+          role="status"
+          color="warning"
+          variant="subtle"
+          class="mb-4"
+          title="Depotdaten sind möglicherweise veraltet"
+          description="Die Verbindung ist unterbrochen. Wir versuchen es erneut. Prüfe vor dem erneuten Senden den Buchungsstand."
+        >
+          <template #actions><UButton size="sm" label="Erneut versuchen" @click="checkBackend" /></template
+        ></UAlert>
         <slot v-if="canShowPage" />
         <UAlert v-else-if="requiresCatalog && catalogFailed" color="error" title="Katalog konnte nicht geladen werden">
           <template #actions><UButton label="Erneut laden" @click="catalogRetry++" /></template>
@@ -299,7 +379,9 @@ watch(backendStatus, (status) => {
           title="Das Depot ist nicht erreichbar"
         >
           <template #description>
-            <p>Starte das Stockify-Backend, um dein Trade-Republic-Depot zu öffnen.</p>
+            <p>
+              Prüfe deine Verbindung und versuche es erneut. Wende dich bei anhaltenden Problemen an die Verwaltung.
+            </p>
             <UButton
               class="mt-2"
               size="sm"
@@ -414,13 +496,14 @@ watch(backendStatus, (status) => {
   margin-block: -12px;
 }
 .nav-title {
-  color: #788295;
+  color: var(--muted);
   padding: 0 11px 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.095em;
 }
 .nav-item {
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -569,12 +652,6 @@ watch(backendStatus, (status) => {
   white-space: nowrap;
   font-size: 12px;
 }
-.market-date span {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #2cb491;
-}
 .main-content {
   max-width: 1600px;
   margin: auto;
@@ -628,6 +705,8 @@ watch(backendStatus, (status) => {
     width: 230px;
   }
   .sidebar--open {
+    /* Make links focusable on the opening frame, before the slide finishes. */
+    transition-property: transform;
     visibility: visible;
     transform: translateX(0);
   }

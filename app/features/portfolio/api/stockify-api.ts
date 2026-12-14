@@ -75,7 +75,7 @@ export function stockifyApi(baseURL: string, activePortfolio?: () => string | un
   return {
     async transactionPage(query: EntryQuery, signal?: AbortSignal) {
       const page = await request('listTransactions', { path: portfolioPath(), query, signal })
-      return { total: page.total, items: page.items.map(fromEntry) }
+      return { total: page.total, netAmount: page.netAmount, items: page.items.map(fromEntry) }
     },
     async transactions(filters: EntryQuery = {}, signal?: AbortSignal) {
       const path = portfolioPath()
@@ -106,6 +106,9 @@ export function stockifyApi(baseURL: string, activePortfolio?: () => string | un
     },
     history(from: string, to: string, signal?: AbortSignal) {
       return request('getPortfolioHistory', { path: portfolioPath(), query: { from, to }, signal })
+    },
+    importStatus(id: string) {
+      return request('getImport', { path: { ...portfolioPath(), id } })
     },
     archiveUpload(file: File) {
       return request('createUpload', { path: portfolioPath(), query: { filename: file.name }, body: file })

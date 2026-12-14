@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { selectedInstruments } from '~/features/catalog/utils/sync-selection'
 import { pagePaths } from '~/shared/utils/page-paths'
 import { catalogClient } from '~/features/catalog/api/catalog'
 import { apiError } from '~/shared/api/http'
@@ -47,6 +48,9 @@ const visible = computed(() => {
   const staleDate = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10)
   return items.value.filter((row) => {
     if (filter.value === 'eligible' && !row.availableModes.includes(mode.value)) return false
+    if (filter.value === 'unavailable' && row.availableModes.includes(mode.value)) return false
+    if (filter.value === 'annual' && (row.kind !== 'STOCK' || row.latestAnnualReport)) return false
+    if (filter.value === 'quarterly' && (row.kind !== 'STOCK' || row.latestQuarterlyReport)) return false
     if (filter.value === 'missing' && row.latestQuote) return false
     if (filter.value === 'stale' && (!row.latestQuote || row.latestQuote.date >= staleDate)) return false
     return [row.name, row.symbol, row.isin, row.providerSymbol, row.secCik].some((value) =>
@@ -55,8 +59,10 @@ const visible = computed(() => {
   })
 })
 const visibleEligible = computed(() => visible.value.filter((row) => row.availableModes.includes(mode.value)))
-const visibleSelected = computed(() => visibleEligible.value.filter((row) => selected.value.has(row.id)).length)
-const order = computed(() => eligible.value.filter((row) => selected.value.has(row.id)).map((row) => row.id))
+const scope = computed(() => selectedInstruments(eligible.value, visibleEligible.value, selected.value))
+const order = computed(() => scope.value.all)
+const visibleOrder = computed(() => scope.value.visible)
+const visibleSelected = computed(() => visibleOrder.value.length)
 const busy = computed(() => starting.value || run.value?.state === 'RUNNING')
 const quota = computed(() => overview.value?.eodhd)
 const cost = computed(() =>
@@ -69,11 +75,13 @@ const insufficient = computed(() => cost.value > 0 && cost.value > (quota.value?
 const outcomes = computed(() => new Map(run.value?.outcomes.map((outcome) => [outcome.instrumentId, outcome])))
 const runIds = computed(() => new Set(run.value?.instrumentIds))
 const successCount = computed(() => run.value?.outcomes.filter((row) => row.state === 'SAVED').length ?? 0)
+const noDataCount = computed(() => run.value?.outcomes.filter((row) => row.state === 'NO_DATA').length ?? 0)
 const failedCount = computed(() => run.value?.outcomes.filter((row) => row.state === 'FAILED').length ?? 0)
 const currentName = computed(() => items.value.find((row) => row.id === run.value?.currentId)?.name)
 const runAmount = computed(() => run.value?.outcomes.reduce((total, row) => total + row.saved, 0) ?? 0)
 
 watch(mode, () => {
+  filter.value = 'all'
   selected.value = new Set()
 })
 
@@ -127,8 +135,21 @@ async function poll() {
   }
 }
 
+function calls(n: number) {
+  return `${n} ${n === 1 ? 'API-Aufruf' : 'API-Aufrufe'}`
+}
 async function start(ids: string[]) {
-  if (busy.value || !configured.value || !ids.length) return
+  if (busy.value || loading.value || insufficient.value || !configured.value || !ids.length) return
+  const hidden = ids.filter((id) => !scope.value.visibleIds.has(id)).length
+  const total = ids.length * cost.value
+  const available = quota.value?.callsRemaining ?? 0
+  if (hidden || total > available) {
+    const parts = [`${ids.length} ${ids.length === 1 ? 'Instrument' : 'Instrumente'} abrufen?`]
+    if (hidden) parts.push(`${hidden} davon außerhalb des Filters.`)
+    if (total) parts.push(`Bedarf: ${calls(total)}. Verfügbar: ${available}.`)
+    if (total > available) parts.push('Der Abruf stoppt am Tageslimit.')
+    if (!window.confirm(parts.join(' '))) return
+  }
   issue.value = ''
   starting.value = true
   try {
@@ -225,8 +246,9 @@ onBeforeUnmount(() => {
           aria-label="Fortschritt des Datenabrufs"
         />
         <p role="status">
-          {{ run.outcomes.length }} von {{ run.instrumentIds.length }} bearbeitet · {{ successCount }} mit Daten ·
-          {{ failedCount }} fehlgeschlagen<span v-if="runAmount">
+          {{ run.outcomes.length }} von {{ run.instrumentIds.length }} bearbeitet · {{ successCount }} gespeichert ·
+          {{ noDataCount }} ohne Daten · {{ failedCount }} fehlgeschlagen ·
+          {{ run.instrumentIds.length - run.outcomes.length }} offen<span v-if="runAmount">
             · {{ runAmount }} {{ run.mode === 'PRICES' ? 'Kurse' : 'Berichte' }} gespeichert</span
           ><span v-if="run.waitingUntil">
             · Minutenlimit, wartet bis {{ dateTime.format(new Date(run.waitingUntil)) }}</span
@@ -250,8 +272,15 @@ onBeforeUnmount(() => {
             <select v-model="filter">
               <option value="all">Alle Instrumente</option>
               <option value="eligible">Für diesen Abruf zugeordnet</option>
-              <option value="missing">Ohne gespeicherten Kurs</option>
-              <option value="stale">Letzter Kurs älter als 7 Tage</option>
+              <option value="unavailable">Nicht abrufbar</option>
+              <template v-if="mode === 'PRICES'"
+                ><option value="missing">Ohne gespeicherten Kurs</option>
+                <option value="stale">Letzter Kurs älter als 7 Tage</option></template
+              >
+              <template v-else
+                ><option value="annual">Aktien ohne Jahresbericht</option>
+                <option v-if="mode === 'SEC_REPORTS'" value="quarterly">Aktien ohne Quartalsbericht</option></template
+              >
             </select>
           </label>
           <label class="search-field"
@@ -261,14 +290,17 @@ onBeforeUnmount(() => {
         </div>
         <div class="selection-bar">
           <div>
-            <p>
-              <strong>{{ order.length }} ausgewählt</strong> · {{ visible.length }} angezeigt ·
-              {{ eligible.length }} abrufbar
+            <p role="status">
+              <strong>{{ order.length }} ausgewählt</strong> · {{ visibleSelected }} im Filter
+              <strong v-if="order.length > visibleSelected" class="text-amber-800">
+                · {{ order.length - visibleSelected }} außerhalb des Filters</strong
+              >
             </p>
+            <p class="text-muted">{{ visible.length }} angezeigt · {{ visibleEligible.length }} davon abrufbar</p>
             <p v-if="cost && quota" class="text-muted">
               EODHD in Stockify: {{ quota.callsRemaining }} von {{ quota.dailyCalls }} API-Aufrufen übrig ·
               {{ quota.requestsPerMinute }} HTTP-Anfragen pro Minute
-              <span v-if="estimate"> · Auswahl kostet {{ estimate }} API-Aufrufe</span>
+              <span v-if="estimate"> · Auswahl benötigt {{ calls(estimate) }}</span>
             </p>
             <p v-if="cost && quota" class="text-muted">
               Tageskontingent erneuert sich {{ dateTime.format(new Date(quota.resetsAt)) }}.
@@ -283,7 +315,8 @@ onBeforeUnmount(() => {
               Das Tageskontingent reicht für keinen weiteren Abruf dieser Art.
             </p>
             <p v-else-if="cost && quota && estimate > quota.callsRemaining" class="text-muted">
-              Die Auswahl übersteigt das Tageskontingent. Der Abruf stoppt am Limit.
+              Das Kontingent reicht für höchstens {{ Math.floor(quota.callsRemaining / cost) }} von
+              {{ order.length }} Instrumenten. Der Abruf stoppt am Limit.
             </p>
             <p v-else-if="mode === 'SEC_REPORTS'" class="text-muted">
               Stockify verwendet die bisherige SEC-CIK oder sucht beim US-Ticker nach der CIK.
@@ -292,13 +325,37 @@ onBeforeUnmount(() => {
               Der EODHD-Token benötigt Zugriff auf Fundamentaldaten.
             </p>
           </div>
-          <UButton
-            icon="i-lucide-download"
-            :loading="starting"
-            :disabled="busy || loading || !configured || insufficient || !order.length"
-            @click="start(order)"
-            >Auswahl abrufen</UButton
-          >
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            <UButton
+              v-if="order.length"
+              color="neutral"
+              variant="ghost"
+              :disabled="busy"
+              @click="selected = new Set<string>()"
+              >Auswahl löschen</UButton
+            >
+            <UButton
+              v-if="order.length > visibleSelected && visibleSelected"
+              :disabled="busy || loading || !configured || insufficient"
+              @click="start(visibleOrder)"
+            >
+              Nur {{ visibleSelected }} im Filter abrufen{{
+                cost ? ' · ' + calls(cost * visibleSelected) : ''
+              }}</UButton
+            >
+            <UButton
+              icon="i-lucide-download"
+              :variant="order.length > visibleSelected ? 'outline' : 'solid'"
+              :loading="starting"
+              :disabled="busy || loading || !configured || insufficient || !order.length"
+              @click="start(order)"
+              >{{
+                order.length
+                  ? order.length + (order.length === 1 ? ' Instrument' : ' Instrumente') + ' abrufen'
+                  : 'Auswahl abrufen'
+              }}</UButton
+            >
+          </div>
         </div>
         <div
           v-if="visible.length"

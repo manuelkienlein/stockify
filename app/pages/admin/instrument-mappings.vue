@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pagePaths } from '~/shared/utils/page-paths'
 import { catalogClient, type Identifier } from '~/features/catalog/api/catalog'
 import { apiError } from '~/shared/api/http'
 import { instrumentApi } from '~/features/catalog/api/instruments'
@@ -9,6 +10,7 @@ const assets = ref<Asset[]>([])
 const openItems = ref<Identifier[]>([])
 const issues = reactive({ instruments: '', identifiers: '', action: '' })
 const loading = ref(false)
+const matches = (item: Identifier) => assets.value.filter((a) => !item.isin || a.isin === item.isin)
 const selected = reactive<Record<string, string>>({})
 const keyFor = (item: Identifier) => JSON.stringify([item.source, item.brokerId, item.isin, item.name])
 async function refresh() {
@@ -57,15 +59,32 @@ onMounted(refresh)
       <h2>Offene Instrumentenzuordnungen aus Importen</h2>
       <div v-for="item in openItems" :key="keyFor(item)" class="flex flex-wrap gap-2 items-center">
         <span>{{ item.source }} · {{ item.name }} · {{ item.isin || item.brokerId }}</span>
-        <select v-model="selected[keyFor(item)]" aria-label="Kataloginstrument">
-          <option v-for="a in assets.filter((a) => !item.isin || a.isin === item.isin)" :key="a.id" :value="a.id">
-            {{ a.name }}
-          </option>
-        </select>
+        <template v-if="matches(item).length">
+          <select
+            v-model="selected[keyFor(item)]"
+            class="max-w-full"
+            :aria-label="'Kataloginstrument für ' + item.name"
+          >
+            <option :value="undefined" disabled>Instrument wählen</option>
+            <option v-for="a in matches(item)" :key="a.id" :value="a.id">
+              {{ a.name }} · {{ a.isin || a.symbol || a.id }}
+            </option>
+          </select>
+          <UButton
+            :disabled="!selected[keyFor(item)]"
+            @click="run(() => api('createIdentifierMapping', { path: { id: selected[keyFor(item)]! }, body: item }))"
+            >Zuordnen</UButton
+          >
+        </template>
+        <span v-else-if="!loading && !issues.instruments">Kein passendes Instrument im Katalog.</span>
         <UButton
-          :disabled="!selected[keyFor(item)]"
-          @click="run(() => api('createIdentifierMapping', { path: { id: selected[keyFor(item)]! }, body: item }))"
-          >Zuordnen</UButton
+          v-if="!loading && !issues.instruments && (!item.isin || !matches(item).length)"
+          variant="outline"
+          :to="{
+            path: pagePaths.newInstrument,
+            query: { from: 'mapping', name: item.name, isin: item.isin || undefined },
+          }"
+          >Instrument anlegen</UButton
         >
       </div>
     </section>

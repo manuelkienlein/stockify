@@ -19,6 +19,9 @@ import static de.stockify.portfolio.PortfolioViews.*;
 import static java.math.BigDecimal.ZERO;
 
 final class PortfolioEngine {
+    static final String STALE_FX_RATE = "STALE_FX_RATE";
+    static final String STALE_MARKET_PRICE = "STALE_MARKET_PRICE";
+    private static final int WARNING_AFTER_DAYS = 4;
     private static final MathContext DIVISION = MathContext.DECIMAL128;
     private static final EnumSet<BookingType> TRADES = EnumSet.of(BookingType.BUY, BookingType.SELL);
     private static final Comparator<Entry> CHRONOLOGICAL = Comparator.comparing(Entry::date)
@@ -239,6 +242,12 @@ final class PortfolioEngine {
                         !holding.basisUncertain, null);
             }
 
+            if (usesStalePrice(last, asOf)) {
+                warnings.add(new Warning(STALE_MARKET_PRICE, null, instrument.id(), asOf, quantity));
+            }
+            if (usesStaleFx(last)) {
+                warnings.add(new Warning(STALE_FX_RATE, null, instrument.id(), asOf, quantity));
+            }
             BigDecimal value = last.price().multiply(holding.quantity);
             BigDecimal cost = holding.cost();
             return new Position(instrument.id(), instrument.symbol(), instrument.name(), instrument.kind(), quantity,
@@ -251,7 +260,15 @@ final class PortfolioEngine {
             if (holding != null) holding.marketMark = quote.valuation();
         }
 
-        BigDecimal marketValue(LocalDate date, LocalDate oldestQuote, Map<String, Warning> priceWarnings) {
+        private static boolean usesStalePrice(Valuation mark, LocalDate day) {
+            return mark.date().isBefore(day.minusDays(WARNING_AFTER_DAYS));
+        }
+
+        private static boolean usesStaleFx(Valuation mark) {
+            return mark.fx() != null && mark.fx().rateDate().isBefore(mark.date().minusDays(WARNING_AFTER_DAYS));
+        }
+
+        BigDecimal marketValue(LocalDate date, Map<String, Warning> priceWarnings) {
             BigDecimal value = ZERO;
             boolean complete = true;
             for (Holding holding : holdings.values()) {
@@ -261,14 +278,22 @@ final class PortfolioEngine {
                 }
                 if (holding.quantity.signum() == 0) continue;
                 Valuation mark = holding.marketMark;
-                if (mark == null || mark.date().isBefore(oldestQuote)) {
+                String id = holding.instrument.id();
+                if (mark == null) {
                     complete = false;
-                    String id = holding.instrument.id();
-                    String code = mark == null ? "MISSING_MARKET_PRICE" : "STALE_MARKET_PRICE";
-                    priceWarnings.putIfAbsent(code + ':' + id, new Warning(code, null, id, date, holding.quantity));
-                } else {
-                    value = value.add(mark.price().multiply(holding.quantity));
+                    priceWarnings.computeIfAbsent("MISSING_MARKET_PRICE:" + id,
+                            key -> new Warning("MISSING_MARKET_PRICE", null, id, date, holding.quantity));
+                    continue;
                 }
+                if (usesStalePrice(mark, date)) {
+                    priceWarnings.computeIfAbsent(STALE_MARKET_PRICE + ':' + id,
+                            key -> new Warning(STALE_MARKET_PRICE, null, id, date, holding.quantity));
+                }
+                if (usesStaleFx(mark)) {
+                    priceWarnings.computeIfAbsent(STALE_FX_RATE + ':' + id,
+                            key -> new Warning(STALE_FX_RATE, null, id, date, holding.quantity));
+                }
+                value = value.add(mark.price().multiply(holding.quantity));
             }
             return complete ? value : null;
         }

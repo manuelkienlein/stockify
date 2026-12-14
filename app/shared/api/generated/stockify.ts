@@ -35,6 +35,8 @@ export type AnnualComparison = {
   netContributions: Decimal
   priceProfit: Decimal | null
   returnPct: Decimal | null
+  staleFx: boolean
+  staleMarketPrice: boolean
   taxPaid: Decimal
   taxRefunded: Decimal
   through: LocalDate
@@ -197,6 +199,7 @@ export type EntryInput = {
 export type EntryPage = {
   items: Array<Entry>
   limit: number
+  netAmount: Decimal
   offset: number
   total: number
 }
@@ -349,6 +352,12 @@ export type ImportBatch = {
   status: string
 }
 
+export type ImportConflict = {
+  incoming: EntryInput
+  inputIndex: number
+  previous: EntryInput
+}
+
 export type ImportInput = {
   filename: string
   instruments?: Array<InstrumentInput> | null
@@ -374,6 +383,7 @@ export type ImportResult = {
   batchId: UUID | null
   conflictReferences: Array<string>
   conflicts: number
+  differences: Array<ImportConflict>
   duplicates: number
   pending: number
   pendingId: UUID | null
@@ -557,8 +567,10 @@ export type PasswordChange = {
 }
 
 export type PendingSummary = {
+  bookings: number
   filename: string
   id: UUID
+  unresolved: number
 }
 
 export type PeriodKey = {
@@ -1096,7 +1108,7 @@ export interface ApiRequests {
   createSession: { path?: never; query?: never; body: Credentials }
   deleteSession: { path?: never; query?: never; body?: never }
   getSession: { path?: never; query?: never; body?: never }
-  listUsers: { path?: never; query?: { limit?: number; offset?: number }; body?: never }
+  listUsers: { path?: never; query?: { q?: string; role?: Role; limit?: number; offset?: number }; body?: never }
   createUser: { path?: never; query?: never; body: UserCreation }
   getCurrentUser: { path?: never; query?: never; body?: never }
   listAccessTokens: { path?: never; query?: never; body?: never }

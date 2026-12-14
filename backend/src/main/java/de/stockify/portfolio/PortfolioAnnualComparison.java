@@ -24,14 +24,13 @@ final class PortfolioAnnualComparison {
         var entries = PortfolioEngine.through(ledger, asOf);
         if (entries.isEmpty()) return List.of();
 
-        var quotesByYear = new HashMap<Integer, List<PortfolioHistory.Quote>>();
-        for (var quote : quotes) {
-            LocalDate date = quote.valuation().date();
-            int year = date.getYear();
-            quotesByYear.computeIfAbsent(year, ignored -> new ArrayList<>()).add(quote);
-            if (!date.isBefore(openingDate(year + 1).minusDays(PortfolioHistory.MAX_QUOTE_AGE_DAYS))) {
-                quotesByYear.computeIfAbsent(year + 1, ignored -> new ArrayList<>()).add(quote);
-            }
+        var orderedQuotes = PortfolioHistory.orderedQuotes(quotes);
+        var latest = new HashMap<String, PortfolioHistory.Quote>();
+        int nextQuote = 0;
+        int firstYear = entries.getFirst().date().getYear();
+        while (nextQuote < orderedQuotes.size() && orderedQuotes.get(nextQuote).date().getYear() < firstYear) {
+            var quote = orderedQuotes.get(nextQuote++);
+            latest.put(quote.instrumentId(), quote);
         }
 
         var bookingsByYear = new HashMap<Integer, YearBookings>();
@@ -40,12 +39,17 @@ final class PortfolioAnnualComparison {
         }
 
         var years = new ArrayList<AnnualComparison>();
-        int firstYear = entries.getFirst().date().getYear();
-        for (int year = asOf.getYear(); year >= firstYear; year--) {
+        for (int year = firstYear; year <= asOf.getYear(); year++) {
             var yearEnd = LocalDate.of(year, 12, 31);
             var through = year == asOf.getYear() ? asOf : yearEnd;
-            var history = PortfolioHistory.calculate(openingDate(year), through, entries,
-                    quotesByYear.getOrDefault(year, List.of()));
+            // Keep the original quote date. History replays the ledger, including any intervening splits.
+            var yearQuotes = new ArrayList<>(latest.values());
+            while (nextQuote < orderedQuotes.size() && !orderedQuotes.get(nextQuote).date().isAfter(through)) {
+                var quote = orderedQuotes.get(nextQuote++);
+                yearQuotes.add(quote);
+                latest.put(quote.instrumentId(), quote);
+            }
+            var history = PortfolioHistory.calculate(openingDate(year), through, entries, yearQuotes);
             var statistics = history.statistics();
             BigDecimal opening = statistics.openingValue();
             BigDecimal closing = statistics.closingValue();
@@ -59,9 +63,11 @@ final class PortfolioAnnualComparison {
                     : closingMarket.subtract(openingMarket).add(bookings.grossTradeCash);
             years.add(new AnnualComparison(year, through, through.equals(yearEnd), closing, change, changePct,
                     statistics.returnPct(), statistics.netFlows(), bookings.taxPaid, bookings.taxRefunded,
-                    bookings.deposits, bookings.withdrawals, priceProfit));
+                    bookings.deposits, bookings.withdrawals, priceProfit,
+                    history.warnings().stream().anyMatch(warning -> PortfolioEngine.STALE_FX_RATE.equals(warning.code())),
+                    history.warnings().stream().anyMatch(warning -> PortfolioEngine.STALE_MARKET_PRICE.equals(warning.code()))));
         }
-        return List.copyOf(years);
+        return List.copyOf(years.reversed());
     }
 
     private static final class YearBookings {

@@ -2,7 +2,7 @@
 
 ## Funktionen
 
-- **Übersicht** mit Depotwert, Nettoeinzahlungen, Cash, Vermögensverlauf und Allokation.
+- **Übersicht** mit Depotwert, Ertrag seit Beginn und Verrechnungskonto. Die Nettoeinzahlungen stehen beim Ertrag. Der gewählte Zeitraum lässt sich in die Performance-Ansicht übernehmen.
 - **Positionen** mit Stückzahl, FIFO-Einstand, Marktwert und Gewicht. Das Ergebnis je Wertpapier enthält realisierte und unrealisierte Beträge, Dividenden, Steuern und sonstige Kosten. Geschlossene Positionen bleiben auswertbar.
 - **Transaktionen** mit manueller Eingabe, Suche, Filtern, CSV-Export und Importvorschau. Stockify erkennt Trade-Republic- und Stockify-Exporte.
 - **Performance** mit gebuchter Cash-Entwicklung und, soweit Kursdaten vorliegen, zeitgewichteter Rendite und Drawdown.
@@ -37,9 +37,15 @@ Unter **Einstellungen → Admin → Benutzer** können Admins Konten anlegen, E-
 
 Quarkus liefert Depotwerte, Positionen, FIFO-Ergebnisse und Kauflose aus PostgreSQL. Fehlende Anfangsbestände werden bei der Bewertung und im Steuerbereich kenntlich gemacht. Research zeigt gespeicherte Kursreihen in ihrer Währung sowie historische Unternehmenskennzahlen. Die Depotbewertung verwendet direkte oder umgerechnete EUR-Kurse und weist Quelle und Stichtag je Position aus.
 
-In Research und der Watchlist vergleicht **1 Tag** den angezeigten Schlusskurs mit dem vorherigen verfügbaren Schlusskurs derselben Währung. Das Kursdatum steht direkt unter dem Preis. Ein Strich bedeutet, dass der Vergleichskurs fehlt oder ein Aktiensplit zwischen den Kursdaten liegt.
+In Research und der Watchlist vergleicht **Zum Vorkurs** den angezeigten Schlusskurs mit dem vorherigen verfügbaren Schlusskurs derselben Währung. Das Kursdatum steht direkt unter dem Preis. Ein Strich bedeutet, dass der Vergleichskurs fehlt oder ein Aktiensplit zwischen den Kursdaten liegt.
 
-Übersicht, Performance und Jahresberichte zeigen den gebuchten Cash-Saldo und die Nettoeinzahlungen. Mit historischen EUR-Kursen kommt der Depotwert hinzu. Bewertungslücken bleiben sichtbar. Für Administratoren öffnet **Kurs eintragen** auf der Bearbeitungsseite eines Kataloginstruments die manuelle Erfassung von Datum, optionaler Uhrzeit, Kurs und Währung. Mit Quarkus wird der Kurs in PostgreSQL gespeichert.
+Unter **Jahresberichte** öffnet ein Klick auf die Jahreszahl den Bericht auf einer eigenen Seite. Den Link (z. B. `/analytics/annual-reports/2025`) kannst du als Lesezeichen speichern. Im Bericht kannst du das Jahr wechseln, den Bericht drucken oder über **Zum Jahresvergleich** zurückkehren.
+
+Übersicht, Performance und Jahresberichte zeigen den Saldo des Verrechnungskontos und die Nettoeinzahlungen. Für den Depotwert gilt der letzte am jeweiligen Tag verfügbare Wertpapierkurs. Nach mehr als vier Kalendertagen erscheint ein Hinweis. Klappe ihn auf, um die betroffenen Positionen zu sehen. Bis ein neuer Kurs vorliegt, kann der Verlauf deshalb flach aussehen.
+
+Fehlt für eine Position noch jeder Kurs oder ist der Bestand unklar, bleibt der Tag im Diagramm leer. Ohne Ein- oder Auszahlung in der Lücke setzt Stockify die Rendite vom letzten bekannten Depotwert aus fort. Fehlt die Berechnungsgrundlage, zeigt die Ansicht, wann Rendite und Drawdown neu beginnen. Für die Volatilität zählen nur vollständige Kalendermonate.
+
+Für Administratoren öffnet **Kurs eintragen** auf der Bearbeitungsseite eines Kataloginstruments die manuelle Erfassung von Datum, optionaler Uhrzeit, Kurs und Währung. Mit Quarkus wird der Kurs in PostgreSQL gespeichert.
 
 Der angebundene EODHD-Gratis-Tarif eignet sich zum Einstieg mit Tageskursen für bis zu ein Jahr und 20 API-Aufrufen pro Tag. Den optionalen Abgleich sowie Backup und Wiederherstellung beschreibt das [Backend-README](../backend/README.md). [EODHD-Tarife](https://eodhd.com/pricing/)
 
@@ -54,7 +60,7 @@ Unter **Transaktionen** siehst du den Bestand vor und nach dem Split. Prüfe den
 ## Fremdwährungen
 
 - Bei der manuellen Buchung wählst du die Abrechnungswährung. Gib Betrag, Stückpreis und Gebühren in dieser Währung ein. Den Kurs übernimmst du aus der Abrechnung. Bei 0,92 EUR je USD ergeben 100 USD einen Bruttobetrag von 92 EUR. Das Verrechnungskonto bleibt in EUR.
-- Für die Depotbewertung erfasst ein Admin unter **Splits & Wechselkurse** die Anzahl EUR je Einheit der Fremdwährung. Für britische Pence wählst du GBX. Ein Kurs darf am Tag der Wertpapiernotierung bis zu vier Kalendertage alt sein. Bei gleichem Kurstag hat die direkte EUR-Notierung Vorrang.
+- Für die Depotbewertung erfasst ein Admin unter **Splits & Wechselkurse** die Anzahl EUR je Einheit der Fremdwährung. Für britische Pence wählst du GBX. Für jede Wertpapiernotierung gilt der letzte Wechselkurs vom selben Tag oder davor. Ist er älter als vier Kalendertage, zeigt Stockify einen Hinweis und berechnet den Depotwert weiter. Ein späterer Wechselkurs wird nie rückwirkend für frühere Handelstage verwendet. Bei gleichem Kurstag hat die direkte EUR-Notierung Vorrang.
 - Unter **Positionen** siehst du zur Umrechnung den Originalkurs und die Quelle des Wechselkurses. Eine Marktkurskorrektur kann historische Depotwerte ändern. Die abgerechneten EUR-Beträge bleiben erhalten.
 - Der CSV-Import und -Export verwendet EUR-Buchungen. Für eine vollständige Sicherung einschließlich Originalbeträgen, Abrechnungskursen und Splitverknüpfungen verwende das [PostgreSQL-Backup](../backend/README.md#backup-und-wiederherstellung).
 
@@ -80,13 +86,15 @@ Bei gleicher Handelswährung zählt der jüngste verfügbare Handelstag bis zum 
 
 ## Trade Republic regelmäßig importieren
 
-Unter **Transaktionen → CSV importieren** den unveränderten Export auswählen, die Vorschau prüfen und neue Buchungen übernehmen. Auch überlappende Exporte lassen sich wiederholt einlesen. Die Buchungsreferenz bestimmt, ob eine Buchung bereits vorhanden ist. Abweichende Buchungen mit einer bekannten Referenz meldet die Vorschau als Konflikt.
+Unter **Transaktionen → CSV importieren** den unveränderten Export auswählen, die Vorschau prüfen und neue Buchungen übernehmen. Auch überlappende Exporte lassen sich wiederholt einlesen. Die Buchungsreferenz bestimmt, ob eine Buchung bereits vorhanden ist. Bei Konflikten zeigt die Vorschau die Dateizeile und die abweichenden Werte. Zugehörige Steuerbuchungen werden ebenfalls ausgelassen.
+
+Falls die Bestätigung nach dem Speichern der Originaldatei ausbleibt, wähle im offenen Dialog **Buchungsstand prüfen**. Ist die Datei nur archiviert, erscheint die aktualisierte Vorschau. **Fehlende Buchungen übernehmen** verwendet dasselbe Original. Bei einem bereits abgeschlossenen oder vorgemerkten Import siehst du das Ergebnis.
 
 Fehlt ein Instrument, speichert der Import die betroffenen Buchungen samt zugehöriger Steuerzeile zur Zuordnung. Bekannte Vorgänge werden direkt verarbeitet. Admins können das Instrument anlegen oder zuordnen. Anschließend lässt sich der vorgemerkte Teil unter **Transaktionen → Import fortsetzen** ohne erneuten Upload verbuchen.
 
 Quarkus prüft die Importvorschau und speichert die normalisierten Buchungen in PostgreSQL. Du kannst sowohl den Brokerexport als auch eine aus Stockify exportierte Transaktionsdatei einlesen. Unterstützt sind EUR-Zahlungen, Aktien-, Fonds- und Kryptohandel, Dividenden, Zinsen, Gebühren, Steuerabzüge, Steuererstattungen und Stückzahländerungen durch Splits.
 
-**CSV exportieren** erzeugt `stockify-transactions.csv` für alle Buchungen des aktuellen Filters. Sie verwendet englische Spaltennamen, ein Komma als Trennzeichen und den Dezimalpunkt. Die Buchungs-IDs ermöglichen den Abgleich beim Reimport ins selbe Depot. Prüfe bei alten Exporten manuell erfasste Buchungen ohne Referenz in der Vorschau. Deren Identität lässt sich nur mit einer ursprünglichen Buchungs-ID eindeutig feststellen.
+Der Export im Transaktionsbuch erzeugt `stockify-transactions.csv` für alle Buchungen des aktuellen Filters. Trefferzahl und Nettosumme gelten ebenfalls über alle Seiten. Die Datei verwendet englische Spaltennamen, ein Komma als Trennzeichen und den Dezimalpunkt. Die Buchungs-IDs ermöglichen den Abgleich beim Reimport ins selbe Depot. Prüfe bei alten Exporten manuell erfasste Buchungen ohne Referenz in der Vorschau. Deren Identität lässt sich nur mit einer ursprünglichen Buchungs-ID eindeutig feststellen.
 
 Stockify liest die Datei im Browser und sendet die erkannten Buchungen zur Vorschau ans Backend. Erst beim Bestätigen lädt es die vollständige Originaldatei ins private Depot hoch. Angaben wie IBAN und Verwendungszweck bleiben dadurch in der Originaldatei enthalten. Nuxt stellt nur `public-assets/` statisch bereit. Private Brokerexporte gehören außerhalb der statisch bereitgestellten Dateien.
 
@@ -110,7 +118,7 @@ DE0000000001,2025-01-03,EUR,101.375
 
 Die ISIN im Beispiel ist fiktiv. Ohne ISIN kannst du die Spalte `symbol` verwenden, wenn das Symbol im Zielkatalog eindeutig ist. Mit `source` kannst du verschiedene Anbieter trennen. Fehlt die Quelle, verwendet Stockify `CSV`. Die [Kursvorlage](../public-assets/prices.csv) enthält auch die optionalen Spalten.
 
-1. Wähle **Importieren** und lade eine CSV oder ein ZIP hoch. Stockify erkennt einzelne CSVs anhand ihrer Spalten.
+1. Wähle **Marktdaten importieren** und lade eine CSV oder ein ZIP hoch. Stockify erkennt einzelne CSVs anhand ihrer Spalten.
 2. **Datei prüfen** zeigt je Datenart, wie viele Zeilen neu sind, leere Stammdatenfelder ergänzen oder übersprungen werden. Bereits vorhandene Kurse und Berichte bleiben auch bei abweichenden Werten erhalten.
 3. Bestätige den Import in der Vorschau. Die Schaltfläche zeigt die Anzahl der neuen und ergänzten Zeilen. Bei unbekannten Instrumenten, mehrdeutigen Symbolen oder widersprüchlichen Splitverhältnissen wird die gesamte Lieferung zurückgewiesen. Splits lösen keine Depotbuchung aus.
 

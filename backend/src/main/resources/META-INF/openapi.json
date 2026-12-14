@@ -1909,7 +1909,7 @@
         "operationId": "getPortfolioHistory",
         "tags": ["Portfolio analytics"],
         "summary": "Calculate a daily portfolio history from stored EUR closing prices and ledger bookings",
-        "description": "The dates are inclusive. Quotes may carry forward for up to four calendar days. Missing valuations interrupt the period's return and drawdown series.",
+        "description": "Dates are inclusive. The last security quote on or before each day and the last FX rate on or before that quote remain usable regardless of age. Missing days stay null. The return index bridges a gap without external flows when a baseline exists. Otherwise RETURN_RESTART marks a new segment and full-period return and drawdown are null. Volatility uses complete months only.",
         "security": [{"session": []}, {"accessToken": []}],
         "parameters": [
           {
@@ -2631,6 +2631,8 @@
         "description": "Administrator access required.",
         "security": [{"session": []}, {"accessToken": []}],
         "parameters": [
+          {"name": "q", "in": "query", "description": "Case-insensitive email substring.", "schema": {"type": "string", "maxLength": 320}},
+          {"name": "role", "in": "query", "schema": {"$ref": "#/components/schemas/Role"}},
           {
             "name": "limit",
             "in": "query",
@@ -2993,7 +2995,9 @@
           "taxRefunded": {"$ref": "#/components/schemas/Decimal"},
           "deposits": {"$ref": "#/components/schemas/Decimal"},
           "withdrawals": {"$ref": "#/components/schemas/Decimal"},
-          "priceProfit": {"anyOf": [{"$ref": "#/components/schemas/Decimal"}, {"type": "null"}]}
+          "priceProfit": {"anyOf": [{"$ref": "#/components/schemas/Decimal"}, {"type": "null"}]},
+          "staleFx": {"type": "boolean", "description": "At least one valuation in the period used an FX rate more than four calendar days older than the security quote."},
+          "staleMarketPrice": {"type": "boolean", "description": "At least one valuation used a security price older than four calendar days."}
         },
         "required": [
           "year",
@@ -3008,7 +3012,9 @@
           "taxRefunded",
           "deposits",
           "withdrawals",
-          "priceProfit"
+          "priceProfit",
+          "staleFx",
+          "staleMarketPrice"
         ]
       },
       "AnnualReport": {
@@ -3288,12 +3294,13 @@
       "EntryPage": {
         "type": "object",
         "properties": {
+          "netAmount": {"$ref": "#/components/schemas/Decimal", "description": "Signed cash flow in EUR over all filtered entries, before pagination."},
           "items": {"type": "array", "items": {"$ref": "#/components/schemas/Entry"}},
           "total": {"type": "integer", "format": "int64"},
           "limit": {"type": "integer", "format": "int32"},
           "offset": {"type": "integer", "format": "int32"}
         },
-        "required": ["items", "total", "limit", "offset"]
+        "required": ["items", "netAmount", "total", "limit", "offset"]
       },
       "Exchange": {
         "type": "object",
@@ -3569,6 +3576,15 @@
         "properties": {"provider": {"$ref": "#/components/schemas/Provider"}, "cik": {"type": ["string", "null"]}},
         "required": ["provider"]
       },
+      "ImportConflict": {
+        "type": "object",
+        "properties": {
+          "inputIndex": {"type": "integer", "minimum": 0, "description": "Zero-based index in the submitted transactions."},
+          "previous": {"$ref": "#/components/schemas/EntryInput"},
+          "incoming": {"$ref": "#/components/schemas/EntryInput"}
+        },
+        "required": ["inputIndex", "previous", "incoming"]
+      },
       "ImportResult": {
         "type": "object",
         "properties": {
@@ -3576,11 +3592,12 @@
           "duplicates": {"type": "integer", "format": "int32"},
           "conflicts": {"type": "integer", "format": "int32"},
           "batchId": {"anyOf": [{"$ref": "#/components/schemas/UUID"}, {"type": "null"}]},
+          "differences": {"type": "array", "items": {"$ref": "#/components/schemas/ImportConflict"}, "description": "Direct conflicts against an earlier booking or input row. Related skipped rows are counted in conflicts."},
           "conflictReferences": {"type": "array", "items": {"type": "string"}},
           "pending": {"type": "integer", "format": "int32"},
           "pendingId": {"anyOf": [{"$ref": "#/components/schemas/UUID"}, {"type": "null"}]}
         },
-        "required": ["added", "duplicates", "conflicts", "batchId", "conflictReferences", "pending", "pendingId"]
+        "required": ["added", "duplicates", "conflicts", "batchId", "conflictReferences", "differences", "pending", "pendingId"]
       },
       "ImportSelection": {
         "type": "object",
@@ -3844,8 +3861,13 @@
       },
       "PendingSummary": {
         "type": "object",
-        "properties": {"id": {"$ref": "#/components/schemas/UUID"}, "filename": {"type": "string"}},
-        "required": ["id", "filename"]
+        "properties": {
+          "id": {"$ref": "#/components/schemas/UUID"},
+          "filename": {"type": "string"},
+          "bookings": {"type": "integer"},
+          "unresolved": {"type": "integer"}
+        },
+        "required": ["id", "filename", "bookings", "unresolved"]
       },
       "PeriodKey": {
         "type": "object",
@@ -4310,6 +4332,7 @@
       "VoidRequest": {"type": "object", "properties": {"reason": {"type": ["string", "null"], "maxLength": 500}}},
       "Warning": {
         "type": "object",
+        "description": "STALE_MARKET_PRICE and STALE_FX_RATE flag security prices and FX rates older than four calendar days without invalidating the valuation. History reports the first affected day per instrument. RETURN_RESTART marks the first return of a new segment after the previous basis was lost.",
         "properties": {
           "code": {"type": "string"},
           "transactionId": {"anyOf": [{"$ref": "#/components/schemas/UUID"}, {"type": "null"}]},

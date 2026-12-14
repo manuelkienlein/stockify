@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { pagePaths } from '~/shared/utils/page-paths'
 import type { EChartsOption } from 'echarts'
+import { bookingAmount } from '~/features/portfolio/utils/display'
 import { transactionLabels } from '~/shared/domain/portfolio-data'
-import { longDate, money, numberFormat, percent, shortDate, tone } from '~/shared/utils/format'
+import { longDate, money, numberFormat, percent, tone } from '~/shared/utils/format'
 
-const { assets, recentTransactions, positions, totalValue, cash, invested, totalProfit, serverSummary } = usePortfolio()
+const { assets, overview, recentTransactions, positions, totalValue, cash, invested, totalProfit, serverSummary } =
+  usePortfolio()
 const rateOfReturn = computed(() =>
   invested.value && invested.value > 0 && totalProfit.value !== null
     ? (totalProfit.value / invested.value) * 100
@@ -14,7 +16,9 @@ const cashWeight = computed(() =>
   totalValue.value && totalValue.value > 0 && cash.value !== null ? (cash.value / totalValue.value) * 100 : null,
 )
 const valuationCaption = computed(() =>
-  serverSummary.value ? `Bewertung zum ${longDate(serverSummary.value.asOf)}` : 'Bewertung wird geladen',
+  serverSummary.value
+    ? `${serverSummary.value.valuationComplete ? 'Bewertet am' : 'Unvollständig am'} ${longDate(serverSummary.value.asOf)}`
+    : 'Bewertung wird geladen',
 )
 
 const metrics = computed(() => [
@@ -26,27 +30,17 @@ const metrics = computed(() => [
     color: 'violet',
   },
   {
-    label: 'Gesamtertrag',
+    label: 'Ertrag seit Beginn',
     value: signedMoney(totalProfit.value),
-    caption:
-      rateOfReturn.value === null
-        ? 'Seit erster Buchung'
-        : `${percent(rateOfReturn.value, 2, true)} auf Nettoeinzahlungen`,
+    caption: `Netto eingezahlt ${money(invested.value)}${rateOfReturn.value === null ? '' : ' · ' + percent(rateOfReturn.value, 2, true)}`,
     icon: 'i-lucide-trending-up',
     color: 'green',
     tone: tone(totalProfit.value),
   },
   {
-    label: 'Nettoeinzahlungen',
-    value: money(invested.value),
-    caption: 'Einzahlungen abzüglich Auszahlungen',
-    icon: 'i-lucide-arrow-down-to-line',
-    color: 'blue',
-  },
-  {
-    label: 'Verfügbares Cash',
+    label: 'Verrechnungskonto',
     value: money(cash.value),
-    caption: cashWeight.value === null ? 'Verrechnungskonto' : `${percent(cashWeight.value, 1)} des Depotwerts`,
+    caption: cashWeight.value === null ? 'Gebuchter Saldo' : `${percent(cashWeight.value, 1)} des Depotwerts`,
     icon: 'i-lucide-banknote',
     color: 'orange',
     tone: cash.value !== null && cash.value < 0 ? 'text-negative' : undefined,
@@ -57,7 +51,7 @@ const classNames: Record<string, string> = { Aktie: 'Aktien', ETF: 'Aktien-ETFs'
 const classColors: Record<string, string> = {
   'Aktien-ETFs': '#6549ee',
   Aktien: '#46b3a2',
-  Cash: '#ad9bf9',
+  Verrechnungskonto: '#ad9bf9',
   'Anleihen-ETFs': '#f4a864',
 }
 const fallbackColors = ['#4e83ec', '#e58393', '#df9b48', '#6581a4']
@@ -70,7 +64,7 @@ const allocation = computed(() => {
     const category = classNames[position.asset.category] ?? position.asset.category
     groups.set(category, (groups.get(category) ?? 0) + position.value)
   }
-  if (cash.value !== null && cash.value > 0) groups.set('Cash', cash.value)
+  if (cash.value !== null && cash.value > 0) groups.set('Verrechnungskonto', cash.value)
 
   const total = [...groups.values()].reduce((sum, value) => sum + value, 0)
   return [...groups.entries()]
@@ -118,7 +112,13 @@ function signedMoney(value: number | null) {
     <header class="view-heading overview-heading">
       <div>
         <h1>Portfolio-Übersicht</h1>
-        <p class="view-subtitle">Vermögen, Performance und Positionen auf einen Blick.</p>
+        <p class="view-subtitle">
+          {{
+            overview?.total
+              ? 'Dein Vermögen und die Entwicklung seit der ersten Buchung.'
+              : 'Starte mit deiner ersten Buchung.'
+          }}
+        </p>
       </div>
       <div class="overview-actions">
         <UButton
@@ -126,152 +126,175 @@ function signedMoney(value: number | null) {
           color="neutral"
           variant="outline"
           icon="i-lucide-upload"
-          label="Export importieren"
+          label="CSV importieren"
         />
         <UButton :to="pagePaths.newTransaction" icon="i-lucide-plus" label="Neue Transaktion" />
       </div>
     </header>
 
-    <section class="overview-metrics" aria-label="Portfolio-Kennzahlen">
-      <div v-for="metric in metrics" :key="metric.label" class="surface metric-card">
-        <div class="metric-head">
-          <span>{{ metric.label }}</span>
-          <span :class="['metric-icon', `metric-icon--${metric.color}`]" aria-hidden="true"
-            ><UIcon :name="metric.icon"
-          /></span>
-        </div>
-        <div :class="['metric-value', metric.tone]">{{ metric.value }}</div>
-        <div class="metric-caption">{{ metric.caption }}</div>
-      </div>
+    <section v-if="overview?.total === 0" class="surface p-6">
+      <h2>Dein Depot ist noch leer</h2>
+      <p class="mt-2 text-muted">
+        Importiere einen Trade-Republic-Export oder eine Stockify-CSV. Vor dem Buchen siehst du die Vorschau. Alternativ
+        kannst du eine Einzahlung manuell erfassen.
+      </p>
+      <details class="mt-4">
+        <summary class="cursor-pointer font-medium text-primary">Beispiel ohne Buchung ansehen</summary>
+        <p class="mt-2">
+          Nach 1.250,00 € Einzahlung und einem Kauf von zwei Aktien für je 209,25 € mit 1,00 € Gebühr verbleiben 830,50
+          € auf dem Verrechnungskonto. Eine Dividende von 0,46 € erhöht den Saldo auf 830,96 €.
+        </p>
+        <p class="mt-2 text-muted">
+          Die <a href="/demo-transaktionen.csv" class="underline" download>Beispiel-CSV</a> setzt Apple (US0378331005)
+          im Katalog voraus. Fehlt das Wertpapier, bitte die Verwaltung um Ergänzung.
+        </p>
+      </details>
     </section>
-
-    <UAlert
-      v-if="serverSummary && !serverSummary.valuationComplete"
-      color="warning"
-      variant="subtle"
-      icon="i-lucide-triangle-alert"
-      title="Depotbewertung unvollständig"
-      description="Für mindestens eine Position fehlen Kurse oder Buchungen aus der Kaufhistorie."
-    />
-    <div class="overview-charts">
-      <PortfolioHistoryPanel compact />
-
-      <section class="surface allocation-card" aria-labelledby="allocation-title">
-        <div class="chart-heading">
-          <div>
-            <h2 id="allocation-title">Allokation</h2>
-            <p>Nach Anlageform</p>
+    <template v-else>
+      <section class="overview-metrics" aria-label="Portfolio-Kennzahlen">
+        <div v-for="metric in metrics" :key="metric.label" class="surface metric-card">
+          <div class="metric-head">
+            <span>{{ metric.label }}</span>
+            <span :class="['metric-icon', `metric-icon--${metric.color}`]" aria-hidden="true"
+              ><UIcon :name="metric.icon"
+            /></span>
           </div>
-          <UIcon name="i-lucide-chart-pie" class="allocation-icon" aria-hidden="true" />
-        </div>
-        <template v-if="allocation.length">
-          <div class="donut">
-            <EChart
-              :option="allocationOption"
-              :height="174"
-              label="Ringdiagramm zur Verteilung des Vermögens nach Anlageformen"
-            />
-            <div class="donut-caption" aria-hidden="true">
-              <strong>{{ allocation.length }}</strong>
-              <span>{{ allocation.length === 1 ? 'Anlageform' : 'Anlageformen' }}</span>
-            </div>
-          </div>
-          <ul class="allocation-list">
-            <li v-for="item in allocation" :key="item.name">
-              <span class="allocation-dot" :style="{ backgroundColor: item.color }" />
-              <span>{{ item.name }}</span>
-              <strong>{{ percent(item.share, 1) }}</strong>
-            </li>
-          </ul>
-        </template>
-        <div v-else class="empty-state chart-empty">
-          {{
-            totalValue === null && recentTransactions.length
-              ? 'Für die Verteilung fehlt eine vollständige Depotbewertung.'
-              : 'Die Allokation erscheint, sobald dein Depot einen positiven Bestand oder Cash-Saldo hat.'
-          }}
+          <div :class="['metric-value', metric.tone]">{{ metric.value }}</div>
+          <div class="metric-caption">{{ metric.caption }}</div>
         </div>
       </section>
-    </div>
 
-    <PortfolioPerformanceBreakdown compact />
+      <UAlert
+        v-if="serverSummary && !serverSummary.valuationComplete"
+        color="warning"
+        variant="subtle"
+        icon="i-lucide-triangle-alert"
+        title="Depotbewertung unvollständig"
+        description="Für mindestens eine Position fehlen Kurse oder Buchungen aus der Kaufhistorie."
+      />
+      <PortfolioValuationWarning v-if="serverSummary" :summary="serverSummary" />
+      <div class="overview-charts">
+        <PortfolioHistoryPanel compact />
 
-    <section class="surface positions-card" aria-labelledby="positions-title">
-      <header class="chart-heading list-heading">
-        <div>
-          <h2 id="positions-title">Größte Positionen</h2>
-          <p>Nach aktuellem Marktwert</p>
-        </div>
-        <UButton :to="pagePaths.positions" color="neutral" variant="outline" label="Alle Positionen" />
-      </header>
-      <div v-if="leadingPositions.length" class="overview-table-wrap">
-        <table class="data-table overview-table">
-          <thead>
-            <tr>
-              <th scope="col">Wertpapier</th>
-              <th class="table-number" scope="col">Bewertungskurs</th>
-              <th class="table-number" scope="col">Stück</th>
-              <th class="table-number" scope="col">Marktwert</th>
-              <th class="table-number" scope="col">Unrealisiert %</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="position in leadingPositions" :key="position.asset.id">
-              <td>
-                <NuxtLink :to="pagePaths.researchInstrument(position.asset.id)" class="asset-link">
-                  <span class="asset-mark" :style="{ '--asset-color': position.asset.color }" aria-hidden="true">{{
-                    position.asset.initials
-                  }}</span>
-                  <span class="asset-label"
-                    ><strong>{{ position.asset.name }}</strong
-                    ><small>{{ position.asset.symbol }}</small></span
-                  >
-                </NuxtLink>
-              </td>
-              <td class="table-number">{{ position.asset.price > 0 ? money(position.asset.price) : '–' }}</td>
-              <td class="table-number">
-                <span v-if="position.basisComplete === false" title="Bekannter Mindestbestand">≥ </span
-                >{{ numberFormat(position.quantity, 4) }}
-              </td>
-              <td class="table-number">
-                <strong>{{ money(position.value) }}</strong>
-              </td>
-              <td class="table-number">
-                <span :class="['return-tag', tone(position.returnPct)]">{{
-                  percent(position.returnPct, 2, true)
-                }}</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <section class="surface allocation-card" aria-labelledby="allocation-title">
+          <div class="chart-heading">
+            <div>
+              <h2 id="allocation-title">Allokation</h2>
+              <p>Nach Anlageform</p>
+            </div>
+            <UIcon name="i-lucide-chart-pie" class="allocation-icon" aria-hidden="true" />
+          </div>
+          <template v-if="allocation.length">
+            <div class="donut">
+              <EChart
+                :option="allocationOption"
+                :height="174"
+                label="Ringdiagramm zur Verteilung des Vermögens nach Anlageformen"
+              />
+              <div class="donut-caption" aria-hidden="true">
+                <strong>{{ allocation.length }}</strong>
+                <span>{{ allocation.length === 1 ? 'Anlageform' : 'Anlageformen' }}</span>
+              </div>
+            </div>
+            <ul class="allocation-list">
+              <li v-for="item in allocation" :key="item.name">
+                <span class="allocation-dot" :style="{ backgroundColor: item.color }" />
+                <span>{{ item.name }}</span>
+                <strong>{{ percent(item.share, 1) }}</strong>
+              </li>
+            </ul>
+          </template>
+          <div v-else class="empty-state chart-empty">
+            {{
+              totalValue === null && recentTransactions.length
+                ? 'Für die Verteilung fehlt eine vollständige Depotbewertung.'
+                : 'Die Allokation erscheint, sobald dein Depot einen positiven Bestand oder Guthaben auf dem Verrechnungskonto hat.'
+            }}
+          </div>
+        </section>
       </div>
-      <div v-else class="empty-state chart-empty">Offene Positionen erscheinen nach dem ersten Kauf.</div>
-    </section>
 
-    <section class="surface activity-card" aria-labelledby="activity-title">
-      <header class="chart-heading list-heading">
-        <div>
-          <h2 id="activity-title">Letzte Transaktionen</h2>
-          <p>Die jüngsten Buchungen im Depot</p>
-        </div>
-        <UButton :to="pagePaths.transactions" color="neutral" variant="outline" label="Alle Transaktionen" />
-      </header>
-      <ul v-if="recentTransactions.length" class="activity-list">
-        <li v-for="transaction in recentTransactions" :key="transaction.id">
-          <span class="metric-icon metric-icon--violet" aria-hidden="true"><UIcon name="i-lucide-receipt-text" /></span>
-          <span class="activity-description">
-            <strong>{{
-              transaction.assetId
-                ? (assetById.get(transaction.assetId)?.name ?? transactionLabels[transaction.type])
-                : transactionLabels[transaction.type]
-            }}</strong>
-            <small>{{ transactionLabels[transaction.type] }} · {{ shortDate(transaction.date) }}</small>
-          </span>
-          <strong>{{ money(transaction.amount) }}</strong>
-        </li>
-      </ul>
-      <div v-else class="empty-state chart-empty">Hier erscheinen deine letzten Buchungen.</div>
-    </section>
+      <PortfolioPerformanceBreakdown compact />
+
+      <section class="surface positions-card" aria-labelledby="positions-title">
+        <header class="chart-heading list-heading">
+          <div>
+            <h2 id="positions-title">Größte Positionen</h2>
+            <p>Nach aktuellem Marktwert</p>
+          </div>
+          <UButton :to="pagePaths.positions" color="neutral" variant="outline" label="Alle Positionen" />
+        </header>
+        <ResponsiveTable v-if="leadingPositions.length" class="overview-table-wrap" label="Größte Positionen">
+          <table class="data-table row-cards overview-table">
+            <thead>
+              <tr>
+                <th scope="col">Wertpapier</th>
+                <th class="table-number" scope="col">Bewertungskurs</th>
+                <th class="table-number" scope="col">Stück</th>
+                <th class="table-number" scope="col">Marktwert</th>
+                <th class="table-number" scope="col">Unrealisiert %</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="position in leadingPositions" :key="position.asset.id">
+                <td>
+                  <NuxtLink :to="pagePaths.researchInstrument(position.asset.id)" class="asset-link">
+                    <span class="asset-mark" :style="{ '--asset-color': position.asset.color }" aria-hidden="true">{{
+                      position.asset.initials
+                    }}</span>
+                    <span class="asset-label"
+                      ><strong>{{ position.asset.name }}</strong
+                      ><small>{{ position.asset.symbol }}</small></span
+                    >
+                  </NuxtLink>
+                </td>
+                <td data-label="Bewertungskurs" class="table-number"><PortfolioQuote :asset="position.asset" /></td>
+                <td data-label="Stück" class="table-number">
+                  <span v-if="position.basisComplete === false" title="Bekannter Mindestbestand">≥ </span
+                  >{{ numberFormat(position.quantity, 4) }}
+                </td>
+                <td data-label="Marktwert" class="table-number">
+                  <strong>{{ money(position.value) }}</strong>
+                </td>
+                <td data-label="Unrealisiert" class="table-number">
+                  <span :class="['return-tag', tone(position.returnPct)]">{{
+                    percent(position.returnPct, 2, true)
+                  }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </ResponsiveTable>
+        <div v-else class="empty-state chart-empty">Offene Positionen erscheinen nach dem ersten Kauf.</div>
+      </section>
+
+      <section class="surface activity-card" aria-labelledby="activity-title">
+        <header class="chart-heading list-heading">
+          <div>
+            <h2 id="activity-title">Letzte Transaktionen</h2>
+            <p>Die jüngsten Buchungen im Depot</p>
+          </div>
+          <UButton :to="pagePaths.transactions" color="neutral" variant="outline" label="Alle Transaktionen" />
+        </header>
+        <ul v-if="recentTransactions.length" class="activity-list">
+          <li v-for="transaction in recentTransactions" :key="transaction.id">
+            <span class="metric-icon metric-icon--violet" aria-hidden="true"
+              ><UIcon name="i-lucide-receipt-text"
+            /></span>
+            <span class="activity-description">
+              <strong>{{
+                transaction.assetId
+                  ? (assetById.get(transaction.assetId)?.name ?? transactionLabels[transaction.type])
+                  : transactionLabels[transaction.type]
+              }}</strong>
+              <small>{{ transactionLabels[transaction.type] }} · {{ longDate(transaction.date) }}</small>
+            </span>
+            <strong>{{ bookingAmount(transaction) }}</strong>
+          </li>
+        </ul>
+        <div v-else class="empty-state chart-empty">Hier erscheinen deine letzten Buchungen.</div>
+      </section>
+    </template>
   </div>
 </template>
 
@@ -292,7 +315,7 @@ function signedMoney(value: number | null) {
 }
 .overview-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.18fr) repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
 .metric-card {
@@ -324,10 +347,6 @@ function signedMoney(value: number | null) {
 .metric-icon--green {
   color: #07805f;
   background: #e5f7ef;
-}
-.metric-icon--blue {
-  color: #3e68d9;
-  background: #eaf0ff;
 }
 .metric-icon--orange {
   color: #a45614;
@@ -502,6 +521,8 @@ function signedMoney(value: number | null) {
 }
 .asset-label,
 .activity-description {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: grid;
   gap: 2px;
 }
@@ -626,6 +647,43 @@ function signedMoney(value: number | null) {
     width: 23px;
     height: 23px;
     font-size: 13px;
+  }
+}
+
+.metric-card:first-child {
+  background: linear-gradient(115deg, #f3f1ff, #fff 90%);
+  border-color: #d9d3fc;
+}
+.metric-card:first-child .metric-value {
+  font-size: clamp(1.7rem, 2.4vw, 2.15rem);
+  letter-spacing: -0.04em;
+}
+@media (max-width: 885px) {
+  .metric-card:first-child {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 520px) {
+  .overview-actions {
+    display: grid;
+    width: 100%;
+  }
+  .overview-actions :deep(a) {
+    justify-content: center;
+  }
+  .overview-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .activity-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .activity-list .metric-icon {
+    display: none;
+  }
+  .activity-list li > strong {
+    max-width: 42vw;
+    text-align: right;
+    overflow-wrap: anywhere;
   }
 }
 </style>

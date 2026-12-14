@@ -1,5 +1,6 @@
 const transactions = '/portfolio/transactions'
 const positions = '/portfolio/positions'
+const annualReports = '/analytics/annual-reports'
 const research = '/research'
 const instruments = '/admin/instruments'
 
@@ -14,7 +15,8 @@ export const pagePaths = {
   importTransactions: transactions + '?action=import',
   taxes: '/portfolio/taxes',
   performance: '/analytics/performance',
-  annualReports: '/analytics/annual-reports',
+  annualReports,
+  annualReport: (year: number) => annualReports + '/' + year,
   research,
   researchInstrument: (id: string) => research + '/' + encodeURIComponent(id),
   watchlist: '/watchlist',

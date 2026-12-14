@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { pagePaths } from '~/shared/utils/page-paths'
-import { longDate, money, numberFormat, percent, tone } from '~/shared/utils/format'
+import { longDate, numberFormat, percent, tone } from '~/shared/utils/format'
 import type { Asset } from '~/shared/domain/portfolio-data'
 
 const props = defineProps<{
@@ -11,15 +11,17 @@ const props = defineProps<{
 const emit = defineEmits<{ toggle: [assetId: string] }>()
 
 type SortKey = 'name' | 'price' | 'dailyChangePct' | 'pe'
-const sortKey = ref<SortKey>('name')
-const direction = ref<'ascending' | 'descending'>('ascending')
+const sortKey = defineModel<SortKey>('sortKey', { default: 'name' })
+const direction = defineModel<'ascending' | 'descending'>('direction', { default: 'ascending' })
+const showChange = computed(() => props.items.some((item) => item.dailyChangePct != null))
 const sorting = [
   { key: 'name', label: 'Wertpapier' },
   { key: 'price', label: 'Kurs' },
-  { key: 'dailyChangePct', label: '1 Tag' },
+  { key: 'dailyChangePct', label: 'Zum Vorkurs' },
   { key: 'pe', label: 'KGV' },
 ] as const
 
+const columns = computed(() => sorting.filter((c) => c.key !== 'dailyChangePct' || showChange.value))
 function setSorting(key: SortKey) {
   if (sortKey.value === key) {
     direction.value = direction.value === 'ascending' ? 'descending' : 'ascending'
@@ -52,7 +54,7 @@ const savedIds = computed(() => new Set(props.saved))
       <thead>
         <tr>
           <th
-            v-for="column in sorting"
+            v-for="column in columns"
             :key="column.key"
             :class="['header-cell', `col-${column.key}`]"
             :aria-sort="sortKey === column.key ? direction : undefined"
@@ -99,10 +101,14 @@ const savedIds = computed(() => new Set(props.saved))
             </NuxtLink>
           </td>
           <td class="col-price">
-            {{ asset.price > 0 ? money(asset.price, asset.price < 0.01 ? 6 : 2, asset.priceCurrency) : '–' }}
+            {{
+              asset.price > 0 && asset.priceCurrency
+                ? numberFormat(asset.price, asset.price < 0.01 ? 6 : 2) + ' ' + asset.priceCurrency
+                : '–'
+            }}
             <small v-if="asset.priceDate" class="asset-name">{{ longDate(asset.priceDate) }}</small>
           </td>
-          <td class="col-dailyChangePct">
+          <td v-if="showChange" class="col-dailyChangePct">
             <span class="change-value" :class="tone(asset.dailyChangePct)">{{
               percent(asset.dailyChangePct, 2, true)
             }}</span>

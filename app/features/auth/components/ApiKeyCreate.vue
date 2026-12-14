@@ -2,7 +2,7 @@
 import type { AccessToken, TokenLifetime } from '~/shared/api/generated/stockify'
 import { createApiClient } from '~/shared/api/http'
 import { authErrorStatus } from '~/features/auth/composables/useAuth'
-import { keyLifetimes, keyRole } from '~/features/auth/utils/api-keys'
+import { estimatedExpiry, keyLifetimes, keyRole } from '~/features/auth/utils/api-keys'
 
 const emit = defineEmits<{ created: [token: AccessToken]; close: [] }>()
 const auth = useAuth()
@@ -11,6 +11,9 @@ const name = ref('')
 const adminRequested = ref(false)
 const role = computed(() => keyRole(auth.user.value?.role, adminRequested.value))
 const lifetime = ref<TokenLifetime>('P30D')
+const token = ref<AccessToken>()
+const expiry = computed(() => estimatedExpiry(lifetime.value, new Date()))
+const expiryFormat = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' })
 const creating = ref(false)
 const issue = ref('')
 const secret = ref('')
@@ -29,6 +32,7 @@ async function create() {
     const issued = await api('createAccessToken', {
       body: { name: name.value.trim(), role: role.value, lifetime: lifetime.value },
     })
+    token.value = issued.token
     secret.value = issued.secret
     emit('created', issued.token)
     await nextTick()
@@ -71,6 +75,14 @@ async function copy() {
           Kopiere den Schlüssel für <strong>{{ name.trim() }}</strong> jetzt und bewahre ihn sicher auf. Du kannst ihn
           nur einmal sehen.
         </p>
+        <p v-if="token" class="text-sm text-muted">
+          {{ token.role === 'ADMIN' ? 'Administrator' : 'Benutzer' }} ·
+          {{
+            token.expiresAt
+              ? 'Gültig bis ' + expiryFormat.format(new Date(token.expiresAt)) + ' Uhr'
+              : 'Unbegrenzt gültig'
+          }}
+        </p>
         <textarea
           ref="secretField"
           readonly
@@ -103,7 +115,10 @@ async function copy() {
         </UFormField>
         <UFormField label="Laufzeit" name="lifetime">
           <USelect v-model="lifetime" :items="keyLifetimes" class="w-full" :disabled="creating" />
-          <p v-if="lifetime === 'UNLIMITED'" class="mt-1.5 text-sm text-muted">
+          <p v-if="expiry" class="mt-1.5 text-sm text-muted">
+            Voraussichtlich gültig bis {{ expiryFormat.format(expiry) }} Uhr (Ortszeit).
+          </p>
+          <p v-else class="mt-1.5 text-sm text-muted">
             Dieser Schlüssel läuft nicht automatisch ab. Du kannst ihn jederzeit widerrufen.
           </p>
         </UFormField>

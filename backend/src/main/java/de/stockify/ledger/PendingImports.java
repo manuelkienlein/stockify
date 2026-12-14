@@ -23,7 +23,7 @@ public class PendingImports {
         this.ledger = ledger;
     }
 
-    public record PendingSummary(UUID id, String filename) {
+    public record PendingSummary(UUID id, String filename, int bookings, int unresolved) {
     }
 
     record Identifier(String id, String isin, String name) {
@@ -51,11 +51,17 @@ public class PendingImports {
 
     List<PendingSummary> list(String portfolio) {
         return ledger.withConnection(connection -> {
-            try (var statement = connection.prepareStatement("SELECT id,filename FROM import_batch WHERE portfolio_id=? AND status='PENDING' ORDER BY received_at")) {
+            try (var statement = connection.prepareStatement("""
+                    SELECT id, filename, jsonb_array_length(pending_payload->'transactions'),
+                           (SELECT count(*) FROM import_instrument_match m
+                            WHERE m.import_id=b.id AND m.resolved_id IS NULL)
+                    FROM import_batch b WHERE portfolio_id=? AND status='PENDING' ORDER BY received_at
+                    """)) {
                 statement.setString(1, portfolio);
                 try (var row = statement.executeQuery()) {
                     var items = new ArrayList<PendingSummary>();
-                    while (row.next()) items.add(new PendingSummary(row.getObject(1, UUID.class), row.getString(2)));
+                    while (row.next()) items.add(new PendingSummary(row.getObject(1, UUID.class), row.getString(2),
+                            row.getInt(3), row.getInt(4)));
                     return items;
                 }
             }

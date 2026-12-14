@@ -29,7 +29,7 @@ async function submit() {
         ? 'E-Mail-Adresse oder Passwort ist ungültig.'
         : status === 429
           ? 'Zu viele Anmeldeversuche. Versuche es in ein paar Minuten erneut.'
-          : 'Anmeldung fehlgeschlagen. Prüfe, ob das Backend läuft.'
+          : 'Anmeldung fehlgeschlagen. Versuche es erneut. Wenn das Problem bleibt, wende dich an die Verwaltung deiner Stockify-Instanz.'
   } finally {
     submitting.value = false
   }
@@ -52,9 +52,9 @@ async function submit() {
         />
       </UFormField>
       <UFormField label="Passwort" name="password" required>
-        <UInput
+        <PasswordInput
+          label="Passwort"
           v-model="password"
-          type="password"
           autocomplete="current-password"
           maxlength="128"
           required
@@ -64,6 +64,12 @@ async function submit() {
       <UAlert v-if="issue" color="error" variant="subtle" :description="issue" role="alert" />
       <UButton type="submit" :loading="submitting" block>Anmelden</UButton>
     </form>
+    <details class="mt-4 text-sm text-muted">
+      <summary class="cursor-pointer">Passwort vergessen?</summary>
+      <p class="mt-2">
+        Wende dich an die Person, die deine Stockify-Instanz verwaltet. Teile ihr nur deine E-Mail-Adresse mit.
+      </p>
+    </details>
     <p class="mt-5 text-sm text-muted">
       <NuxtLink
         :to="{ path: pagePaths.register, query: { redirect } }"

@@ -122,6 +122,8 @@ export async function checkApi(request, { adminSession, memberSession, member, p
   const tx = home + '/transactions'
   const payment = { type: 'DEPOSIT', date: '2025-01-03', amount: '123.45', externalReference: randomUUID() }
   const created = await request(tx, { ...memberKey.auth, method: 'POST', body: payment, status: 201, withHeaders: true })
+  const retried = await request(tx, { ...memberKey.auth, method: 'POST', body: payment, status: 201 })
+  assert.equal(retried.id, created.data.id)
   const location = tx + '/' + created.data.id
   assert.equal(new URL(created.headers.get('location')).pathname, location)
   assert.deepEqual(await request(location, memberKey.auth), created.data)

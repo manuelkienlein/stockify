@@ -2,7 +2,7 @@
 useSeoMeta({ title: 'Import & Export | Stockify' })
 const sections = [
   { id: 'export', label: 'Exportieren', icon: 'i-lucide-download' },
-  { id: 'import', label: 'Importieren', icon: 'i-lucide-upload' },
+  { id: 'import', label: 'Marktdaten importieren', icon: 'i-lucide-upload' },
 ] as const
 const section = ref<(typeof sections)[number]['id']>('export')
 const busy = ref(false)
@@ -36,6 +36,7 @@ const busy = ref(false)
 <style scoped>
 .exchange-nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 1.25rem;
   margin-bottom: 1.25rem;
   border-bottom: 1px solid var(--line);

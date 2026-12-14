@@ -68,6 +68,9 @@ stockify_request "$api/portfolios/$portfolio/transactions?limit=100&offset=0" | 
 
 - Weitere eigene Depots liefert `GET /portfolios`. Für fremde Depot-IDs antwortet der Server mit `404`.
 - Seiten mit `items`, `total`, `offset` und `limit` ab Offset 0 laden. Den Offset um die tatsächlich gelesene Anzahl erhöhen und bei einer leeren Seite oder Erreichen von `total` aufhören. Das Limit liegt zwischen 1 und 1.000. Die Importliste liefert ein Array und endet bei einer kürzeren Seite.
+- `GET /portfolios/{portfolioId}/transactions` liefert mit `netAmount` den vorzeichenbehafteten Geldfluss in EUR für alle gefilterten Buchungen vor der Seiteneinteilung. Gebühren sind abgezogen. Auch eine leere Seite hinter dem letzten Treffer behält die Summe.
+- `POST /portfolios/{portfolioId}/import-previews` und der Import selbst liefern direkte Konflikte unter `differences`. `inputIndex` zählt ab null im Array `transactions`. `previous` und `incoming` enthalten die beiden Buchungen. `conflicts` zählt auch mit ausgelassene Steuerzeilen.
+- `GET /portfolios/{portfolioId}/pending-imports` nennt je Datei die Zahl vorgemerkter Buchungen in `bookings` und die Zahl noch offener Zuordnungsanfragen in `unresolved`.
 - Daten im Format `YYYY-MM-DD` angeben. Beide Grenzen eines Zeitraums sind inklusive. Geldbeträge, Kurse und Stückzahlen als Dezimalstrings mit Punkt verarbeiten. Ein unbekannter Wert wie `totalValue: null` ist von null Euro zu unterscheiden.
 - Bei Bearer-Anfragen genügt `Authorization: Bearer …`. Ein vorhandener Authorization-Header hat Vorrang vor Cookies. Ungültige Tokens führen zu `401`, fehlende Rechte zu `403`.
 
@@ -122,7 +125,7 @@ Alle Pfade in diesem Abschnitt sind relativ zu `/api/v1`. Wer sich selbst regist
 | Sitzung prüfen oder beenden | `GET` oder `DELETE /sessions/current` | Gilt für das Sitzungscookie. |
 | Eigenes Konto lesen | `GET /users/me` | Mit Sitzung oder persönlichem Token möglich. |
 | Eigenes Passwort ändern | `PUT /users/me/password` | Erfordert Sitzungscookie, `X-Stockify-Request: 1` und die JSON-Felder `currentPassword` und `newPassword` (12 bis 128 Zeichen). Bei Erfolg liefert die API `204` mit einem neuen Sitzungscookie. Alle bisherigen Sitzungen enden. Persönliche Tokens bleiben gültig. |
-| Nutzer auflisten | `GET /users?offset=0&limit=100` | Liefert ein nach E-Mail sortiertes Array mit bis zu 1.000 Einträgen pro Seite. |
+| Nutzer auflisten | `GET /users?offset=0&limit=100` | Liefert bis zu 1.000 Einträge pro Seite, sortiert nach E-Mail. `q` sucht einen Teil der E-Mail unabhängig von der Großschreibung. `role` filtert nach `ADMIN` oder `USER`. Beide Filter greifen vor der Seiteneinteilung. |
 | Nutzer anlegen | `POST /users` | Erwartet `email`, `password` mit 12 bis 128 Zeichen und optional `role`. Standard ist `USER`. Antwort mit `201` und `Location`, ohne Sitzung für den neuen Nutzer. |
 | Nutzer lesen | `GET /users/{userId}` | Liefert UUID, E-Mail, Rolle und ID des Standarddepots. |
 | Nutzer bearbeiten | `PUT /users/{userId}` | Erwartet E-Mail und Rolle, etwa `{"email":"team@example.org","role":"USER"}`. Das Passwort bleibt erhalten. Bei einer Änderung verfallen alle Sitzungen und Tokens des betroffenen Kontos. |

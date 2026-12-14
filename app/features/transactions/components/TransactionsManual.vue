@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { transactionLabels, type TransactionDraft } from '~/shared/domain/portfolio-data'
+import { bookingAmount } from '~/features/portfolio/utils/display'
 import { money } from '~/shared/utils/format'
 import { apiError } from '~/shared/api/http'
 import {
@@ -19,7 +20,10 @@ const typeOptions = (Object.keys(transactionLabels) as TransactionDraft['type'][
   .filter((type) => type !== 'split')
   .map((value) => ({ value, label: transactionLabels[value] }))
 const assetOptions = computed(() =>
-  assets.value.map((asset) => ({ label: `${asset.name} (${asset.symbol})`, value: asset.id })),
+  assets.value.map((asset) => ({
+    label: [asset.name, asset.symbol, asset.isin].filter(Boolean).join(' · '),
+    value: asset.id,
+  })),
 )
 const today = () => new Date().toLocaleDateString('sv-SE')
 
@@ -35,8 +39,23 @@ const draft = reactive({
   fee: '',
   note: '',
 })
+const field = ref('')
+function invalid(key: string, message: string) {
+  field.value = key
+  issue.value = message
+  nextTick(() =>
+    document.querySelector<HTMLElement>(`#manual-transaction [data-field="${key}"] :is(input,button)`)?.focus(),
+  )
+}
+function clearIssue() {
+  field.value = ''
+  issue.value = ''
+}
 const issue = ref('')
 const saving = ref(false)
+const uncertain = ref(false)
+// Manual bookings with the same reference are matched by the ledger, including FX settlement.
+let reference = ''
 const isTrade = computed(() => draft.type === 'buy' || draft.type === 'sell')
 const requiresAsset = computed(() => isTrade.value || draft.type === 'dividend')
 const gross = computed(() => {
@@ -49,6 +68,8 @@ watch(
   open,
   (value) => {
     if (!value) return
+    uncertain.value = false
+    reference = 'manual:' + crypto.getRandomValues(new Uint32Array(4)).join('-')
     loadCatalog().catch(() => {
       issue.value = 'Der Instrumentenkatalog ist nicht verfügbar.'
     })
@@ -67,10 +88,35 @@ watch(
       fee: '',
       note: '',
     })
-    issue.value = ''
+    clearIssue()
   },
   { immediate: true },
 )
+
+const preview = computed(() => {
+  const amount = isTrade.value ? gross.value : transactionDecimal(draft.amount)
+  const fee = isTrade.value ? transactionDecimal(draft.fee || '0') : '0'
+  if (
+    !amount ||
+    !fee ||
+    !Number.isFinite(Number(amount)) ||
+    !Number.isFinite(Number(fee)) ||
+    Number(amount) <= 0 ||
+    Number(fee) < 0
+  )
+    return ''
+  const original = bookingAmount({ type: draft.type, amount: Number(amount), fee: Number(fee) }, draft.currency)
+  if (draft.currency === 'EUR') return original
+  const rate = transactionDecimal(draft.rate)
+  if (!rate || !(Number(rate) > 0)) return ''
+  // The ledger rounds principal and fee separately before calculating the EUR cash movement.
+  const eur = bookingAmount({
+    type: draft.type,
+    amount: Number(tradeAmount(amount, rate)),
+    fee: Number(tradeAmount(fee, rate)),
+  })
+  return `${eur} · ${original}`
+})
 
 async function save() {
   if (saving.value) return
@@ -78,28 +124,25 @@ async function save() {
   const exactAmount = isTrade.value ? gross.value : transactionDecimal(draft.amount)
   const amount = Number(exactAmount)
   const rate = transactionDecimal(draft.rate)
-  if (draft.currency !== 'EUR' && (!rate || !(Number(rate) > 0))) {
-    issue.value = 'Gib den Abrechnungskurs in EUR je Einheit ein.'
-    return
-  }
   const fee = isTrade.value ? transactionNumber(draft.fee || '0') : 0
-  if (!date) {
-    issue.value = 'Gib ein gültiges Buchungsdatum zwischen 1900 und 2100 an.'
-    return
-  }
-  if (requiresAsset.value && !assets.value.some((asset) => asset.id === draft.assetId)) {
-    issue.value = assetOptions.value.length
-      ? 'Wähle ein Wertpapier aus dem Katalog.'
-      : 'Importiere zuerst einen Export mit dem gewünschten Wertpapier.'
-    return
-  }
-  if (!amount || !Number.isFinite(amount) || amount <= 0 || fee === undefined || fee < 0) {
-    issue.value = isTrade.value
-      ? 'Stückzahl und Kurs müssen positiv sein. Die Gebühr darf nicht negativ sein.'
-      : 'Gib einen positiven Betrag an.'
-    return
-  }
-
+  if (!date) return invalid('date', 'Gib ein gültiges Datum zwischen 1900 und 2100 ein.')
+  if (requiresAsset.value && !assets.value.some((asset) => asset.id === draft.assetId))
+    return invalid(
+      'asset',
+      assetOptions.value.length
+        ? 'Wähle ein Wertpapier aus dem Katalog.'
+        : 'Bitte die Verwaltung, das Wertpapier im Katalog anzulegen.',
+    )
+  if (draft.currency !== 'EUR' && (!rate || !(Number(rate) > 0)))
+    return invalid('rate', 'Gib den Abrechnungskurs in EUR je Einheit ein.')
+  if (isTrade.value && !(Number(transactionNumber(draft.quantity)) > 0))
+    return invalid('quantity', 'Gib eine positive Stückzahl ein.')
+  if (isTrade.value && !(Number(transactionNumber(draft.price)) > 0))
+    return invalid('price', 'Gib einen positiven Kurs ein.')
+  if (fee === undefined || fee < 0) return invalid('fee', 'Gib eine Gebühr ab 0 ein.')
+  if (!Number.isFinite(amount) || amount <= 0)
+    return invalid(isTrade.value ? 'price' : 'amount', 'Der Buchungsbetrag muss größer als null sein.')
+  const confirmation = preview.value
   saving.value = true
   issue.value = ''
   try {
@@ -107,6 +150,7 @@ async function save() {
     const result = await addTransactions([
       {
         type,
+        reference,
         date,
         assetId: requiresAsset.value ? draft.assetId : undefined,
         quantity: isTrade.value ? transactionNumber(draft.quantity) : undefined,
@@ -130,13 +174,17 @@ async function save() {
     }
     toast.add({
       title: 'Buchung gespeichert',
-      description: `${transactionLabels[type]} · ${money(amount, 2, draft.currency)}`,
+      description: `${transactionLabels[type]} · ${confirmation}`,
       color: 'success',
       icon: 'i-lucide-circle-check',
     })
     open.value = false
   } catch (error) {
-    issue.value = apiError(error)
+    const status = (error as { response?: { status: number } })?.response?.status
+    if (!status || status >= 500 || status === 408) uncertain.value = true
+    issue.value = uncertain.value
+      ? 'Speicherung unklar. Prüfe das Transaktionsbuch oder sende dieselbe Buchung mit derselben Referenz erneut.'
+      : apiError(error)
   } finally {
     saving.value = false
   }
@@ -153,12 +201,25 @@ async function save() {
     :ui="{ content: 'sm:max-w-lg' }"
   >
     <template #body>
-      <form id="manual-transaction" class="manual-form" @submit.prevent="save">
-        <div class="manual-fields">
+      <form
+        id="manual-transaction"
+        class="manual-form"
+        novalidate
+        @submit.prevent="save"
+        @input="clearIssue"
+        @change="clearIssue"
+      >
+        <fieldset class="manual-fields min-w-0" :disabled="saving || uncertain">
           <UFormField label="Buchungstyp" name="type" required>
             <USelect v-model="draft.type" :items="typeOptions" class="w-full" size="lg" />
           </UFormField>
-          <UFormField label="Datum" name="date" required>
+          <UFormField
+            label="Datum"
+            name="date"
+            data-field="date"
+            :error="field === 'date' ? issue : undefined"
+            required
+          >
             <UInput
               v-model="draft.date"
               type="date"
@@ -169,8 +230,18 @@ async function save() {
               size="lg"
             />
           </UFormField>
-          <UFormField v-if="requiresAsset" label="Wertpapier" name="asset" required class="manual-wide">
-            <USelect
+          <UFormField
+            v-if="requiresAsset"
+            label="Wertpapier"
+            name="asset"
+            data-field="asset"
+            :error="field === 'asset' ? issue : undefined"
+            required
+            class="manual-wide"
+          >
+            <USelectMenu
+              value-key="value"
+              :search-input="{ placeholder: 'Name, Symbol oder ISIN' }"
               v-model="draft.assetId"
               :items="assetOptions"
               placeholder="Wertpapier wählen"
@@ -188,7 +259,13 @@ async function save() {
               @update:model-value="draft.rate = ''"
             />
           </UFormField>
-          <UFormField v-if="draft.currency !== 'EUR'" :label="`EUR je 1 ${draft.currency}`" required>
+          <UFormField
+            v-if="draft.currency !== 'EUR'"
+            data-field="rate"
+            :error="field === 'rate' ? issue : undefined"
+            :label="`EUR je 1 ${draft.currency}`"
+            required
+          >
             <UInput
               v-model="draft.rate"
               inputmode="decimal"
@@ -199,7 +276,13 @@ async function save() {
             />
           </UFormField>
           <template v-if="isTrade">
-            <UFormField label="Stückzahl" name="quantity" required>
+            <UFormField
+              label="Stückzahl"
+              name="quantity"
+              data-field="quantity"
+              :error="field === 'quantity' ? issue : undefined"
+              required
+            >
               <UInput
                 v-model="draft.quantity"
                 inputmode="decimal"
@@ -209,7 +292,13 @@ async function save() {
                 size="lg"
               />
             </UFormField>
-            <UFormField :label="`Kurs je Stück in ${draft.currency}`" name="price" required>
+            <UFormField
+              :label="`Kurs je Stück in ${draft.currency}`"
+              name="price"
+              data-field="price"
+              :error="field === 'price' ? issue : undefined"
+              required
+            >
               <UInput
                 v-model="draft.price"
                 inputmode="decimal"
@@ -219,7 +308,12 @@ async function save() {
                 size="lg"
               />
             </UFormField>
-            <UFormField :label="`Gebühr in ${draft.currency}`" name="fee">
+            <UFormField
+              :label="`Gebühr in ${draft.currency}`"
+              name="fee"
+              data-field="fee"
+              :error="field === 'fee' ? issue : undefined"
+            >
               <UInput v-model="draft.fee" inputmode="decimal" placeholder="0,00" class="w-full" size="lg" />
             </UFormField>
             <div class="manual-gross">
@@ -227,15 +321,30 @@ async function save() {
               <strong>{{ money(Number(gross), 2, draft.currency) }}</strong>
             </div>
           </template>
-          <UFormField v-else :label="`Betrag in ${draft.currency}`" name="amount" required class="manual-wide">
+          <UFormField
+            v-else
+            :label="`Betrag in ${draft.currency}`"
+            name="amount"
+            data-field="amount"
+            :error="field === 'amount' ? issue : undefined"
+            required
+            class="manual-wide"
+          >
             <UInput v-model="draft.amount" inputmode="decimal" placeholder="0,00" required class="w-full" size="lg" />
           </UFormField>
+          <div
+            v-if="preview"
+            class="manual-wide flex flex-wrap justify-between gap-2 rounded-lg bg-primary/5 p-3 text-sm"
+            role="status"
+          >
+            <span>Verrechnungskonto</span><strong class="tabular-nums wrap-anywhere">{{ preview }}</strong>
+          </div>
           <UFormField label="Notiz" name="note" class="manual-wide">
             <UInput v-model="draft.note" maxlength="240" placeholder="Optional" class="w-full" size="lg" />
           </UFormField>
-        </div>
+        </fieldset>
         <UAlert
-          v-if="issue"
+          v-if="issue && !field"
           color="error"
           variant="subtle"
           icon="i-lucide-circle-alert"
@@ -246,9 +355,15 @@ async function save() {
     </template>
     <template #footer>
       <div class="manual-actions">
-        <UButton label="Abbrechen" color="neutral" variant="outline" :disabled="saving" @click="open = false" />
         <UButton
-          label="Buchung speichern"
+          :label="uncertain ? 'Schließen' : 'Abbrechen'"
+          color="neutral"
+          variant="outline"
+          :disabled="saving"
+          @click="open = false"
+        />
+        <UButton
+          :label="uncertain ? 'Erneut senden' : 'Buchung speichern'"
           type="submit"
           form="manual-transaction"
           icon="i-lucide-check"
@@ -283,6 +398,7 @@ async function save() {
   color: var(--muted);
 }
 .manual-gross strong {
+  overflow-wrap: anywhere;
   color: var(--ink);
   font-size: 1rem;
   font-variant-numeric: tabular-nums;
@@ -294,8 +410,11 @@ async function save() {
   width: 100%;
 }
 @media (max-width: 450px) {
+  .manual-actions {
+    flex-wrap: wrap;
+  }
   .manual-fields {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

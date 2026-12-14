@@ -118,7 +118,9 @@ public final class PortfolioViews {
             BigDecimal taxRefunded,
             BigDecimal deposits,
             BigDecimal withdrawals,
-            BigDecimal priceProfit) {}
+            BigDecimal priceProfit,
+            boolean staleFx,
+            boolean staleMarketPrice) {}
 
     public record HistoryPoint(
             LocalDate date,

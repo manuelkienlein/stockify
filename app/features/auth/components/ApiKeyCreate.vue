@@ -18,7 +18,7 @@ const creating = ref(false)
 const issue = ref('')
 const secret = ref('')
 const copied = ref(false)
-const secretField = ref<HTMLTextAreaElement>()
+const secretField = ref<HTMLInputElement>()
 
 async function create() {
   if (creating.value || secret.value) return
@@ -65,6 +65,7 @@ async function copy() {
   <UModal
     open
     :title="secret ? 'API-Schlüssel erstellt' : 'API-Schlüssel erstellen'"
+    :ui="secret ? { content: 'max-w-xl' } : undefined"
     :dismissible="!creating && !secret"
     :close="!creating && !secret"
     @update:open="!$event && emit('close')"
@@ -83,15 +84,15 @@ async function copy() {
               : 'Unbegrenzt gültig'
           }}
         </p>
-        <textarea
+        <input
           ref="secretField"
+          type="text"
           readonly
           aria-label="Neuer API-Schlüssel"
           :value="secret"
-          rows="3"
           spellcheck="false"
           autocomplete="off"
-          class="w-full resize-none rounded-md border border-default bg-muted p-3 font-mono text-sm break-all"
+          class="w-full min-w-0 rounded-md border border-default bg-muted p-3 font-mono text-sm"
         />
         <p v-if="issue" class="text-sm text-muted" role="alert">{{ issue }}</p>
         <div class="flex flex-wrap justify-end gap-2">

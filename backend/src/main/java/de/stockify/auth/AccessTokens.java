@@ -33,19 +33,14 @@ class AccessTokens {
         }
     }
 
-    record TokenInput(String name, Accounts.Role role, Integer expiresInDays, TokenLifetime lifetime) {
+    record TokenInput(String name, Accounts.Role role, TokenLifetime lifetime) {
         @JsonAnySetter
         void rejectUnknownField(String field, Object value) {
-            throw new IllegalArgumentException("Expected name, role and either lifetime or expiresInDays.");
+            throw new IllegalArgumentException("Expected name, role and lifetime.");
         }
 
         // PostgreSQL adds ISO 8601 intervals to the same clock used for created_at.
         String expiryInterval() {
-            if (expiresInDays != null) {
-                if (lifetime != null) throw ApiProblem.badRequest("Specify either lifetime or expiresInDays.");
-                if (expiresInDays < 1 || expiresInDays > 365) throw ApiProblem.badRequest("Use 1 to 365 days.");
-                return "P" + expiresInDays + "D";
-            }
             if (lifetime == TokenLifetime.UNLIMITED) return null;
             return (lifetime == null ? TokenLifetime.P30D : lifetime).name();
         }

@@ -14,15 +14,11 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
-import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
-import jakarta.ws.rs.core.UriInfo;
 import java.time.LocalDate;
 import java.util.List;
-import org.jboss.resteasy.reactive.RestResponse;
 
 import static de.stockify.marketdata.MarketModels.Instrument;
-import static de.stockify.marketdata.MarketModels.InstrumentInput;
 import static de.stockify.marketdata.MarketModels.Page;
 import static de.stockify.marketdata.MarketModels.Price;
 import static de.stockify.marketdata.MarketModels.PriceBatchInput;
@@ -61,14 +57,6 @@ public class InstrumentResource {
             throw ApiProblem.badRequest("Provide between 1 and 500 instrument IDs.");
         }
         return market.lookup(ids.stream().map(MarketValidation::instrumentId).distinct().toList());
-    }
-
-    @POST
-    public RestResponse<Instrument> createInstrument(InstrumentInput input, @Context UriInfo uriInfo) {
-        account.requireAdmin();
-        Instrument instrument = market.createInstrument(MarketValidation.instrument(input));
-        var location = uriInfo.getAbsolutePathBuilder().path(instrument.id()).build();
-        return RestResponse.ResponseBuilder.<Instrument>created(location).entity(instrument).build();
     }
 
     @GET

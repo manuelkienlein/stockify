@@ -16,12 +16,10 @@ import static de.stockify.shared.Jdbc.*;
 @ApplicationScoped
 public class CatalogService {
     private final DataSource db;
-    private final InstrumentRepository market;
 
     @Inject
-    public CatalogService(DataSource db, InstrumentRepository market) {
+    public CatalogService(DataSource db) {
         this.db = db;
-        this.market = market;
     }
 
     public record Profile(
@@ -123,28 +121,28 @@ public class CatalogService {
         if (!instrument.id().equals(id))
             throw ApiProblem.badRequest("Instrument ID differs.");
         try (var connection = db.getConnection()) {
-            if (create)
-                market.createInstrument(instrument);
-            Long previousIssuer;
-            String previousIssuerName;
-            try (var lock = query(connection, """
-                SELECT i.kind,i.issuer_id,o.name FROM instrument i
-                LEFT JOIN organization_profile o ON o.id=i.issuer_id WHERE i.id=? FOR UPDATE OF i
-                """, id);
-                var row = lock.executeQuery()) {
-                if (!row.next())
-                    throw ApiProblem.notFound("Instrument does not exist.");
-                previousIssuer = row.getObject(2, Long.class);
-                previousIssuerName = row.getString(3);
-                if (!row.getString(1).equals(instrument.kind().name())) {
-                    update(connection, "UPDATE instrument SET kind=? WHERE id=?", instrument.kind().name(), id);
+            Long previousIssuer = null;
+            String previousIssuerName = null;
+            if (!create) {
+                try (var lock = query(connection, """
+                        SELECT i.issuer_id,o.name FROM instrument i
+                        LEFT JOIN organization_profile o ON o.id=i.issuer_id WHERE i.id=? FOR UPDATE OF i
+                        """, id); var row = lock.executeQuery()) {
+                    if (!row.next()) throw ApiProblem.notFound("Instrument does not exist.");
+                    previousIssuer = row.getObject(1, Long.class);
+                    previousIssuerName = row.getString(2);
                 }
             }
             Long organization = Organizations.save(connection, profile, previousIssuer, previousIssuerName, instrument.name());
-            update(connection,
-                "UPDATE instrument SET isin=?,symbol=?,name=?,currency_id=resolve_currency(?),sector_id=resolve_sector(?),country_id=resolve_country(?),description=?,issuer_id=? WHERE id=?",
-                instrument.isin(), instrument.symbol(), instrument.name(), instrument.currency(), instrument.sector(), instrument.country(),
-                clean(profile.description(), 8000), organization, id);
+            String sql = create ? """
+                    INSERT INTO instrument(isin,symbol,name,kind,currency_id,sector_id,country_id,description,issuer_id,id)
+                    VALUES (?,?,?,?,resolve_currency(?),resolve_sector(?),resolve_country(?),?,?,?)
+                    """ : """
+                    UPDATE instrument SET isin=?,symbol=?,name=?,kind=?,currency_id=resolve_currency(?),
+                        sector_id=resolve_sector(?),country_id=resolve_country(?),description=?,issuer_id=? WHERE id=?
+                    """;
+            update(connection, sql, instrument.isin(), instrument.symbol(), instrument.name(), instrument.kind().name(),
+                    instrument.currency(), instrument.sector(), instrument.country(), clean(profile.description(), 8000), organization, id);
             if (Set.of(InstrumentKind.ETF, InstrumentKind.BOND_ETF, InstrumentKind.FUND).contains(instrument.kind())) {
                 update(connection, """
                     INSERT INTO fund_profile VALUES (?,?,?,?,?) ON CONFLICT(instrument_id) DO UPDATE SET benchmark=excluded.benchmark,
@@ -170,7 +168,7 @@ public class CatalogService {
             if ("P0001".equals(e.getSQLState()))
                 throw ApiProblem.conflict("Die Zuordnung kollidiert mit vorhandenen Unternehmensberichten. Prüfe Emittent, Instrumententyp und historische Zahlen.");
             if ("23505".equals(e.getSQLState()))
-                throw ApiProblem.conflict("Name, Kennung oder SEC-CIK ist bereits einer anderen Gesellschaft oder einem anderen Instrument zugeordnet.");
+                throw ApiProblem.conflict("ID, ISIN, Name oder SEC-CIK ist bereits vergeben.");
             if ("23514".equals(e.getSQLState()) || "22003".equals(e.getSQLState()))
                 throw ApiProblem.badRequest("Ungültige Stammdaten. Prüfe Land, Währung, Instrumententyp und bestehendes Fondsprofil.");
             throw new IllegalStateException("Cannot save catalogue", e);

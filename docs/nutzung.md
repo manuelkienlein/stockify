@@ -37,6 +37,8 @@ Unter **Einstellungen → Admin → Benutzer** können Admins Konten anlegen, E-
 
 Quarkus liefert Depotwerte, Positionen, FIFO-Ergebnisse und Kauflose aus PostgreSQL. Fehlende Anfangsbestände werden bei der Bewertung und im Steuerbereich kenntlich gemacht. Research zeigt gespeicherte Kursreihen in ihrer Währung sowie historische Unternehmenskennzahlen. Die Depotbewertung verwendet direkte oder umgerechnete EUR-Kurse und weist Quelle und Stichtag je Position aus.
 
+In Research und der Watchlist vergleicht **1 Tag** den angezeigten Schlusskurs mit dem vorherigen verfügbaren Schlusskurs derselben Währung. Das Kursdatum steht direkt unter dem Preis. Ein Strich bedeutet, dass der Vergleichskurs fehlt oder ein Aktiensplit zwischen den Kursdaten liegt.
+
 Übersicht, Performance und Jahresberichte zeigen den gebuchten Cash-Saldo und die Nettoeinzahlungen. Mit historischen EUR-Kursen kommt der Depotwert hinzu. Bewertungslücken bleiben sichtbar. Für Administratoren öffnet **Kurs eintragen** auf der Bearbeitungsseite eines Kataloginstruments die manuelle Erfassung von Datum, optionaler Uhrzeit, Kurs und Währung. Mit Quarkus wird der Kurs in PostgreSQL gespeichert.
 
 Der angebundene EODHD-Gratis-Tarif eignet sich zum Einstieg mit Tageskursen für bis zu ein Jahr und 20 API-Aufrufen pro Tag. Den optionalen Abgleich sowie Backup und Wiederherstellung beschreibt das [Backend-README](../backend/README.md). [EODHD-Tarife](https://eodhd.com/pricing/)
@@ -82,7 +84,7 @@ Unter **Transaktionen → CSV importieren** den unveränderten Export auswählen
 
 Fehlt ein Instrument, speichert der Import die betroffenen Buchungen samt zugehöriger Steuerzeile zur Zuordnung. Bekannte Vorgänge werden direkt verarbeitet. Admins können das Instrument anlegen oder zuordnen. Anschließend lässt sich der vorgemerkte Teil unter **Transaktionen → Import fortsetzen** ohne erneuten Upload verbuchen.
 
-Quarkus prüft die Importvorschau und speichert die normalisierten Buchungen in PostgreSQL. Historische Daten aus dem früheren Browserbetrieb lassen sich über den ursprünglichen Export oder einen gespeicherten Stockify-Export übernehmen. Unterstützt sind EUR-Zahlungen, Aktien-, Fonds- und Kryptohandel, Dividenden, Zinsen, Gebühren, Steuerabzüge, Steuererstattungen und Stückzahländerungen durch Splits.
+Quarkus prüft die Importvorschau und speichert die normalisierten Buchungen in PostgreSQL. Du kannst sowohl den Brokerexport als auch eine aus Stockify exportierte Transaktionsdatei einlesen. Unterstützt sind EUR-Zahlungen, Aktien-, Fonds- und Kryptohandel, Dividenden, Zinsen, Gebühren, Steuerabzüge, Steuererstattungen und Stückzahländerungen durch Splits.
 
 **CSV exportieren** erzeugt `stockify-transactions.csv` für alle Buchungen des aktuellen Filters. Sie verwendet englische Spaltennamen, ein Komma als Trennzeichen und den Dezimalpunkt. Die Buchungs-IDs ermöglichen den Abgleich beim Reimport ins selbe Depot. Prüfe bei alten Exporten manuell erfasste Buchungen ohne Referenz in der Vorschau. Deren Identität lässt sich nur mit einer ursprünglichen Buchungs-ID eindeutig feststellen.
 

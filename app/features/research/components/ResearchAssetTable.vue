@@ -10,13 +10,13 @@ const props = defineProps<{
 
 const emit = defineEmits<{ toggle: [assetId: string] }>()
 
-type SortKey = 'name' | 'price' | 'change' | 'pe'
+type SortKey = 'name' | 'price' | 'dailyChangePct' | 'pe'
 const sortKey = ref<SortKey>('name')
 const direction = ref<'ascending' | 'descending'>('ascending')
 const sorting = [
   { key: 'name', label: 'Wertpapier' },
   { key: 'price', label: 'Kurs' },
-  { key: 'change', label: 'Heute' },
+  { key: 'dailyChangePct', label: '1 Tag' },
   { key: 'pe', label: 'KGV' },
 ] as const
 
@@ -37,8 +37,8 @@ const sorted = computed(() => {
     if (key === 'name') return factor * a.name.localeCompare(b.name, 'de')
     const first = a[key]
     const second = b[key]
-    if (first === undefined) return second === undefined ? 0 : 1
-    if (second === undefined) return -1
+    if (first == null) return second == null ? 0 : 1
+    if (second == null) return -1
     return factor * (first - second)
   })
 })
@@ -58,7 +58,16 @@ const savedIds = computed(() => new Set(props.saved))
             :aria-sort="sortKey === column.key ? direction : undefined"
             scope="col"
           >
-            <button type="button" class="sort-label" @click="setSorting(column.key)">
+            <button
+              type="button"
+              class="sort-label"
+              :title="
+                column.key === 'dailyChangePct'
+                  ? 'Änderung zum vorherigen verfügbaren Schlusskurs in gleicher Währung'
+                  : undefined
+              "
+              @click="setSorting(column.key)"
+            >
               {{ column.label }}
               <UIcon
                 :name="
@@ -93,9 +102,9 @@ const savedIds = computed(() => new Set(props.saved))
             {{ asset.price > 0 ? money(asset.price, asset.price < 0.01 ? 6 : 2, asset.priceCurrency) : '–' }}
             <small v-if="asset.priceDate" class="asset-name">{{ longDate(asset.priceDate) }}</small>
           </td>
-          <td class="col-change">
-            <span class="change-value" :class="tone(asset.change)">{{
-              asset.priceSource === 'trade' ? '–' : percent(asset.change, 2, true)
+          <td class="col-dailyChangePct">
+            <span class="change-value" :class="tone(asset.dailyChangePct)">{{
+              percent(asset.dailyChangePct, 2, true)
             }}</span>
           </td>
           <td class="col-pe">{{ asset.pe == null ? '–' : numberFormat(asset.pe, 1) }}</td>
@@ -235,7 +244,7 @@ const savedIds = computed(() => new Set(props.saved))
     table-layout: fixed;
   }
   .research-table .col-price,
-  .research-table .col-change {
+  .research-table .col-dailyChangePct {
     width: 72px;
   }
   .research-table .col-favorite {

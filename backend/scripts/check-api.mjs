@@ -58,7 +58,7 @@ export async function checkApi(request, { adminSession, memberSession, member, p
 
   const invalid = { method: 'POST', session: memberSession, body: { name: 'CI' } }
   await problem(tokens, 403, { ...invalid, csrf: false })
-  await problem(tokens, 400, { ...invalid, body: { name: 'CI', expiresInDays: 366 } })
+  await problem(tokens, 400, { ...invalid, body: { name: 'CI', expiresInDays: 45 } })
   await problem(tokens, 400, { ...invalid, body: { name: 'CI', lifetime: 'P10Y' } })
   await problem(tokens, 400, { ...invalid, body: { name: 'CI', lifetime: 'UNLIMITED', expiresInDays: 7 } })
   await problem(tokens, 400, { ...invalid, body: { name: 'CI', role: 'INVALID' } })
@@ -107,8 +107,13 @@ export async function checkApi(request, { adminSession, memberSession, member, p
   assert.deepEqual(await request('/api/v1/users/me', standard.auth), { ...admin, role: 'USER' })
   assert.deepEqual(await request('/api/v1/users/me', adminKey.auth), admin)
   await problem('/api/v1/admin/market-data', 403, { ...standard.auth, session: adminSession })
-  await problem('/api/v1/instruments', 403, { ...standard.auth, method: 'POST', body: {} })
-  await problem('/api/v1/instruments', 403, { ...memberKey.auth, method: 'POST', body: {} })
+  await problem('/api/v1/catalog/instruments', 403, { ...standard.auth, method: 'POST', body: {} })
+  await problem('/api/v1/catalog/instruments', 403, { ...memberKey.auth, method: 'POST', body: {} })
+  const sync = '/api/v1/catalog/instruments/' + instrumentId + '/sync-runs'
+  await problem(sync, 403, standard.auth)
+  await problem(sync, 403, { ...memberKey.auth, method: 'POST', body: {} })
+  // This fixture has a disabled feed. Authorization succeeds without contacting a provider.
+  await problem(sync, 404, adminKey.auth)
   await request('/api/v1/portfolios', adminKey.auth)
   await problem(home, 404, adminKey.auth)
   await request('/api/v1/admin/market-data', adminKey.auth)

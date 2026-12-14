@@ -63,12 +63,7 @@ export async function fetchMarketQuotes(
   const currency = sources[0]?.[0]?.currency
   if (!currency) return null
 
-  // The backend selects a feed per day. Keep manual precedence for older servers.
-  const byDate = new Map<string, PriceRow>()
-  for (const row of rows) {
-    if (row.currency === currency && (!byDate.has(row.date) || row.source === 'MANUAL')) byDate.set(row.date, row)
-  }
-  const selected = [...byDate.values()].sort((left, right) => left.date.localeCompare(right.date))
+  const selected = rows.filter((row) => row.currency === currency)
   const selectedSources = [...new Set(selected.map((row) => row.source))]
 
   return {

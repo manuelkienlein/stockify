@@ -48,3 +48,23 @@ test('manual foreign trades submit exact units and prices plus an explicit settl
     globalThis.$fetch = originalFetch
   }
 })
+
+test('cancellations with and without a reason use the same endpoint', async (context) => {
+  const originalFetch = globalThis.$fetch
+  const requests: { path: string; method: string; reason?: string }[] = []
+  globalThis.$fetch = {
+    create: () => (path: string, opts: { method: string; body: { reason?: string } }) =>
+      requests.push({ path, method: opts.method, reason: opts.body.reason }),
+  } as unknown as typeof $fetch
+  context.after(() => {
+    globalThis.$fetch = originalFetch
+  })
+  const api = stockifyApi('', () => 'depot')
+  await api.remove('booking')
+  await api.remove('booking', 'Duplikat')
+  const path = '/api/v1/portfolios/depot/transactions/booking/cancellations'
+  assert.deepEqual(requests, [
+    { path, method: 'POST', reason: undefined },
+    { path, method: 'POST', reason: 'Duplikat' },
+  ])
+})

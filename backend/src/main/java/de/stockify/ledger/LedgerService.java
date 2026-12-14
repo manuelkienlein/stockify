@@ -122,7 +122,7 @@ class LedgerService {
     }
 
     @Transactional
-    public void deleteEntry(String portfolioId, UUID id, UUID userId, String reason) {
+    public void voidEntry(String portfolioId, UUID id, UUID userId, String reason) {
         repository.withConnection(connection -> {
             requirePortfolio(connection, portfolioId, true);
             if (!repository.voidEntry(connection, portfolioId, id, userId, LedgerValidation.note(reason))) {

@@ -12,6 +12,7 @@ import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -105,6 +106,20 @@ class EodhdClientTest {
         assertEquals("GBX", mappings.get("test-c").currency());
         assertThrows(IllegalStateException.class, () -> MarketSync.parseMappings("test-a=ABC:EUR"));
         assertThrows(IllegalStateException.class, () -> MarketSync.parseMappings("test-a=ABC.US:USD,test-a=ABC.XETRA:EUR"));
+    }
+
+    @Test
+    void syncDefaultsToTheFeedAndCannotEnableUnconfiguredFundamentals() throws IOException {
+        var stock = MarketModels.InstrumentKind.STOCK;
+        var enabled = new FeedMapping("ABC.US", "USD", true);
+        var prices = new FeedMapping("ABC.US", "USD", false);
+        var defaults = new ObjectMapper().readValue("{}", MarketSync.Request.class);
+        assertTrue(defaults.includeFundamentals(enabled, stock));
+        assertFalse(defaults.includeFundamentals(prices, stock));
+        assertFalse(new MarketSync.Request(null, NOW, false).includeFundamentals(enabled, stock));
+        var requested = new MarketSync.Request(null, NOW, true);
+        assertThrows(ApiProblem.class, () -> requested.includeFundamentals(prices, stock));
+        assertThrows(ApiProblem.class, () -> requested.includeFundamentals(enabled, MarketModels.InstrumentKind.ETF));
     }
 
     @Test

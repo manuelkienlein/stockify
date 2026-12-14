@@ -140,7 +140,7 @@ test('broker export preserves gross amounts, fractional timestamps and independe
   assert.equal(result.assets[0]?.id, 'tr-de0007164600')
   assert.equal(result.assets[0]?.price, 60)
   assert.equal(result.assets[0]?.priceDate, '2026-03-05')
-  assert.equal(result.assets[0]?.priceSource, 'trade')
+  assert.equal(result.assets[0]?.dailyChangePct, null)
 })
 
 test('broker API payload preserves decimal digits beyond JavaScript number precision', () => {
@@ -157,13 +157,13 @@ test('broker API payload preserves decimal digits beyond JavaScript number preci
   )
   assert.deepEqual(parsed.issues, [])
   assert.equal(parsed.rows[0]?.quantity, 2)
-  assert.deepEqual(parsed.exactAmounts?.[0], {
+  assert.deepEqual(parsed.rows[0]?.exactAmounts, {
     amount: '100',
     fee: '1',
     quantity: '2.000000000000000041',
     unitPrice: '50.000000000000000019',
   })
-  assert.deepEqual(parsed.exactAmounts?.[1], { amount: '2.5000', fee: '0' })
+  assert.deepEqual(parsed.rows[1]?.exactAmounts, { amount: '2.5000', fee: '0' })
 })
 
 test('reversed and overlapping exports retain references and normalize instruments separately', () => {

@@ -24,9 +24,6 @@ public class ApiAccess implements ContainerRequestFilter, ContainerResponseFilte
     @Override
     public void filter(ContainerRequestContext request) {
         if (request.getMethod().equals("OPTIONS")) return;
-        // The provider sync key never authenticates an account.
-        if (resource.getResourceClass().isAnnotationPresent(SyncAuthentication.class)) return;
-
         boolean read = request.getMethod().equals("GET") || request.getMethod().equals("HEAD");
         String authorization = request.getHeaderString(HttpHeaders.AUTHORIZATION);
         if (authorization != null) {

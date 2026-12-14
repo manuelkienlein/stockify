@@ -137,7 +137,6 @@ class TransactionImportService {
         Set<String> references = entries.stream().map(EntryInput::externalReference).collect(Collectors.toSet());
         Map<String, EntryInput> existing = repository.existingByReference(connection, portfolioId, source, references)
             .values().stream().collect(Collectors.toMap(Entry::externalReference, Entry::input));
-        if (source == Source.CSV) CsvReferences.includeLegacyMatches(existing, entries);
         Set<UUID> entryIds = entries.stream().map(EntryInput::existingEntryId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<UUID, EntryInput> existingIds = repository.existingById(connection, portfolioId, entryIds);
         if (entries.stream().anyMatch(row -> row.type() == BookingType.SPLIT)) {

@@ -3,6 +3,7 @@ package de.stockify.fundamentals;
 import de.stockify.shared.ApiProblem;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static de.stockify.fundamentals.FundamentalsStore.metrics;
@@ -23,10 +24,21 @@ class ReportScopeTest {
         assertFalse(share.has("revenue"));
     }
 
-    @Test void oldClientsCanSendBothComponentsWithoutPrecisionLoss() {
+    @Test void newReportsCanIncludeBothComponentsWithoutPrecisionLoss() {
         var data = metrics(COMBINED, null, false);
         assertEquals(EPS, data.get("eps").decimalValue());
         assertEquals(10, data.get("revenue").intValue());
+    }
+
+    @Test void manualWritesRequireOnePeriodAndAnExplicitRevision() {
+        var store = new FundamentalsStore(null);
+        for (var batch : List.of(
+                new FundamentalsBatchInput("MANUAL", List.of(COMBINED)),
+                new FundamentalsBatchInput("MANUAL", List.of(COMBINED), ReportScope.COMPANY, -1L),
+                new FundamentalsBatchInput("MANUAL", List.of(COMBINED), null, 1L),
+                new FundamentalsBatchInput("MANUAL", List.of(COMBINED, COMBINED), null, 0L))) {
+            assertEquals(400, assertThrows(ApiProblem.class, () -> store.save("abc", batch, null)).status());
+        }
     }
 
     @Test void onlyExplicitCorrectionsCanResetTheLastField() {

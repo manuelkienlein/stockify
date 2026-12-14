@@ -47,6 +47,29 @@ test('reference generation normalizes decimal spelling, retains 18 digits and nu
   assert.deepEqual(await references(second, first), [y, x])
   assert.notEqual(x, y)
   assert.equal(z, x!.slice(0, -1) + '2')
-  assert.equal(x!.split(':')[2], '3c068e1c24e2b1446db93aec6b3ec4c442c579f8a6bb04316b519e78885cca46')
+  assert.match(x!, /^csv:sha256:[0-9a-f]{64}:1$/)
   assert.deepEqual(await references('1,00'), await references('01.0'))
+})
+
+test('CSV hashes match the migration and the ledger precision for equivalent offsets', async () => {
+  const csv = parseTransactionCsv(
+    [
+      'date,type,amount,timestamp',
+      '2026-03-01,deposit,1.000000000000000001,',
+      '2026-03-01,deposit,1.000000000000000002,',
+      '2026-03-01,taxrefund,12.340,2026-03-01T10:00:00.123456789+01:00',
+      '2026-03-01,taxrefund,12.34,2026-03-01T09:00:00.123456Z',
+    ].join('\n'),
+    [],
+  )
+  assert.deepEqual(csv.issues, [])
+  assert.deepEqual(
+    (await withImportReferences(csv)).map((row) => row.externalReference),
+    [
+      'csv:sha256:801922d04ad04153ffb636d4bd4112fbe12f0d8a3cc61e7b9bc00a2fd8ff6dc9:1',
+      'csv:sha256:004dbd20061adcf0cd32af89b4d2afd3f2df735ff7789c2ede1286b479c9ac70:1',
+      'csv:sha256:e5ddf3fe125ab80a57b56fd6ceff7d72161bcfbdd9dff9e6545fd50d296d1904:1',
+      'csv:sha256:e5ddf3fe125ab80a57b56fd6ceff7d72161bcfbdd9dff9e6545fd50d296d1904:2',
+    ],
+  )
 })

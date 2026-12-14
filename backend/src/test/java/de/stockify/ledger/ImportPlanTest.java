@@ -100,23 +100,6 @@ class ImportPlanTest {
     }
 
     @Test
-    void exactReferencesRecognizeLegacySubsetsAndKeepDistinctValues() {
-        String hash = "a".repeat(64);
-        String old = "csv:" + hash + ":2";
-        String current = "csv:v2:" + hash + ":" + "b".repeat(64) + ":";
-        String other = "csv:v2:" + hash + ":" + "c".repeat(64) + ":1";
-        var existing = new java.util.HashMap<>(Map.of(old, deposit(old, "1.000000000000000001")));
-        var incoming = List.of(deposit(other, "1.000000000000000002"), deposit(current + 1, "1.000000000000000001"),
-                deposit(current + 2, "1.000000000000000001"));
-        assertArrayEquals(new String[]{hash}, CsvReferences.legacyHashes(List.of(other, current + 1, old)));
-        CsvReferences.includeLegacyMatches(existing, incoming);
-        var plan = ImportPlan.compare(Source.CSV, existing, Map.of(), incoming);
-        assertEquals(1, plan.duplicates());
-        assertEquals(0, plan.conflicts());
-        assertEquals(List.of(incoming.getFirst(), incoming.getLast()), plan.entries());
-    }
-
-    @Test
     void derivesMissingTradeAmountWithHalfUpRounding() {
         var trade = new EntryInput("alpha", LocalDate.of(2026, 3, 1), null, BookingType.BUY,
                 null, null, new BigDecimal("0.01005"), new BigDecimal("100"), "EUR", "reference", null);

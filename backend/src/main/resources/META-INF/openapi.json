@@ -3,7 +3,7 @@
   "info": {
     "title": "Stockify API",
     "version": "1.3.0",
-    "description": "Use a personal Bearer token over HTTPS or a session cookie. Cookie writes and public session operations require X-Stockify-Request: 1. Personal keys use USER or ADMIN roles. The market sync key is separate. All monetary values are decimal strings. Dates are inclusive. Pagination starts at offset 0. Error responses use application/problem+json unless specified otherwise."
+    "description": "Use a personal Bearer token over HTTPS or a session cookie. Cookie writes and public session operations require X-Stockify-Request: 1. Personal keys use USER or ADMIN roles. All monetary values are decimal strings. Dates are inclusive. Pagination starts at offset 0. Error responses use application/problem+json unless specified otherwise."
   },
   "servers": [{"url": "/"}],
   "paths": {
@@ -878,12 +878,12 @@
       }
     },
     "/api/v1/catalog/instruments/{id}/sync-runs": {
-      "post": {
-        "operationId": "createInstrumentSyncRun",
+      "get": {
+        "operationId": "getInstrumentSyncStatus",
         "tags": ["Catalog"],
-        "summary": "Synchronize a configured instrument immediately",
+        "summary": "Get the configured EODHD mapping and latest sync status for this process",
         "description": "Administrator access required.",
-        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "security": [{"session": []}, {"accessToken": []}],
         "parameters": [
           {
             "name": "id",
@@ -893,12 +893,44 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "Configured mapping and the last observed run",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Status"}}}
+          },
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      },
+      "post": {
+        "operationId": "createInstrumentSyncRun",
+        "tags": ["Catalog"],
+        "summary": "Synchronize a configured instrument immediately",
+        "description": "Administrator access required. The optional body can specify an inclusive date range of up to 730 days. If fundamentals is omitted, the configured feed setting applies.",
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,95}$"}
+          }
+        ],
+        "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Request"}}}, "required": false},
+        "responses": {
           "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}},
           "400": {"$ref": "#/components/responses/Problem400"},
           "401": {"$ref": "#/components/responses/Problem401"},
           "403": {"$ref": "#/components/responses/Problem403"},
           "404": {"$ref": "#/components/responses/Problem404"},
           "409": {"$ref": "#/components/responses/Problem409"},
+          "413": {"$ref": "#/components/responses/Problem413"},
+          "415": {"$ref": "#/components/responses/Problem415"},
+          "429": {"$ref": "#/components/responses/Problem429"},
+          "502": {"$ref": "#/components/responses/Problem502"},
+          "503": {"$ref": "#/components/responses/Problem503"},
           "default": {"$ref": "#/components/responses/UnexpectedProblem"}
         }
       }
@@ -1388,37 +1420,6 @@
           "404": {"$ref": "#/components/responses/Problem404"},
           "default": {"$ref": "#/components/responses/UnexpectedProblem"}
         }
-      },
-      "post": {
-        "operationId": "createInstrument",
-        "tags": ["Instruments"],
-        "summary": "Create an instrument",
-        "description": "Administrator access required.",
-        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "requestBody": {
-          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InstrumentInput"}}},
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Instrument"}}},
-            "headers": {
-              "Location": {
-                "description": "URI of the resource",
-                "required": true,
-                "schema": {"type": "string", "format": "uri-reference"}
-              }
-            }
-          },
-          "400": {"$ref": "#/components/responses/Problem400"},
-          "401": {"$ref": "#/components/responses/Problem401"},
-          "403": {"$ref": "#/components/responses/Problem403"},
-          "409": {"$ref": "#/components/responses/Problem409"},
-          "413": {"$ref": "#/components/responses/Problem413"},
-          "415": {"$ref": "#/components/responses/Problem415"},
-          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
-        }
       }
     },
     "/api/v1/instruments/lookup": {
@@ -1478,8 +1479,8 @@
       "post": {
         "operationId": "upsertFundamentals",
         "tags": ["Fundamentals"],
-        "summary": "Create or replace reported fundamentals for fiscal years or quarters",
-        "description": "Administrator access required. The source and reporting currency identify an observation. Financial amounts are reported in currency units, EPS in currency units per share, and P/E as a unitless multiple. Empty components are preserved.",
+        "summary": "Create a report or edit a single report component",
+        "description": "Administrator access required. The source and reporting currency identify an observation. Financial amounts are reported in currency units, EPS in currency units per share, and P/E as a unitless multiple. Set expectedRevision to 0 for new data. To edit, provide the current companyRevision or shareRevision and its corresponding scope (COMPANY or SHARE). A stale revision returns 409.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
         "parameters": [
           {
@@ -1648,76 +1649,6 @@
           "409": {"$ref": "#/components/responses/Problem409"},
           "413": {"$ref": "#/components/responses/Problem413"},
           "415": {"$ref": "#/components/responses/Problem415"},
-          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
-        }
-      }
-    },
-    "/api/v1/instruments/{instrumentId}/market-sync": {
-      "get": {
-        "operationId": "getMarketSyncStatus",
-        "tags": ["Market data runs"],
-        "summary": "Get the configured EODHD mapping and latest sync status for this process",
-        "security": [{"marketSyncBearer": []}],
-        "parameters": [
-          {
-            "name": "instrumentId",
-            "in": "path",
-            "required": true,
-            "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,95}$"}
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Configured mapping and the last observed run",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Status"}}}
-          },
-          "400": {"$ref": "#/components/responses/Problem400"},
-          "401": {"$ref": "#/components/responses/Problem401"},
-          "403": {"$ref": "#/components/responses/Problem403"},
-          "404": {"$ref": "#/components/responses/Problem404"},
-          "503": {"$ref": "#/components/responses/Problem503"},
-          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
-        }
-      },
-      "post": {
-        "operationId": "createMarketSync",
-        "tags": ["Market data runs"],
-        "summary": "Fetch and store daily EODHD prices and optional annual company fundamentals",
-        "security": [{"marketSyncBearer": []}],
-        "parameters": [
-          {
-            "name": "instrumentId",
-            "in": "path",
-            "required": true,
-            "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,95}$"}
-          }
-        ],
-        "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Request"}}}, "required": false},
-        "responses": {
-          "200": {
-            "description": "Sync completed; the state indicates success, no data or partial success",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}
-          },
-          "400": {"$ref": "#/components/responses/Problem400"},
-          "401": {"$ref": "#/components/responses/Problem401"},
-          "403": {"$ref": "#/components/responses/Problem403"},
-          "404": {"$ref": "#/components/responses/Problem404"},
-          "409": {"$ref": "#/components/responses/Problem409"},
-          "413": {"$ref": "#/components/responses/Problem413"},
-          "415": {"$ref": "#/components/responses/Problem415"},
-          "429": {
-            "description": "The market data quota has been reached",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}
-          },
-          "500": {
-            "description": "Storage failure",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}
-          },
-          "502": {
-            "description": "The market data provider request failed",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}
-          },
-          "503": {"$ref": "#/components/responses/Problem503"},
           "default": {"$ref": "#/components/responses/UnexpectedProblem"}
         }
       }
@@ -2437,30 +2368,6 @@
           "404": {"$ref": "#/components/responses/Problem404"},
           "default": {"$ref": "#/components/responses/UnexpectedProblem"}
         }
-      },
-      "delete": {
-        "operationId": "deleteTransaction",
-        "tags": ["Portfolios and transactions"],
-        "summary": "Void a transaction while retaining its ledger record",
-        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
-        "parameters": [
-          {
-            "name": "portfolioId",
-            "in": "path",
-            "required": true,
-            "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"}
-          },
-          {"name": "transactionId", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}}
-        ],
-        "responses": {
-          "204": {"description": "No content"},
-          "400": {"$ref": "#/components/responses/Problem400"},
-          "401": {"$ref": "#/components/responses/Problem401"},
-          "403": {"$ref": "#/components/responses/Problem403"},
-          "404": {"$ref": "#/components/responses/Problem404"},
-          "409": {"$ref": "#/components/responses/Problem409"},
-          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
-        }
       }
     },
     "/api/v1/portfolios/{portfolioId}/transactions/{transactionId}/cancellations": {
@@ -2975,8 +2882,7 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Use the secret returned at creation. Keys default to USER. ADMIN keys require an administrator account. Portfolio ownership is always enforced. Password changes, sessions and key management are not available with these keys."
-      },
-      "marketSyncBearer": {"type": "http", "scheme": "bearer", "description": "Separate server-side market sync key."}
+      }
     },
     "parameters": {
       "RequestHeader": {
@@ -3485,18 +3391,17 @@
             "type": "array",
             "items": {"$ref": "#/components/schemas/FundamentalsInput"},
             "minItems": 1,
-            "maxItems": 1000
+            "maxItems": 1
           },
           "scope": {"anyOf": [{"$ref": "#/components/schemas/ReportScope"}, {"type": "null"}]},
           "expectedRevision": {
             "anyOf": [
               {"type": "integer", "format": "int64", "minimum": 0},
-              {"type": "string", "pattern": "^[0-9]+$"},
-              {"type": "null"}
+              {"type": "string", "pattern": "^[0-9]+$"}
             ]
           }
         },
-        "required": ["source", "periods"]
+        "required": ["source", "periods", "expectedRevision"]
       },
       "FundamentalsBatchResult": {"type": "object", "properties": {"upserted": {"type": "integer", "format": "int32"}}, "required": ["upserted"]},
       "FundamentalsInput": {
@@ -3717,7 +3622,11 @@
           "close": {"anyOf": [{"$ref": "#/components/schemas/Decimal"}, {"type": "null"}]},
           "quoteDate": {"anyOf": [{"$ref": "#/components/schemas/LocalDate"}, {"type": "null"}]},
           "quoteCurrency": {"type": ["string", "null"]},
-          "quoteSource": {"type": ["string", "null"]}
+          "quoteSource": {"type": ["string", "null"]},
+          "dailyChangePct": {
+            "description": "Percent change from the previous available close in the same currency. Null if unavailable or a split intervened.",
+            "anyOf": [{"$ref": "#/components/schemas/Decimal"}, {"type": "null"}]
+          }
         },
         "required": [
           "id",
@@ -3734,7 +3643,8 @@
           "close",
           "quoteDate",
           "quoteCurrency",
-          "quoteSource"
+          "quoteSource",
+          "dailyChangePct"
         ]
       },
       "InstrumentInput": {
@@ -4316,10 +4226,8 @@
         "properties": {
           "name": {"type": "string", "minLength": 1, "maxLength": 80},
           "role": {"$ref": "#/components/schemas/Role", "default": "USER"},
-          "lifetime": {"$ref": "#/components/schemas/TokenLifetime", "default": "P30D"},
-          "expiresInDays": {"type": "integer", "minimum": 1, "maximum": 365, "description": "Custom day count, as an alternative to lifetime."}
+          "lifetime": {"$ref": "#/components/schemas/TokenLifetime", "default": "P30D"}
         },
-        "not": {"required": ["lifetime", "expiresInDays"]},
         "required": ["name"]
       },
       "TokenLifetime": {

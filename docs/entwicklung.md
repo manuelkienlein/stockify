@@ -37,7 +37,7 @@ Nuxt erzeugt die Seiten aus `app/pages`. Verwende englische, kleingeschriebene P
 | Benutzer und Instrumente | `/admin/users`, `/admin/instruments`, `/admin/instruments/new`, `/admin/instruments/:id/edit` |
 | Datenverwaltung | `/admin/import-export`, `/admin/market-data`, `/admin/data-sync`, `/admin/instrument-mappings` |
 
-Auf der Transaktionsseite öffnen `?action=new` und `?action=import` den jeweiligen Dialog. Beim Schließen entfällt nur der Aktionsparameter. Bei Umbenennungen die Weiterleitungen in [router.options.ts](../app/router.options.ts) und die [Tests für bestehende Links](../tests/page-paths.test.ts) ergänzen. Die Zugriffsprüfung gilt für die Zielseite.
+Auf der Transaktionsseite öffnen `?action=new` und `?action=import` den jeweiligen Dialog. Beim Schließen entfällt nur der Aktionsparameter. Die [Bereichseinstiege](../app/router.options.ts) führen zur jeweiligen Standardseite. Die [Navigationstests](../tests/page-paths.test.ts) prüfen Links und Weiterleitungen. Die Zugriffsprüfung gilt für die Zielseite.
 
 ## API-Vertrag ändern
 
@@ -46,7 +46,7 @@ Für eine neue Funktion zuerst den [OpenAPI-Vertrag](../backend/src/main/resourc
 1. Methode, Ressourcenpfad und eindeutige `operationId` festlegen. Parameter, Medientypen, Statuscodes, Antworten, `security` und die benötigte Rolle dokumentieren. Mit `required` die Anwesenheit eines Feldes und mit dem JSON-Typ `null` seine möglichen Werte beschreiben.
 2. `npm run api:generate` ausführen. Die [generierten Operationen und Typen](../app/shared/api/generated/stockify.ts) mit dem Vertrag einchecken. Nuxt verwendet `createApiClient` aus [http.ts](../app/shared/api/http.ts), etwa `api('listPrices', { path: { instrumentId }, query: { limit: 50 } })`.
 3. Quarkus-Ressource und Fachlogik implementieren. Neue Ressourcen sind ohne `@TokenAccess` auf Sitzungen beschränkt. Für private Depots den Pfadparameter `portfolioId` verwenden. `ApiAccess` prüft darüber die Eigentümerschaft. Bei Admin-Funktionen zusätzlich `account.requireAdmin()` aufrufen.
-4. Bei Änderungen die Nuxt-Aufrufer, HTTP-Tests und die [Umstellung für externe Clients](api.md#bestehende-clients-umstellen) gemeinsam aktualisieren. In der aktuellen v1 gibt es keine veralteten Routen. Die Vertragstests prüfen auch die vollständigen CRUD-Operationen der verwalteten Ressourcen.
+4. Bei Änderungen die Nuxt-Aufrufer, HTTP-Tests und die [API-Dokumentation](api.md) gemeinsam aktualisieren. In der aktuellen v1 gibt es keine veralteten Routen. Die Vertragstests prüfen auch die vollständigen CRUD-Operationen der verwalteten Ressourcen.
 
 ```bash
 npm run api:check

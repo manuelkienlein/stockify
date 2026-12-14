@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { fromInstrument } from '../app/features/catalog/api/instruments.ts'
 import { fetchMarketQuotes } from '../app/features/research/api/research-backend.ts'
 
-test('manual EUR marks fill or override individual days without hiding the imported price history', async (context) => {
+test('research keeps the selected manual marks and the rest of the price history', async (context) => {
   const items = [
     {
       date: '2026-03-02',
@@ -14,7 +15,7 @@ test('manual EUR marks fill or override individual days without hiding the impor
       close: '50',
       volume: '10',
     },
-    { date: '2026-03-03', source: 'FEED', currency: 'EUR', close: '51' },
+    { date: '2026-03-03', source: 'FEED', currency: 'USD', close: '51' },
     { date: '2026-03-03', source: 'MANUAL', currency: 'EUR', close: '53', recordedAt: '2026-03-03T08:15:00Z' },
     { date: '2026-03-04', source: 'MANUAL', currency: 'EUR', close: '54' },
   ]
@@ -68,4 +69,16 @@ test('research uses the selected daily prices even when the preferred feed chang
     result?.points.map((row) => row.close),
     [101, 103],
   )
+})
+
+test('catalog retains signed daily changes and distinguishes a flat day from a missing comparison', () => {
+  const item = { id: 'example', name: 'Example', symbol: 'EX', currency: 'EUR', kind: 'STOCK' }
+  for (const quoteSource of ['MANUAL', 'EODHD.EX.F', 'CSV']) {
+    for (const dailyChangePct of ['-2.5', '0', '3.25', null]) {
+      assert.equal(
+        fromInstrument({ ...item, quoteSource, dailyChangePct }).dailyChangePct,
+        dailyChangePct == null ? null : Number(dailyChangePct),
+      )
+    }
+  }
 })

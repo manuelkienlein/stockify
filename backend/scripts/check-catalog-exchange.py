@@ -97,7 +97,7 @@ def lookup(symbol):
 
 
 # This local primary key must never be needed by a sender, or returned in a file.
-post("/instruments", dict(id=local, symbol="WET", name="Welt; ETF", kind="ETF", currency="EUR", isin=isin), expected=201)
+post("/catalog/instruments", {"instrument": dict(id=local, symbol="WET", name="Welt; ETF", kind="ETF", currency="EUR", isin=isin)}, expected=201)
 assert "Unbekannte Datei" in upload(pack({"unknown": b"test"}), 400)["detail"]
 upload(b"instrument_id,quote_date,currency,close_price\nprivate,2024-12-30,EUR,10\n", 400, fmt="csv")
 upload(b"email,password_hash\na@b.c,x", 400, fmt="csv")
@@ -241,6 +241,6 @@ reports = rows(export([], ["reports"]), "reports")
 assert any(r["organization_name"] == orphan and not r["symbol"] and float(r["revenue"]) == 2500 for r in reports)
 upload(csv_bytes(report, dict(new_report, revenue="9999")), 409, fmt="csv")
 upload(csv_bytes(asset, asset), 409, fmt="csv")
-post("/instruments", dict(id="other-" + tag, symbol=ticker, name="Other stock", kind="STOCK", currency="EUR"), expected=201)
+post("/catalog/instruments", {"instrument": dict(id="other-" + tag, symbol=ticker, name="Other stock", kind="STOCK", currency="EUR")}, expected=201)
 upload(many.encode(), 409, fmt="csv")
 print("Standalone CSVs, public keys, reports, references, replay, rollback, ambiguous symbols and bulk COPY passed.")

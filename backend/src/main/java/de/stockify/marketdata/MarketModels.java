@@ -37,7 +37,8 @@ public final class MarketModels {
             BigDecimal close,
             LocalDate quoteDate,
             String quoteCurrency,
-            String quoteSource) {
+            String quoteSource,
+            BigDecimal dailyChangePct) {
     }
 
     public record PriceInput(

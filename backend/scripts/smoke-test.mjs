@@ -151,7 +151,7 @@ await request('/api/v1/catalog/instruments', { method: 'POST', status: 201, body
 assert.equal((await request(catalogPath)).secCik, '0000000123')
 const cikOnlyStock = { id: `cik-only-${suffix}`, symbol: 'CIKONLY', name: `Stock with CIK only ${suffix}`, kind: 'STOCK', currency: 'USD' }
 const cikOnlyPath = '/api/v1/catalog/instruments/' + cikOnlyStock.id
-await request('/api/v1/instruments', { method: 'POST', status: 201, body: cikOnlyStock })
+await request('/api/v1/catalog/instruments', { method: 'POST', status: 201, body: { instrument: cikOnlyStock } })
 await request(cikOnlyPath, { method: 'PUT', status: 204, body: { instrument: cikOnlyStock, secCik: '456' } })
 const cikOnlyProfile = await request(cikOnlyPath)
 assert.equal(cikOnlyProfile.issuer, cikOnlyStock.name)
@@ -205,6 +205,7 @@ const secondBuy = await request(transactionsPath + '?type=BUY&newestFirst=true&q
 assert.deepEqual(secondBuy.items.map(row => row.date), ['2024-01-05'])
 const lookup = await request('/api/v1/instruments/lookup', { method: 'POST', body: [instrumentId, instrumentId] })
 assert.deepEqual(lookup.map(row => row.id), [instrumentId])
+assert.equal(lookup[0].dailyChangePct, null)
 console.log('Import preview, concurrent repeated commits, pagination and lookup passed')
 
 const priceUpdate = await request(pricesPath, {
@@ -212,6 +213,7 @@ const priceUpdate = await request(pricesPath, {
   body: { source: 'MANUAL', currency: 'EUR', prices: [{ date: '2024-06-03', close: '25' }, { date: '2025-01-02', close: '99' }] },
 })
 assert.equal(priceUpdate.upserted, 2)
+assertDecimals(await request('/api/v1/instruments/' + instrumentId), { dailyChangePct: '296' })
 const prices = await request(`${pricesPath}?to=2024-12-31&currency=EUR`)
 assert.equal(prices.total, 1)
 assert.equal(prices.items[0].date, '2024-06-03')
@@ -268,7 +270,7 @@ const annualFundamentals = {
   revenue: '12500.75', netIncome: '-125.85', eps: '-0.123456789012345678', bookValuePerShare: '16', dividendPerShare: '1.2',
 }
 assert.equal((await request(fundamentalsPath, {
-  method: 'POST', body: { source: 'MANUAL', periods: [annualFundamentals] },
+  method: 'POST', body: { source: 'MANUAL', expectedRevision: '0', periods: [annualFundamentals] },
 })).upserted, 1)
 const fundamentals = await request(`${fundamentalsPath}?from=2024-01-01&to=2024-12-31&currency=USD&source=MANUAL`)
 assert.equal(fundamentals.total, 1)
@@ -277,7 +279,7 @@ assert.equal(fundamentals.items[0].source, 'MANUAL')
 assertDecimals(fundamentals.items[0], { revenue: '12500.75', netIncome: '-125.85', eps: '-0.123456789012345678' })
 assert.equal((await request(`${fundamentalsPath}?currency=EUR`)).total, 0)
 const bookReport = { fiscalYear: 2024, fiscalPeriod: 'Q2', periodEnd: '2024-06-04', currency: 'EUR', bookValuePerShare: '10' }
-await request(fundamentalsPath, { method: 'POST', body: { source: 'MANUAL', periods: [bookReport] } })
+await request(fundamentalsPath, { method: 'POST', body: { source: 'MANUAL', expectedRevision: 0, periods: [bookReport] } })
 const bookQuarter = await request(fundamentalsPath + '?currency=EUR&source=MANUAL')
 assert.equal(bookQuarter.total, 1)
 assertDecimals(bookQuarter.items[0], { bookValuePerShare: '10', periodEndClose: '25' })
@@ -286,18 +288,26 @@ assert.equal(bookQuarter.items[0].yearEndPe, null)
 const reportedRatios = { priceBook: '2.25', pe: '15', dividendYield: '0', operatingMargin: '-8.5',
   netMargin: '-4.25', freeCashFlowMargin: '3', revenueGrowth: '-2' }
 const ratioPeriod = { fiscalYear: 2022, fiscalPeriod: 'FY', periodEnd: '2022-12-31', currency: 'USD' }
-const ratioBatch = { source: 'MANUAL', periods: [{ ...ratioPeriod, ...reportedRatios }] }
+const ratioBatch = { source: 'MANUAL', expectedRevision: 0, periods: [{ ...ratioPeriod, ...reportedRatios }] }
 await request(fundamentalsPath, { method: 'POST', body: ratioBatch })
 const ratioQuery = fundamentalsPath + '?source=MANUAL&currency=USD&to=2022-12-31'
-assertDecimals((await request(ratioQuery)).items[0], reportedRatios)
-await request(fundamentalsPath, { method: 'POST', body: { ...ratioBatch, periods: [{ ...ratioPeriod, priceBook: '3.5' }] } })
+const ratios = (await request(ratioQuery)).items[0]
+assertDecimals(ratios, reportedRatios)
+await request(fundamentalsPath, { method: 'POST', body: ratioBatch, status: 409 })
+await request(fundamentalsPath, { method: 'POST', body: { source: 'MANUAL', periods: ratioBatch.periods }, status: 400 })
+await request(fundamentalsPath, { method: 'POST', body: {
+  ...ratioBatch, scope: 'SHARE', expectedRevision: ratios.shareRevision, periods: [{ ...ratioPeriod, priceBook: '3.5' }],
+} })
 const revisedRatios = (await request(ratioQuery)).items[0]
 assertDecimals(revisedRatios, { priceBook: '3.5' })
 assert.equal(revisedRatios.dividendYield, null)
 const priorAnnual = { ...annualFundamentals, fiscalYear: 2023, periodEnd: '2023-09-30' }
-const providerReports = { source: 'EODHD.TEST', periods: [priorAnnual, annualFundamentals] }
-await request(fundamentalsPath, { method: 'POST', body: providerReports })
-const correction = { source: providerReports.source, periods: [{ ...priorAnnual, eps: '2.75' }] }
+const source = 'EODHD.TEST'
+for (const period of [priorAnnual, annualFundamentals]) {
+  await request(fundamentalsPath, { method: 'POST', body: { source, expectedRevision: 0, periods: [period] } })
+}
+const original = (await request(fundamentalsPath + '?source=EODHD.TEST&currency=USD')).items[0]
+const correction = { source, scope: 'SHARE', expectedRevision: original.shareRevision, periods: [{ ...priorAnnual, eps: '2.75' }] }
 await request(fundamentalsPath, { method: 'POST', body: correction })
 const edited = await request(fundamentalsPath + '?source=EODHD.TEST&currency=USD')
 assert.equal(edited.total, 2)
@@ -362,7 +372,7 @@ assertDecimals(manual, { amount: '2.5' })
 const transactionPath = `${transactionsPath}/${manual.id}`
 assert.deepEqual(await request(transactionPath), manual)
 assertDecimals(await request(summaryPath), { cash: '1165.5', interest: '2.5' })
-await request(transactionPath, { method: 'DELETE', status: 204 })
+await request(transactionPath + '/cancellations', { method: 'POST', status: 204, body: {} })
 const missing = await request(transactionPath, { status: 404, contentType: 'application/problem+json' })
 assert.equal(missing.status, 404)
 assert.equal((await request(transactionsPath)).total, bookingCount)
@@ -423,9 +433,9 @@ assert.deepEqual([mixedPreview.added, mixedPreview.duplicates, mixedPreview.conf
 const mixedCommit = await request(roundTripImports, { method: 'POST', body: mixedExport })
 assert.deepEqual([mixedCommit.added, mixedCommit.duplicates, mixedCommit.conflicts], [0, 3, 0])
 
-const legacyMixed = { ...mixedExport, transactions: [nativeBooking, nativeTax] }
-const legacyPreview = await request(`${roundTripPath}/import-previews`, { method: 'POST', body: legacyMixed })
-assert.deepEqual([legacyPreview.added, legacyPreview.duplicates, legacyPreview.conflicts], [0, 2, 0])
+const brokerRows = { ...mixedExport, transactions: [nativeBooking, nativeTax] }
+const brokerPreview = await request(`${roundTripPath}/import-previews`, { method: 'POST', body: brokerRows })
+assert.deepEqual([brokerPreview.added, brokerPreview.duplicates, brokerPreview.conflicts], [0, 2, 0])
 
 const changedExport = {
   ...mixedExport,
@@ -435,18 +445,16 @@ const changedExport = {
 const changedCommit = await request(roundTripImports, { method: 'POST', body: changedExport })
 assert.deepEqual([changedCommit.added, changedCommit.duplicates, changedCommit.conflicts], [0, 2, 1])
 assert.deepEqual((await request(roundTripTransactions)).items, originalBookings)
-console.log('Mixed CSV round-trip, legacy references, exact amounts and multiline notes passed')
+console.log('Mixed CSV round-trip, broker references, exact amounts and multiline notes passed')
 
-const oldHash = 'a'.repeat(64)
-const legacyRow = { ...nativeBooking, amount: '1.000000000000000001', externalReference: 'csv:' + oldHash + ':1' }
-const csvBatch = transactions => ({ method: 'POST', body: { source: 'CSV', filename: 'legacy.csv', transactions } })
-assert.equal((await request(roundTripImports, csvBatch([legacyRow]))).added, 1)
+const csvBatch = transactions => ({ method: 'POST', body: { source: 'CSV', filename: 'exact.csv', transactions } })
 const exactRows = [
-  { ...legacyRow, externalReference: 'csv:v2:' + oldHash + ':' + 'b'.repeat(64) + ':1' },
-  { ...legacyRow, amount: '1.000000000000000002', externalReference: 'csv:v2:' + oldHash + ':' + 'c'.repeat(64) + ':1' },
+  { ...nativeBooking, amount: '1.000000000000000001', externalReference: 'csv:sha256:' + 'b'.repeat(64) + ':1' },
+  { ...nativeBooking, amount: '1.000000000000000002', externalReference: 'csv:sha256:' + 'c'.repeat(64) + ':1' },
 ]
-const migrated = await request(roundTripImports, csvBatch(exactRows))
-assert.deepEqual([migrated.added, migrated.duplicates, migrated.conflicts], [1, 1, 0])
+assert.equal((await request(roundTripImports, csvBatch(exactRows.slice(0, 1)))).added, 1)
+const overlapping = await request(roundTripImports, csvBatch(exactRows))
+assert.deepEqual([overlapping.added, overlapping.duplicates, overlapping.conflicts], [1, 1, 0])
 const replayed = await request(roundTripImports, csvBatch(exactRows.toReversed()))
 assert.deepEqual([replayed.added, replayed.duplicates, replayed.conflicts], [0, 2, 0])
 
@@ -529,7 +537,7 @@ await Promise.all([
 const memberDeposit = { type: 'DEPOSIT', date: '2024-06-01', amount: '17', currency: 'EUR' }
 await request(memberTransactions, { method: 'POST', body: memberDeposit, status: 403, session: memberSession, csrf: false })
 const savedDeposit = await request(memberTransactions, { method: 'POST', body: memberDeposit, status: 201, session: memberSession })
-await request(`${memberTransactions}/${savedDeposit.id}`, { method: 'DELETE', status: denied })
+await request(`${memberTransactions}/${savedDeposit.id}/cancellations`, { method: 'POST', body: {}, status: denied })
 await request(memberTransactions, {
   method: 'POST', status: 201, session: memberSession,
   body: { type: 'BUY', date: '2024-06-01', amount: '5', quantity: '1', unitPrice: '5', currency: 'EUR', instrumentId },
@@ -542,7 +550,7 @@ assert.equal((await request(transactionsPath)).total, bookingCount + 1)
 
 await request(fundamentalsPath, { method: 'POST', body: correction, status: 403, session: memberSession })
 await request(fundamentalsPath, {
-  method: 'POST', body: { source: 'MANUAL', periods: [annualFundamentals] }, status: 403, session: memberSession,
+  method: 'POST', body: { source: 'MANUAL', expectedRevision: '0', periods: [annualFundamentals] }, status: 403, session: memberSession,
 })
 await request(fundamentalsPath + '/import-previews', {
   method: 'POST', body: { provider: 'SEC', cik: '320193' }, status: 403, session: memberSession,
@@ -551,9 +559,9 @@ await request(fundamentalsPath + '/imports', { method: 'POST', body: importSelec
 await request(marketDataPath, { status: 403, session: memberSession })
 await request(marketDataPath + '/runs/' + randomUUID(), { status: 403, session: memberSession })
 await request(marketDataPath + '/runs', { method: 'POST', body: { mode: 'PRICES', instrumentIds: [instrumentId] }, status: 403, session: memberSession })
-await request('/api/v1/instruments', {
+await request('/api/v1/catalog/instruments', {
   method: 'POST', status: 403, session: memberSession,
-  body: { id: `smoke-denied-${suffix}`, symbol: 'DENIED', name: 'Blocked test instrument', kind: 'STOCK', currency: 'EUR' },
+  body: { instrument: { id: `smoke-denied-${suffix}`, symbol: 'DENIED', name: 'Blocked test instrument', kind: 'STOCK', currency: 'EUR' } },
 })
 await request(pricesPath, {
   method: 'POST', status: 403, session: memberSession,
@@ -605,7 +613,7 @@ const revisions = await request(fundamentalsPath + '/history?year=2024&period=FY
 assert.equal(revisions.filter(row => row.scope === 'SHARE').length, 2)
 assert.equal(revisions.filter(row => row.scope === 'COMPANY').length, 1)
 await request(fundamentalsPath, { method: 'POST', status: 409, body: {
-  source: 'MANUAL', periods: [{ ...annualFundamentals, periodEnd: '2024-09-30' }],
+  source: 'MANUAL', expectedRevision: 0, periods: [{ ...annualFundamentals, periodEnd: '2024-09-30' }],
 } })
 const preferredDate = '2025-02-01'
 for (const [source, close] of [['EODHD.SMOKE.US', '100'], ['EODHD.SECOND.US', '102']]) {

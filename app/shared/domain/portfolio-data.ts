@@ -52,11 +52,10 @@ export interface Asset {
   price: number
   priceDate?: string
   priceCurrency?: string
-  priceSource?: 'trade'
   valuationKind?: 'MARKET' | 'TRADE'
   valuationSource?: string
   valuationFx?: { currency: string; originalPrice: string; eurPerUnit: string; rateDate: string; source: string }
-  change: number
+  dailyChangePct: number | null
   color: string
   initials: string
   description: string

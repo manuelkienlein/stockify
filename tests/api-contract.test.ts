@@ -62,3 +62,13 @@ test('managed collections expose the full set of CRUD operations', () => {
     assert.ok(item.delete!.responses['409'])
   }
 })
+
+test('instrument creation, synchronization and cancellations have one API each', () => {
+  assert.deepEqual(Object.keys(contract.paths['/api/v1/instruments']!), ['get'])
+  assert.deepEqual(Object.keys(contract.paths['/api/v1/portfolios/{portfolioId}/transactions/{transactionId}']!), [
+    'get',
+  ])
+  assert.equal(operations.cancelTransaction.method, 'POST')
+  assert.equal(operations.getInstrumentSyncStatus.path, operations.createInstrumentSyncRun.path)
+  assert.ok(!Object.keys(contract.paths).some((path) => path.endsWith('/market-sync')))
+})

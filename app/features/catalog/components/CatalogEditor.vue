@@ -89,7 +89,7 @@ async function submit(kind: 'profile' | 'sync') {
   issue.value = saved.value = ''
   try {
     if (kind === 'sync') {
-      const result = await api('createInstrumentSyncRun', { path: { id: profile.value.instrument.id } })
+      const result = await api('createInstrumentSyncRun', { path: { id: profile.value.instrument.id }, body: {} })
       saved.value = result.pricesUpserted + ' Kursbeobachtungen übernommen.'
       issue.value = result.failure?.message || ''
       return

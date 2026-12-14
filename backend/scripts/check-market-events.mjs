@@ -11,7 +11,9 @@ export async function checkMarketEvents(request, assertDecimals, memberSession) 
   const post = (path, body, status = 200, session) => request(path, { method: 'POST', body, status, session })
   const summary = date => request(portfolio + '/summary?asOf=' + date)
   await post('/api/v1/portfolios', { id, name: 'Split and FX test', baseCurrency: 'EUR' }, 201)
-  await post('/api/v1/instruments', { id, name: 'Foreign share ' + id, symbol: 'FX', kind: 'STOCK', currency: 'USD' }, 201)
+  await post('/api/v1/catalog/instruments', {
+    instrument: { id, name: 'Foreign share ' + id, symbol: 'FX', kind: 'STOCK', currency: 'USD' },
+  }, 201)
   const buy = {
     type: 'BUY', date: '2021-01-04', instrumentId: id, quantity: '4', unitPrice: '25',
     amount: '100', fee: '1.05', currency: 'USD', externalReference: 'buy-' + id,
@@ -91,7 +93,7 @@ export async function checkMarketEvents(request, assertDecimals, memberSession) 
   assert.equal((await request(splits))[0].state, 'APPLIED')
   assertDecimals((await summary(action.exDate)).positions[0], { quantity: '6', costBasis: '68.2125' })
   await request(catalog + '/' + offer.actionId, { method: 'DELETE', status: 409 })
-  await request(transactions + '/' + saved.id, { method: 'DELETE', status: 409 })
+  await post(transactions + '/' + saved.id + '/cancellations', {}, 409)
   await post(transactions, { ...sale, date: '2021-01-06', timestamp: null }, 409)
   await post(transactions, { ...sale, type: 'SPLIT', unitPrice: null, amount: '0' }, 409)
   const brokerSplit = { type: 'SPLIT', instrumentId: id, date: action.exDate, timestamp: '2021-01-07T12:00:00Z',
@@ -103,11 +105,19 @@ export async function checkMarketEvents(request, assertDecimals, memberSession) 
   const reversed = await book(reverse.actionId, reverse.beforeUnits)
   assertDecimals(reversed, { quantity: '-3' })
   assertDecimals((await summary(reverse.exDate)).positions[0], { quantity: '3', costBasis: '68.2125' })
-  await request(transactions + '/' + reversed.id, { method: 'DELETE', status: 204 })
+  await post(transactions + '/' + reversed.id + '/cancellations', {}, 204)
   assert.equal((await csv({ ...brokerSplit, date: reverse.exDate, externalReference: 'tr:reverse-' + id, quantity: '-3' })).added, 1)
   assert.equal((await request(splits))[1].state, 'BOOKED')
   await book(reverse.actionId, '6', 409)
   await post(catalog, { ...action, exDate: '2021-01-09', newUnits: 1, oldUnits: 7 })
   assert.equal((await request(splits))[2].state, 'REVIEW')
+  const instrument = '/api/v1/instruments/' + id
+  await post(prices, { source: 'MANUAL', currency: 'USD', prices: [{ date: '2021-01-08', close: '33' }] })
+  assert.equal((await request(instrument)).dailyChangePct, null)
+  await post(prices, { source: 'MANUAL', currency: 'EUR', prices: [{ date: '2021-01-09', close: '11' }] })
+  await post(prices, { source: 'MANUAL', currency: 'USD', prices: [
+    { date: '2021-01-11', close: '20' }, { date: '2021-01-12', close: '19' },
+  ] })
+  assertDecimals(await request(instrument), { dailyChangePct: '-5' })
   console.log('Foreign settlements, historical FX, split entitlement, FIFO, duplicate imports and role checks passed')
 }

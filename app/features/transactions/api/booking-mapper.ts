@@ -1,4 +1,4 @@
-import type { BookingDecimals, TransactionDraft } from '../../../shared/domain/portfolio-data'
+import type { TransactionDraft } from '../../../shared/domain/portfolio-data'
 import type { CsvPreview } from '../utils/transaction-csv'
 import type { BookingType, EntryInput } from '../../../shared/api/generated/stockify'
 
@@ -15,7 +15,8 @@ export const apiTypes = {
   split: 'SPLIT',
 } as const satisfies Record<TransactionDraft['type'], BookingType>
 
-export function toEntry(row: TransactionDraft, reference = row.reference, exact?: BookingDecimals) {
+export function toEntry(row: TransactionDraft) {
+  const exact = row.exactAmounts
   return {
     date: row.date,
     timestamp: row.timestamp,
@@ -26,7 +27,7 @@ export function toEntry(row: TransactionDraft, reference = row.reference, exact?
     quantity: exact?.quantity ?? row.quantity?.toString(),
     unitPrice: exact?.unitPrice ?? row.price?.toString(),
     currency: 'EUR',
-    externalReference: reference,
+    externalReference: row.reference,
     note: row.note,
   } satisfies EntryInput
 }
@@ -40,31 +41,33 @@ function canonicalDecimal(value: string | undefined) {
   return sign + integer + (digits ? '.' + digits : '')
 }
 
+// Match the ledger's UTC timestamp and microsecond precision.
+function canonicalTimestamp(value?: string) {
+  if (!value) return ''
+  const fraction = (value.match(/\.(\d+)/)?.[1] ?? '').padEnd(6, '0').slice(0, 6)
+  return new Date(value).toISOString().slice(0, 19) + '.' + fraction + 'Z'
+}
+
 async function digest(key: string) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export async function withImportReferences({ rows, exactAmounts, existingEntryIds }: CsvPreview) {
+export async function withImportReferences({ rows }: CsvPreview) {
   const counts = new Map<string, number>()
   return Promise.all(
-    rows.map(async (row, index) => {
-      const exact = exactAmounts?.[index] ?? row.exactAmounts
-      const existingEntryId = existingEntryIds?.[index]
-      const entry = toEntry(row, row.reference, exact)
-      if (row.reference || existingEntryId) return { ...entry, existingEntryId }
+    rows.map(async (row) => {
+      const entry = toEntry(row)
+      if (row.reference || row.existingEntryId) return { ...entry, existingEntryId: row.existingEntryId }
 
-      const identity = [row.date, row.timestamp ?? '', row.type, row.assetId ?? '']
+      const identity = [row.date, canonicalTimestamp(row.timestamp), row.type, row.assetId ?? '']
       const key = JSON.stringify([
         ...identity,
         ...[entry.quantity, entry.unitPrice, entry.amount, entry.fee].map(canonicalDecimal),
       ])
       const occurrence = (counts.get(key) ?? 0) + 1
       counts.set(key, occurrence)
-      // Only the compatibility lookup uses the original (lossy) JS number encoding.
-      const oldKey = JSON.stringify([...identity, row.quantity ?? '', row.price ?? '', row.amount, row.fee])
-      const [legacy, current] = await Promise.all([digest(oldKey), digest(key)])
-      return { ...entry, externalReference: `csv:v2:${legacy}:${current}:${occurrence}` }
+      return { ...entry, externalReference: 'csv:sha256:' + (await digest(key)) + ':' + occurrence }
     }),
   )
 }

@@ -12,7 +12,6 @@ export interface Lot {
 export interface RealizedTrade {
   transactionId: string
   date: string
-  kind: 'sell' | 'cover'
   quantity: number
   proceeds: number
   cost: number
@@ -37,7 +36,6 @@ export interface AssetPerformance {
   soldProceeds: number
   realizations: RealizedTrade[]
   openLots: Lot[]
-  unmatchedSplits: string[]
   basisComplete?: boolean
 }
 

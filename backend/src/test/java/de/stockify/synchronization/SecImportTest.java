@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class SecImportTest {
     @Test
     void previewRejectsAnExplicitCikThatDiffersFromTheIssuerBeforeContactingSec() {
-        var catalog = new CatalogService(null, null) {
+        var catalog = new CatalogService(null) {
             @Override
             public Profile profile(String id) {
                 var stock = new MarketModels.InstrumentInput(id, "US0000000001", "TEST", "Test", STOCK, "USD", null, "US");

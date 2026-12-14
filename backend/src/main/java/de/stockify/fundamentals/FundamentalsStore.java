@@ -100,11 +100,15 @@ public class FundamentalsStore {
     private FundamentalsBatchResult savePeriods(String id, FundamentalsBatchInput batch, UUID actor, boolean provider) {
         if (batch == null || batch.periods() == null || batch.periods().isEmpty() || batch.periods().size() > 1000)
             throw ApiProblem.badRequest("A fundamentals batch must contain between 1 and 1000 periods.");
-        if (batch.expectedRevision()!=null && (batch.expectedRevision()<0 || (batch.expectedRevision()>0 && batch.scope()==null) || batch.periods().size()!=1))
-            throw ApiProblem.badRequest("Für die Versionsprüfung genau einen Berichtsteil wählen.");
+        if (!provider) {
+            if (batch.expectedRevision() == null || batch.expectedRevision() < 0 || batch.periods().size() != 1)
+                throw ApiProblem.badRequest("Genau eine Periode mit erwarteter Revision angeben. Für neue Daten gilt 0.");
+            if (batch.expectedRevision() > 0 && batch.scope() == null)
+                throw ApiProblem.badRequest("Zum Bearbeiten einen Berichtsteil wählen.");
+        }
         String source = MarketValidation.source(batch.source());
         boolean mayReset = !provider && !"MANUAL".equals(source) && batch.scope()!=null
-                && batch.expectedRevision()!=null && batch.expectedRevision()>0;
+                && batch.expectedRevision()>0;
         List<FundamentalsInput> periods = validatePeriods(batch.periods(),mayReset);
         try (Connection db = dataSource.getConnection()) {
             requireInstrument(db, id);

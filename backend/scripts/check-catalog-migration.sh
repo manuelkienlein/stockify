@@ -553,6 +553,75 @@ BEGIN
     ASSERT timestamp '2024-02-29 12:00' + CAST('P1Y' AS interval) = timestamp '2025-02-28 12:00';
     ASSERT timestamp '2023-03-01 12:00' + CAST('P5Y' AS interval) = timestamp '2028-03-01 12:00';
 END $$;
+SQL
+  cat "$migrations"/V29__instrument_daily_change.sql
+  cat <<'SQL'
+DO $$
+BEGIN
+    ASSERT (SELECT daily_change_pct IS NULL FROM instrument_catalog WHERE id='example');
+    INSERT INTO market_price(feed_id,quote_date,close_price) VALUES
+        (ensure_price_feed('example','MANUAL','EUR'),'2024-01-05',100),
+        (ensure_price_feed('example','EODHD.EX.F','EUR'),'2024-01-05',110),
+        (ensure_price_feed('example','MANUAL','USD'),'2024-01-06',150),
+        (ensure_price_feed('example','MANUAL','EUR'),'2024-01-08',105);
+    ASSERT (SELECT daily_change_pct=5 FROM instrument_catalog WHERE id='example');
+END $$;
+SQL
+  cat "$migrations"/V30__retire_portable_instrument_ids.sql
+  cat <<'SQL'
+DO $$
+BEGIN
+    ASSERT (SELECT count(*)=1 FROM instrument_alias WHERE instrument_id='example');
+    ASSERT (SELECT public_id IS NOT NULL FROM instrument WHERE id='example');
+END $$;
+DELETE FROM instrument_alias WHERE instrument_id='example';
+SQL
+  cat "$migrations"/V30__retire_portable_instrument_ids.sql
+  cat <<'SQL'
+DO $$
+DECLARE
+    batch uuid := gen_random_uuid();
+    first_ref text := 'csv:'||repeat('a',64)||':';
+    second_ref text := 'csv:v2:'||repeat('a',64)||':'||repeat('b',64)||':3';
+BEGIN
+    ASSERT to_regclass('stockify_catalog_migration_test.instrument_alias') IS NULL;
+    ASSERT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema=current_schema()
+                       AND table_name='instrument' AND column_name='public_id');
+    ASSERT (SELECT count(*)=count(public_id) FROM organization);
+    ASSERT to_regclass('stockify_catalog_migration_test.instrument_broker_alias') IS NOT NULL;
+    INSERT INTO import_batch(id,portfolio_id,source,filename,inserted_count,duplicate_count,conflict_count,status,pending_payload)
+    VALUES(batch,'book-one','CSV','exact.csv',5,0,0,'PENDING',
+        jsonb_build_object('transactions',jsonb_build_array(
+            jsonb_build_object('externalReference',second_ref,'amount','42'),
+            jsonb_build_object('externalReference','tr:pending'))));
+    INSERT INTO ledger_entry(id,portfolio_id,booking_date,booked_at,type,amount,fee,currency_id,source,import_batch_id,external_reference)
+    SELECT gen_random_uuid(),'book-one',DATE '2026-03-01',ts,kind,gross,0,resolve_currency('EUR'),'CSV',batch,ref
+    FROM (VALUES
+        (NULL::timestamptz,'DEPOSIT',1.000000000000000001,first_ref||'1'),
+        (NULL,'DEPOSIT',1.000000000000000002,first_ref||'2'),
+        ('2026-03-01T10:00:00.123456+01:00','TAX_REFUND',12.340,'csv:v2:'||repeat('c',64)||':'||repeat('d',64)||':1'),
+        ('2026-03-01T09:00:00.123456Z','TAX_REFUND',12.34,'csv:v2:'||repeat('e',64)||':'||repeat('f',64)||':1'),
+        (NULL,'DEPOSIT',42,second_ref)
+    ) AS incoming(ts,kind,gross,ref);
+END $$;
+SQL
+  cat "$migrations"/V31__exact_csv_references.sql
+  cat <<'SQL'
+DO $$
+DECLARE
+    expected text := 'csv:sha256:'||repeat('b',64)||':3';
+BEGIN
+    -- Same fixtures as tests/booking-identity.test.ts
+    ASSERT EXISTS (SELECT FROM ledger_entry WHERE external_reference='csv:sha256:801922d04ad04153ffb636d4bd4112fbe12f0d8a3cc61e7b9bc00a2fd8ff6dc9:1');
+    ASSERT EXISTS (SELECT FROM ledger_entry WHERE external_reference='csv:sha256:004dbd20061adcf0cd32af89b4d2afd3f2df735ff7789c2ede1286b479c9ac70:1');
+    ASSERT EXISTS (SELECT FROM ledger_entry WHERE external_reference='csv:sha256:e5ddf3fe125ab80a57b56fd6ceff7d72161bcfbdd9dff9e6545fd50d296d1904:1');
+    ASSERT EXISTS (SELECT FROM ledger_entry WHERE external_reference='csv:sha256:e5ddf3fe125ab80a57b56fd6ceff7d72161bcfbdd9dff9e6545fd50d296d1904:2');
+    ASSERT EXISTS (SELECT FROM ledger_entry WHERE external_reference=expected);
+    ASSERT EXISTS (SELECT FROM ledger_entry WHERE external_reference='tr:roundtrip');
+    ASSERT (SELECT pending_payload#>>'{transactions,0,externalReference}'=expected AND
+                   pending_payload#>>'{transactions,1,externalReference}'='tr:pending'
+            FROM import_batch WHERE filename='exact.csv');
+END $$;
 ROLLBACK;
 SQL
 } | run_psql

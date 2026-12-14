@@ -198,21 +198,16 @@ class LedgerRepository {
             (source = ? OR (source <> 'MANUAL'
                 AND (external_reference LIKE 'tr:%' OR external_reference LIKE 'stockify:%')))
             """;
-        String[] oldHashes = source == Source.CSV ? CsvReferences.legacyHashes(references) : new String[0];
-        String matches = oldHashes.length == 0 ? "external_reference = ANY (?)" :
-            "(external_reference = ANY (?) OR (external_reference LIKE 'csv:%' AND split_part(external_reference, ':', 2) = ANY (?)))";
         String sql = "SELECT " + ENTRY_COLUMNS + """
             FROM ledger_entry
-            WHERE portfolio_id = ? AND (%s) AND %s AND voided_at IS NULL
+            WHERE portfolio_id = ? AND (%s) AND external_reference = ANY (?) AND voided_at IS NULL
             ORDER BY (source = 'TRADE_REPUBLIC') DESC, sequence
-            """.formatted(sourceFilter, matches);
+            """.formatted(sourceFilter);
         var array = connection.createArrayOf("varchar", references.toArray());
-        var legacy = oldHashes.length == 0 ? null : connection.createArrayOf("varchar", oldHashes);
         try (var statement = connection.prepareStatement(sql)) {
             statement.setString(1, portfolioId);
             statement.setString(2, source.name());
             statement.setArray(3, array);
-            if (legacy != null) statement.setArray(4, legacy);
             try (var rows = statement.executeQuery()) {
                 Map<String, Entry> results = new HashMap<>();
                 while (rows.next()) {
@@ -223,7 +218,6 @@ class LedgerRepository {
             }
         } finally {
             array.free();
-            if (legacy != null) legacy.free();
         }
     }
 

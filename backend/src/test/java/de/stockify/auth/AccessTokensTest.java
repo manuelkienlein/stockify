@@ -15,13 +15,13 @@ class AccessTokensTest {
 
     @Test
     void allNewKeysDefaultToUserAndOnlyAdministratorsCanOptIntoAdmin() {
-        var standard = new AccessTokens.TokenInput("Service", null, 30, null);
-        var elevated = new AccessTokens.TokenInput("Service", Accounts.Role.ADMIN, 30, null);
+        var standard = new AccessTokens.TokenInput("Service", null, null);
+        var elevated = new AccessTokens.TokenInput("Service", Accounts.Role.ADMIN, null);
         for (var owner : Accounts.Role.values()) assertEquals(Accounts.Role.USER, standard.requestedRole(owner));
         assertEquals(Accounts.Role.ADMIN, elevated.requestedRole(Accounts.Role.ADMIN));
         assertEquals(403, assertThrows(ApiProblem.class, () -> tokens.issue(user, elevated)).status());
 
-        var explicitUser = new AccessTokens.TokenInput("Service", Accounts.Role.USER, 30, null);
+        var explicitUser = new AccessTokens.TokenInput("Service", Accounts.Role.USER, null);
         assertEquals(Accounts.Role.USER, explicitUser.requestedRole(Accounts.Role.ADMIN));
     }
 
@@ -40,11 +40,11 @@ class AccessTokensTest {
     }
 
     @Test
-    void customDayCountsRemainAvailableButCannotBeCombinedWithLifetime() {
-        var custom = new AccessTokens.TokenInput("CI", null, 45, null);
-        assertEquals("P45D", custom.expiryInterval());
-        var ambiguous = new AccessTokens.TokenInput("CI", null, 30, AccessTokens.TokenLifetime.UNLIMITED);
-        assertEquals(400, assertThrows(ApiProblem.class, ambiguous::expiryInterval).status());
+    void onlyNamedLifetimesAreAccepted() {
+        var mapper = new ObjectMapper().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        assertThrows(JsonMappingException.class, () -> mapper.readValue("""
+                {"name":"CI","expiresInDays":45}
+                """, AccessTokens.TokenInput.class));
     }
 
     @Test
@@ -109,10 +109,9 @@ class AccessTokensTest {
     @Test
     void invalidTokenRequestsFailBeforePersistence() {
         for (var input : new AccessTokens.TokenInput[]{
-                null, new AccessTokens.TokenInput(" ", null, null, null),
-                new AccessTokens.TokenInput("x".repeat(81), null, 1, null),
-                new AccessTokens.TokenInput("Batch", Accounts.Role.USER, 0, null),
-                new AccessTokens.TokenInput("Batch", Accounts.Role.USER, 366, null)}) {
+                null, new AccessTokens.TokenInput(" ", null, null),
+                new AccessTokens.TokenInput("x".repeat(81), null, null),
+                new AccessTokens.TokenInput("Line\nbreak", Accounts.Role.USER, null)}) {
             assertEquals(400, assertThrows(ApiProblem.class, () -> tokens.issue(user, input)).status());
         }
     }

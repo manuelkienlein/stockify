@@ -12,8 +12,6 @@ import de.stockify.synchronization.EodhdClient.ProviderError;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -49,7 +47,6 @@ public class MarketSync {
     private final PriceRepository prices;
     private final FundamentalsStore fundamentals;
     private final String token;
-    private final byte[] syncKey;
     private final Map<String, FeedMapping> mappings;
     private final Set<String> running = ConcurrentHashMap.newKeySet();
     private final Map<String, Run> latest = new ConcurrentHashMap<>();
@@ -59,7 +56,6 @@ public class MarketSync {
     MarketSync(CatalogService catalog, FeedRepository feeds, PriceRepository prices,
                EodhdClient provider, InstrumentRepository market, FundamentalsStore fundamentals,
                @ConfigProperty(name = "stockify.market.eodhd-token") Optional<String> token,
-               @ConfigProperty(name = "stockify.market.sync-key") Optional<String> syncKey,
                @ConfigProperty(name = "stockify.market.mappings") Optional<String> mappings) {
         this.provider = provider;
         this.market = market;
@@ -68,7 +64,6 @@ public class MarketSync {
         this.prices = prices;
         this.fundamentals = fundamentals;
         this.token = token.orElse("").strip();
-        this.syncKey = syncKey.orElse("").strip().getBytes(StandardCharsets.UTF_8);
         this.mappings = parseMappings(mappings.orElse(""));
     }
 
@@ -76,31 +71,19 @@ public class MarketSync {
         feeds.seedMappings(mappings);
     }
 
-    boolean manualEnabled() {
-        return pricesEnabled() && syncKey.length > 0;
-    }
-
     boolean pricesEnabled() {
         return !token.isEmpty();
     }
 
-    boolean authorized(String authorization) {
-        if (authorization == null || !authorization.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            return false;
-        }
-        return MessageDigest.isEqual(syncKey, authorization.substring(7).getBytes(StandardCharsets.UTF_8));
-    }
-
     Status status(String id) {
         FeedMapping mapping = mapping(id);
-        market.instrument(id);
         return new Status(id, mapping.symbol(), mapping.source(), mapping.currency(), mapping.fundamentals(), latest.get(id));
     }
 
-    Run runConfigured(String id) {
+    Run runConfigured(String id, Request request) {
         if (token.isEmpty()) throw ApiProblem.conflict("Für den Kursabruf fehlt der EODHD-API-Token.");
         var mapping = mapping(id);
-        return run(id, new Request(null, null, mapping.fundamentals()), mapping);
+        return run(id, request == null ? new Request(null, null, null) : request, mapping);
     }
 
     Run runPrices(String id) {
@@ -110,15 +93,9 @@ public class MarketSync {
         return run(id, new Request(null, null, false), FeedMapping.of(profile.providerSymbol(), profile.quoteCurrency(), false));
     }
 
-    Run run(String id, Request request) {
-        return run(id, request, mapping(id));
-    }
-
     private Run run(String id, Request request, FeedMapping mapping) {
         var instrument = market.instrument(id);
-        if (request.fundamentals() && (!mapping.fundamentals() || instrument.kind() != InstrumentKind.STOCK)) {
-            throw ApiProblem.badRequest("Fundamentals sync is not enabled for this stock.");
-        }
+        boolean includeFundamentals = request.includeFundamentals(mapping, instrument.kind());
         if (!running.add(id)) {
             throw ApiProblem.conflict("A market sync is already running for this instrument.");
         }
@@ -127,7 +104,7 @@ public class MarketSync {
             LocalDate lastPrice = request.from() == null && request.to() == null
                     ? prices.latestPriceDate(id, mapping.source(), mapping.currency(), today) : null;
             Range range = range(request, lastPrice, today);
-            return fetchAndSave(id, mapping, range, request.fundamentals(), today);
+            return fetchAndSave(id, mapping, range, includeFundamentals, today);
         } finally {
             running.remove(id);
         }
@@ -259,7 +236,15 @@ public class MarketSync {
 
     record Range(LocalDate from, LocalDate to) {}
 
-    public record Request(LocalDate from, LocalDate to, boolean fundamentals) {}
+    public record Request(LocalDate from, LocalDate to, Boolean fundamentals) {
+        boolean includeFundamentals(FeedMapping mapping, InstrumentKind kind) {
+            boolean include = fundamentals == null ? mapping.fundamentals() : fundamentals;
+            if (include && (!mapping.fundamentals() || kind != InstrumentKind.STOCK)) {
+                throw ApiProblem.badRequest("Fundamentals sync is not enabled for this stock.");
+            }
+            return include;
+        }
+    }
 
     public enum State { RUNNING, SUCCESS, NO_DATA, PARTIAL, FAILED }
 

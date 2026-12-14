@@ -47,9 +47,12 @@ test('a mixed backend export sends original booking IDs, order, references and d
     assert.ok(csv.includes("'=Erste Zeile"))
     const restored = parseTransactionCsv(csv, [])
     assert.deepEqual(restored.issues, [])
-    assert.deepEqual(restored.existingEntryIds, ids)
     assert.deepEqual(
-      restored.exactAmounts?.map((row) => row.amount),
+      restored.rows.map((row) => row.existingEntryId),
+      ids,
+    )
+    assert.deepEqual(
+      restored.rows.map((row) => row.exactAmounts.amount),
       entries.map((row) => row.amount),
     )
     assert.deepEqual(
@@ -95,11 +98,14 @@ test('generic import keeps exact decimals, computes missing trade amounts and pr
     ['trade-1', 'deposit-1', 'deposit-2'],
   )
   assert.deepEqual(
-    parsed.exactAmounts?.map((row) => row.amount),
+    parsed.rows.map((row) => row.exactAmounts.amount),
     ['1.01', '1.000000000000000001', '1.000000000000000002'],
   )
   const restored = parseTransactionCsv(exportTransactionCsv(parsed.rows, [asset]), [asset])
-  assert.deepEqual(restored.exactAmounts, parsed.exactAmounts)
+  assert.deepEqual(
+    restored.rows.map((row) => row.exactAmounts),
+    parsed.rows.map((row) => row.exactAmounts),
+  )
 })
 
 test('a local booking never exports a ledger ID, and protected references restore exactly', () => {
@@ -116,7 +122,7 @@ test('a local booking never exports a ledger ID, and protected references restor
   assert.ok(csv.includes("''=custom"))
   assert.ok(!csv.includes(demo.id))
   const restored = parseTransactionCsv(csv, [])
-  assert.equal(restored.existingEntryIds?.[0], undefined)
+  assert.equal(restored.rows[0]?.existingEntryId, undefined)
   assert.equal(restored.rows[0]?.reference, demo.reference)
 })
 

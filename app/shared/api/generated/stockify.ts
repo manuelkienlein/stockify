@@ -253,7 +253,7 @@ export type Fundamentals = {
 }
 
 export type FundamentalsBatchInput = {
-  expectedRevision?: number | string | null
+  expectedRevision: number | string
   periods: Array<FundamentalsInput>
   scope?: ReportScope | null
   source: string
@@ -403,6 +403,7 @@ export type Instrument = {
   country: string | null
   createdAt: Instant
   currency: string
+  dailyChangePct: Decimal | null
   description: string | null
   id: string
   isin: string | null
@@ -817,7 +818,6 @@ export type Summary = {
 }
 
 export type TokenInput = {
-  expiresInDays?: number
   lifetime?: TokenLifetime
   name: string
   role?: Role
@@ -923,6 +923,7 @@ export const operations = {
   getInstrumentProfile: { method: 'GET', path: '/api/v1/catalog/instruments/{id}' },
   replaceInstrumentProfile: { method: 'PUT', path: '/api/v1/catalog/instruments/{id}' },
   createIdentifierMapping: { method: 'POST', path: '/api/v1/catalog/instruments/{id}/identifier-mappings' },
+  getInstrumentSyncStatus: { method: 'GET', path: '/api/v1/catalog/instruments/{id}/sync-runs' },
   createInstrumentSyncRun: { method: 'POST', path: '/api/v1/catalog/instruments/{id}/sync-runs' },
   listValuations: { method: 'GET', path: '/api/v1/catalog/instruments/{id}/valuations' },
   upsertValuation: { method: 'POST', path: '/api/v1/catalog/instruments/{id}/valuations' },
@@ -944,7 +945,6 @@ export const operations = {
   getSector: { method: 'GET', path: '/api/v1/catalog/sectors/{code}' },
   replaceSector: { method: 'PUT', path: '/api/v1/catalog/sectors/{code}' },
   listInstruments: { method: 'GET', path: '/api/v1/instruments' },
-  createInstrument: { method: 'POST', path: '/api/v1/instruments' },
   lookupInstruments: { method: 'POST', path: '/api/v1/instruments/lookup' },
   getInstrument: { method: 'GET', path: '/api/v1/instruments/{instrumentId}' },
   listFundamentals: { method: 'GET', path: '/api/v1/instruments/{instrumentId}/fundamentals' },
@@ -952,8 +952,6 @@ export const operations = {
   listReportRevisions: { method: 'GET', path: '/api/v1/instruments/{instrumentId}/fundamentals/history' },
   previewReportImport: { method: 'POST', path: '/api/v1/instruments/{instrumentId}/fundamentals/import-previews' },
   createReportImport: { method: 'POST', path: '/api/v1/instruments/{instrumentId}/fundamentals/imports' },
-  getMarketSyncStatus: { method: 'GET', path: '/api/v1/instruments/{instrumentId}/market-sync' },
-  createMarketSync: { method: 'POST', path: '/api/v1/instruments/{instrumentId}/market-sync' },
   listPrices: { method: 'GET', path: '/api/v1/instruments/{instrumentId}/prices' },
   upsertPrices: { method: 'POST', path: '/api/v1/instruments/{instrumentId}/prices' },
   listPortfolios: { method: 'GET', path: '/api/v1/portfolios' },
@@ -976,7 +974,6 @@ export const operations = {
   listTransactions: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/transactions' },
   createTransaction: { method: 'POST', path: '/api/v1/portfolios/{portfolioId}/transactions' },
   getLedgerOverview: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/transactions/overview' },
-  deleteTransaction: { method: 'DELETE', path: '/api/v1/portfolios/{portfolioId}/transactions/{transactionId}' },
   getTransaction: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/transactions/{transactionId}' },
   cancelTransaction: { method: 'POST', path: '/api/v1/portfolios/{portfolioId}/transactions/{transactionId}/cancellations' },
   createUpload: { method: 'POST', path: '/api/v1/portfolios/{portfolioId}/uploads' },
@@ -1038,7 +1035,8 @@ export interface ApiRequests {
   getInstrumentProfile: { path: { id: string }; query?: never; body?: never }
   replaceInstrumentProfile: { path: { id: string }; query?: never; body: Profile }
   createIdentifierMapping: { path: { id: string }; query?: never; body: Identifier }
-  createInstrumentSyncRun: { path: { id: string }; query?: never; body?: never }
+  getInstrumentSyncStatus: { path: { id: string }; query?: never; body?: never }
+  createInstrumentSyncRun: { path: { id: string }; query?: never; body?: Request }
   listValuations: { path: { id: string }; query?: never; body?: never }
   upsertValuation: { path: { id: string }; query?: never; body: CatalogValuation }
   listOrganizations: { path?: never; query?: never; body?: never }
@@ -1059,7 +1057,6 @@ export interface ApiRequests {
   getSector: { path: { code: string }; query?: never; body?: never }
   replaceSector: { path: { code: string }; query?: never; body: Sector }
   listInstruments: { path?: never; query?: { limit?: number; offset?: number; q?: string }; body?: never }
-  createInstrument: { path?: never; query?: never; body: InstrumentInput }
   lookupInstruments: { path?: never; query?: never; body: Array<string> }
   getInstrument: { path: { instrumentId: string }; query?: never; body?: never }
   listFundamentals: { path: { instrumentId: string }; query?: { currency?: string; from?: string; limit?: number; offset?: number; source?: string; to?: string }; body?: never }
@@ -1067,8 +1064,6 @@ export interface ApiRequests {
   listReportRevisions: { path: { instrumentId: string }; query: { currency: string; period: FiscalPeriod; source: string; year: number }; body?: never }
   previewReportImport: { path: { instrumentId: string }; query?: never; body: ImportRequest }
   createReportImport: { path: { instrumentId: string }; query?: never; body: ImportSelection }
-  getMarketSyncStatus: { path: { instrumentId: string }; query?: never; body?: never }
-  createMarketSync: { path: { instrumentId: string }; query?: never; body?: Request }
   listPrices: { path: { instrumentId: string }; query?: { currency?: string; from?: string; limit?: number; offset?: number; preferred?: boolean; source?: string; to?: string }; body?: never }
   upsertPrices: { path: { instrumentId: string }; query?: never; body: PriceBatchInput }
   listPortfolios: { path?: never; query?: never; body?: never }
@@ -1091,7 +1086,6 @@ export interface ApiRequests {
   listTransactions: { path: { portfolioId: string }; query?: { from?: string; instrumentId?: string; limit?: number; newestFirst?: boolean; offset?: number; q?: string; to?: string; type?: BookingType }; body?: never }
   createTransaction: { path: { portfolioId: string }; query?: never; body: EntryInput }
   getLedgerOverview: { path: { portfolioId: string }; query?: never; body?: never }
-  deleteTransaction: { path: { portfolioId: string; transactionId: UUID }; query?: never; body?: never }
   getTransaction: { path: { portfolioId: string; transactionId: UUID }; query?: never; body?: never }
   cancelTransaction: { path: { portfolioId: string; transactionId: UUID }; query?: never; body?: VoidRequest }
   createUpload: { path: { portfolioId: string }; query: { filename: string }; body: Blob }
@@ -1153,6 +1147,7 @@ export interface ApiResponses {
   getInstrumentProfile: Profile
   replaceInstrumentProfile: void
   createIdentifierMapping: void
+  getInstrumentSyncStatus: Status
   createInstrumentSyncRun: Run
   listValuations: Array<CatalogValuation>
   upsertValuation: void
@@ -1174,7 +1169,6 @@ export interface ApiResponses {
   getSector: Sector
   replaceSector: Sector
   listInstruments: PageInstrument
-  createInstrument: Instrument
   lookupInstruments: Array<Instrument>
   getInstrument: Instrument
   listFundamentals: PageFundamentals
@@ -1182,8 +1176,6 @@ export interface ApiResponses {
   listReportRevisions: Array<Revision>
   previewReportImport: ImportPreview
   createReportImport: FundamentalsBatchResult
-  getMarketSyncStatus: Status
-  createMarketSync: Run
   listPrices: PagePrice
   upsertPrices: PriceBatchResult
   listPortfolios: Array<Portfolio>
@@ -1206,7 +1198,6 @@ export interface ApiResponses {
   listTransactions: EntryPage
   createTransaction: Entry
   getLedgerOverview: LedgerOverview
-  deleteTransaction: void
   getTransaction: Entry
   cancelTransaction: void
   createUpload: Upload

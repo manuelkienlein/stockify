@@ -80,7 +80,6 @@ export function readPortfolioSummary(summary: ApiSummary, catalogue: Asset[]) {
     existing.push({
       transactionId: trade.transactionId,
       date: trade.date,
-      kind: 'sell',
       quantity: Number(trade.quantity),
       proceeds: Number(trade.proceeds),
       cost: Number(trade.cost),
@@ -122,7 +121,6 @@ export function readPortfolioSummary(summary: ApiSummary, catalogue: Asset[]) {
           soldProceeds: Number(item.soldProceeds),
           realizations: realizations.get(item.instrumentId) ?? [],
           openLots,
-          unmatchedSplits: [],
           basisComplete: item.basisComplete,
         },
       ]

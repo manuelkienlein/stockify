@@ -32,26 +32,10 @@ test('navigation links resolve to real pages and encode instrument IDs once', ()
   assert.equal(pagePaths.researchInstrument('aB/c+?#'), '/research/aB%2Fc%2B%3F%23')
 })
 
-test('bookmarks redirect to English pages with the original context', async () => {
+test('section roots lead to the default page', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: routerOptions.routes(pages) })
   const bookmarks = {
-    '/portfolio#ergebnisse': '/portfolio/positions#results',
-    '/transaktionen?import=1': '/portfolio/transactions?action=import',
-    '/transaktionen?new=1&source=app#link': '/portfolio/transactions?source=app&action=new#link',
-    '/steuern': '/portfolio/taxes',
-    '/analyse': '/analytics/performance',
-    '/jahresberichte?jahr=2025#jahresdetail': '/analytics/annual-reports?year=2025#details',
-    '/einstellungen': '/settings/account',
-    '/einstellungen/api-schluessel?tab=a#key': '/settings/api-keys?tab=a#key',
-    '/admin/benutzer': '/admin/users',
-    '/admin/katalog': '/admin/instruments',
-    '/admin/katalog/neu': '/admin/instruments/new',
-    '/admin/katalog/aB%2Fc/bearbeiten?from=sync': '/admin/instruments/aB%2Fc/edit?from=sync',
-    '/katalog?id=A%2BB&ref=app': '/admin/instruments/A%2BB/edit?ref=app',
-    '/katalog': '/admin/instruments',
-    '/admin/datenabrufe': '/admin/data-sync',
-    '/admin/marktdaten': '/admin/market-data',
-    '/admin/freigaben': '/admin/instrument-mappings',
+    '/portfolio': '/portfolio/positions',
     '/settings': '/settings/account',
     '/analytics': '/analytics/performance',
     '/admin': '/admin/users',
@@ -61,7 +45,7 @@ test('bookmarks redirect to English pages with the original context', async () =
     const result = router.currentRoute.value
     assert.equal(result.fullPath, to, from)
     assert.equal(result.matched.length, 1, from)
-    if (from.startsWith('/admin') || from.startsWith('/katalog')) assert.ok(isAdminPage(result.path))
+    if (from.startsWith('/admin')) assert.ok(isAdminPage(result.path))
     assert.equal(authReturnPath(result.fullPath), to)
   }
 })

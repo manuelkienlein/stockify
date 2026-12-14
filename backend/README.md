@@ -32,7 +32,7 @@ Die [OpenAPI-Beschreibung](src/main/resources/META-INF/openapi.json) definiert d
 | `PUT /portfolios/{portfolioId}/corporate-actions/{actionId}/booking` | Split mit geprüftem Vorbestand buchen |
 | `GET`, `POST /catalog/corporate-actions`, `DELETE /catalog/corporate-actions/{id}` | Splits lesen, als Admin anlegen oder ungenutzte Einträge entfernen |
 | `GET`, `POST /catalog/fx-rates` | Wechselkurse lesen und als Admin pro Währung, Datum und Quelle pflegen |
-| `GET`, `DELETE /portfolios/{portfolioId}/transactions/{id}` | Buchung lesen oder aus dem aktiven Buch ausbuchen |
+| `GET /portfolios/{portfolioId}/transactions/{id}` | Aktive Buchung lesen |
 | `POST /portfolios/{portfolioId}/transactions/{id}/cancellations` | Buchung stornieren, optional mit `{"reason":"Doppelte Erfassung"}` bis 500 Zeichen |
 | `POST /portfolios/{portfolioId}/import-previews` | Normalisierte Buchungen prüfen |
 | `GET`, `POST /portfolios/{portfolioId}/imports` | Importläufe abrufen oder einen Import speichern |
@@ -41,12 +41,13 @@ Die [OpenAPI-Beschreibung](src/main/resources/META-INF/openapi.json) definiert d
 | `GET /portfolios/{portfolioId}/history?from=2025-12-31&to=2026-03-31` | Tägliche Depotwerte mit Rendite, Drawdown und Kennzeichnung von Datenlücken |
 | `GET /portfolios/{portfolioId}/reports` | Jahresvergleich mit Stichtagsvermögen, Wertänderung, Ein- und Auszahlungen, Kursgewinn/-verlust, Rendite und Steuern |
 | `GET /portfolios/{portfolioId}/reports/{year}` | Gebuchte Jahres- und Monatsergebnisse mit realisierten Trades |
-| `GET`, `POST /instruments` | Instrumente abfragen oder als Admin erfassen |
+| `GET /instruments` | Instrumente mit Kurs und prozentualer Tagesänderung abfragen |
 | `POST /instruments/lookup` | Katalogeinträge für 1 bis 500 exakte IDs als JSON-Array lesen. Bei Cookie-Anmeldung benötigt die Abfrage den Header `X-Stockify-Request: 1`. |
 | `GET`, `POST /catalog/instruments`, `GET`, `PUT`, `DELETE /catalog/instruments/{id}` | Vollständige Instrumentenprofile suchen und pflegen |
 | `GET`, `POST /catalog/organizations`, `GET`, `PUT`, `DELETE /catalog/organizations/{id}` | Gesellschaften über eine öffentliche UUID verwalten |
 | `GET`, `POST /catalog/{sammlung}`, `GET`, `PUT`, `DELETE /catalog/{sammlung}/{code}` | [Katalog pflegen](../docs/api.md#katalog-pflegen) für `currencies`, `countries`, `sectors`, `industries`, `providers` und `exchanges` |
-| `POST /catalog/instruments/{id}/identifier-mappings`, `POST /catalog/instruments/{id}/sync-runs` | Brokerkennung zuordnen oder Kurse abrufen |
+| `POST /catalog/instruments/{id}/identifier-mappings` | Brokerkennung zuordnen |
+| `GET`, `POST /catalog/instruments/{id}/sync-runs` | Als Admin die Feed-Konfiguration und den letzten Lauf lesen oder einen Abruf starten |
 | `GET /instruments/{id}` | Instrument lesen |
 | `GET`, `POST /instruments/{id}/prices` | Gemeinsame Kursreihen lesen. Mit `preferred=true` je Währung und Tag den bevorzugten Feed wählen. Admins können manuelle und Anbieterkurse speichern. |
 | `GET`, `POST /instruments/{id}/fundamentals` | Jahres- und Quartalskennzahlen lesen oder als Admin speichern |
@@ -57,7 +58,6 @@ Die [OpenAPI-Beschreibung](src/main/resources/META-INF/openapi.json) definiert d
 | `POST /catalog/exchange/export/{format}` | Auswahl als `zip` oder `csv` herunterladen |
 | `POST /catalog/exchange/import/{format}` | Marktdaten als `zip` oder `csv` einlesen. `?preview=true` prüft ohne Übernahme. |
 | `GET /admin/market-data`, `POST /admin/market-data/runs`, `GET /admin/market-data/runs/{runId}` | Als Admin Datenstand prüfen, Sammelabruf starten und verfolgen |
-| `GET`, `POST /instruments/{id}/market-sync` | Status und manueller EODHD-Abgleich für konfigurierte Instrumente |
 | `GET /portfolios/{portfolioId}/watchlist` | Beobachtete Instrumente abrufen |
 | `PUT`, `DELETE /portfolios/{portfolioId}/watchlist/{instrumentId}` | Instrument auf die Watchlist setzen oder entfernen |
 
@@ -68,7 +68,7 @@ Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa
 - `portfolio` bestimmt die Basiswährung. `instrument` verwaltet Stammdaten mit eindeutiger ISIN, soweit vorhanden.
 - `ledger_entry` ist die Quelle für den Buchungsbestand, mit stabiler Sequenz, Buchungsdatum, optionaler Uhrzeit, Referenz, Quelle und Importherkunft. Stornos erhalten den Datensatz mit `voided_at`, dem ausführenden Konto in `voided_by` und dem optionalen Grund in `void_reason`.
 - Bei Käufen und Verkäufen ohne übermittelten Bruttobetrag multipliziert das Backend Stückzahl und Stückpreis und rundet kaufmännisch auf Cent. Ein angegebener Abrechnungsbetrag behält seine Genauigkeit.
-- Für generische CSV-Zeilen ohne Referenz bildet der Client `csv:v2` aus dem bisherigen Hash, dem Hash der exakten Dezimalwerte und der laufenden Nummer einer identischen Zeile. Beim erneuten Import prüft das Backend alte Referenzen anhand der exakten Buchungswerte. Bestehende Referenzen bleiben gespeichert.
+- Bei CSV-Zeilen ohne Referenz oder Buchungs-ID erzeugt der Client `csv:sha256:<Hash>:<Nummer>`. Der Hash enthält Datum, UTC-Zeitstempel in Mikrosekunden, Buchungstyp, Instrument und exakte Dezimalwerte. Die Nummer unterscheidet identische Buchungen derselben Datei.
 - `import_batch` protokolliert jeden abgeschlossenen Import. Ein Fremdschlüssel bindet Buchungen an Depot, Import-ID und Quelle. Aktive Importreferenzen mit `tr:` und `stockify:` sind je Depot quellenübergreifend eindeutig. Ein Import prüft Referenzen beim Speichern erneut und legt neue Buchungen in einer Transaktion an. Ein widersprüchlicher Trade sperrt auch seine zugehörige Steuerbuchung im selben Importlauf.
 - `market_price` speichert eine Beobachtung je Feed und Tag. Die Notierung bestimmt Handelsplatz und Währung. `watchlist_entry` verbindet Depots mit beobachteten Instrumenten.
 - `financial_report_export` liefert die aktuellen Berichte einschließlich wirksamer Korrekturen getrennt nach Eigentümer. Der CSV-Export nutzt `instrument_report` für die zusammengeführten Werte je Aktie. Das KGV ist ein dimensionsloser Faktor und EPS wird je Aktie angegeben.
@@ -79,7 +79,7 @@ Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa
 
 V13 übernimmt bekannte Namen und Codes wie Deutschland und DE in denselben Länderdatensatz. Für nicht zuordenbare Länder bleibt der Code offen. Das ZIP enthält portable Codes, für individuelle Freitexte bleibt der ursprüngliche Name erhalten. Ab V14 speichern Fachtabellen nur die Währungs-ID. API und ZIP lesen den Code aus dem Währungsstamm.
 
-Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](../docs/Stockify-Schema-Audit.pdf) beschreiben den Ausgangsstand V14. Die folgende Übersicht berücksichtigt die Migrationen bis V28.
+Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](../docs/Stockify-Schema-Audit.pdf) beschreiben den Ausgangsstand V14. Die folgende Übersicht berücksichtigt die Migrationen bis V31.
 
 | Tabellen | Aufgabe |
 | --- | --- |
@@ -98,7 +98,7 @@ Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](..
 | `report_revision`, `company_figures`, `share_figures` | Fortlaufende Fassungen, Veröffentlichungs- und Erfassungszeit, Herkunft, Bearbeiter bei manuellen Änderungen sowie verfügbare Belege. Die Beträge bleiben exakte Dezimalwerte. |
 | `api_report_sync`, `api_eodhd_feed`, `api_eodhd_quota` | Letzter erfolgreicher Berichtsabruf je Instrument und Quelle sowie Feed-Konfiguration und gemeinsam genutztes EODHD-Kontingent. |
 
-### Upgrade auf V28
+### Upgrade auf V31
 
 1. Vor dem Versionswechsel alle schreibenden Instanzen einschließlich Zeitplänen anhalten. [Dump erstellen und Wiederherstellung testen](#backup-und-wiederherstellung). Vor dem Wechsel von V11 auf V12 müssen die privaten Altkurse in der bisherigen Admin-Oberfläche geprüft sein.
 2. Auf einer V14-Kopie die [zehn Bestandsprüfungen](../docs/Stockify-V14-Pruefungen.sql) ausführen. Die Datei erwartet die V14-Spalten. Unvereinbare Periodenenden, abweichende Importquellen und doppelte aktive Importreferenzen vor dem Upgrade klären. Bei mehrfach belegten CIKs vor dem Upgrade festhalten, zu welcher Gesellschaft die jeweilige Kennung gehört. Ältere Depots ohne Eigentümer gezielt zuordnen. Danach lässt sich die zunächst nur für neue oder geänderte Zeilen geltende Regel mit `ALTER TABLE portfolio VALIDATE CONSTRAINT portfolio_owner_required` validieren.
@@ -108,13 +108,16 @@ Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](..
 6. V20 entfernt die Hilfstabelle `organization_cik_review` aus V16. Bestätigte CIKs, Gesellschaften und Berichte bleiben erhalten. Bei noch offenen Altfällen protokolliert Flyway die Anzahl und verwirft die unbestätigten Vorschläge. Die CIK der betroffenen Gesellschaft bleibt leer und lässt sich im Instrumentenkatalog ergänzen.
 7. V21 gibt der schreibgeschützten Archivtabelle den Namen `financial_report`. Eigene SQL-Abfragen, die ab V18 über `financial_report` aktuelle Berichte gelesen haben, müssen nun `financial_report_export` verwenden.
 8. V22 ergänzt die Sektoren „Zyklischer Konsum“ (`CONSUMER_DISCRETIONARY`) und „Nichtzyklischer Konsum“ (`CONSUMER_STAPLES`). Bereits automatisch angelegte Einträge erhalten ihren Code bzw. Anzeigenamen unter derselben ID. Falls Code und Name schon zu verschiedenen Einträgen gehören, bleiben beide erhalten. Der allgemeine Sektor `CONSUMER` bleibt unverändert.
-9. V23 bleibt für bereits migrierte Installationen erhalten. Der CSV-Austausch nutzt weder die Instrumenten-UUID noch die Aliastabelle.
+9. V23 führte portable Kennungen für den damaligen Katalogaustausch ein.
 10. V24 legt die Tabelle `access_token` an. Bestehende Sitzungen und Konten bleiben unverändert. Es werden keine Tokens automatisch ausgestellt.
 11. V25 erweitert die damaligen Token-Berechtigungen um die Benutzerverwaltung.
 12. V26 führt die Rollen `USER` und `ADMIN` für persönliche Tokens ein. Neue Tokens erhalten standardmäßig `USER`. Nur Admins können `ADMIN` ausdrücklich anfordern.
 13. V27 entfernt die Spalte `access_token.scope`. Falls in einer Installation noch aktive Schlüssel mit alten Einschränkungen existieren, laufen sie bei der Umstellung ab. Schlüssel ohne diese Einschränkungen und alle bereits abgelaufenen Einträge bleiben unverändert.
 14. V28 erlaubt persönliche Tokens ohne Ablaufdatum. Nur ein ausdrücklich unbegrenzter Schlüssel hat `expires_at IS NULL`. Ohne Laufzeit gilt der Standard von 30 Tagen. Vorhandene Ablaufdaten bleiben erhalten.
-12. Die Anwendung erst nach erfolgreicher Probe mit der neuen Version produktiv starten und Schreibzugriffe wieder öffnen. Für den Rückweg vor Freigabe den geprüften Dump mit der dazu passenden Backend-Version verwenden. Nach neuen Buchungen oder Revisionen zunächst die neuen Daten sichern und die zwischenzeitlichen Änderungen abgleichen. Eine ältere Sicherung allein enthält diese Änderungen nicht.
+15. V29 ergänzt `instrument_catalog` um `daily_change_pct`. Die Änderung bezieht sich auf den vorherigen verfügbaren Schlusskurs in derselben Währung. Bei fehlendem Vergleich oder einem Split zwischen beiden Kursdaten bleibt der Wert leer.
+16. V30 entfernt `instrument_alias` und `instrument.public_id`, sofern die Aliastabelle leer ist. Bei vorhandenen Zuordnungen bleiben beide erhalten und Flyway gibt eine Warnung aus. `instrument_broker_alias` und `organization.public_id` bleiben unverändert.
+17. V31 stellt automatisch erzeugte CSV-Referenzen im Journal und in offenen Importen einmalig auf einen exakten Hash um. Originaldateien und Buchungs-IDs bleiben erhalten. Erstelle für spätere Übertragungen einen neuen Export.
+18. Die Anwendung erst nach erfolgreicher Probe mit der neuen Version produktiv starten und Schreibzugriffe wieder öffnen. Für den Rückweg vor Freigabe den geprüften Dump mit der dazu passenden Backend-Version verwenden. Nach neuen Buchungen oder Revisionen zunächst die neuen Daten sichern und die zwischenzeitlichen Änderungen abgleichen. Eine ältere Sicherung allein enthält diese Änderungen nicht.
 
 Die Tabelle `financial_report` bewahrt den Stand vor der Einführung der Berichtsrevisionen einschließlich des ursprünglichen Erstellungsdatums. Die Sicht `reported_fundamentals_archive` ordnet diese Archivwerte den heute verknüpften Aktien zu. Für aktuelle Werte je Aktie bleibt `reported_fundamentals` zuständig.
 
@@ -147,7 +150,7 @@ Kurse folgen der Kette `instrument → market_listing → market_price_feed → 
 
 ### Berichte schreiben und lesen
 
-Die Berichtsmaske sendet für eine Änderung genau eine Periode, `scope` mit `COMPANY` oder `SHARE` und die zugehörige `companyRevision` oder `shareRevision` als `expectedRevision`. Der Wert `0` erwartet einen bisher fehlenden Teil. Veraltete Versionen und widersprüchliche Periodengrenzen ergeben HTTP 409. Bestehende Clients können weiterhin vollständige Berichte ohne Versionsprüfung senden. Leere Berichtsteile bleiben dabei erhalten.
+Die Berichtsmaske sendet für eine Änderung genau eine Periode, `scope` mit `COMPANY` oder `SHARE` und die zugehörige `companyRevision` oder `shareRevision` als `expectedRevision`. Der Wert `0` erwartet einen bisher fehlenden Teil. Veraltete Versionen und widersprüchliche Periodengrenzen ergeben HTTP 409. Die API verlangt bei jeder manuellen Eingabe genau eine Periode und eine erwartete Revision. Bei einem neuen Bericht dürfen beide Teile zusammen mit Revision `0` angelegt werden. Anbieterimporte können mehrere Perioden verarbeiten.
 
 `record_report` schreibt gemeinsame Beträge und aktienspezifische Werte getrennt. EPS, Buchwert und Dividende je Aktie sowie bisher je Aktie erfasste Verhältniskennzahlen bleiben der jeweiligen Klasse zugeordnet. Korrekturen von Anbieterdaten erhalten eine eigene Revision mit den abweichenden Werten. Nachfolgeimporte ergänzen oder ändern den Anbieterstand. Leeren eines korrigierten Felds stellt den Anbieterwert oder die Berechnung wieder her. Identische Wiederholungen erzeugen keine weitere Fassung.
 
@@ -229,14 +232,13 @@ Hinterlege die Umgebungseinstellungen lokal. Depotbuchungen bleiben in PostgreSQ
 | Variable | Wert |
 |---|---|
 | `STOCKIFY_MARKET_EODHD_API_TOKEN` | API-Token des gewählten EODHD-Zugangs |
-| `STOCKIFY_MARKET_SYNC_KEY` | Eigener Schlüssel für den manuellen Abgleich über `Authorization: Bearer …` |
 | `STOCKIFY_MARKET_SYNC_MAPPINGS` | Initialwerte für bestehende Instrumente beim Start. In der Admin-Oberfläche lassen sich Feeds aktivieren und deaktivieren. Kommagetrennte Zuordnungen wie `aapl=AAPL.US:USD:fundamentals` für die vorhandene interne ID `aapl` |
 | `STOCKIFY_MARKET_SEC_REPORT_CRON` | Optionaler SEC-Zeitplan in UTC (Standard `off`). Verwendet die CIK aus den Unternehmensstammdaten, auch ohne Kursfeed. Erfolgreich gespeicherte Berichte werden frühestens nach sieben Tagen erneut angefordert. Der letzte Import je Instrument und Quelle steht in `api_report_sync`. |
 | `STOCKIFY_MARKET_SYNC_CRON` | Quarkus-Cron-Ausdruck in UTC, beispielsweise `0 30 22 * * ?`. Standard ist täglich 22:30 UTC. `off` deaktiviert automatische Abfragen. |
 
 Verwende die tatsächliche Handelswährung der Anbieterreihe. Für Pence ist `GBX` möglich. Der Abgleich speichert die gehandelten Kurse im Original. Fremdwährungskurse erscheinen in Research. Für Depotwerte in EUR kann Stockify ab V19 einen passenden Wechselkurs verwenden. Wechselkurse werden manuell oder über die API gepflegt.
 
-Unter Swagger kann der manuelle Abgleich einen Zeitraum von bis zu 730 Tagen über `from` und `to` anfordern. Bei `"fundamentals": true` und passender Zuordnung werden zusätzlich verfügbare Jahreswerte geladen. Ohne Zeitraum lädt der erste Lauf bis zu ein Jahr, spätere Läufe aktualisieren ab dem letzten gespeicherten Datum mit Überlappung. Der letzte Abgleichstatus ist bis zum Neustart abrufbar. Zugriff auf einzelne Datensätze hängt vom Anbieterzugang ab. [EODHD-Tageskurse](https://eodhd.com/financial-apis/api-for-historical-data-and-volumes) · [EODHD-Fundamentaldaten](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds)
+Der manuelle Abgleich verwendet eine Admin-Sitzung oder ein persönliches `ADMIN`-Token. Über `POST /catalog/instruments/{id}/sync-runs` kannst du einen Zeitraum von bis zu 730 Tagen über `from` und `to` anfordern. Ohne `fundamentals` gilt die Einstellung des aktivierten Feeds. Bei `"fundamentals": true` und passender Zuordnung werden zusätzlich verfügbare Jahreswerte geladen. Ohne Zeitraum lädt der erste Lauf bis zu ein Jahr, spätere Läufe aktualisieren ab dem letzten gespeicherten Datum mit Überlappung. Der letzte Abgleichstatus ist bis zum Neustart abrufbar. Zugriff auf einzelne Datensätze hängt vom Anbieterzugang ab. [EODHD-Tageskurse](https://eodhd.com/financial-apis/api-for-historical-data-and-volumes) · [EODHD-Fundamentaldaten](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds)
 
 ## Backup und Wiederherstellung
 

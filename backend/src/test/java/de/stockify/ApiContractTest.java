@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.stockify.auth.PublicSessionEndpoint;
-import de.stockify.auth.SyncAuthentication;
 import de.stockify.auth.TokenAccess;
 import de.stockify.shared.ApiProblemMapper;
 import jakarta.ws.rs.Consumes;
@@ -89,7 +88,7 @@ class ApiContractTest {
         assertEquals(method.isAnnotationPresent(Deprecated.class), operation.path("deprecated").asBoolean(), id);
         JsonNode security = operation.required("security");
         assertEquals(method.isAnnotationPresent(PublicSessionEndpoint.class), security.isEmpty(), id);
-        assertEquals(resource.isAnnotationPresent(SyncAuthentication.class), security.findValue("marketSyncBearer") != null, id);
+        assertEquals(!security.isEmpty(), security.findValue("session") != null, id);
         boolean acceptsTokens = method.isAnnotationPresent(TokenAccess.class) || resource.isAnnotationPresent(TokenAccess.class);
         assertEquals(acceptsTokens, security.findValue("accessToken") != null, id);
 

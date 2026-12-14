@@ -13,9 +13,7 @@ export interface CsvPreview {
   format: 'generic' | 'trade-republic'
   sourceRows: number
   assets: Asset[]
-  rows: TransactionDraft[]
-  exactAmounts?: BookingDecimals[]
-  existingEntryIds?: (string | undefined)[]
+  rows: (TransactionDraft & { exactAmounts: BookingDecimals; existingEntryId?: string })[]
   issues: { line: number; message: string }[]
 }
 
@@ -271,8 +269,7 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
     )
   }
 
-  const rows: TransactionDraft[] = []
-  const exactAmounts: BookingDecimals[] = []
+  const rows: CsvPreview['rows'] = []
   const issues: CsvPreview['issues'] = []
   const assets = new Map<string, Asset>()
   const latestPrice = new Map<string, Pick<TransactionDraft, 'date' | 'timestamp'>>()
@@ -381,8 +378,7 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
         country: '–',
         currency: 'EUR',
         price: 0,
-        change: 0,
-        priceSource: 'trade' as const,
+        dailyChangePct: null,
         color: '#6347eb',
         initials: name.slice(0, 1).toUpperCase(),
         description: 'Instrument aus dem Trade-Republic-Transaktionsexport.',
@@ -421,7 +417,6 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
         price: trade ? price : undefined,
         exactAmounts: exact,
       })
-      exactAmounts.push(exact)
     }
     if (tax) {
       const exact = { amount: absoluteDecimal(transactionDecimal(get('tax')))!, fee: '0' }
@@ -434,7 +429,6 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
         note: tax > 0 ? 'Steuererstattung laut Trade Republic' : 'Steuerabzug laut Trade Republic',
         exactAmounts: exact,
       })
-      exactAmounts.push(exact)
     }
   }
 
@@ -443,7 +437,6 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
     sourceRows: records.length,
     assets: [...assets.values()],
     rows,
-    exactAmounts,
     issues,
   }
 }
@@ -465,8 +458,6 @@ export function parseTransactionCsv(text: string, assets: readonly CsvAsset[]): 
   }
 
   const rows: CsvPreview['rows'] = []
-  const exactAmounts: BookingDecimals[] = []
-  const existingEntryIds: (string | undefined)[] = []
   const issues: CsvPreview['issues'] = []
   const stockifyExport = indexFor('ledgerId') !== -1
   const assetById = new Map(assets.map((asset) => [asset.id, asset]))
@@ -599,13 +590,12 @@ export function parseTransactionCsv(text: string, assets: readonly CsvAsset[]): 
       reference: reference || undefined,
       timestamp,
       source: 'CSV',
+      existingEntryId: existingEntryId || undefined,
       exactAmounts: exact,
     })
-    exactAmounts.push(exact)
-    existingEntryIds.push(existingEntryId || undefined)
   }
 
-  return { format: 'generic', sourceRows: records.length, assets: [], rows, exactAmounts, existingEntryIds, issues }
+  return { format: 'generic', sourceRows: records.length, assets: [], rows, issues }
 }
 
 export function exportTransactionCsv(

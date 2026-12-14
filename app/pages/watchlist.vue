@@ -55,7 +55,7 @@ async function addSelected() {
       <div class="watch-table-header">
         <div>
           <h2>Beobachtete Wertpapiere</h2>
-          <p>Bewertungskurse in EUR</p>
+          <p>Letzte Kurse in Handelswährung</p>
         </div>
         <form v-if="selectable.length" class="watch-add" @submit.prevent="addSelected">
           <USelectMenu

@@ -5,7 +5,6 @@ import de.stockify.auth.TokenAccess;
 import de.stockify.shared.ApiProblem;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
-import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
@@ -112,18 +111,12 @@ public class LedgerResource {
         return service.entry(portfolioId, transactionId(transactionId));
     }
 
-    @DELETE
-    @Path("/{portfolioId}/transactions/{transactionId}")
-    public void deleteEntry(@PathParam("portfolioId") String portfolioId, @PathParam("transactionId") String transactionId) {
-        voidEntry(portfolioId, transactionId, null);
-    }
-
     public record VoidRequest(String reason) {}
 
     @POST @Path("/{portfolioId}/transactions/{transactionId}/cancellations")
     public void voidEntry(@PathParam("portfolioId") String portfolioId, @PathParam("transactionId") String transactionId,
                               VoidRequest input) {
-        service.deleteEntry(portfolioId, transactionId(transactionId), account.ownerId(), input == null ? null : input.reason());
+        service.voidEntry(portfolioId, transactionId(transactionId), account.ownerId(), input == null ? null : input.reason());
     }
 
     @GET

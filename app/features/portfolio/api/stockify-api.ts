@@ -113,7 +113,7 @@ export function stockifyApi(baseURL: string, activePortfolio?: () => string | un
     submitImport,
     async add(row: TransactionDraft) {
       const path = portfolioPath()
-      const booking = toEntry(row, row.reference, row.exactAmounts)
+      const booking = toEntry(row)
       if (row.foreign) {
         booking.currency = row.foreign.currency
         return request('createForeignTransaction', { path, body: { booking, eurPerUnit: row.foreign.eurPerUnit } })
@@ -122,7 +122,7 @@ export function stockifyApi(baseURL: string, activePortfolio?: () => string | un
     },
     remove(id: string, reason?: string) {
       const path = { ...portfolioPath(), transactionId: id }
-      return reason ? request('cancelTransaction', { path, body: { reason } }) : request('deleteTransaction', { path })
+      return request('cancelTransaction', { path, body: { reason } })
     },
     setWatched(id: string, value: boolean) {
       return request(value ? 'addWatchlistItem' : 'deleteWatchlistItem', {

@@ -96,9 +96,11 @@ Für mehrere Buchungen prüft `POST /portfolios/{portfolioId}/import-previews` d
 
 ## Längere Abrufe und Fehler
 
-Als Admin kannst du für ein aktiviertes Instrument mit `POST /catalog/instruments/{id}/sync-runs` einen EODHD-Abruf starten. Ohne `fundamentals` gilt die Einstellung des Feeds. Mit `{"from":"2025-01-01","to":"2025-12-31","fundamentals":false}` lädst du nur Kurse für den gewählten Zeitraum. `GET` auf demselben Pfad liefert die Zuordnung und den letzten Lauf seit dem Serverstart. Bei `PARTIAL` zeigen `failure` und die Ergebniszähler, welche Daten verfügbar sind. Beide Aufrufe akzeptieren eine Admin-Sitzung oder ein persönliches Token mit der Rolle `ADMIN`.
+Als Admin kannst du für ein aktiviertes Instrument mit `POST /catalog/instruments/{id}/sync-runs` einen EODHD-Abruf starten. Ohne `fundamentals` gilt die Einstellung des Feeds. Mit `{"from":"2025-01-01","to":"2025-12-31","fundamentals":false}` lädst du nur Kurse für den gewählten Zeitraum. `GET` auf demselben Pfad liefert die Zuordnung und den letzten gespeicherten Lauf, auch nach einem Neustart. Bei `PARTIAL` zeigen `failure` und die Ergebniszähler, welche Daten verfügbar sind. Beide Aufrufe akzeptieren eine Admin-Sitzung oder ein persönliches Token mit der Rolle `ADMIN`.
 
-`POST /admin/market-data/runs` startet einen Sammelabruf mit `202 Accepted`. Frage die URL aus `Location` ab, solange `state` den Wert `RUNNING` hat. Prüfe danach `outcomes` pro Instrument. Jede Instanz hält nur ihren letzten Lauf im Arbeitsspeicher. Wenn der Lauf ersetzt wurde oder der Prozess neu gestartet ist, liefert diese ID `404`. Die Übersicht unter `GET /admin/market-data` enthält den aktuellen Stand.
+`POST /admin/market-data/runs` startet einen Sammelabruf mit `202 Accepted`. Frage die URL aus `Location` ab, solange `state` den Wert `RUNNING` hat. Prüfe danach `outcomes` pro Instrument. Die Ergebnisse bleiben nach einem Neustart über `GET /admin/market-data/runs/{runId}` verfügbar. Eine unbekannte ID liefert `404`. Während ein Lauf aktiv ist, liefert ein weiterer Start `409`. Bei einem Abbruch setzt der Worker nach Ablauf der Reservierung am ersten offenen Instrument fort.
+
+`GET /admin/market-data/runs?limit=10` liefert die jüngsten Sammelabrufe mit Auslöser (`scheduled`), Fortschritt und Fehlerzahl. Das Limit reicht von 1 bis 100 und beträgt standardmäßig 10. Die Übersicht unter `GET /admin/market-data` enthält den aktuellen Stand. `GET /admin/metrics` liefert [Betriebsmetriken](../backend/README.md#betriebsmetriken) im Prometheus-Textformat. Alle diese Endpunkte benötigen Adminrechte.
 
 Die REST-API liefert Fehler als `application/problem+json`. Ein Beispiel für eine ungültige Seitengröße ist
 

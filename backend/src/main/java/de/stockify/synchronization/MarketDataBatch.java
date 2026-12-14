@@ -3,9 +3,9 @@ package de.stockify.synchronization;
 import de.stockify.catalog.FeedRepository;
 import de.stockify.marketdata.MarketModels;
 import de.stockify.marketdata.MarketValidation;
+import de.stockify.marketdata.SecIdentifier;
 import de.stockify.shared.ApiProblem;
 import io.quarkus.scheduler.Scheduled;
-import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.time.Instant;
@@ -16,8 +16,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.jboss.logging.Logger;
@@ -29,12 +27,11 @@ class MarketDataBatch {
     private final MarketSync sync;
     private final FundamentalsImport fundamentals;
     private final EodhdQuota quota;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor(
-            Thread.ofVirtual().name("market-data-batch").factory());
-    private Progress latest;
+    private final SyncJobs jobs;
 
     @Inject
-    MarketDataBatch(FeedRepository catalog, MarketSync sync, FundamentalsImport fundamentals, EodhdQuota quota) {
+    MarketDataBatch(FeedRepository catalog, MarketSync sync, FundamentalsImport fundamentals, EodhdQuota quota, SyncJobs jobs) {
+        this.jobs = jobs;
         this.catalog = catalog;
         this.sync = sync;
         this.fundamentals = fundamentals;
@@ -44,24 +41,41 @@ class MarketDataBatch {
     Overview overview() {
         var instruments = catalog.marketData().stream().map(instrument -> new InstrumentStatus(instrument,
                 Arrays.stream(Mode.values()).filter(mode -> eligible(mode, instrument)).toList())).toList();
-        return new Overview(instruments, sync.pricesEnabled(), fundamentals.secEnabled(), quota.snapshot(), latest());
+        return new Overview(instruments, sync.pricesEnabled(), fundamentals.secEnabled(), quota.snapshot(), jobs.latest());
     }
 
-    synchronized Run latest() {
-        return latest == null ? null : latest.snapshot();
+    @Scheduled(cron = "${stockify.market.sync-cron:off}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    void schedulePrices() {
+        if (!sync.pricesEnabled()) return;
+        schedule(Mode.PRICES, catalog.marketData().stream().filter(FeedRepository.MarketData::scheduled)
+                .filter(item -> eligible(Mode.PRICES, item)).toList());
     }
 
     @Scheduled(cron = "${stockify.market.sec-report-cron:off}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
-    synchronized void scheduleSecReports() {
-        if (!fundamentals.secEnabled() || latest != null && latest.state == State.RUNNING) return;
+    void scheduleSecReports() {
+        if (!fundamentals.secEnabled()) return;
         var due = catalog.dueSecReports();
-        if (!due.isEmpty()) start(new Request(Mode.SEC_REPORTS, due));
+        if (due.isEmpty()) return;
+        var instruments = catalogById();
+        schedule(Mode.SEC_REPORTS, due.stream().map(instruments::get)
+                .filter(item -> item != null && eligible(Mode.SEC_REPORTS, item)).toList());
     }
 
-    synchronized Run start(Request request) {
-        if (latest != null && latest.state == State.RUNNING) {
-            throw ApiProblem.conflict("Es läuft bereits ein Sammelabruf.");
+    private void schedule(Mode mode, List<FeedRepository.MarketData> instruments) {
+        if (instruments.isEmpty()) return;
+        try {
+            jobs.create(mode, true, instruments);
+        } catch (ApiProblem problem) {
+            if (problem.status() != 409) throw problem;
+            LOG.warnf("Skipping scheduled %s because another sync is running", mode);
         }
+    }
+
+    private Map<String, FeedRepository.MarketData> catalogById() {
+        return catalog.marketData().stream().collect(Collectors.toMap(FeedRepository.MarketData::id, Function.identity()));
+    }
+
+    Run start(Request request) {
         if (request == null || request.mode == null || request.instrumentIds == null || request.instrumentIds.isEmpty()) {
             throw ApiProblem.badRequest("Wähle die Datenquelle und mindestens ein Instrument aus.");
         }
@@ -72,7 +86,7 @@ class MarketDataBatch {
         }
         var ids = new LinkedHashSet<String>();
         request.instrumentIds.forEach(id -> ids.add(MarketValidation.instrumentId(id)));
-        var catalogById = catalog.marketData().stream().collect(Collectors.toMap(FeedRepository.MarketData::id, Function.identity()));
+        var catalogById = catalogById();
         var instruments = new ArrayList<FeedRepository.MarketData>();
         for (String id : ids) {
             var instrument = catalogById.get(id);
@@ -80,10 +94,7 @@ class MarketDataBatch {
             if (!eligible(mode, instrument)) throw ApiProblem.badRequest("Für „" + instrument.name() + "“ fehlt eine eindeutige Anbieterzuordnung.");
             instruments.add(instrument);
         }
-        var progress = new Progress(mode, List.copyOf(ids));
-        worker.submit(() -> execute(progress, instruments));
-        latest = progress;
-        return progress.snapshot();
+        return jobs.get(jobs.create(mode, false, instruments));
     }
 
     static boolean eligible(Mode mode, FeedRepository.MarketData instrument) {
@@ -92,65 +103,57 @@ class MarketDataBatch {
             case PRICES -> instrument.providerSymbol() != null;
             case EODHD_REPORTS -> stock && instrument.providerSymbol() != null;
             case SEC_REPORTS -> stock && !instrument.ambiguousSecCik() && (instrument.secCik() != null
-                    || FundamentalsImport.usTicker(instrument.isin(), instrument.symbol(), instrument.providerSymbol()) != null);
+                    || SecIdentifier.usTicker(instrument.isin(), instrument.symbol(), instrument.providerSymbol()) != null);
         };
     }
 
-    private void execute(Progress progress, List<FeedRepository.MarketData> instruments) {
-        String stopReason = null;
-        try {
-            var companies = new HashMap<String, SecEdgarClient.CompanyReports>();
-            for (var instrument : instruments) {
-                synchronized (this) {
-                    progress.currentId = instrument.id();
-                }
-                var result = fetch(progress.mode, instrument, companies);
-                while (result.retryAt != null) {
-                    synchronized (this) {
-                        progress.waitingUntil = result.retryAt;
-                    }
-                    Thread.sleep(Math.max(25, result.retryAt.toEpochMilli() - System.currentTimeMillis() + 25));
-                    result = fetch(progress.mode, instrument, companies);
-                }
-                synchronized (this) {
-                    progress.waitingUntil = null;
-                    progress.outcomes.add(result.outcome);
-                }
-                if (result.stop) {
-                    stopReason = result.outcome.message;
-                    break;
-                }
+    @Scheduled(every = "3s", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    void processPending() {
+        var companies = new HashMap<String, ReportProvider.Download>();
+        while (!Thread.currentThread().isInterrupted()) {
+            var claim = jobs.claim();
+            if (claim == null) return;
+            var result = process(claim, companies);
+            if (Thread.currentThread().isInterrupted()) return;
+            if (result.retryAt() != null) {
+                jobs.defer(claim, result.retryAt(), result.pricesCheckpoint());
+                return;
             }
-        } catch (InterruptedException error) {
-            Thread.currentThread().interrupt();
-            stopReason = "Der Sammelabruf wurde unterbrochen.";
-        } catch (RuntimeException error) {
-            LOG.error("Market data batch could not continue", error);
-            stopReason = "Der Sammelabruf konnte nicht fortgesetzt werden.";
-        } finally {
-            synchronized (this) {
-                progress.currentId = null;
-                progress.waitingUntil = null;
-                progress.stopReason = stopReason;
-                progress.finishedAt = Instant.now();
-                progress.state = stopReason == null ? State.FINISHED : State.STOPPED;
-            }
+            if (!jobs.complete(claim, result.outcome(), result.stop())) return;
         }
     }
 
-    private Result fetch(Mode mode, FeedRepository.MarketData instrument, Map<String, SecEdgarClient.CompanyReports> companies) {
-        String id = instrument.id();
+    private Result process(SyncJobs.Claim claim, Map<String, ReportProvider.Download> companies) {
+        String id = claim.instrumentId();
+        if (claim.interruptions() >= 3) return failed(id, "Der Abruf wurde mehrfach unterbrochen.", true);
+        var instrument = catalog.findMarketData(id).orElse(null);
+        var mode = claim.mode();
+        if (instrument == null || !eligible(mode, instrument)
+                || (claim.scheduled() && mode == Mode.PRICES && !instrument.scheduled())
+                || !claim.mappingHash().equals(SyncJobs.mappingHash(mode, instrument))) {
+            return failed(id, "Die Anbieterzuordnung fehlt oder wurde seit dem Start geändert.", false);
+        }
         try {
             if (mode == Mode.PRICES) {
-                var result = sync.runPrices(id);
-                if (result.failure() != null) return providerFailure(id, result.failure().code(), result.failure().message());
-                return saved(id, result.pricesUpserted());
+                var result = sync.runPrices(instrument, claim.scheduled(), claim.pricesCheckpoint());
+                var failure = result.failure();
+                if (failure != null) {
+                    var error = providerFailure(id, failure.code(), failure.message());
+                    if (failure.dataset().equals("FUNDAMENTALS")) {
+                        if (error.retryAt() != null) return new Result(null, false, error.retryAt(), result.pricesUpserted());
+                        // A missing report subscription must not prevent the remaining price downloads.
+                        var partial = new Outcome(id, ItemState.FAILED, result.pricesUpserted(), error.outcome().message());
+                        return new Result(partial, error.stop() && !failure.code().equals("ACCESS_DENIED"), null);
+                    }
+                    return error;
+                }
+                return saved(id, result.pricesUpserted() + result.fundamentalsUpserted());
             }
-            var provider = mode == Mode.SEC_REPORTS ? FundamentalsImport.Provider.SEC : FundamentalsImport.Provider.EODHD;
+            var provider = mode == Mode.SEC_REPORTS ? ProviderId.SEC : ProviderId.EODHD;
             var reports = fundamentals.importReports(instrument, provider, companies);
             if (reports.isEmpty()) return saved(id, 0);
             return new Result(new Outcome(id, ItemState.SAVED, reports.getAsInt(), null), false, null);
-        } catch (EodhdClient.ProviderError error) {
+        } catch (ProviderError error) {
             return providerFailure(id, error.code(), error.getMessage());
         } catch (ApiProblem error) {
             return failed(id, error.getMessage(), error.status() == 429);
@@ -183,11 +186,6 @@ class MarketDataBatch {
         return new Result(new Outcome(id, ItemState.FAILED, 0, message), stop, null);
     }
 
-    @PreDestroy
-    void stop() {
-        worker.shutdownNow();
-    }
-
     enum Mode { PRICES, SEC_REPORTS, EODHD_REPORTS }
     enum State { RUNNING, FINISHED, STOPPED }
     enum ItemState { SAVED, NO_DATA, FAILED }
@@ -211,27 +209,9 @@ class MarketDataBatch {
             Instant waitingUntil,
             List<Outcome> outcomes,
             String stopReason) {}
-    private record Result(Outcome outcome, boolean stop, Instant retryAt) {}
-
-    private static final class Progress {
-        final UUID id = UUID.randomUUID();
-        final Mode mode;
-        final List<String> instrumentIds;
-        final Instant startedAt = Instant.now();
-        final List<Outcome> outcomes = new ArrayList<>();
-        State state = State.RUNNING;
-        Instant finishedAt;
-        Instant waitingUntil;
-        String currentId;
-        String stopReason;
-
-        Progress(Mode mode, List<String> instrumentIds) {
-            this.mode = mode;
-            this.instrumentIds = instrumentIds;
-        }
-
-        Run snapshot() {
-            return new Run(id, mode, state, startedAt, finishedAt, instrumentIds, currentId, waitingUntil, List.copyOf(outcomes), stopReason);
+    private record Result(Outcome outcome, boolean stop, Instant retryAt, Integer pricesCheckpoint) {
+        Result(Outcome outcome, boolean stop, Instant retryAt) {
+            this(outcome, stop, retryAt, null);
         }
     }
 }

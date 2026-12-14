@@ -3,7 +3,6 @@ package de.stockify.catalog;
 import de.stockify.marketdata.MarketJdbc;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import jakarta.transaction.Transactional;
 import java.sql.*;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -52,6 +51,14 @@ public class FeedRepository {
     }
 
     public List<MarketData> marketData() {
+        return marketData(null);
+    }
+
+    public Optional<MarketData> findMarketData(String id) {
+        return marketData(id).stream().findFirst();
+    }
+
+    private List<MarketData> marketData(String id) {
         return rows(db, """
             SELECT i.id,i.name,i.symbol,i.isin,i.kind,series.external_key provider_symbol,currency_code(l.currency_id) provider_currency,s.enabled,
                    (SELECT max(last_imported_at) FROM api_report_sync WHERE instrument_id=i.id) last_import,
@@ -77,6 +84,7 @@ public class FeedRepository {
                        min(source_id) FILTER (WHERE source ~ '^SEC[.][0-9]{10}$') sec_source_id
                 FROM instrument_report WHERE instrument_id=i.id AND i.kind='STOCK'
             ) reports ON true
+            WHERE (?::text IS NULL OR i.id = ?)
             ORDER BY lower(i.name),i.id
             """, row -> {
             var date = row.getObject("quote_date", LocalDate.class);
@@ -89,34 +97,23 @@ public class FeedRepository {
                     row.getObject("annual", LocalDate.class), row.getObject("quarterly", LocalDate.class),
                     cik, cik == null && row.getLong("sec_count") > 0,
                     row.getTimestamp("last_import") == null ? null : row.getTimestamp("last_import").toInstant());
-        });
+        }, id, id);
     }
 
-    @Transactional
-    public void seedMappings(Map<String, FeedMapping> defaults) {
-        try (var connection = db.getConnection()) {
-            for (var entry : defaults.entrySet()) {
-                var m = entry.getValue();
-                update(connection, """
-                    INSERT INTO api_eodhd_feed
-                    SELECT id,ensure_price_feed(id,?,?),true,? FROM instrument WHERE id=?
-                    AND NOT EXISTS (SELECT 1 FROM api_eodhd_feed WHERE instrument_id=instrument.id)
-                    ON CONFLICT DO NOTHING
-                    """, m.source(), m.currency(), m.fundamentals(), entry.getKey());
-            }
-        } catch (SQLException e) {
-            throw new IllegalStateException("Cannot initialize market feeds", e);
-        }
-    }
-
-    public Map<String, FeedMapping> activeMappings() {
-        var result = new LinkedHashMap<String, FeedMapping>();
+    public FeedMapping activeMapping(String id) {
         var mappings = rows(db, """
-            SELECT s.instrument_id,series.external_key,currency_code(l.currency_id),s.fundamentals
-            FROM api_eodhd_feed s JOIN market_price_feed f ON f.id=s.feed_id JOIN source_catalog series ON series.id=f.source_id JOIN market_listing l ON l.id=f.listing_id WHERE s.enabled ORDER BY s.instrument_id
-            """, row -> Map.entry(row.getString(1), new FeedMapping(row.getString(2), row.getString(3), row.getBoolean(4))));
-        mappings.forEach(entry -> result.put(entry.getKey(), entry.getValue()));
-        return result;
+            SELECT series.external_key, currency_code(l.currency_id), s.fundamentals
+            FROM api_eodhd_feed s JOIN market_price_feed f ON f.id = s.feed_id
+            JOIN source_catalog series ON series.id = f.source_id JOIN market_listing l ON l.id = f.listing_id
+            WHERE s.enabled AND s.instrument_id = ?
+            """, row -> new FeedMapping(row.getString(1), row.getString(2), row.getBoolean(3)), id);
+        return mappings.isEmpty() ? null : mappings.getFirst();
     }
 
+    public boolean reportsDue(String id, String source) {
+        return rows(db, """
+            SELECT NOT EXISTS (SELECT FROM api_report_sync r JOIN source_catalog s ON s.id = r.source_id
+                WHERE r.instrument_id = ? AND s.source = ? AND r.last_imported_at >= now() - interval '7 days')
+            """, row -> row.getBoolean(1), id, source).getFirst();
+    }
 }

@@ -80,7 +80,7 @@ Wähle beim Bearbeiten eines Berichts zwischen **Unternehmenszahlen** und **Akti
 
 Unter **Unternehmensberichte → Berichte per API laden** können Admins die verfügbaren Zahlen von SEC EDGAR oder EODHD prüfen und ausgewählte Berichte speichern. Die Zugangseinstellungen stehen im [Backend-README](../backend/README.md#unternehmensberichte-per-api-importieren).
 
-Unter **Einstellungen → Admin → Datenabrufe** sehen Admins je Instrument den letzten gespeicherten Kurs, die EODHD-Zuordnung und die letzten Berichtsperioden. Sie können Kurs- oder Berichtsabrufe einzeln oder für eine Auswahl starten. Die Seite zeigt Fortschritt, Ergebnis und das verbleibende EODHD-Kontingent. [Kontingent einstellen](../backend/README.md#eodhd-kontingent)
+Unter **Einstellungen → Admin → Datenabrufe** sehen Admins je Instrument den letzten gespeicherten Kurs, die EODHD-Zuordnung und die letzten Berichtsperioden. Sie können Kurs- oder Berichtsabrufe einzeln oder für eine Auswahl starten. Die Seite zeigt Fortschritt, Ergebnis und das verbleibende EODHD-Kontingent. Unter **Letzte Abrufe** stehen die zehn jüngsten manuellen und geplanten Sammelabrufe. Unterbrochene Sammelabrufe werden nach einem Neustart automatisch fortgesetzt. [Kontingent einstellen](../backend/README.md#eodhd-kontingent)
 
 Bei gleicher Handelswährung zählt der jüngste verfügbare Handelstag bis zum Stichtag. Liegen dafür mehrere Kurse vor, hat ein manueller Kurs Vorrang. Danach folgt der im Katalog zugeordnete Feed. Für den Vergleich zweier Stichtage muss derselbe Feed beide Kurse liefern.
 

@@ -649,6 +649,33 @@ BEGIN
         FROM eur_instrument_price
         WHERE instrument_id='example' AND quote_date='2024-01-06' AND original_currency='USD');
 END $$;
+UPDATE api_eodhd_quota SET utc_day = DATE '2026-03-01', calls_used = 11,
+    request_times = ARRAY[1704067200000]::bigint[], blocked_until = 1704067200123;
+SQL
+  cat "$migrations"/V33__provider_usage.sql
+  cat "$migrations"/V34__persistent_market_sync.sql
+  cat <<'SQL'
+DO $$
+DECLARE
+    first_run uuid := gen_random_uuid();
+    second_run uuid := gen_random_uuid();
+BEGIN
+    ASSERT to_regclass('api_eodhd_quota') IS NULL;
+    ASSERT (SELECT utc_day = DATE '2026-03-01' AND credits_used = 11
+               AND blocked_until = timestamptz '2024-01-01 00:00:00.123+00'
+            FROM api_provider_usage WHERE provider = 'EODHD');
+    INSERT INTO market_sync_run(id, mode, scheduled) VALUES (first_run, 'PRICES', true);
+    INSERT INTO market_sync_item(run_id, position, instrument_id, mapping_hash)
+    VALUES (first_run, 0, 'example', repeat('a',64)), (first_run, 1, 'second-class', repeat('b',64));
+    INSERT INTO market_sync_run(id, mode, scheduled) VALUES (second_run, 'SEC_REPORTS', false)
+        ON CONFLICT (state) WHERE state = 'RUNNING' DO NOTHING;
+    ASSERT NOT FOUND;
+    UPDATE market_sync_item SET state = 'SAVED', saved = 1 WHERE run_id = first_run AND position = 0;
+    UPDATE market_sync_run SET state = 'STOPPED', finished_at = now(), stop_reason = 'Test' WHERE id = first_run;
+    INSERT INTO market_sync_run(id, mode, scheduled) VALUES (second_run, 'SEC_REPORTS', false);
+    ASSERT (SELECT count(*) = 1 FROM market_sync_item WHERE run_id = first_run AND state IS NULL);
+    ASSERT (SELECT count(*) = 2 FROM market_sync_run);
+END $$;
 ROLLBACK;
 SQL
 } | run_psql

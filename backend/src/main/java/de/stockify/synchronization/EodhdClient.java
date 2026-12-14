@@ -4,17 +4,16 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
+import de.stockify.catalog.CatalogService.Profile;
 import de.stockify.catalog.FeedMapping;
 import de.stockify.marketdata.MarketValidation;
 import de.stockify.shared.ApiProblem;
-import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -31,6 +30,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
@@ -40,49 +40,64 @@ import static de.stockify.marketdata.MarketModels.PriceBatchInput;
 import static de.stockify.marketdata.MarketModels.PriceInput;
 
 @ApplicationScoped
-class EodhdClient {
+class EodhdClient implements PriceProvider, ReportProvider {
     private static final Set<String> LOOPBACK = Set.of("localhost", "127.0.0.1", "[::1]");
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
     private static final long MAX_RESPONSE_BYTES = 8L * 1024 * 1024;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
-            .followRedirects(HttpClient.Redirect.NEVER).build();
+    private final ProviderHttp http;
     private final ObjectReader json;
     private final URI origin;
     private final EodhdQuota quota;
+    private final String token;
 
     @Inject
-    EodhdClient(ObjectMapper mapper, EodhdQuota quota,
+    EodhdClient(ObjectMapper mapper, ProviderHttp http, EodhdQuota quota,
+                @ConfigProperty(name = "stockify.market.eodhd-token") Optional<String> token,
                 @ConfigProperty(name = "stockify.market.eodhd-base-url", defaultValue = "https://eodhd.com") String baseUrl) {
+        this.http = http;
         this.json = mapper.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
                 .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.origin = providerOrigin(baseUrl);
         this.quota = quota;
+        this.token = token.orElse("").strip();
     }
 
-    List<PriceInput> prices(String token, FeedMapping mapping, LocalDate from, LocalDate to) {
+    @Override
+    public ProviderId source() {
+        return ProviderId.EODHD;
+    }
+
+    @Override
+    public boolean enabled() {
+        return !token.isEmpty();
+    }
+
+    @Override
+    public List<PriceInput> prices(FeedMapping mapping, LocalDate from, LocalDate to) {
         JsonNode data = request("/api/eod/" + mapping.symbol(),
-                "&period=d&order=a&from=" + from + "&to=" + to, token, EodhdQuota.PRICES_COST);
+                "&period=d&order=a&from=" + from + "&to=" + to, EodhdQuota.PRICES_COST);
         return parsePrices(data, mapping.source(), mapping.currency(), from, to);
     }
 
-    List<FundamentalsInput> fundamentals(String token, FeedMapping mapping, LocalDate through) {
-        JsonNode data = request("/api/v1.1/fundamentals/" + mapping.symbol(), "&filter=Financials", token, EodhdQuota.FUNDAMENTALS_COST);
-        return parseFundamentals(data, through);
+    @Override
+    public Download reports(Profile profile, String cik, LocalDate through, Map<String, Download> cache) {
+        if (!enabled() || profile.providerSymbol() == null) {
+            throw ApiProblem.conflict("Für EODHD sind ein API-Token und ein gespeichertes EODHD-Symbol erforderlich.");
+        }
+        var mapping = FeedMapping.of(profile.providerSymbol(), profile.quoteCurrency(), true);
+        String issuer = profile.issuer() == null ? profile.instrument().name() : profile.issuer();
+        JsonNode data = request("/api/v1.1/fundamentals/" + mapping.symbol(), "&filter=Financials",
+                EodhdQuota.FUNDAMENTALS_COST);
+        return new Download(mapping.source(), issuer, parseFundamentals(data, through));
     }
 
-    @PreDestroy
-    void stop() {
-        http.shutdownNow();
-    }
-
-    private JsonNode request(String path, String query, String token, int cost) {
+    private JsonNode request(String path, String query, int cost) {
         URI uri = origin.resolve(path + "?fmt=json&api_token=" + URLEncoder.encode(token, StandardCharsets.UTF_8) + query);
         HttpRequest request = HttpRequest.newBuilder(uri).timeout(REQUEST_TIMEOUT)
                 .header("Accept", "application/json").GET().build();
         quota.reserve(cost);
         try {
-            var response = http.send(request, _ ->
-                    HttpResponse.BodySubscribers.limiting(HttpResponse.BodySubscribers.ofByteArray(), MAX_RESPONSE_BYTES));
+            var response = http.send(source(), request, MAX_RESPONSE_BYTES);
             int status = response.statusCode();
             if (status != 200) {
                 throw switch (status) {
@@ -106,7 +121,7 @@ class EodhdClient {
 
     private ProviderError rateLimited(HttpResponse<?> response) {
         Instant now = Instant.now();
-        Instant retryAt = response.statusCode() == 402 ? EodhdQuota.resetAt(now.toEpochMilli())
+        Instant retryAt = response.statusCode() == 402 ? EodhdQuota.resetAt(now)
                 : retryAt(response.headers().firstValue("Retry-After").orElse(""), now);
         quota.blockUntil(retryAt);
         return new ProviderError("RATE_LIMITED", "EODHD hat das Abruflimit erreicht. Bitte später erneut versuchen.");
@@ -248,17 +263,4 @@ class EodhdClient {
 
     private record Period(LocalDate date, String currency) {}
     private record YearCurrency(int year, String currency) {}
-
-    static final class ProviderError extends RuntimeException {
-        private final String code;
-
-        ProviderError(String code, String message) {
-            super(message);
-            this.code = code;
-        }
-
-        String code() {
-            return code;
-        }
-    }
 }

@@ -57,7 +57,8 @@ Die [OpenAPI-Beschreibung](src/main/resources/META-INF/openapi.json) definiert d
 | `GET /catalog/exchange/templates.zip` | CSV-Vorlagen für alle Marktdatenarten |
 | `POST /catalog/exchange/export/{format}` | Auswahl als `zip` oder `csv` herunterladen |
 | `POST /catalog/exchange/import/{format}` | Marktdaten als `zip` oder `csv` einlesen. `?preview=true` prüft ohne Übernahme. |
-| `GET /admin/market-data`, `POST /admin/market-data/runs`, `GET /admin/market-data/runs/{runId}` | Als Admin Datenstand prüfen, Sammelabruf starten und verfolgen |
+| `GET /admin/market-data`, `GET`, `POST /admin/market-data/runs`, `GET /admin/market-data/runs/{runId}` | Als Admin Datenstand und Historie prüfen, Sammelabruf starten und verfolgen |
+| `GET /admin/metrics` | Als Admin Betriebsmetriken im Prometheus-Textformat abrufen |
 | `GET /portfolios/{portfolioId}/watchlist` | Beobachtete Instrumente abrufen |
 | `PUT`, `DELETE /portfolios/{portfolioId}/watchlist/{instrumentId}` | Instrument auf die Watchlist setzen oder entfernen |
 
@@ -97,7 +98,10 @@ Das [Schema-PDF](../docs/Stockify-Datenbankschema.pdf) und der [Schema-Audit](..
 | `fx_rate`, `eur_instrument_price` | Zeitreihe in EUR je Einheit einer Fremdwährung und Sicht auf in EUR bewertbare Schlusskurse. |
 | `report_period`, `report_series` | Eigentümer, Geschäftsjahr, Periode, Enddatum und gegebenenfalls Beginn. Eine Reihe ergänzt Quelle, Währung und bei Aktienwerten die Anteilsklasse. |
 | `report_revision`, `company_figures`, `share_figures` | Fortlaufende Fassungen, Veröffentlichungs- und Erfassungszeit, Herkunft, Bearbeiter bei manuellen Änderungen sowie verfügbare Belege. Die Beträge bleiben exakte Dezimalwerte. |
-| `api_report_sync`, `api_eodhd_feed`, `api_eodhd_quota` | Letzter erfolgreicher Berichtsabruf je Instrument und Quelle sowie Feed-Konfiguration und gemeinsam genutztes EODHD-Kontingent. |
+| `api_report_sync`, `api_eodhd_feed` | Letzter erfolgreicher Berichtsimport je Instrument und Quelle sowie Feed-Konfiguration. |
+| `api_provider_usage` | Tagesverbrauch und vom Anbieter vorgegebene Sperrfrist je Anbieter. |
+| `market_sync_run`, `market_sync_item` | Status und Fortschritt manueller und geplanter Sammelabrufe mit Ergebnissen je Instrument. |
+| `instrument_sync_status` | Letzter Kursabgleich je Instrument einschließlich Teilfehlern. |
 
 ### Upgrade auf V31
 
@@ -211,35 +215,61 @@ SEC-Berichte können den Buchwert je Aktie aus Eigenkapital und ausstehenden Sta
 
 ## Datenabrufe im Admin-Bereich
 
-Unter **Einstellungen → Admin → Datenabrufe** lassen sich Tageskurse von EODHD und Unternehmensberichte von SEC EDGAR oder EODHD getrennt starten. Eine Auswahl kann aus einzelnen Instrumenten oder allen sichtbaren, zugeordneten Instrumenten bestehen. Der Abruf speichert Anbieterwerte direkt und läuft auch beim Verlassen der Seite weiter. Die Statusansicht zeigt den letzten Lauf des aktiven Backends. Ein Backend-Neustart beendet laufende Abrufe. Bereits gespeicherte Kurse und Berichte bleiben erhalten.
+Unter **Einstellungen → Admin → Datenabrufe** lassen sich Tageskurse von EODHD und Unternehmensberichte von SEC EDGAR oder EODHD getrennt starten. Eine Auswahl kann aus einzelnen Instrumenten oder allen sichtbaren, zugeordneten Instrumenten bestehen. Der Abruf speichert Anbieterwerte direkt und läuft auch beim Verlassen der Seite weiter. Unter **Letzte Abrufe** sind die zehn jüngsten manuellen und geplanten Läufe sichtbar. `GET /api/v1/admin/market-data/runs?limit=10` liefert bis zu 100 Einträge. Die Ergebnisse pro Instrument bleiben über die Lauf-ID abrufbar.
+
+Pro Datenbank ist ein Sammelabruf gleichzeitig möglich. Ein weiterer manueller Start liefert HTTP 409. Überschneidet sich ein Zeitplan mit einem laufenden Abruf, entfällt dieser Termin mit einer Warnung im Log. Plane die beiden Zeitpläne deshalb zeitversetzt.
+
+Ein Worker prüft alle drei Sekunden, ob Arbeit ansteht. PostgreSQL reserviert jeweils das nächste offene Instrument für 150 Sekunden. Während des HTTP-Aufrufs bleibt keine Datenbanktransaktion offen. Nach einem Neustart läuft der Auftrag nach Ablauf der Reservierung weiter. Abgeschlossene Instrumente werden übersprungen. Eine inzwischen geänderte oder fehlende Zuordnung ergibt einen Fehler für das betroffene Instrument. Nach drei unterbrochenen Versuchen für dasselbe Instrument stoppt der Lauf.
+
+Ein Absturz zwischen Anbieteraufruf und gespeichertem Ergebnis kann einen erneuten Abruf und weitere Kosten auslösen. Die Speicherung verwendet die bestehenden Regeln zum Aktualisieren von Kursen und Berichten. Eine reguläre Wartezeit am Minutenlimit speichert auch den Fortschritt zwischen Kursen und Berichten.
 
 Ein EODHD-Symbol genügt für den manuellen Kursabruf. Der Zeitplan wird in den Instrument-Stammdaten separat aktiviert. Für SEC EDGAR verwendet der Sammelabruf zuerst die CIK der Gesellschaft. Fehlt sie, kann Stockify eine eindeutige SEC-Quelle aus gespeicherten Berichten verwenden. Bei widersprüchlichen Quellen ist die CIK in den Stammdaten erforderlich. Ohne bisherige SEC-Berichte kann Stockify die CIK bei einer US-ISIN über den Ticker suchen.
 
 ### EODHD-Kontingent
 
-Setze die Werte passend zu deinem Tarif in der lokalen `.env` und starte das Backend mit der aktualisierten Konfiguration. Stockify verwendet ein gemeinsames PostgreSQL-Kontingent für Einzelabrufe, Sammelabrufe und den Zeitplan. So geht der Verbrauch beim Neustart nicht verloren. Andere Anwendungen mit demselben API-Konto sind in diesem Zähler nicht enthalten. Bei einer Tarifgrenze von EODHD pausiert Stockify weitere Abrufe. [EODHD-Tarifgrenzen und Kosten](https://eodhd.com/financial-apis/api-limits)
+Setze die Werte passend zu deinem Tarif in der lokalen `.env` und starte das Backend mit der aktualisierten Konfiguration. Einzelabrufe, Sammelabrufe und Zeitpläne teilen ein Tagesbudget für ein EODHD-Konto pro Datenbank. Die Reservierung erfolgt vor dem HTTP-Aufruf und zählt auch bei einem Übertragungsfehler. Alle Instanzen müssen denselben Tarif verwenden. Beim Schlüsselwechsel bleibt der bisherige Tagesverbrauch erhalten.
+
+Flyway V33 übernimmt den Tagesverbrauch und die Sperrfrist aus `api_eodhd_quota` und entfernt die alte Tabelle. Die neue Tabelle enthält weder Schlüssel noch Tarifwerte oder einzelne Anfragezeitpunkte. Das gleitende Minutenlimit gilt pro Backend-Prozess und beginnt nach einem Neustart mit einem leeren Zeitfenster. Bei mehreren Instanzen das Minutenbudget auf die Instanzen aufteilen. V34 ergänzt Laufhistorie und Fortschritt. Beende vor dem Upgrade alte Backend-Instanzen und lasse laufende Abrufe abschließen.
+
+Andere Anwendungen mit demselben API-Konto sind in diesem Zähler nicht enthalten. Bei einer Tarifgrenze von EODHD pausiert Stockify weitere Abrufe. [EODHD-Tarifgrenzen und Kosten](https://eodhd.com/financial-apis/api-limits)
 
 | Variable | Standard | Bedeutung |
 |---|---:|---|
-| `STOCKIFY_MARKET_EODHD_DAILY_CALLS` | 20 | Lokale API-Aufrufe pro UTC-Tag. Ein Tageskursabruf kostet 1, ein Berichtabruf 10. |
-| `STOCKIFY_MARKET_EODHD_REQUESTS_PER_MINUTE` | 20 | Lokale HTTP-Anfragen in einem gleitenden Zeitfenster von 60 Sekunden. |
+| `STOCKIFY_MARKET_EODHD_DAILY_CALLS` | 20 | Credits pro UTC-Tag. Stockify reserviert 1 für Tageskurse und 10 für Berichte. |
+| `STOCKIFY_MARKET_EODHD_REQUESTS_PER_MINUTE` | 20 | HTTP-Anfragen pro Prozess im gleitenden 60-Sekunden-Fenster (1 bis 1.000). |
 
 Der Sammelabruf wartet am lokalen Minutenlimit und setzt seine Arbeit fort. Am Tageslimit endet der Lauf mit den bis dahin gespeicherten Ergebnissen. Offene Instrumente lassen sich für einen neuen Abruf auswählen. SEC EDGAR arbeitet mit einem eigenen Mindestabstand zwischen Anfragen. [SEC-Zugangsregeln](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
 
 ## Optionaler EODHD-Abgleich
 
-Hinterlege die Umgebungseinstellungen lokal. Depotbuchungen bleiben in PostgreSQL. EODHD erhält die konfigurierten Anbietersymbole und Datumsbereiche zur Abfrage von Tageskursen und Finanzberichten.
+Hinterlege den API-Schlüssel lokal in der nicht versionierten `.env` oder stelle ihn dem Backend über die Laufzeitumgebung bereit. Der Instrumentenkatalog ist die einzige Quelle für Symbole, Handelswährungen, SEC-CIK und Feed-Aktivierung. `STOCKIFY_MARKET_SYNC_MAPPINGS` entfällt. Schon angelegte Feeds bleiben erhalten. Nur in der alten ENV-Datei vorhandene Zuordnungen müssen einmalig in den Katalog übernommen werden.
+
+Depotbuchungen bleiben in PostgreSQL. EODHD erhält die konfigurierten Anbietersymbole und Datumsbereiche zur Abfrage von Tageskursen und Finanzberichten.
 
 | Variable | Wert |
 |---|---|
 | `STOCKIFY_MARKET_EODHD_API_TOKEN` | API-Token des gewählten EODHD-Zugangs |
-| `STOCKIFY_MARKET_SYNC_MAPPINGS` | Initialwerte für bestehende Instrumente beim Start. In der Admin-Oberfläche lassen sich Feeds aktivieren und deaktivieren. Kommagetrennte Zuordnungen wie `aapl=AAPL.US:USD:fundamentals` für die vorhandene interne ID `aapl` |
 | `STOCKIFY_MARKET_SEC_REPORT_CRON` | Optionaler SEC-Zeitplan in UTC (Standard `off`). Verwendet die CIK aus den Unternehmensstammdaten, auch ohne Kursfeed. Erfolgreich gespeicherte Berichte werden frühestens nach sieben Tagen erneut angefordert. Der letzte Import je Instrument und Quelle steht in `api_report_sync`. |
 | `STOCKIFY_MARKET_SYNC_CRON` | Quarkus-Cron-Ausdruck in UTC, beispielsweise `0 30 22 * * ?`. Standard ist täglich 22:30 UTC. `off` deaktiviert automatische Abfragen. |
 
 Verwende die tatsächliche Handelswährung der Anbieterreihe. Für Pence ist `GBX` möglich. Der Abgleich speichert die gehandelten Kurse im Original. Fremdwährungskurse erscheinen in Research. Für Depotwerte in EUR kann Stockify ab V19 einen passenden Wechselkurs verwenden. Wechselkurse werden manuell oder über die API gepflegt.
 
-Der manuelle Abgleich verwendet eine Admin-Sitzung oder ein persönliches `ADMIN`-Token. Über `POST /catalog/instruments/{id}/sync-runs` kannst du einen Zeitraum von bis zu 730 Tagen über `from` und `to` anfordern. Ohne `fundamentals` gilt die Einstellung des aktivierten Feeds. Bei `"fundamentals": true` und passender Zuordnung werden zusätzlich verfügbare Jahreswerte geladen. Ohne Zeitraum lädt der erste Lauf bis zu ein Jahr, spätere Läufe aktualisieren ab dem letzten gespeicherten Datum mit Überlappung. Der letzte Abgleichstatus ist bis zum Neustart abrufbar. Zugriff auf einzelne Datensätze hängt vom Anbieterzugang ab. [EODHD-Tageskurse](https://eodhd.com/financial-apis/api-for-historical-data-and-volumes) · [EODHD-Fundamentaldaten](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds)
+Der manuelle Abgleich verwendet eine Admin-Sitzung oder ein persönliches `ADMIN`-Token. Über `POST /catalog/instruments/{id}/sync-runs` kannst du einen Zeitraum von bis zu 730 Tagen über `from` und `to` anfordern. Ohne `fundamentals` gilt die Einstellung des aktivierten Feeds. Bei `"fundamentals": true` und passender Zuordnung werden zusätzlich verfügbare Jahreswerte geladen. Ohne Zeitraum lädt der erste Lauf bis zu ein Jahr, spätere Läufe aktualisieren ab dem letzten gespeicherten Datum mit Überlappung. Der letzte Abgleichstatus übersteht einen Neustart. Ein abgebrochener synchroner Einzelabruf wird nach zwei Minuten beim nächsten Prüfzyklus als fehlgeschlagen markiert. Geplante Berichte sind sieben Tage nach dem letzten erfolgreichen Import für die Quelle wieder fällig. Zugriff auf einzelne Datensätze hängt vom Anbieterzugang ab. [EODHD-Tageskurse](https://eodhd.com/financial-apis/api-for-historical-data-and-volumes) · [EODHD-Fundamentaldaten](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds)
+
+## Betriebsmetriken
+
+`GET /api/v1/admin/metrics` liefert Prometheus-Text mit einer Admin-Sitzung oder einem persönlichen `ADMIN`-Bearer-Token. Verwende für den Abruf über das Netzwerk HTTPS und hinterlege den Token außerhalb der Konfigurationsdatei. Ein solches Token hat auch die übrigen Adminrechte. Für die Verfügbarkeit des Dienstes gibt es weiterhin `/q/health/ready` und `/q/health/live`.
+
+| Messwerte | Bedeutung |
+|---|---|
+| `stockify_http_requests_total`, `stockify_http_request_duration_seconds_sum` und `_count` | REST- und Anbieteranfragen je Prozess, aufgeschlüsselt nach Ziel (`api`, `eodhd`, `sec`). Der Anfragezähler unterscheidet HTTP-Statusgruppen und Transportfehler. |
+| `stockify_jvm_uptime_seconds`, `stockify_jvm_heap_used_bytes` | Laufzeit und Heap-Belegung des Backends |
+| `stockify_eodhd_*` | Tagesbudget und Restcredits, Minutenlimit und aktuelle Anfragen sowie Ende der Anbietersperre als Unix-Zeit oder 0 |
+| `stockify_sync_running`, `stockify_sync_pending_items`, `stockify_sync_expired_leases` | Laufende Aufträge, offene Instrumente und abgelaufene Reservierungen |
+| `stockify_sync_stopped_last_day`, `stockify_sync_failed_items_last_day` | Gestoppte Läufe und fehlerhafte Instrumente in den während der letzten 24 Stunden beendeten Läufen |
+| `stockify_sync_last_success_timestamp_seconds` | Unix-Zeit des letzten abgeschlossenen Sammelabrufs ohne Fehler oder 0 |
+
+HTTP-Zähler starten nach einem Neustart bei null. Die Datenbankwerte zu Jobs und Tagesbudget sind für alle Instanzen identisch und dürfen beim Monitoring nur einmal gezählt werden. Labels enthalten keine URLs, Instrumente, Konten oder Zugangsdaten.
 
 ## Backup und Wiederherstellung
 
@@ -268,6 +298,8 @@ python3 backend/scripts/check-catalog-exchange.py
 ```
 
 Für einen direkten Lauf ohne Docker kann `STOCKIFY_TEST_DB=stockify_test_migration` auf eine bereits angelegte isolierte PostgreSQL-Datenbank zeigen. Der Migrationstest baut darin ein eigenes Schema mit befüllten Altversionen auf und rollt die Transaktion zurück. Die HTTP-Tests akzeptieren `STOCKIFY_API_URL` für einen lokalen Quarkus-Server, etwa `http://127.0.0.1:18086`. Dafür eine eigene leere Testdatenbank mit `STOCKIFY_JDBC_URL` konfigurieren. Die HTTP-Tests ändern auch gemeinsame Katalogdaten.
+
+Der [Wiederaufnahmetest](scripts/check-sync-recovery.sh) benötigt ein laufendes Backend und dieselbe isolierte `STOCKIFY_TEST_DB`. Er legt einen unterbrochenen Testlauf an und prüft, dass der Worker nur die offenen Instrumente bearbeitet. Die Test-IDs haben keine Zuordnung und lösen keine Anbieteranfragen aus. Der Lauf bleibt für den anschließenden API-Test in der Testdatenbank.
 
 Der [Verwaltungstest](scripts/check-administration.mjs) prüft Nutzer- und Katalogpflege, abgewiesene Löschungen und den Widerruf von Zugängen. Der API-Test vergleicht den veröffentlichten OpenAPI-Vertrag mit der Projektdatei und prüft Ausstellung, Berechtigungen und Widerruf von Tokens. Er legt separate Depots mit synthetischen Testbuchungen an und ruft `check-market-events.mjs` für Fremdwährungsabrechnung, Stichtagsbewertung, Splitkonkurrenz, Reverse Splits und Brokerduplikate auf. Der enthaltene GitHub-Actions-Workflow führt Frontend- und Backend-Prüfungen, Docker-Smoke-Test und Wiederherstellungsprobe in einer temporären Umgebung aus.
 

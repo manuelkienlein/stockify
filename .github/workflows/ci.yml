@@ -51,6 +51,7 @@ jobs:
           grep -q 'id="__nuxt"' "$RUNNER_TEMP/stockify.html"
           curl -fsS http://127.0.0.1:3000/backend/q/health/ready | jq -e '.status == "UP"'
       - run: sh backend/scripts/check-catalog-migration.sh
+      - run: sh backend/scripts/check-sync-recovery.sh
       - run: node backend/scripts/smoke-test.mjs
       - run: python3 backend/scripts/check-catalog-exchange.py
       - run: |

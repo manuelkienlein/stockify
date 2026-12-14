@@ -1,32 +1,18 @@
 package de.stockify.synchronization;
 
-import de.stockify.catalog.CatalogService;
 import de.stockify.catalog.FeedMapping;
 import de.stockify.catalog.FeedRepository;
 import de.stockify.catalog.InstrumentRepository;
-import de.stockify.fundamentals.FundamentalsStore;
 import de.stockify.marketdata.MarketValidation;
 import de.stockify.marketdata.PriceRepository;
 import de.stockify.shared.ApiProblem;
-import de.stockify.synchronization.EodhdClient.ProviderError;
-import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
-import static de.stockify.marketdata.MarketModels.FundamentalsBatchInput;
 import static de.stockify.marketdata.MarketModels.InstrumentKind;
 import static de.stockify.marketdata.MarketModels.PriceBatchInput;
 
@@ -34,100 +20,85 @@ import static de.stockify.marketdata.MarketModels.PriceBatchInput;
 public class MarketSync {
     private static final Logger LOG = Logger.getLogger(MarketSync.class);
 
-    private static final Duration FUNDAMENTALS_INTERVAL = Duration.ofDays(7);
     private static final int INITIAL_DAYS = 365;
     private static final int MAX_DAYS = 730;
     private static final int OVERLAP_DAYS = 14;
-    private static final int MAX_MAPPINGS = 50;
 
-    private final EodhdClient provider;
+    private final PriceProvider provider;
     private final InstrumentRepository market;
-    private final CatalogService catalog;
     private final FeedRepository feeds;
     private final PriceRepository prices;
-    private final FundamentalsStore fundamentals;
-    private final String token;
-    private final Map<String, FeedMapping> mappings;
-    private final Set<String> running = ConcurrentHashMap.newKeySet();
-    private final Map<String, Run> latest = new ConcurrentHashMap<>();
-    private final Map<String, Instant> scheduledFundamentals = new ConcurrentHashMap<>();
+    private final FundamentalsImport fundamentals;
+    private final InstrumentSyncStatus status;
 
     @Inject
-    MarketSync(CatalogService catalog, FeedRepository feeds, PriceRepository prices,
-               EodhdClient provider, InstrumentRepository market, FundamentalsStore fundamentals,
-               @ConfigProperty(name = "stockify.market.eodhd-token") Optional<String> token,
-               @ConfigProperty(name = "stockify.market.mappings") Optional<String> mappings) {
+    MarketSync(FeedRepository feeds, PriceRepository prices, PriceProvider provider, InstrumentRepository market,
+               FundamentalsImport fundamentals, InstrumentSyncStatus status) {
+        this.status = status;
         this.provider = provider;
         this.market = market;
-        this.catalog = catalog;
         this.feeds = feeds;
         this.prices = prices;
         this.fundamentals = fundamentals;
-        this.token = token.orElse("").strip();
-        this.mappings = parseMappings(mappings.orElse(""));
-    }
-
-    void seedMappings(@jakarta.enterprise.event.Observes io.quarkus.runtime.StartupEvent event) {
-        feeds.seedMappings(mappings);
     }
 
     boolean pricesEnabled() {
-        return !token.isEmpty();
+        return provider.enabled();
     }
 
     Status status(String id) {
         FeedMapping mapping = mapping(id);
-        return new Status(id, mapping.symbol(), mapping.source(), mapping.currency(), mapping.fundamentals(), latest.get(id));
+        return new Status(id, mapping.symbol(), mapping.source(), mapping.currency(), mapping.fundamentals(), status.latest(id));
     }
 
     Run runConfigured(String id, Request request) {
-        if (token.isEmpty()) throw ApiProblem.conflict("Für den Kursabruf fehlt der EODHD-API-Token.");
+        requirePrices();
         var mapping = mapping(id);
-        return run(id, request == null ? new Request(null, null, null) : request, mapping);
+        return run(id, request == null ? new Request(null, null, null) : request, mapping, market.instrument(id).kind(), null);
     }
 
-    Run runPrices(String id) {
+    private void requirePrices() {
         if (!pricesEnabled()) throw ApiProblem.conflict("Für den Kursabruf fehlt der EODHD-API-Token.");
-        var profile = catalog.profile(id);
-        if (profile.providerSymbol() == null) throw ApiProblem.conflict("Für dieses Instrument fehlt ein EODHD-Symbol.");
-        return run(id, new Request(null, null, false), FeedMapping.of(profile.providerSymbol(), profile.quoteCurrency(), false));
     }
 
-    private Run run(String id, Request request, FeedMapping mapping) {
-        var instrument = market.instrument(id);
-        boolean includeFundamentals = request.includeFundamentals(mapping, instrument.kind());
-        if (!running.add(id)) {
-            throw ApiProblem.conflict("A market sync is already running for this instrument.");
+    Run runPrices(FeedRepository.MarketData instrument, boolean scheduled, Integer pricesCheckpoint) {
+        requirePrices();
+        String id = instrument.id();
+        var mapping = scheduled ? mapping(id)
+                : FeedMapping.of(instrument.providerSymbol(), instrument.providerCurrency(), false);
+        if (!mapping.symbol().equals(instrument.providerSymbol()) || !mapping.currency().equals(instrument.providerCurrency())) {
+            throw ApiProblem.conflict("Die Anbieterzuordnung wurde seit dem Start geändert.");
         }
-        try {
-            LocalDate today = LocalDate.now(ZoneOffset.UTC);
-            LocalDate lastPrice = request.from() == null && request.to() == null
-                    ? prices.latestPriceDate(id, mapping.source(), mapping.currency(), today) : null;
-            Range range = range(request, lastPrice, today);
-            return fetchAndSave(id, mapping, range, includeFundamentals, today);
-        } finally {
-            running.remove(id);
-        }
+        boolean reportsDue = mapping.fundamentals() && feeds.reportsDue(id, mapping.source());
+        return run(id, new Request(null, null, reportsDue), mapping, instrument.kind(), pricesCheckpoint);
     }
 
-    private Run fetchAndSave(String id, FeedMapping mapping, Range range, boolean includeFundamentals, LocalDate today) {
+    private Run run(String id, Request request, FeedMapping mapping, InstrumentKind kind, Integer pricesCheckpoint) {
+        boolean includeFundamentals = request.includeFundamentals(mapping, kind);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate lastPrice = request.from() == null && request.to() == null
+                ? prices.latestPriceDate(id, mapping.source(), mapping.currency(), today) : null;
+        return fetchAndSave(id, mapping, range(request, lastPrice, today), includeFundamentals, today, pricesCheckpoint);
+    }
+
+    private Run fetchAndSave(String id, FeedMapping mapping, Range range, boolean includeFundamentals,
+                             LocalDate today, Integer pricesCheckpoint) {
         Instant startedAt = Instant.now();
-        latest.put(id, new Run(State.RUNNING, range.from(), range.to(), startedAt, null, 0, 0, null));
-        int prices = 0;
+        var execution = status.start(id, range, startedAt);
+        int prices = pricesCheckpoint == null ? 0 : pricesCheckpoint;
         int periods = 0;
         Failure failure = null;
         String stage = "PRICES";
         try {
-            var priceRows = provider.prices(token, mapping, range.from(), range.to());
-            if (!priceRows.isEmpty()) {
-                prices = this.prices.upsertPrices(id, new PriceBatchInput(mapping.source(), mapping.currency(), priceRows)).upserted();
+            if (pricesCheckpoint == null) {
+                var priceRows = provider.prices(mapping, range.from(), range.to());
+                if (!priceRows.isEmpty()) {
+                    prices = this.prices.upsertPrices(id, new PriceBatchInput(mapping.source(), mapping.currency(), priceRows)).upserted();
+                }
             }
             if (includeFundamentals) {
                 stage = "FUNDAMENTALS";
-                var financialRows = provider.fundamentals(token, mapping, today);
-                if (!financialRows.isEmpty()) {
-                    periods = fundamentals.importPeriods(id, new FundamentalsBatchInput(mapping.source(), financialRows)).upserted();
-                }
+                periods = fundamentals.syncReports(id, provider.source(), mapping, today);
             }
         } catch (ProviderError error) {
             failure = new Failure(stage, error.code(), error.getMessage());
@@ -142,81 +113,16 @@ public class MarketSync {
                 ? (upserted == 0 ? State.NO_DATA : State.SUCCESS)
                 : (upserted == 0 ? State.FAILED : State.PARTIAL);
         var result = new Run(state, range.from(), range.to(), startedAt, Instant.now(), prices, periods, failure);
-        latest.put(id, result);
+        status.finish(id, execution, result);
         return result;
     }
 
-    @Scheduled(cron = "${stockify.market.sync-cron:off}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
-    void runScheduled() {
-        if (token.isEmpty()) return;
-        for (var entry : feeds.activeMappings().entrySet()) {
-            String id = entry.getKey();
-            FeedMapping mapping = entry.getValue();
-            Instant now = Instant.now();
-            Instant lastFundamentals = scheduledFundamentals.get(id);
-            boolean includeFundamentals = mapping.fundamentals()
-                    && (lastFundamentals == null || Duration.between(lastFundamentals, now).compareTo(FUNDAMENTALS_INTERVAL) >= 0);
-            try {
-                var result = run(id, new Request(null, null, includeFundamentals), mapping);
-                var failure = result.failure();
-                if (includeFundamentals && failure == null) {
-                    scheduledFundamentals.put(id, now);
-                }
-                if (failure != null) {
-                    LOG.warnf("Scheduled market sync for instrument %s: %s (%s)", id, failure.code(), failure.dataset());
-                    if (failure.code().equals("RATE_LIMITED") || failure.code().equals("MINUTE_LIMIT") || failure.code().equals("INTERRUPTED")
-                            || (failure.code().equals("ACCESS_DENIED") && failure.dataset().equals("PRICES"))) {
-                        break;
-                    }
-                }
-            } catch (ApiProblem exception) {
-                LOG.warnf("Scheduled market sync skipped for instrument %s: %s", id, exception.getMessage());
-            } catch (RuntimeException exception) {
-                LOG.errorf(exception, "Scheduled market sync failed for instrument %s", id);
-            }
-        }
-    }
-
     private FeedMapping mapping(String id) {
-        FeedMapping mapping = feeds.activeMappings().get(id);
+        FeedMapping mapping = feeds.activeMapping(id);
         if (mapping == null) {
             throw ApiProblem.notFound("This instrument has no configured EODHD mapping.");
         }
         return mapping;
-    }
-
-    static Map<String, FeedMapping> parseMappings(String input) {
-        if (input.isBlank()) return Map.of();
-        Map<String, FeedMapping> mappings = new LinkedHashMap<>();
-        for (String item : input.split(",", -1)) {
-            String[] pair = item.strip().split("=", -1);
-            if (pair.length != 2 || mappings.size() >= MAX_MAPPINGS) throw mappingError();
-            String id;
-            String currency;
-            String[] parts = pair[1].strip().split(":", -1);
-            if (parts.length < 2 || parts.length > 3 || (parts.length == 3 && !parts[2].strip().equals("fundamentals"))) {
-                throw mappingError();
-            }
-            FeedMapping validated;
-            String symbol = parts[0].strip().toUpperCase(Locale.ROOT);
-
-            try {
-                id = MarketValidation.instrumentId(pair[0]);
-                String denomination = parts[1].strip();
-                currency = MarketValidation.currency(denomination.equals("GBp") ? "GBX" : denomination);
-                validated = FeedMapping.of(symbol, currency, parts.length == 3);
-            } catch (ApiProblem exception) {
-                throw mappingError();
-            }
-            if (mappings.putIfAbsent(id, validated) != null) {
-                throw mappingError();
-            }
-        }
-        return Collections.unmodifiableMap(mappings);
-    }
-
-    private static IllegalStateException mappingError() {
-        return new IllegalStateException("Configure up to 50 unique EODHD mappings as instrument-id=SYMBOL.EXCHANGE:CURRENCY[:fundamentals].");
     }
 
     static Range range(Request request, LocalDate latestPrice, LocalDate today) {

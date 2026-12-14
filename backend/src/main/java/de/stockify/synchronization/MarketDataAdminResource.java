@@ -2,10 +2,11 @@ package de.stockify.synchronization;
 
 import de.stockify.auth.AccountContext;
 import de.stockify.auth.TokenAccess;
-import de.stockify.shared.ApiProblem;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -13,6 +14,7 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.UriInfo;
+import java.util.List;
 import java.util.UUID;
 import org.jboss.resteasy.reactive.RestResponse;
 
@@ -23,9 +25,11 @@ import org.jboss.resteasy.reactive.RestResponse;
 public class MarketDataAdminResource {
     private final AccountContext account;
     private final MarketDataBatch batches;
+    private final SyncJobs jobs;
 
     @Inject
-    public MarketDataAdminResource(AccountContext account, MarketDataBatch batches) {
+    public MarketDataAdminResource(AccountContext account, MarketDataBatch batches, SyncJobs jobs) {
+        this.jobs = jobs;
         this.account = account;
         this.batches = batches;
     }
@@ -36,12 +40,16 @@ public class MarketDataAdminResource {
         return batches.overview();
     }
 
+    @GET @Path("/runs")
+    public List<SyncJobs.Summary> recent(@QueryParam("limit") @DefaultValue("10") int limit) {
+        account.requireAdmin();
+        return jobs.recent(limit);
+    }
+
     @GET @Path("/runs/{runId}")
     public MarketDataBatch.Run run(@PathParam("runId") UUID id) {
         account.requireAdmin();
-        var run = batches.latest();
-        if (run == null || !run.id().equals(id)) throw ApiProblem.notFound("Market data run not found.");
-        return run;
+        return jobs.get(id);
     }
 
     @POST @Path("/runs")

@@ -117,6 +117,10 @@ export async function checkApi(request, { adminSession, memberSession, member, p
   await request('/api/v1/portfolios', adminKey.auth)
   await problem(home, 404, adminKey.auth)
   await request('/api/v1/admin/market-data', adminKey.auth)
+  await request('/api/v1/admin/market-data/runs', adminKey.auth)
+  await request('/api/v1/admin/metrics', { ...adminKey.auth, contentType: 'text/plain' })
+  await problem('/api/v1/admin/metrics', 403, standard.auth)
+  await problem('/api/v1/admin/market-data/runs', 403, standard.auth)
   await problem('/api/v1/admin/market-data/runs/' + randomUUID(), 404, adminKey.auth)
 
   const tx = home + '/transactions'

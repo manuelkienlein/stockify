@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SyncHistory from '~/features/catalog/components/SyncHistory.vue'
 import { selectedInstruments } from '~/features/catalog/utils/sync-selection'
 import { pagePaths } from '~/shared/utils/page-paths'
 import { catalogClient } from '~/features/catalog/api/catalog'
@@ -136,7 +137,7 @@ async function poll() {
 }
 
 function calls(n: number) {
-  return `${n} ${n === 1 ? 'API-Aufruf' : 'API-Aufrufe'}`
+  return `${n} ${n === 1 ? 'Credit' : 'Credits'}`
 }
 async function start(ids: string[]) {
   if (busy.value || loading.value || insufficient.value || !configured.value || !ids.length) return
@@ -249,7 +250,7 @@ onBeforeUnmount(() => {
           {{ run.outcomes.length }} von {{ run.instrumentIds.length }} bearbeitet · {{ successCount }} gespeichert ·
           {{ noDataCount }} ohne Daten · {{ failedCount }} fehlgeschlagen ·
           {{ run.instrumentIds.length - run.outcomes.length }} offen<span v-if="runAmount">
-            · {{ runAmount }} {{ run.mode === 'PRICES' ? 'Kurse' : 'Berichte' }} gespeichert</span
+            · {{ runAmount }} {{ run.mode === 'PRICES' ? 'Datensätze' : 'Berichte' }} gespeichert</span
           ><span v-if="run.waitingUntil">
             · Minutenlimit, wartet bis {{ dateTime.format(new Date(run.waitingUntil)) }}</span
           ><span v-else-if="currentName"> · aktuell {{ currentName }}</span>
@@ -258,6 +259,8 @@ onBeforeUnmount(() => {
           {{ run.stopReason || pollingIssue }}
         </p>
       </section>
+
+      <SyncHistory v-if="run" :latest="run" :labels="modeLabel" />
 
       <section class="surface data-panel" aria-label="Marktdaten je Instrument">
         <div class="panel-controls">
@@ -298,7 +301,7 @@ onBeforeUnmount(() => {
             </p>
             <p class="text-muted">{{ visible.length }} angezeigt · {{ visibleEligible.length }} davon abrufbar</p>
             <p v-if="cost && quota" class="text-muted">
-              EODHD in Stockify: {{ quota.callsRemaining }} von {{ quota.dailyCalls }} API-Aufrufen übrig ·
+              EODHD in Stockify: {{ quota.callsRemaining }} von {{ quota.dailyCalls }} Credits übrig ·
               {{ quota.requestsPerMinute }} HTTP-Anfragen pro Minute
               <span v-if="estimate"> · Auswahl benötigt {{ calls(estimate) }}</span>
             </p>
@@ -440,7 +443,7 @@ onBeforeUnmount(() => {
                   >
                   <small v-else-if="outcomes.get(row.id)?.state === 'SAVED'" class="result-positive"
                     >{{ outcomes.get(row.id)?.saved }}
-                    {{ run?.mode === 'PRICES' ? 'Kurse' : 'Berichte' }} gespeichert</small
+                    {{ run?.mode === 'PRICES' ? 'Datensätze' : 'Berichte' }} gespeichert</small
                   >
                   <small v-else-if="outcomes.get(row.id)?.state === 'FAILED'" class="text-error">{{
                     outcomes.get(row.id)?.message

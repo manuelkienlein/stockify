@@ -3,9 +3,9 @@ package de.stockify.synchronization;
 import de.stockify.catalog.CatalogService;
 import de.stockify.catalog.FeedMapping;
 import de.stockify.catalog.FeedRepository;
-import de.stockify.marketdata.SecIdentifier;
 import de.stockify.fundamentals.FundamentalsStore;
 import de.stockify.shared.ApiProblem;
+import de.stockify.synchronization.ReportProvider.Download;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.time.Duration;
@@ -18,9 +18,9 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.UUID;
-import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import static de.stockify.marketdata.MarketModels.*;
 
@@ -31,18 +31,13 @@ class FundamentalsImport {
     private final Map<String, CachedPreview> previews = new LinkedHashMap<>();
     private final CatalogService catalog;
     private final FundamentalsStore store;
-    private final SecEdgarClient sec;
-    private final EodhdClient eodhd;
-    private final String eodhdToken;
+    private final ReportProviders providers;
 
     @Inject
-    FundamentalsImport(CatalogService catalog, FundamentalsStore store, SecEdgarClient sec, EodhdClient eodhd,
-                       @ConfigProperty(name = "stockify.market.eodhd-token") Optional<String> eodhdToken) {
+    FundamentalsImport(CatalogService catalog, FundamentalsStore store, ReportProviders providers) {
         this.catalog = catalog;
         this.store = store;
-        this.sec = sec;
-        this.eodhd = eodhd;
-        this.eodhdToken = eodhdToken.orElse("").strip();
+        this.providers = providers;
     }
 
     ImportPreview preview(String id, ImportRequest request) {
@@ -51,7 +46,7 @@ class FundamentalsImport {
         Download download;
         try {
             download = download(profile, request.provider, request.cik, new HashMap<>());
-        } catch (EodhdClient.ProviderError error) {
+        } catch (ProviderError error) {
             throw switch (error.code()) {
                 case "ACCESS_DENIED" -> ApiProblem.conflict("EODHD verweigert den Zugriff. Prüfe den API-Token und den Zugang zu Fundamentaldaten.");
                 case "SYMBOL_NOT_FOUND" -> ApiProblem.notFound("EODHD kennt das gespeicherte Symbol nicht.");
@@ -59,49 +54,49 @@ class FundamentalsImport {
                 default -> ApiProblem.badGateway("Der Abruf der EODHD-Unternehmensberichte ist fehlgeschlagen.");
             };
         }
-        if (download.periods.isEmpty()) throw ApiProblem.notFound("Die Quelle hat für dieses Instrument keine importierbaren Berichtsperioden geliefert.");
-        var periods = download.periods.stream().sorted(Comparator.comparing(FundamentalsInput::periodEnd).reversed()
+        if (download.periods().isEmpty()) throw ApiProblem.notFound("Die Quelle hat für dieses Instrument keine importierbaren Berichtsperioden geliefert.");
+        var periods = download.periods().stream().sorted(Comparator.comparing(FundamentalsInput::periodEnd).reversed()
                 .thenComparing(FundamentalsInput::fiscalPeriod).thenComparing(FundamentalsInput::currency)).toList();
-        var preview = new ImportPreview(UUID.randomUUID().toString(), download.source, download.issuer, periods);
+        var preview = new ImportPreview(UUID.randomUUID().toString(), download.source(), download.issuer(), periods);
         remember(new CachedPreview(profile, preview, Instant.now().plus(PREVIEW_LIFETIME)));
         return preview;
     }
 
     boolean secEnabled() {
-        return sec.enabled();
+        return providers.get(ProviderId.SEC).enabled();
     }
 
-    java.util.OptionalInt importReports(FeedRepository.MarketData instrument, Provider provider, Map<String, SecEdgarClient.CompanyReports> companies) {
+    OptionalInt importReports(FeedRepository.MarketData instrument, ProviderId provider, Map<String, Download> companies) {
         var profile = stockProfile(instrument.id());
-        if (provider == Provider.SEC && (!java.util.Objects.equals(instrument.isin(), profile.instrument().isin())
+        if (provider == ProviderId.EODHD && (!Objects.equals(instrument.providerSymbol(), profile.providerSymbol())
+                || !Objects.equals(instrument.providerCurrency(), profile.quoteCurrency()))) {
+            throw ApiProblem.conflict("Die Anbieterzuordnung wurde seit dem Start geändert.");
+        }
+        if (provider == ProviderId.SEC && (!Objects.equals(instrument.isin(), profile.instrument().isin())
                 || !instrument.symbol().equals(profile.instrument().symbol())
                 || (profile.secCik() != null && !profile.secCik().equals(instrument.secCik())))) {
             throw ApiProblem.conflict("Die Zuordnung wurde seit dem Start geändert. Bitte den Abruf erneut starten.");
         }
-        var download = download(profile, provider, instrument.secCik(), companies);
-        if (download.periods.isEmpty()) return java.util.OptionalInt.empty();
-        var result = store.importPeriods(instrument.id(), new FundamentalsBatchInput(download.source, download.periods));
-        return java.util.OptionalInt.of(result.upserted());
+        return saveDownload(instrument.id(), download(profile, provider, instrument.secCik(), companies));
     }
 
-    private Download download(CatalogService.Profile profile, Provider provider, String cik, Map<String, SecEdgarClient.CompanyReports> companies) {
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        if (provider == Provider.SEC) {
-            String ticker = usTicker(profile.instrument().isin(), profile.instrument().symbol(), profile.providerSymbol());
-            String identifier = cik == null || cik.isBlank() ? profile.secCik() : cik;
-            String companyId = identifier == null ? lookupCik(ticker) : SecIdentifier.cik(identifier);
-            if (profile.secCik() != null && !profile.secCik().equals(companyId)) {
-                throw ApiProblem.conflict("Die SEC-CIK passt nicht zum gespeicherten Unternehmen. Prüfe die Unternehmensstammdaten.");
-            }
-            var company = companies.computeIfAbsent(companyId, key -> sec.reports(key, today));
-            return new Download("SEC." + companyId, company.name(), company.periods());
+    int syncReports(String id, ProviderId provider, FeedMapping mapping, LocalDate through) {
+        var profile = stockProfile(id);
+        if (!mapping.symbol().equals(profile.providerSymbol()) || !mapping.currency().equals(profile.quoteCurrency())) {
+            throw new ProviderError("MAPPING_CHANGED", "Die Anbieterzuordnung wurde während des Abrufs geändert.");
         }
-        if (eodhdToken.isEmpty() || profile.providerSymbol() == null) {
-            throw ApiProblem.conflict("Für EODHD sind ein API-Token und ein gespeichertes EODHD-Symbol erforderlich.");
-        }
-        var mapping = FeedMapping.of(profile.providerSymbol(), profile.quoteCurrency(), true);
-        String issuer = profile.issuer() == null ? profile.instrument().name() : profile.issuer();
-        return new Download(mapping.source(), issuer, eodhd.fundamentals(eodhdToken, mapping, today));
+        var download = providers.get(provider).reports(profile, null, through, new HashMap<>());
+        return saveDownload(id, download).orElse(0);
+    }
+
+    private OptionalInt saveDownload(String id, Download download) {
+        if (download.periods().isEmpty()) return OptionalInt.empty();
+        var input = new FundamentalsBatchInput(download.source(), download.periods());
+        return OptionalInt.of(store.importPeriods(id, input).upserted());
+    }
+
+    private Download download(CatalogService.Profile profile, ProviderId provider, String cik, Map<String, Download> companies) {
+        return providers.get(provider).reports(profile, cik, LocalDate.now(ZoneOffset.UTC), companies);
     }
 
     FundamentalsBatchResult save(String id, ImportSelection request) {
@@ -123,19 +118,6 @@ class FundamentalsImport {
         var profile = catalog.profile(id);
         if (profile.instrument().kind() != InstrumentKind.STOCK) throw ApiProblem.badRequest("Unternehmensberichte gibt es nur für Aktien.");
         return profile;
-    }
-
-    static String usTicker(String isin, String symbol, String providerSymbol) {
-        if (isin != null && isin.startsWith("US")) {
-            if (providerSymbol != null && providerSymbol.endsWith(".US")) return providerSymbol.substring(0, providerSymbol.length() - 3);
-            if (symbol != null && !symbol.isBlank()) return symbol;
-        }
-        return null;
-    }
-
-    private String lookupCik(String ticker) {
-        if (ticker == null) throw ApiProblem.badRequest("Gib die SEC-CIK des Unternehmens ein. Die automatische Suche benötigt eine US-ISIN und einen Ticker.");
-        return sec.lookup(ticker);
     }
 
     private static InstrumentIdentity identity(CatalogService.Profile profile) {
@@ -160,8 +142,7 @@ class FundamentalsImport {
         previews.values().removeIf(preview -> !now.isBefore(preview.expiresAt));
     }
 
-    enum Provider { SEC, EODHD }
-    record ImportRequest(Provider provider, String cik) {}
+    record ImportRequest(ProviderId provider, String cik) {}
     record ImportPreview(String previewId, String source, String issuer, List<FundamentalsInput> periods) {}
     record ImportSelection(String previewId, List<PeriodKey> periods) {}
     record PeriodKey(int fiscalYear, FiscalPeriod fiscalPeriod, String currency) {
@@ -170,6 +151,5 @@ class FundamentalsImport {
         }
     }
     private record InstrumentIdentity(String id, String isin, String symbol, String name, UUID issuerId, String issuer, String providerSymbol, String secCik) {}
-    private record Download(String source, String issuer, List<FundamentalsInput> periods) {}
     private record CachedPreview(CatalogService.Profile profile, ImportPreview preview, Instant expiresAt) {}
 }

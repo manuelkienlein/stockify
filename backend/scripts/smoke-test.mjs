@@ -69,6 +69,7 @@ const importsPath = `${portfolioPath}/imports`
 const pricesPath = `/api/v1/instruments/${instrumentId}/prices`
 const fundamentalsPath = `/api/v1/instruments/${instrumentId}/fundamentals`
 const marketDataPath = '/api/v1/admin/market-data'
+const metricsPath = '/api/v1/admin/metrics'
 const watchlistPath = `${portfolioPath}/watchlist`
 const summaryPath = `${portfolioPath}/summary?asOf=2024-12-31`
 
@@ -78,6 +79,8 @@ await request('/api/v1/users/me', { status: 401, session: null })
 await request(portfolioCollection, { status: 401, session: null })
 await request(transactionsPath, { status: 401, session: null })
 await request(marketDataPath, { status: 401, session: null })
+await request(marketDataPath + '/runs', { status: 401, session: null })
+await request(metricsPath, { status: 401, session: null })
 
 const existingAdmin = await request('/api/v1/sessions', {
   method: 'POST', body: credentials, status: [201, 401], session: null, withHeaders: true,
@@ -324,7 +327,24 @@ assertDecimals(edited.items[0], { eps: '2.75', revenue: '12500.75', bookValuePer
 assertDecimals(edited.items[1], { eps: annualFundamentals.eps })
 const importSelection = { previewId: 'expired', periods: [{ fiscalYear: 2024, fiscalPeriod: 'FY', currency: 'USD' }] }
 await request(fundamentalsPath + '/imports', { method: 'POST', body: importSelection, status: 409 })
+const history = await request(marketDataPath + '/runs?limit=1')
+assert.ok(Array.isArray(history) && history.length <= 1)
+if (history.length) {
+  const latest = await request(marketDataPath + '/runs/' + history[0].id)
+  assert.equal(latest.id, history[0].id)
+  assert.equal(latest.instrumentIds.length, history[0].total)
+  if (history[0].state !== 'RUNNING') {
+    assert.equal(latest.outcomes.length, history[0].completed)
+    assert.equal(latest.outcomes.filter(item => item.state === 'FAILED').length, history[0].failed)
+  }
+}
+for (const limit of [0, 101]) await request(marketDataPath + '/runs?limit=' + limit, { status: 400 })
+const metrics = await request(metricsPath, { contentType: 'text/plain' })
+assert.match(metrics, /^stockify_http_requests_total\{target="api",status="2xx"\} [1-9]\d*$/m)
+assert.match(metrics, /^stockify_sync_pending_items \d+$/m)
+assert.doesNotMatch(metrics, /api_token|instrument_id|@|https?:\/\//i)
 const dataOverview = await request(marketDataPath)
+assert.ok(metrics.includes('stockify_eodhd_daily_credits_limit ' + dataOverview.eodhd.dailyCalls + '\n'))
 const dataStock = dataOverview.instruments.find(row => row.instrument.id === instrumentId)
 assert.deepEqual(dataStock.availableModes, ['PRICES', 'SEC_REPORTS', 'EODHD_REPORTS'])
 assert.equal(dataStock.instrument.secCik, '0000000123')
@@ -569,6 +589,8 @@ await request(fundamentalsPath + '/import-previews', {
 })
 await request(fundamentalsPath + '/imports', { method: 'POST', body: importSelection, status: 403, session: memberSession })
 await request(marketDataPath, { status: 403, session: memberSession })
+await request(marketDataPath + '/runs', { status: 403, session: memberSession })
+await request(metricsPath, { status: 403, session: memberSession })
 await request(marketDataPath + '/runs/' + randomUUID(), { status: 403, session: memberSession })
 await request(marketDataPath + '/runs', { method: 'POST', body: { mode: 'PRICES', instrumentIds: [instrumentId] }, status: 403, session: memberSession })
 await request('/api/v1/catalog/instruments', {

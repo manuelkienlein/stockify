@@ -1,0 +1,116 @@
+package de.stockify.synchronization;
+
+import de.stockify.catalog.FeedRepository;
+import de.stockify.catalog.FeedRepository.MarketData;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+import static de.stockify.marketdata.MarketModels.InstrumentKind.STOCK;
+import static de.stockify.synchronization.MarketDataBatch.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class MarketDataBatchTest {
+    private static final Instant RETRY = Instant.parse("2026-01-02T03:04:05Z");
+    private static final MarketData STOCK_DATA = stock("TEST.US");
+    private final Jobs jobs = new Jobs();
+    private final FeedRepository catalog = new FeedRepository(null) {
+        @Override public Optional<MarketData> findMarketData(String id) { return Optional.of(STOCK_DATA); }
+    };
+
+    @Test
+    void changedMappingFailsWithoutUsingTheNewSymbol() {
+        jobs.pending = claim(stock("OTHER.US"), 1, null);
+        new MarketDataBatch(catalog, null, null, null, jobs).processPending();
+        assertEquals(ItemState.FAILED, jobs.outcome.state());
+        assertTrue(jobs.outcome.message().contains("Anbieterzuordnung"));
+        assertFalse(jobs.stopped);
+    }
+
+    @Test
+    void repeatedCrashesStopTheRunBeforeTheNextNetworkRequest() {
+        jobs.pending = claim(STOCK_DATA, 3, null);
+        new MarketDataBatch(null, null, null, null, jobs).processPending();
+        assertTrue(jobs.stopped);
+        assertEquals(ItemState.FAILED, jobs.outcome.state());
+    }
+
+    @Test
+    void minuteLimitDuringReportsPreservesThePriceCheckpointForANewWorker() {
+        var quota = new EodhdQuota(null, 20, 1) {
+            @Override Snapshot snapshot() { return new Snapshot(20, 19, 1, 1, null, null, RETRY, 1, 10); }
+        };
+        var sync = new MarketSync(null, null, null, null, null, null) {
+            @Override Run runPrices(MarketData instrument, boolean scheduled, Integer checkpoint) {
+                assertTrue(scheduled);
+                if (checkpoint == null) {
+                    var failure = new Failure("FUNDAMENTALS", "MINUTE_LIMIT", "Wait");
+                    return new Run(State.PARTIAL, null, null, null, null, 27, 0, failure);
+                }
+                assertEquals(27, checkpoint);
+                return new Run(State.SUCCESS, null, null, null, null, checkpoint, 2, null);
+            }
+        };
+        jobs.pending = claim(STOCK_DATA, 0, null);
+        new MarketDataBatch(catalog, sync, null, quota, jobs).processPending();
+        assertEquals(RETRY, jobs.waiting);
+        assertEquals(27, jobs.checkpoint);
+        assertNull(jobs.outcome);
+        jobs.pending = claim(STOCK_DATA, 0, jobs.checkpoint);
+        new MarketDataBatch(catalog, sync, null, quota, jobs).processPending();
+        assertEquals(new Outcome("test", ItemState.SAVED, 29, null), jobs.outcome);
+        assertFalse(jobs.stopped);
+    }
+
+    @Test
+    void dailyLimitStopsTheRunAndRetainsAlreadySavedPrices() {
+        var sync = new MarketSync(null, null, null, null, null, null) {
+            @Override Run runPrices(MarketData instrument, boolean scheduled, Integer checkpoint) {
+                var failure = new Failure("FUNDAMENTALS", "RATE_LIMITED", "Daily limit");
+                return new Run(State.PARTIAL, null, null, null, null, 17, 0, failure);
+            }
+        };
+        jobs.pending = claim(STOCK_DATA, 0, null);
+        new MarketDataBatch(catalog, sync, null, null, jobs).processPending();
+        assertEquals(new Outcome("test", ItemState.FAILED, 17, "Daily limit"), jobs.outcome);
+        assertTrue(jobs.stopped);
+    }
+
+    private static MarketData stock(String providerSymbol) {
+        return new MarketData("test", "Test", "TEST", "US0000000001", STOCK, providerSymbol, "USD",
+                true, null, null, null, null, null, false, null);
+    }
+
+    private static SyncJobs.Claim claim(MarketData data, int interruptions, Integer checkpoint) {
+        return new SyncJobs.Claim(UUID.randomUUID(), UUID.randomUUID(), Mode.PRICES, true, data.id(),
+                SyncJobs.mappingHash(Mode.PRICES, data), interruptions, checkpoint);
+    }
+
+    private static class Jobs extends SyncJobs {
+        Claim pending;
+        Instant waiting;
+        Integer checkpoint;
+        Outcome outcome;
+        boolean stopped;
+
+        Jobs() { super(null); }
+
+        @Override Claim claim() {
+            var next = pending;
+            pending = null;
+            return next;
+        }
+
+        @Override void defer(Claim claim, Instant retryAt, Integer pricesCheckpoint) {
+            waiting = retryAt;
+            checkpoint = pricesCheckpoint;
+        }
+
+        @Override boolean complete(Claim claim, Outcome result, boolean stop) {
+            outcome = result;
+            stopped = stop;
+            return false;
+        }
+    }
+}

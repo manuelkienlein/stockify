@@ -829,6 +829,18 @@ export type Summary = {
   warnings: Array<Warning>
 }
 
+export type SyncJobSummary = {
+  completed: number
+  failed: number
+  finishedAt: Instant | null
+  id: UUID
+  mode: Mode
+  scheduled: boolean
+  startedAt: Instant
+  state: BatchState
+  total: number
+}
+
 export type TokenInput = {
   lifetime?: TokenLifetime
   name: string
@@ -899,8 +911,10 @@ export type Warning = {
 
 export const operations = {
   getMarketDataOverview: { method: 'GET', path: '/api/v1/admin/market-data' },
+  listMarketDataRuns: { method: 'GET', path: '/api/v1/admin/market-data/runs' },
   createMarketDataRun: { method: 'POST', path: '/api/v1/admin/market-data/runs' },
   getMarketDataRun: { method: 'GET', path: '/api/v1/admin/market-data/runs/{runId}' },
+  getOperationalMetrics: { method: 'GET', path: '/api/v1/admin/metrics' },
   listCorporateActions: { method: 'GET', path: '/api/v1/catalog/corporate-actions' },
   createCorporateAction: { method: 'POST', path: '/api/v1/catalog/corporate-actions' },
   deleteCorporateAction: { method: 'DELETE', path: '/api/v1/catalog/corporate-actions/{id}' },
@@ -1011,8 +1025,10 @@ export const operations = {
 
 export interface ApiRequests {
   getMarketDataOverview: { path?: never; query?: never; body?: never }
+  listMarketDataRuns: { path?: never; query?: { limit?: number }; body?: never }
   createMarketDataRun: { path?: never; query?: never; body: BatchRequest }
   getMarketDataRun: { path: { runId: UUID }; query?: never; body?: never }
+  getOperationalMetrics: { path?: never; query?: never; body?: never }
   listCorporateActions: { path?: never; query?: never; body?: never }
   createCorporateAction: { path?: never; query?: never; body: ActionInput }
   deleteCorporateAction: { path: { id: UUID }; query?: never; body?: never }
@@ -1123,8 +1139,10 @@ export interface ApiRequests {
 
 export interface ApiResponses {
   getMarketDataOverview: Overview
+  listMarketDataRuns: Array<SyncJobSummary>
   createMarketDataRun: BatchRun
   getMarketDataRun: BatchRun
+  getOperationalMetrics: string
   listCorporateActions: Array<Action>
   createCorporateAction: Changes
   deleteCorporateAction: void

@@ -50,7 +50,7 @@ class EodhdClientTest {
                 """);
 
         for (var body : new JsonNode[]{duplicates, outOfRange, rateError}) {
-            var failure = assertThrows(EodhdClient.ProviderError.class,
+            var failure = assertThrows(ProviderError.class,
                     () -> EodhdClient.parsePrices(body, "EODHD.TEST.US", "USD", NOW, NOW));
             assertEquals("INVALID_UPSTREAM_DATA", failure.code());
         }
@@ -94,18 +94,15 @@ class EodhdClientTest {
         var body = json("""
                 {"Income_Statement":{"yearly":{"2025-09-30":{"totalRevenue":"1.00"}}}}
                 """);
-        assertThrows(EodhdClient.ProviderError.class, () -> EodhdClient.parseFundamentals(body, NOW));
+        assertThrows(ProviderError.class, () -> EodhdClient.parseFundamentals(body, NOW));
     }
 
     @Test
-    void mappingsRequireSpecificExchangeAndCurrency() {
-        var mappings = MarketSync.parseMappings("test-a=ABC.XETRA:EUR, test-b=ABC.US:USD:fundamentals,test-c=ABC.LSE:GBp");
-        assertEquals(new FeedMapping("ABC.XETRA", "EUR", false), mappings.get("test-a"));
-        assertEquals("EODHD.ABC.XETRA", mappings.get("test-a").source());
-        assertEquals(new FeedMapping("ABC.US", "USD", true), mappings.get("test-b"));
-        assertEquals("GBX", mappings.get("test-c").currency());
-        assertThrows(IllegalStateException.class, () -> MarketSync.parseMappings("test-a=ABC:EUR"));
-        assertThrows(IllegalStateException.class, () -> MarketSync.parseMappings("test-a=ABC.US:USD,test-a=ABC.XETRA:EUR"));
+    void catalogueValidatesTheProviderSymbolAndQuoteCurrency() {
+        var mapping = FeedMapping.of(" abc.xetra ", "EUR", true);
+        assertEquals("EODHD.ABC.XETRA", mapping.source());
+        assertTrue(mapping.fundamentals());
+        assertThrows(ApiProblem.class, () -> FeedMapping.of("ABC", "EUR", false));
     }
 
     @Test

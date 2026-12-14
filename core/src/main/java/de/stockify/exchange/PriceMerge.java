@@ -34,6 +34,24 @@ final class PriceMerge {
                        resolve_currency(currency) currency_id,resolve_source(source) source_id
                 FROM incoming_listings k JOIN instrument i ON i.id=k.instrument_id
                 """.formatted(exchange));
+        // A direct provider setup can precede the first import with an actual venue.
+        // Fill only an unambiguous placeholder, preserving the feed ID and its price history.
+        st.executeUpdate("""
+                WITH venues AS (
+                    SELECT instrument_id,currency_id,listing_symbol,source_id,min(exchange_id) exchange_id
+                    FROM incoming_feeds WHERE source LIKE 'EODHD.%'
+                    GROUP BY instrument_id,currency_id,listing_symbol,source_id
+                    HAVING count(DISTINCT exchange_id)=1 AND bool_and(venue<>'')
+                )
+                UPDATE market_listing l SET exchange_id=v.exchange_id
+                FROM venues v JOIN market_price_feed f ON f.source_id=v.source_id
+                WHERE f.listing_id=l.id AND l.exchange_id=(SELECT id FROM exchange WHERE code='UNSPECIFIED')
+                  AND (l.instrument_id,l.currency_id,l.symbol)=(v.instrument_id,v.currency_id,v.listing_symbol)
+                  AND NOT EXISTS (SELECT FROM market_price_feed other WHERE other.listing_id=l.id AND other.id<>f.id)
+                  AND NOT EXISTS (SELECT FROM market_listing target WHERE
+                      (target.instrument_id,target.exchange_id,target.symbol,target.currency_id)=
+                      (l.instrument_id,v.exchange_id,l.symbol,l.currency_id))
+                """);
         st.executeUpdate("""
                 INSERT INTO market_listing(instrument_id,exchange_id,symbol,currency_id)
                 SELECT DISTINCT instrument_id,exchange_id,listing_symbol,currency_id FROM incoming_feeds

@@ -82,7 +82,13 @@ Unter **Unternehmensberichte → Berichte per API laden** können Admins die ver
 
 Unter **Einstellungen → Admin → Datenabrufe** sehen Admins je Instrument den letzten gespeicherten Kurs, die EODHD-Zuordnung und die letzten Berichtsperioden. Sie können Kurs- oder Berichtsabrufe einzeln oder für eine Auswahl starten. Die Seite zeigt Fortschritt, Ergebnis und das verbleibende EODHD-Kontingent. Unter **Letzte Abrufe** stehen die zehn jüngsten manuellen und geplanten Sammelabrufe. Unterbrochene Sammelabrufe werden nach einem Neustart automatisch fortgesetzt. [Kontingent einstellen](../core/README.md#eodhd-kontingent)
 
-Bei gleicher Handelswährung zählt der jüngste verfügbare Handelstag bis zum Stichtag. Liegen dafür mehrere Kurse vor, hat ein manueller Kurs Vorrang. Danach folgt der im Katalog zugeordnete Feed. Für den Vergleich zweier Stichtage muss derselbe Feed beide Kurse liefern.
+### Bevorzugte Kursquelle
+
+Unter **Notierungen und Kursquellen** siehst du die lokal gespeicherten Reihen eines Instruments. Für eine importierte Amazon-Notierung können dort der Handelsplatz `XNAS`, das Symbol `AMZN`, die Währung `USD` und das Anbietersymbol `AMZN.US` stehen. Das Eingabefeld unter **Direktabruf über EODHD** kann dabei leer bleiben.
+
+Wähle die gewünschte Reihe und klicke auf **Kurswahl speichern**. Die Auswahl gilt für alle Depots der Instanz, auch für historische Bewertungen. Du kannst sie mit **Automatisch auswählen** und **Kurswahl speichern** zurücksetzen. Bestehende Kurse und Abrufpläne bleiben erhalten.
+
+Stockify verwendet den jüngsten zum Stichtag nutzbaren Kurstag. Bei mehreren Kursen an diesem Tag haben manuelle Kurse Vorrang vor der gewählten Reihe. Ohne feste Auswahl bevorzugt die Depotbewertung bei gleichem Datum direkte Eurokurse. Für den Vergleich zweier Stichtage muss dieselbe Reihe beide Kurse liefern.
 
 ## Trade Republic regelmäßig importieren
 

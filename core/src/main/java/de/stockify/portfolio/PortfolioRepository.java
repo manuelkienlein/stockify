@@ -35,6 +35,7 @@ class PortfolioRepository {
 
     private static final String PRICE_SCOPE = """
               FROM eur_instrument_price p
+              LEFT JOIN instrument_price_preference choice ON choice.instrument_id=p.instrument_id
              WHERE p.quote_date <= ?
                AND EXISTS (
                    SELECT 1 FROM ledger_entry l
@@ -43,6 +44,7 @@ class PortfolioRepository {
                )
             """;
     private static final String PRICE_PREFERENCE = """
+            CASE WHEN choice.feed_id IS NOT NULL THEN p.priority END,
             (p.original_currency = 'EUR') DESC, p.priority, p.feed_id
             """;
     private static final String PRICES = """

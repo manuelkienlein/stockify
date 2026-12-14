@@ -68,6 +68,14 @@ export async function checkMarketEvents(request, assertDecimals, memberSession) 
   await post(prices, { source: 'EODHD.FX.EU', currency: 'EUR', prices: [{ date: '2021-01-05', close: '23' }] })
   assertDecimals((await summary('2021-01-05')).positions[0].valuation, { price: '23' })
 
+  const profile = '/api/v1/catalog/instruments/' + id
+  const manual = (await request(profile + '/price-feeds')).find(f => f.provider === 'MANUAL')
+  await request(profile + '/preferred-price-feed', { method: 'PUT', body: { feedId: manual.id }, status: 204 })
+  assertDecimals((await summary('2021-01-05')).positions[0].valuation, { price: '25.5' })
+  assertDecimals((await request(history)).points[0], { marketValue: '102' })
+  await request(profile + '/preferred-price-feed', { method: 'DELETE', status: 204 })
+  assertDecimals((await summary('2021-01-05')).positions[0].valuation, { price: '23' })
+
   const action = { instrumentId: id, exDate: '2021-01-07', newUnits: 2, oldUnits: 1, source: 'MANUAL' }
   await post(catalog, action, 403, memberSession)
   await request(splits, { status: 404, session: memberSession })

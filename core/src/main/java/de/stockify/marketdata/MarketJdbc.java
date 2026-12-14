@@ -46,6 +46,7 @@ public final class MarketJdbc {
     }
 
     public static RuntimeException databaseError(SQLException exception) {
+        if ("21000".equals(exception.getSQLState())) return ApiProblem.conflict("Mehrere Notierungen für dieses Anbietersymbol und diese Währung.");
         if ("23514".equals(exception.getSQLState())) return ApiProblem.badRequest("Unbekanntes Land, unbekannte Währung oder ungültiger Marktwert.");
         return new IllegalStateException("Market data operation failed.", exception);
     }

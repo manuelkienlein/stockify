@@ -1,5 +1,6 @@
 package de.stockify.catalog;
 
+import de.stockify.marketdata.MarketJdbc;
 import de.stockify.marketdata.MarketValidation;
 import de.stockify.shared.ApiProblem;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -88,7 +89,7 @@ public class CatalogService {
         try (var connection = db.getConnection();
              var statement = query(connection, sql, search, search, search, search, limit, offset);
              var result = statement.executeQuery()) {
-            return de.stockify.marketdata.MarketJdbc.page(result, "id", CatalogService::readProfile, offset, limit);
+            return MarketJdbc.page(result, "id", CatalogService::readProfile, offset, limit);
         } catch (SQLException error) {
             throw new IllegalStateException("Cannot list instrument profiles.", error);
         }
@@ -165,6 +166,7 @@ public class CatalogService {
                 update(connection, "UPDATE api_eodhd_feed SET feed_id=NULL,enabled=false,fundamentals=false WHERE instrument_id=?", id);
             }
         } catch (SQLException e) {
+            if ("21000".equals(e.getSQLState())) throw MarketJdbc.databaseError(e);
             if ("P0001".equals(e.getSQLState()))
                 throw ApiProblem.conflict("Die Zuordnung kollidiert mit vorhandenen Unternehmensberichten. Prüfe Emittent, Instrumententyp und historische Zahlen.");
             if ("23505".equals(e.getSQLState()))

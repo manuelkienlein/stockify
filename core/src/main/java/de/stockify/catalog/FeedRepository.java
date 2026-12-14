@@ -3,6 +3,7 @@ package de.stockify.catalog;
 import de.stockify.marketdata.MarketJdbc;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.transaction.Transactional;
 import java.sql.*;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -19,6 +20,55 @@ public class FeedRepository {
     @Inject
     public FeedRepository(DataSource db) {
         this.db = db;
+    }
+
+    public record PriceFeed(String id, String venue, String mic, String symbol, String currency,
+                            String provider, String providerSymbol, LocalDate latestQuoteDate, boolean preferred) {}
+
+    public List<PriceFeed> priceFeeds(String id) {
+        try (var connection = db.getConnection()) {
+            MarketJdbc.requireInstrument(connection, id);
+            try (var ps = query(connection, """
+                    SELECT f.id,nullif(e.code,'UNSPECIFIED') venue,e.mic,nullif(l.symbol,l.instrument_id) symbol,
+                           currency_code(l.currency_id) currency,s.provider,s.external_key,
+                           (SELECT max(quote_date) FROM market_price p WHERE p.feed_id=f.id AND quote_date<=current_date) latest,
+                           pref.feed_id IS NOT NULL preferred
+                    FROM market_listing l JOIN exchange e ON e.id=l.exchange_id
+                    JOIN market_price_feed f ON f.listing_id=l.id JOIN source_catalog s ON s.id=f.source_id
+                    LEFT JOIN instrument_price_preference pref ON pref.instrument_id=l.instrument_id AND pref.feed_id=f.id
+                    WHERE l.instrument_id=?
+                    ORDER BY venue NULLS LAST,l.symbol,currency,s.provider,s.external_key,f.id
+                    """, id); var row = ps.executeQuery()) {
+                var feeds = new ArrayList<PriceFeed>();
+                while (row.next()) {
+                    feeds.add(new PriceFeed(row.getString("id"), row.getString("venue"), row.getString("mic"),
+                            row.getString("symbol"), row.getString("currency"), row.getString("provider"),
+                            row.getString("external_key"), row.getObject("latest", LocalDate.class), row.getBoolean("preferred")));
+                }
+                return feeds;
+            }
+        } catch (SQLException e) {
+            throw MarketJdbc.databaseError(e);
+        }
+    }
+
+    @Transactional
+    public void prefer(String id, Long feedId) {
+        try (var connection = db.getConnection()) {
+            MarketJdbc.requireInstrument(connection, id);
+            if (feedId == null) {
+                update(connection, "DELETE FROM instrument_price_preference WHERE instrument_id=?", id);
+                return;
+            }
+            CatalogWrites.change(connection, """
+                    INSERT INTO instrument_price_preference(instrument_id,feed_id)
+                    SELECT l.instrument_id,f.id FROM market_listing l JOIN market_price_feed f ON f.listing_id=l.id
+                    WHERE l.instrument_id=? AND f.id=?
+                    ON CONFLICT(instrument_id) DO UPDATE SET feed_id=excluded.feed_id
+                    """, id, feedId);
+        } catch (SQLException e) {
+            throw CatalogWrites.failure(e);
+        }
     }
 
     public record MarketData(

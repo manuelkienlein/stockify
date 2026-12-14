@@ -912,6 +912,88 @@
         }
       }
     },
+    "/api/v1/catalog/instruments/{id}/preferred-price-feed": {
+      "put": {
+        "operationId": "setPreferredPriceFeed",
+        "tags": ["Catalog"],
+        "summary": "Set the preferred price series for this instrument",
+        "description": "Administrator access required. Applies to all users. Among prices on the latest eligible date, manual prices take precedence, followed by the chosen series. Provider sync settings are independent.",
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,95}$"}
+          }
+        ],
+        "requestBody": {
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PriceFeedPreference"}}},
+          "required": true
+        },
+        "responses": {
+          "204": {"description": "No Content"},
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "413": {"$ref": "#/components/responses/Problem413"},
+          "415": {"$ref": "#/components/responses/Problem415"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      },
+      "delete": {
+        "operationId": "resetPreferredPriceFeed",
+        "tags": ["Catalog"],
+        "summary": "Restore automatic price selection",
+        "description": "Administrator access required. Only the valuation preference is cleared. All prices and sync settings are retained.",
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,95}$"}
+          }
+        ],
+        "responses": {
+          "204": {"description": "No content"},
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
+    "/api/v1/catalog/instruments/{id}/price-feeds": {
+      "get": {
+        "operationId": "listInstrumentPriceFeeds",
+        "tags": ["Catalog"],
+        "summary": "List local listings and price sources",
+        "description": "Includes configured series with no prices. Feed IDs are local to this installation. A venue code is not necessarily a verified MIC.",
+        "security": [{"session": []}, {"accessToken": []}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,95}$"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/PriceFeed"}}}}
+          },
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
     "/api/v1/catalog/instruments/{id}/sync-runs": {
       "get": {
         "operationId": "getInstrumentSyncStatus",
@@ -4026,6 +4108,26 @@
           "instance": {"type": "string", "format": "uri-reference"}
         },
         "required": ["type", "title", "status", "detail", "instance"]
+      },
+      "PriceFeed": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
+          "venue": {"type": ["string", "null"]},
+          "mic": {"type": ["string", "null"]},
+          "symbol": {"type": ["string", "null"]},
+          "currency": {"type": "string"},
+          "provider": {"type": "string"},
+          "providerSymbol": {"type": ["string", "null"]},
+          "latestQuoteDate": {"type": ["string", "null"], "format": "date"},
+          "preferred": {"type": "boolean"}
+        },
+        "required": ["id", "currency", "provider", "preferred"]
+      },
+      "PriceFeedPreference": {
+        "type": "object",
+        "properties": {"feedId": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}},
+        "required": ["feedId"]
       },
       "Profile": {
         "type": "object",

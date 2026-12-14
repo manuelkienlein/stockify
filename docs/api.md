@@ -94,6 +94,12 @@ Storniere eine Buchung mit `POST /portfolios/{portfolioId}/transactions/{transac
 
 Für mehrere Buchungen prüft `POST /portfolios/{portfolioId}/import-previews` den normalisierten JSON-Stapel. `POST /portfolios/{portfolioId}/imports` verarbeitet denselben Stapel. Über die zurückgegebene `batchId` lässt sich mit `GET /portfolios/{portfolioId}/imports/{id}` der Status lesen. Für Marktdaten gibt es auch den [CSV- und ZIP-Austausch](../core/README.md#katalog-zwischen-instanzen-übertragen).
 
+## Kursquelle auswählen
+
+`GET /catalog/instruments/{id}/price-feeds` liefert die lokalen Kursreihen einschließlich noch leerer Reihen. `venue` ist der Handelsplatzcode, `mic` der gegebenenfalls bestätigte MIC. `providerSymbol` enthält den vollständigen Anbieterschlüssel wie `AMZN.US`. `preferred` zeigt die explizite Auswahl.
+
+Als Admin setzt du die Präferenz mit `PUT /catalog/instruments/{id}/preferred-price-feed` und einem JSON-Objekt wie `{"feedId":"42"}`. Verwende die Zeichenkette aus `id` der gewünschten Kursreihe. Die ID gilt nur in dieser Instanz. Für unbekannte oder einem anderen Instrument zugeordnete Reihen antwortet die API mit `404`. Mit `DELETE` auf demselben Pfad stellst du die automatische Auswahl wieder her. Beide Änderungen liefern bei Erfolg `204` und lassen die Abrufkonfiguration unverändert.
+
 ## Längere Abrufe und Fehler
 
 Als Admin kannst du für ein aktiviertes Instrument mit `POST /catalog/instruments/{id}/sync-runs` einen EODHD-Abruf starten. Ohne `fundamentals` gilt die Einstellung des Feeds. Mit `{"from":"2025-01-01","to":"2025-12-31","fundamentals":false}` lädst du nur Kurse für den gewählten Zeitraum. `GET` auf demselben Pfad liefert die Zuordnung und den letzten gespeicherten Lauf, auch nach einem Neustart. Bei `PARTIAL` zeigen `failure` und die Ergebniszähler, welche Daten verfügbar sind. Beide Aufrufe akzeptieren eine Admin-Sitzung oder ein persönliches Token mit der Rolle `ADMIN`.

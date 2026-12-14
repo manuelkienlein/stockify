@@ -629,6 +629,22 @@ export type PriceBatchResult = {
   upserted: number
 }
 
+export type PriceFeed = {
+  currency: string
+  id: string
+  latestQuoteDate?: string | null
+  mic?: string | null
+  preferred: boolean
+  provider: string
+  providerSymbol?: string | null
+  symbol?: string | null
+  venue?: string | null
+}
+
+export type PriceFeedPreference = {
+  feedId: string
+}
+
 export type PriceInput = {
   adjustedClose?: Decimal | null
   close: Decimal
@@ -949,6 +965,9 @@ export const operations = {
   getInstrumentProfile: { method: 'GET', path: '/api/v1/catalog/instruments/{id}' },
   replaceInstrumentProfile: { method: 'PUT', path: '/api/v1/catalog/instruments/{id}' },
   createIdentifierMapping: { method: 'POST', path: '/api/v1/catalog/instruments/{id}/identifier-mappings' },
+  resetPreferredPriceFeed: { method: 'DELETE', path: '/api/v1/catalog/instruments/{id}/preferred-price-feed' },
+  setPreferredPriceFeed: { method: 'PUT', path: '/api/v1/catalog/instruments/{id}/preferred-price-feed' },
+  listInstrumentPriceFeeds: { method: 'GET', path: '/api/v1/catalog/instruments/{id}/price-feeds' },
   getInstrumentSyncStatus: { method: 'GET', path: '/api/v1/catalog/instruments/{id}/sync-runs' },
   createInstrumentSyncRun: { method: 'POST', path: '/api/v1/catalog/instruments/{id}/sync-runs' },
   listValuations: { method: 'GET', path: '/api/v1/catalog/instruments/{id}/valuations' },
@@ -1063,6 +1082,9 @@ export interface ApiRequests {
   getInstrumentProfile: { path: { id: string }; query?: never; body?: never }
   replaceInstrumentProfile: { path: { id: string }; query?: never; body: Profile }
   createIdentifierMapping: { path: { id: string }; query?: never; body: Identifier }
+  resetPreferredPriceFeed: { path: { id: string }; query?: never; body?: never }
+  setPreferredPriceFeed: { path: { id: string }; query?: never; body: PriceFeedPreference }
+  listInstrumentPriceFeeds: { path: { id: string }; query?: never; body?: never }
   getInstrumentSyncStatus: { path: { id: string }; query?: never; body?: never }
   createInstrumentSyncRun: { path: { id: string }; query?: never; body?: Request }
   listValuations: { path: { id: string }; query?: never; body?: never }
@@ -1177,6 +1199,9 @@ export interface ApiResponses {
   getInstrumentProfile: Profile
   replaceInstrumentProfile: void
   createIdentifierMapping: void
+  resetPreferredPriceFeed: void
+  setPreferredPriceFeed: void
+  listInstrumentPriceFeeds: Array<PriceFeed>
   getInstrumentSyncStatus: Status
   createInstrumentSyncRun: Run
   listValuations: Array<CatalogValuation>

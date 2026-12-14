@@ -676,6 +676,49 @@ BEGIN
     ASSERT (SELECT count(*) = 1 FROM market_sync_item WHERE run_id = first_run AND state IS NULL);
     ASSERT (SELECT count(*) = 2 FROM market_sync_run);
 END $$;
+SQL
+  cat "$migrations"/V35__preferred_price_feed.sql
+  cat <<'SQL'
+DO $$
+DECLARE
+    original bigint;
+    alternative bigint;
+    imported bigint;
+BEGIN
+    SELECT feed_id INTO STRICT original FROM api_eodhd_feed WHERE instrument_id='example';
+    ASSERT (SELECT feed_id=original FROM instrument_price_preference WHERE instrument_id='example');
+    alternative := ensure_price_feed('example','EODHD.EX.XETRA','EUR');
+    ASSERT alternative<>original;
+    UPDATE api_eodhd_feed SET feed_id=alternative WHERE instrument_id='example';
+    ASSERT (SELECT feed_id=original FROM instrument_price_preference WHERE instrument_id='example');
+    INSERT INTO market_price(feed_id,quote_date,close_price) VALUES
+        (original,'2024-01-11',200),(alternative,'2024-01-11',210);
+    ASSERT (SELECT close_price=200 FROM instrument_catalog WHERE id='example');
+    UPDATE instrument_price_preference SET feed_id=alternative WHERE instrument_id='example';
+    ASSERT (SELECT close_price=210 FROM preferred_instrument_price WHERE instrument_id='example' AND quote_date='2024-01-11');
+    INSERT INTO market_price(feed_id,quote_date,close_price) VALUES
+        (ensure_price_feed('example','MANUAL','EUR'),'2024-01-11',215),(original,'2024-01-12',220);
+    ASSERT (SELECT close_price=215 FROM preferred_instrument_price WHERE instrument_id='example' AND quote_date='2024-01-11');
+    ASSERT (SELECT close_price=220 FROM instrument_catalog WHERE id='example');
+    BEGIN
+        INSERT INTO instrument_price_preference VALUES ('second-class',original);
+        RAISE EXCEPTION 'A feed from another instrument was accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    INSERT INTO instrument(id,symbol,name,kind,currency_id,isin)
+    VALUES ('imported','AMZN','Amazon.com Inc.','STOCK',resolve_currency('USD'),'US0231351067');
+    INSERT INTO market_listing(instrument_id,exchange_id,symbol,currency_id)
+    VALUES ('imported',resolve_exchange('XNAS'),'AMZN',resolve_currency('USD'));
+    INSERT INTO market_price_feed(listing_id,source_id)
+    SELECT id,resolve_source('EODHD.AMZN.US') FROM market_listing WHERE instrument_id='imported'
+    RETURNING id INTO imported;
+    ASSERT ensure_price_feed('imported','EODHD.AMZN.US','USD')=imported;
+    ASSERT (SELECT count(*)=1 FROM market_listing WHERE instrument_id='imported');
+    ASSERT NOT EXISTS (SELECT FROM instrument_price_preference WHERE instrument_id='imported');
+    INSERT INTO instrument_price_preference VALUES ('imported', imported);
+    DELETE FROM market_price_feed WHERE id=imported;
+    ASSERT NOT EXISTS (SELECT FROM instrument_price_preference WHERE instrument_id='imported');
+END $$;
 ROLLBACK;
 SQL
 } | run_psql

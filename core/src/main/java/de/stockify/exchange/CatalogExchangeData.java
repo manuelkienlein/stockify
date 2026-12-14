@@ -48,11 +48,16 @@ public enum CatalogExchangeData {
                dom.code country_code,CASE WHEN left(sct.code,7)<>'CUSTOM_' THEN sct.code END sector_code,
                i.description,f.benchmark,f.expense_ratio_pct,f.distribution,f.replication,
                CASE WHEN dom.code IS NULL THEN dom.name END country_name,
-               CASE WHEN left(sct.code,7)='CUSTOM_' THEN sct.name END sector_name
+               CASE WHEN left(sct.code,7)='CUSTOM_' THEN sct.name END sector_name,
+               src.external_key eodhd_symbol,currency_code(l.currency_id) eodhd_currency
         FROM instrument i JOIN currency c ON c.id=i.currency_id JOIN exchange_selection s ON s.id=i.id
         LEFT JOIN organization_profile o ON o.id=i.issuer_id LEFT JOIN country dom ON dom.id=i.country_id
         LEFT JOIN sector sct ON sct.id=i.sector_id LEFT JOIN fund_profile f ON f.instrument_id=i.id
-        """, "isin,symbol,name,kind,currency,organization_name,sec_cik,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication,country_name,sector_name"),
+        LEFT JOIN api_eodhd_feed cfg ON cfg.instrument_id=i.id
+        LEFT JOIN market_price_feed feed ON feed.id=cfg.feed_id
+        LEFT JOIN source_catalog src ON src.id=feed.source_id
+        LEFT JOIN market_listing l ON l.id=feed.listing_id
+        """, "isin,symbol,name,kind,currency,organization_name,sec_cik,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication,country_name,sector_name,eodhd_symbol,eodhd_currency"),
     PRICES("prices", "quote_date,currency,close_price", """
         SELECT i.isin,i.symbol,p.quote_date,c.code currency,p.close_price,d.source,
                nullif(e.code,'UNSPECIFIED') venue, nullif(l.symbol,i.id) listing_symbol,

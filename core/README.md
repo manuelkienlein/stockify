@@ -247,6 +247,10 @@ HTTP-Zähler starten nach einem Neustart bei null. Die Datenbankwerte zu Jobs un
 
 Einzelne CSVs sind unabhängig vom Dateinamen verwendbar. Das ZIP bündelt dieselben CSVs unter `stockify-data/` oder direkt im Archiv. Alte Pakete mit `catalog.csv` oder ID-Spalten bitte neu exportieren.
 
+### EODHD-Anschluss in instruments.csv
+
+Die optionalen Spalten `eodhd_symbol` und `eodhd_currency` übertragen den Anschluss für manuelle Abrufe auch ohne Kursdaten. Beispielsweise steht `AAPL.US` für das Anbietersymbol und `USD` für die Kurswährung. Bei fehlender Kurswährung gilt `currency`. Ein vorhandener Anschluss bleibt erhalten. Der Import aktiviert weder geplante Abrufe noch Fundamentaldaten. Zugangsdaten, Zeitpläne und Kurspräferenzen bleiben lokal. Das Börsenkürzel des Anbieters ersetzt keinen MIC.
+
 ### Tageskurse
 
 Für ein bekanntes Wertpapier reichen vier Spalten. Die Beispiele verwenden fiktive Daten.

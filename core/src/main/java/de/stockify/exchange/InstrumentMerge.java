@@ -1,5 +1,6 @@
 package de.stockify.exchange;
 
+import de.stockify.marketdata.MarketValidation;
 import de.stockify.shared.ApiProblem;
 import java.sql.*;
 import java.util.UUID;
@@ -66,8 +67,30 @@ final class InstrumentMerge {
                 change = UPDATED;
             }
         }
+        if (addEodhdFeed(db,id,row,currency) && change == SKIPPED) change = UPDATED;
         if (saveFund(db,id,row) && change == SKIPPED) change = UPDATED;
         return change;
+    }
+
+    // A catalog may supply a manual connection. Scheduling and existing mappings stay local.
+    private static boolean addEodhdFeed(Connection db, String id, ResultSet row, String currency) throws SQLException {
+        String symbol = text(row,"eodhd_symbol");
+        String quote = text(row,"eodhd_currency");
+        if (symbol == null) {
+            if (quote != null) throw ApiProblem.badRequest("eodhd_currency benötigt eodhd_symbol in instruments.csv.");
+            return false;
+        }
+        String source = "EODHD." + MarketValidation.eodhdSymbol(symbol);
+        String denomination = quote == null ? currency : MarketValidation.currency(quote);
+        try (var ps = query(db,"""
+                INSERT INTO api_eodhd_feed(instrument_id,feed_id,enabled,fundamentals)
+                SELECT ?,ensure_price_feed(?,?,?),false,false
+                WHERE NOT EXISTS (SELECT FROM api_eodhd_feed WHERE instrument_id=? AND feed_id IS NOT NULL)
+                ON CONFLICT(instrument_id) DO UPDATE SET feed_id=excluded.feed_id
+                WHERE api_eodhd_feed.feed_id IS NULL
+                """,id,id,source,denomination,id)) {
+            return ps.executeUpdate() > 0;
+        }
     }
 
     private static boolean saveFund(Connection db, String id, ResultSet row) throws SQLException {

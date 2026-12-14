@@ -51,6 +51,7 @@ class CatalogExchangeTest {
 
     @Test void instrumentsAndReportsAllowReorderedFieldsAndOptionalCompanyInformation() {
         for (var header : List.of("symbol,name,kind,currency","isin,name,kind,symbol,currency,organization_name,sec_cik",
+                "isin,symbol,name,kind,currency,eodhd_symbol,eodhd_currency", "symbol,name,kind,currency,eodhd_symbol",
                 "symbol,period_end,currency,fiscal_year,fiscal_period,revenue,eps",
                 "organization_name,sec_cik,fiscal_period,fiscal_year,period_end,currency,revenue")) {
             var columns = fields(header,',');

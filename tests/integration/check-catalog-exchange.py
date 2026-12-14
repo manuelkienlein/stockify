@@ -169,6 +169,20 @@ assert set(export([local], ["prices"])) == types - {"reports", "valuations", "sp
 assert set(export([stock], ["industries"])) == {"industries", "sectors"}
 assert export([local], ["prices"], False) == {"prices": result["prices"]}
 
+# Manual EODHD connections can be added without prices or a schedule. Keep local mappings.
+mapping = dict(asset, eodhd_symbol=ticker + ".US", eodhd_currency="USD")
+package = pack({"instruments": csv_bytes(mapping)})
+assert counts(upload(package, preview="true"), "instruments")["updated"] == 1
+assert counts(upload(package), "instruments")["updated"] == 1
+assert counts(upload(package), "instruments")["skipped"] == 1
+assert counts(upload(csv_bytes(dict(mapping, eodhd_symbol="OTHER.US")), fmt="csv"), "instruments")["skipped"] == 1
+mapped = export([stock], ["instruments"])
+mapped_stock, = rows(mapped, "instruments")
+assert mapped_stock["eodhd_symbol"] == ticker + ".US" and mapped_stock["eodhd_currency"] == "USD"
+assert {"EUR", "USD"} <= {r["currency_code"] for r in rows(mapped, "currencies")}
+upload(csv_bytes(dict(mapping, eodhd_symbol="")), 400, fmt="csv")
+upload(csv_bytes(dict(mapping, eodhd_symbol="INVALID")), 400, fmt="csv")
+
 # A single industries.csv is readable and sufficient even without a separate sector file.
 custom = dict(industry_name="New industry " + tag, sector_name="New sector " + tag)
 named = dict(industry_name="Named " + tag, sector_name="Named sector " + tag,

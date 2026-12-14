@@ -53,6 +53,14 @@ record ExportPlan(Set<CatalogExchangeData> requested, Set<CatalogExchangeData> f
             include(st, CURRENCIES, "SELECT i.currency_id" + assets);
             include(st, SECTORS, "SELECT i.sector_id" + assets);
         }
+        if (files.contains(INSTRUMENTS)) {
+            include(st, CURRENCIES, """
+                    SELECT l.currency_id FROM api_eodhd_feed cfg
+                    JOIN exchange_selection s ON s.id=cfg.instrument_id
+                    JOIN market_price_feed f ON f.id=cfg.feed_id
+                    JOIN market_listing l ON l.id=f.listing_id
+                    """);
+        }
         String orgs = " FROM organization o JOIN exchange_scope s ON s.kind='organizations' AND s.ref=o.id";
         include(st, INDUSTRIES, "SELECT o.industry_id" + orgs);
         include(st, COUNTRIES, "SELECT o.country_id" + orgs);

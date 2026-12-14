@@ -7,24 +7,56 @@ import (
 	"time"
 )
 
+// An issuer may have multiple share classes. Its headquarters and description
+// are independent of the instrument's domicile and product description.
+type Organization struct {
+	ID           int64  `json:"id,omitempty" yaml:"-"`
+	Name         string `json:"name"`
+	SECCIK       string `json:"secCik,omitempty" yaml:"sec_cik"`
+	CountryCode  string `json:"countryCode,omitempty" yaml:"country_code"`
+	IndustryName string `json:"industryName,omitempty" yaml:"industry_name"`
+	Description  string `json:"description,omitempty"`
+	Website      string `json:"website,omitempty"`
+}
+
+type Metadata struct {
+	Organization    Organization `json:"organization,omitzero" yaml:"organization"`
+	CountryCode     string       `json:"countryCode,omitempty" yaml:"country_code"`
+	SectorCode      string       `json:"sectorCode,omitempty" yaml:"sector_code"`
+	Description     string       `json:"description,omitempty"`
+	Benchmark       string       `json:"benchmark,omitempty"`
+	ExpenseRatioPct string       `json:"expenseRatioPct,omitempty" yaml:"expense_ratio_pct"`
+	Distribution    string       `json:"distribution,omitempty"`
+	Replication     string       `json:"replication,omitempty"`
+}
+
 type Instrument struct {
+	Metadata
 	ID   int64  `json:"id"`
 	ISIN string `json:"isin"`
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 }
 
+type ListingFeed struct {
+	Provider       string `json:"provider"`
+	ProviderSymbol string `json:"providerSymbol"`
+	Enabled        bool   `json:"enabled"`
+}
+
 type Listing struct {
-	ID           int64  `json:"id"`
-	InstrumentID int64  `json:"instrumentId"`
-	ISIN         string `json:"isin"`
-	Symbol       string `json:"symbol"`
-	Exchange     string `json:"exchange"`
-	Currency     string `json:"currency"`
+	Feeds        []ListingFeed `json:"feeds"`
+	ID           int64         `json:"id"`
+	InstrumentID int64         `json:"instrumentId"`
+	ISIN         string        `json:"isin"`
+	Symbol       string        `json:"symbol"`
+	Exchange     string        `json:"exchange"`
+	Currency     string        `json:"currency"`
 }
 
 // Subscription identifies an instrument, its listing and the external feed.
 type Subscription struct {
+	Metadata       `yaml:",inline"`
 	ISIN           string `json:"isin"`
 	Name           string `json:"name"`
 	Kind           string `json:"kind"`

@@ -20,9 +20,11 @@ compose_test up -d --wait --build db market-data
 compose_test run --build --rm tests
 compose_test exec -T market-data sh -ec '
   wget -qO- http://127.0.0.1:8080/health/ready
+  market-data sync --only catalog
   wget -qO /tmp/sample.zip --header="Authorization: Bearer $MARKET_DATA_API_KEY" http://127.0.0.1:8080/api/v1/exports/market-data.zip
   unzip -l /tmp/sample.zip | grep -q stockify-data/fx_rates.csv
   unzip -l /tmp/sample.zip | grep -q stockify-data/instruments.csv
+  unzip -l /tmp/sample.zip | grep -q stockify-data/organizations.csv
   market-data export --output /tmp/cli.zip
   cmp /tmp/sample.zip /tmp/cli.zip
 '

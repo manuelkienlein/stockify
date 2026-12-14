@@ -36,10 +36,24 @@ stack exec -T -e PGPASSWORD="$db_password" db \
 
 curl -fsS "$base/health/ready" | jq -e '.status == "ready"'
 test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/v1/prices")" = 401
-curl -fsS -H "$auth" "$base/api/v1/listings" | jq -e 'length > 0'
 curl -fsS -H "$auth" "$base/api/v1/prices" | jq -e '. == []'
+curl -fsS -H "$auth" "$base/api/v1/listings?isin=US0231351067" | jq -e '.[0].feeds[0].providerSymbol == "AMZN.US"'
+curl -fsS -H "$auth" "$base/api/v1/organizations?isin=US0231351067" | jq -e 'length == 1 and .[0].secCik == "0001018724"'
 archive=$(mktemp)
-trap 'rm -f "$archive"' EXIT
+cookies=$(mktemp)
+trap 'rm -f "$archive" "$cookies"' EXIT
 curl -fsS -H "$auth" "$base/api/v1/exports/market-data.zip" -o "$archive"
-unzip -t "$archive" stockify-data/instruments.csv stockify-data/prices.csv stockify-data/fx_rates.csv
-unzip -p "$archive" stockify-data/instruments.csv | grep -qx 'isin,symbol,name,kind,currency'
+unzip -t "$archive" stockify-data/instruments.csv stockify-data/organizations.csv stockify-data/prices.csv stockify-data/fx_rates.csv
+unzip -p "$archive" stockify-data/instruments.csv | grep -qx 'isin,symbol,name,kind,currency,organization_name,sec_cik,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication'
+unzip -p "$archive" stockify-data/organizations.csv | grep -q '^"Amazon.com, Inc.",0001018724,US,'
+
+# The disposable development stack has a smoke-test admin. Exercise Core's
+# actual CSV readers in preview mode without installing any data.
+if [ "${1:-release}" = dev ] && [ -n "${STOCKIFY_SMOKE_PASSWORD:-}" ]; then
+  api="http://127.0.0.1:${STOCKIFY_API_PORT:-8080}/api/v1"
+  jq -nc '{email:env.STOCKIFY_SMOKE_EMAIL,password:env.STOCKIFY_SMOKE_PASSWORD}' |
+    curl -fsS -c "$cookies" -H 'X-Stockify-Request: 1' -H 'Content-Type: application/json' --data-binary @- "$api/sessions" >/dev/null
+  curl -fsS -b "$cookies" -H 'X-Stockify-Request: 1' -H 'Content-Type: application/zip' \
+    --data-binary "@$archive" "$api/catalog/exchange/import/zip?preview=true" |
+    jq -e 'any(.[]; .dataset == "ORGANIZATIONS") and any(.[]; .dataset == "INSTRUMENTS")'
+fi

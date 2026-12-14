@@ -103,7 +103,10 @@ func decode(r io.Reader, dir string) (Config, error) {
 			c.Instruments[n].Kind = "STOCK"
 		}
 	}
-	return c, c.validate()
+	if err := c.validate(); err != nil {
+		return c, err
+	}
+	return c, validateMetadata(c.Instruments)
 }
 
 var (

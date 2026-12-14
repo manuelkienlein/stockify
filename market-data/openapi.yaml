@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
   title: Market Data
-  version: 1.1.0
-  description: Local end-of-day prices and ECB reference rates. All amounts and volumes are exact decimal strings.
+  version: 1.2.0
+  description: Local instrument and issuer profiles, end-of-day prices and ECB reference rates. All amounts and volumes are exact decimal strings.
 servers:
   - url: http://127.0.0.1:8081
     description: Local Market Data service
@@ -51,6 +51,35 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {description: Instrument not found}
+  /api/v1/organizations:
+    get:
+      operationId: listOrganizations
+      parameters:
+        - $ref: '#/components/parameters/ISIN'
+      responses:
+        '200':
+          description: Issuers linked to at least one instrument, optionally filtered by ISIN
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Organization'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/organizations/{id}:
+    get:
+      operationId: getOrganization
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: Organization
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Organization'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {description: Organization not found}
   /api/v1/listings:
     get:
       operationId: listListings
@@ -147,6 +176,40 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {description: Export exceeds file size limit}
+  /api/v1/exports/instruments.csv:
+    get:
+      operationId: downloadInstrumentsCSV
+      parameters:
+        - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+      responses:
+        '200':
+          description: Stockify instruments CSV. Date filters select profiles through matching price observations.
+          content:
+            text/csv:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {description: Export exceeds file size limit}
+  /api/v1/exports/organizations.csv:
+    get:
+      operationId: downloadOrganizationsCSV
+      parameters:
+        - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+      responses:
+        '200':
+          description: Stockify organizations CSV. Date filters select profiles through matching price observations.
+          content:
+            text/csv:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {description: Export exceeds file size limit}
   /api/v1/fx-rates:
     get:
       operationId: listRates
@@ -172,7 +235,7 @@ paths:
         - $ref: '#/components/parameters/UpdatedSince'
       responses:
         '200':
-          description: Stockify ZIP containing instruments.csv, prices.csv and fx_rates.csv under stockify-data/. One instrument per ISIN, including active instruments without prices unless a time filter applies. ISIN filters instruments and prices. Currency filters FX only.
+          description: Stockify ZIP containing instruments.csv, prices.csv and fx_rates.csv under stockify-data/. Includes organizations.csv for referenced issuers and exchanges.csv for venues with exported prices. One instrument per ISIN, including active instruments without prices unless a time filter applies. ISIN filters instruments and prices. Currency filters FX only.
           content:
             application/zip:
               schema: {type: string, format: binary}
@@ -263,9 +326,35 @@ components:
         isin: {type: string}
         name: {type: string}
         kind: {type: string, enum: [STOCK, ETF, BOND_ETF, FUND, ETC, CRYPTO]}
+        countryCode: {type: string, pattern: '^[A-Z]{2}$'}
+        sectorCode: {type: string}
+        description: {type: string}
+        benchmark: {type: string}
+        expenseRatioPct: {type: string, description: Annual expense ratio as a percentage in decimal notation}
+        distribution: {type: string, enum: [ACCUMULATING, DISTRIBUTING]}
+        replication: {type: string}
+        organization: {$ref: '#/components/schemas/Organization'}
+    Organization:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        secCik: {type: string, pattern: '^[0-9]{10}$'}
+        countryCode: {type: string, pattern: '^[A-Z]{2}$'}
+        industryName: {type: string}
+        description: {type: string}
+        website: {type: string, format: uri}
+    ListingFeed:
+      type: object
+      required: [provider, providerSymbol, enabled]
+      properties:
+        provider: {type: string}
+        providerSymbol: {type: string}
+        enabled: {type: boolean}
     Listing:
       type: object
-      required: [id, instrumentId, isin, symbol, exchange, currency]
+      required: [id, instrumentId, isin, symbol, exchange, currency, feeds]
       properties:
         id: {type: integer, format: int64}
         instrumentId: {type: integer, format: int64}
@@ -273,6 +362,10 @@ components:
         symbol: {type: string}
         exchange: {type: string}
         currency: {type: string}
+        feeds:
+          type: array
+          description: Active first, followed by any historical feeds for this listing
+          items: {$ref: '#/components/schemas/ListingFeed'}
     Quote:
       type: object
       required: [listingId, isin, symbol, exchange, currency, source, date, close, updatedAt]

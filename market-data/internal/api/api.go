@@ -24,6 +24,7 @@ import (
 type Store interface {
 	export.Source
 	PingContext(context.Context) error
+	Organizations(context.Context, string, int64) ([]market.Organization, error)
 	Instruments(context.Context, string, int64) ([]market.Instrument, error)
 	Listings(context.Context, string) ([]market.Listing, error)
 }
@@ -46,6 +47,8 @@ func New(store Store, key string) http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/v1/instruments", h.catalog)
 	api.HandleFunc("GET /api/v1/instruments/{id}", h.catalog)
+	api.HandleFunc("GET /api/v1/organizations", h.catalog)
+	api.HandleFunc("GET /api/v1/organizations/{id}", h.catalog)
 	api.HandleFunc("GET /api/v1/listings", h.catalog)
 	api.HandleFunc("GET /api/v1/listings/{id}/prices", h.marketData)
 	api.HandleFunc("GET /api/v1/listings/{id}/prices/latest", h.marketData)
@@ -53,6 +56,8 @@ func New(store Store, key string) http.Handler {
 	api.HandleFunc("GET /api/v1/fx-rates", h.marketData)
 	api.HandleFunc("GET /api/v1/exports/fx-rates.csv", h.marketData)
 	api.HandleFunc("GET /api/v1/exports/market-data.zip", h.marketData)
+	api.HandleFunc("GET /api/v1/exports/instruments.csv", h.marketData)
+	api.HandleFunc("GET /api/v1/exports/organizations.csv", h.marketData)
 	api.HandleFunc("GET /api/v1/exports/prices.zip", h.marketData)
 	api.HandleFunc("GET /api/v1/exports/prices.csv", h.marketData)
 	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -91,22 +96,31 @@ func identifier(r *http.Request) (int64, error) {
 }
 
 func (h handler) catalog(w http.ResponseWriter, r *http.Request) {
-	isin := r.URL.Query().Get("isin")
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(q) > 1 || len(q) == 1 && len(q["isin"]) != 1 {
+		http.Error(w, "expected a single ISIN filter", 400)
+		return
+	}
+	isin := q.Get("isin")
 	id, err := identifier(r)
-	if err != nil || isin != "" && !market.ValidISIN(isin) {
+	if err != nil || q.Has("isin") && !market.ValidISIN(isin) {
 		http.Error(w, "invalid id or ISIN", 400)
 		return
 	}
-	if r.URL.Path == "/api/v1/listings" {
+	switch {
+	case r.URL.Path == "/api/v1/listings":
 		items, err := h.store.Listings(r.Context(), isin)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		jsonResponse(w, items)
-		return
+		catalogResponse(w, r, items, 0, err)
+	case strings.HasPrefix(r.URL.Path, "/api/v1/organizations"):
+		items, err := h.store.Organizations(r.Context(), isin, id)
+		catalogResponse(w, r, items, id, err)
+	default:
+		items, err := h.store.Instruments(r.Context(), isin, id)
+		catalogResponse(w, r, items, id, err)
 	}
-	items, err := h.store.Instruments(r.Context(), isin, id)
+}
+
+func catalogResponse[T any](w http.ResponseWriter, r *http.Request, items []T, id int64, err error) {
 	if err != nil {
 		fail(w, err)
 		return

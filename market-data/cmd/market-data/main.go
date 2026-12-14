@@ -17,6 +17,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/robfig/cron/v3"
+
 	"stockify/market-data/internal/api"
 	"stockify/market-data/internal/archive"
 	"stockify/market-data/internal/collector"
@@ -57,6 +58,11 @@ func run(ctx context.Context, args []string) error {
 		fmt.Println("Valid configuration")
 		return nil
 	}
+	if o.command == "export" {
+		if err := o.checkOutput(c.InstrumentsFile); err != nil {
+			return err
+		}
+	}
 	if o.command == "archive" && !c.Archive.Enabled {
 		return errors.New("archive is disabled")
 	}
@@ -81,6 +87,14 @@ func run(ctx context.Context, args []string) error {
 	defer db.Close()
 	if o.command == "export" {
 		return export.Atomic(o.output, func(w io.Writer) error { return export.Write(ctx, w, db, o.filter, o.filename) })
+	}
+	if o.only == "catalog" {
+		return db.Exclusive(initCtx, func() error {
+			if err := db.Migrate(initCtx); err != nil {
+				return err
+			}
+			return db.Configure(initCtx, c.Instruments)
+		})
 	}
 	app := application{cfg: c, store: db}
 	if c.Archive.Enabled {

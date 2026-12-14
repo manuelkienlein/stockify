@@ -338,3 +338,64 @@ func TestConfigurationReconciliation(t *testing.T) {
 		t.Fatal(catalog, err)
 	}
 }
+
+func TestStoredProfiles(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	cfg, err := config.Load("testdata/feeds.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := cfg.Instruments[0], cfg.Instruments[1]
+	a.Metadata = market.Metadata{CountryCode: "US", SectorCode: "TECHNOLOGY", Description: "Common stock",
+		Organization: market.Organization{Name: "Test issuer", SECCIK: "0000000123", IndustryName: "Software",
+			CountryCode: "US", Description: "Company, Inc.", Website: "https://example.test/"}}
+	b.Metadata = a.Metadata
+	fund := market.Subscription{ISIN: "DE0000000123", Name: "Fund", Kind: "ETF", Exchange: "XETR", Symbol: "FND",
+		Currency: "EUR", Provider: "eodhd", ProviderSymbol: "FND.XETRA",
+		Metadata: market.Metadata{CountryCode: "DE", Benchmark: "World", ExpenseRatioPct: "0.12345", Distribution: "ACCUMULATING", Replication: "Physical"}}
+	for range 2 {
+		if err := db.Configure(ctx, []market.Subscription{a, b, fund}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issuers, err := db.Organizations(ctx, "", 0)
+	if err != nil || len(issuers) != 1 || issuers[0].ID == 0 {
+		t.Fatal(issuers, err)
+	}
+	issuer := issuers[0]
+	for _, i := range []market.Subscription{a, b} {
+		rows, err := db.Instruments(ctx, i.ISIN, 0)
+		if err != nil || len(rows) != 1 || rows[0].Organization != issuer || rows[0].Description != i.Description {
+			t.Fatal(rows, err)
+		}
+	}
+	rows, err := db.Instruments(ctx, fund.ISIN, 0)
+	if err != nil || len(rows) != 1 || rows[0].Metadata != fund.Metadata {
+		t.Fatal(rows, err)
+	}
+	// Reject a reused CIK or name without changing the existing profile or disabling unrelated feeds.
+	for _, change := range []market.Organization{{Name: "Different issuer", SECCIK: issuer.SECCIK}, {Name: issuer.Name, SECCIK: "0000000456"}} {
+		wrong := a
+		wrong.Organization = change
+		if err := db.Configure(ctx, []market.Subscription{wrong}); err == nil {
+			t.Fatal("accepted conflicting issuer")
+		}
+	}
+	if feeds, err := db.Feeds(ctx, ""); err != nil || len(feeds) != 3 {
+		t.Fatal(feeds, err)
+	}
+	a.Organization.Description = "Updated profile"
+	a.ProviderSymbol = "NEW.US"
+	if err := db.Configure(ctx, []market.Subscription{a}); err != nil {
+		t.Fatal(err)
+	}
+	orgs, err := db.Organizations(ctx, b.ISIN, issuer.ID)
+	if err != nil || len(orgs) != 1 || orgs[0].Description != a.Organization.Description {
+		t.Fatal(orgs, err)
+	}
+	list, err := db.Listings(ctx, a.ISIN)
+	if err != nil || len(list) != 1 || len(list[0].Feeds) != 2 || list[0].Feeds[0].ProviderSymbol != "NEW.US" || !list[0].Feeds[0].Enabled || list[0].Feeds[1].Enabled {
+		t.Fatal(list, err)
+	}
+}

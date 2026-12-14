@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"stockify/market-data/internal/config"
@@ -18,6 +20,9 @@ func TestCommandSelection(t *testing.T) {
 	}{
 		{[]string{"serve"}, jobs{prices: true, fx: true}, ""},
 		{[]string{"sync", "--only", "fx"}, jobs{fx: true}, ""},
+		{[]string{"sync", "--only", "catalog"}, jobs{}, ""},
+		{[]string{"export", "--format", "csv", "--dataset", "instruments"}, jobs{}, "instruments.csv"},
+		{[]string{"export", "--format", "csv", "--dataset", "organizations"}, jobs{}, "organizations.csv"},
 		{[]string{"sync", "--symbol", "AAPL.US"}, jobs{prices: true}, ""},
 		{[]string{"export"}, jobs{}, "market-data.zip"},
 		{[]string{"export", "--dataset", "prices"}, jobs{}, "prices.zip"},
@@ -35,9 +40,37 @@ func TestCommandSelection(t *testing.T) {
 			t.Error(test.args, result, o.filename, err)
 		}
 	}
-	for _, args := range [][]string{{"sync", "--only", "fx", "--symbol", "AAPL.US"}, {"export", "--format", "csv", "--dataset", "all"}, {"sync", "--from", "2025-03-01", "--to", "2025-02-01"}} {
+	for _, args := range [][]string{
+		{"sync", "--only", "catalog", "--symbol", "AAPL.US"},
+		{"sync", "--only", "catalog", "--from", "2020-01-01"},
+		{"export", "--format", "csv", "--dataset", "instruments", "--currency", "EUR"},
+		{"sync", "--only", "fx", "--symbol", "AAPL.US"},
+		{"export", "--format", "csv", "--dataset", "all"},
+		{"sync", "--from", "2025-03-01", "--to", "2025-02-01"},
+	} {
 		if _, err := parseArgs(args); err == nil {
 			t.Error("accepted", args)
 		}
+	}
+}
+
+func TestCatalogExportProtectsInputs(t *testing.T) {
+	dir := t.TempDir()
+	o, err := parseArgs([]string{"export", "--dataset", "instruments", "--format", "csv", "--config", filepath.Join(dir, "config.yaml")})
+	if err != nil || o.output != "stockify-instruments.csv" {
+		t.Fatal(o, err)
+	}
+	for _, file := range []string{"config.yaml", "instruments.csv"} {
+		o.output = filepath.Join(dir, file)
+		if err := os.WriteFile(o.output, []byte("input"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := o.checkOutput("instruments.csv"); err == nil {
+			t.Fatal("overwriting " + file)
+		}
+	}
+	o.output = filepath.Join(dir, "output.csv")
+	if err := o.checkOutput("instruments.csv"); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -8,8 +8,51 @@ import (
 	"stockify/market-data/internal/market"
 )
 
+const organizationColumns = `
+ coalesce(o.id,0),coalesce(o.name,''),coalesce(o.sec_cik,''),coalesce(o.country_code,''),
+ coalesce(o.industry_name,''),coalesce(o.description,''),coalesce(o.website,'')`
+
+func organizationFields(o *market.Organization) []any {
+	return []any{&o.ID, &o.Name, &o.SECCIK, &o.CountryCode, &o.IndustryName, &o.Description, &o.Website}
+}
+
+func (s *Store) Organizations(ctx context.Context, isin string, id int64) ([]market.Organization, error) {
+	rows, err := s.QueryContext(ctx, `
+ SELECT `+organizationColumns+` FROM organization o
+ WHERE ($2::bigint=0 OR o.id=$2) AND EXISTS (
+   SELECT FROM instrument i WHERE i.organization_id=o.id AND ($1='' OR i.isin=$1))
+ ORDER BY o.name,o.id`, isin, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []market.Organization{}
+	for rows.Next() {
+		var o market.Organization
+		if err := rows.Scan(organizationFields(&o)...); err != nil {
+			return nil, err
+		}
+		items = append(items, o)
+	}
+	return items, rows.Err()
+}
+
+const profileColumns = `
+ coalesce(i.country_code,''),coalesce(i.sector_code,''),coalesce(i.description,''),
+ coalesce(i.benchmark,''),coalesce(i.expense_ratio_pct::text,''),coalesce(i.distribution,''),
+ coalesce(i.replication,''),` + organizationColumns
+
+func scanProfile(rows *sql.Rows, m *market.Metadata, fields ...any) error {
+	fields = append(fields, &m.CountryCode, &m.SectorCode, &m.Description, &m.Benchmark,
+		&m.ExpenseRatioPct, &m.Distribution, &m.Replication)
+	return rows.Scan(append(fields, organizationFields(&m.Organization)...)...)
+}
+
 func (s *Store) Instruments(ctx context.Context, isin string, id int64) ([]market.Instrument, error) {
-	rows, err := s.QueryContext(ctx, "SELECT id,isin,name,kind FROM instrument WHERE ($1='' OR isin=$1) AND ($2::bigint=0 OR id=$2) ORDER BY id", isin, id)
+	rows, err := s.QueryContext(ctx, `
+ SELECT i.id,i.isin,i.name,i.kind,`+profileColumns+`
+ FROM instrument i LEFT JOIN organization o ON o.id=i.organization_id
+ WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR i.id=$2) ORDER BY i.id`, isin, id)
 	if err != nil {
 		return nil, err
 	}
@@ -17,7 +60,7 @@ func (s *Store) Instruments(ctx context.Context, isin string, id int64) ([]marke
 	items := []market.Instrument{}
 	for rows.Next() {
 		var i market.Instrument
-		if err := rows.Scan(&i.ID, &i.ISIN, &i.Name, &i.Kind); err != nil {
+		if err := scanProfile(rows, &i.Metadata, &i.ID, &i.ISIN, &i.Name, &i.Kind); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -27,9 +70,9 @@ func (s *Store) Instruments(ctx context.Context, isin string, id int64) ([]marke
 
 func (s *Store) Listings(ctx context.Context, isin string) ([]market.Listing, error) {
 	rows, err := s.QueryContext(ctx, `
- SELECT l.id,i.id,i.isin,l.symbol,l.exchange_mic,l.currency
- FROM listing l JOIN instrument i ON i.id=l.instrument_id
- WHERE ($1='' OR i.isin=$1) ORDER BY l.id`, isin)
+ SELECT l.id,i.id,i.isin,l.symbol,l.exchange_mic,l.currency,f.provider,f.provider_symbol,f.enabled
+ FROM listing l JOIN instrument i ON i.id=l.instrument_id JOIN price_feed f ON f.listing_id=l.id
+ WHERE ($1='' OR i.isin=$1) ORDER BY l.id,f.enabled DESC,f.id`, isin)
 	if err != nil {
 		return nil, err
 	}
@@ -37,10 +80,15 @@ func (s *Store) Listings(ctx context.Context, isin string) ([]market.Listing, er
 	items := []market.Listing{}
 	for rows.Next() {
 		var l market.Listing
-		if err := rows.Scan(&l.ID, &l.InstrumentID, &l.ISIN, &l.Symbol, &l.Exchange, &l.Currency); err != nil {
+		var f market.ListingFeed
+		if err := rows.Scan(&l.ID, &l.InstrumentID, &l.ISIN, &l.Symbol, &l.Exchange, &l.Currency, &f.Provider, &f.ProviderSymbol, &f.Enabled); err != nil {
 			return nil, err
 		}
-		items = append(items, l)
+		if len(items) == 0 || items[len(items)-1].ID != l.ID {
+			items = append(items, l)
+		}
+		last := &items[len(items)-1]
+		last.Feeds = append(last.Feeds, f)
 	}
 	return items, rows.Err()
 }
@@ -54,8 +102,9 @@ const priceWindow = `
 // includes active instruments that have not received their first price yet.
 func (s *Store) Catalog(ctx context.Context, f market.Filter, visit func(market.Subscription) error) error {
 	rows, err := s.QueryContext(ctx, `
- SELECT DISTINCT ON (i.isin) i.isin,i.name,i.kind,l.symbol,l.currency
- FROM instrument i JOIN listing l ON l.instrument_id=i.id JOIN price_feed f ON f.listing_id=l.id
+ SELECT DISTINCT ON (i.isin) i.isin,i.name,i.kind,l.symbol,l.currency,`+profileColumns+`
+ FROM instrument i LEFT JOIN organization o ON o.id=i.organization_id
+ JOIN listing l ON l.instrument_id=i.id JOIN price_feed f ON f.listing_id=l.id
  WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
  AND ((f.enabled AND $4='' AND $5='' AND $6::timestamptz IS NULL)
       OR EXISTS (SELECT FROM daily_price p WHERE p.feed_id=f.id AND `+priceWindow+`))
@@ -66,7 +115,7 @@ func (s *Store) Catalog(ctx context.Context, f market.Filter, visit func(market.
 	defer rows.Close()
 	for rows.Next() {
 		var item market.Subscription
-		if err := rows.Scan(&item.ISIN, &item.Name, &item.Kind, &item.Symbol, &item.Currency); err != nil {
+		if err := scanProfile(rows, &item.Metadata, &item.ISIN, &item.Name, &item.Kind, &item.Symbol, &item.Currency); err != nil {
 			return err
 		}
 		if err := visit(item); err != nil {

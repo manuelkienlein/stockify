@@ -36,7 +36,7 @@ Der Hostport ist mit `MARKET_DATA_PORT` einstellbar. Compose bindet die API loka
 
 ## Instrumente und Zeitplanung
 
-[config.yaml](config.yaml) enthält die Zeitpläne und Betriebsparameter. In [instruments.csv](instruments.csv) kannst du die mitgelieferten Notierungen für Apple und Amazon direkt ergänzen oder ersetzen.
+[config.yaml](config.yaml) enthält die Zeitpläne und Betriebsparameter. In [instruments.csv](instruments.csv) kannst du die mitgelieferten Notierungen und Unternehmensprofile für Apple und Amazon ergänzen oder ersetzen. Die bisherige Kurzform bleibt gültig.
 
 ```csv
 isin,name,kind,symbol,exchange,currency,provider,provider_symbol
@@ -48,11 +48,34 @@ Die CSV verwendet UTF-8 und Kommas. Setze Namen mit Komma in doppelte Anführung
 
 `kind` gibt den Wertpapiertyp für Stockify an. Erlaubt sind `STOCK`, `ETF`, `BOND_ETF`, `FUND`, `ETC` und `CRYPTO`. Bei fehlender Spalte oder leerem Wert gilt `STOCK`. Prüfe vor dem ersten Export insbesondere die Typen vorhandener Fonds und ETFs. Alle Notierungen derselben ISIN müssen in Name und Typ übereinstimmen.
 
+### Optionale Stammdaten
+
+Market Data übernimmt Profile aus der Konfiguration. Der Dienst fragt dafür keine externen Anbieter ab. Die Vorlage enthält die SEC-Kennungen von [Apple](https://www.sec.gov/Archives/edgar/data/320193/0000320193-26-000026-index.html) und [Amazon](https://www.sec.gov/Archives/edgar/data/1018724/0001018724-26-000004-index.html). Branchen, Sektoren und Beschreibungen sind editierbare Beispiele.
+
+| CSV-Spalten | Bedeutung |
+| --- | --- |
+| `organization_name`, `sec_cik` | Name des Unternehmens und optionale SEC-Kennung. Der Dienst ergänzt führende Nullen auf zehn Stellen. Für Unternehmensangaben ist der Name erforderlich. |
+| `organization_country_code`, `industry_name`, `organization_description`, `website` | Sitzland, Branche, Unternehmensbeschreibung und Webadresse. Die Website ist nur über die REST-API verfügbar. |
+| `country_code`, `sector_code`, `description` | Land, Sektor und Beschreibung des Instruments. Verwende die Länder- und Sektorcodes des Zielkatalogs, z. B. `US` und `TECHNOLOGY`. |
+| `benchmark`, `expense_ratio_pct`, `distribution`, `replication` | Nur für `FUND`, `ETF` und `BOND_ETF`. Die Kostenquote ist ein Prozentsatz wie `0.20` mit bis zu fünf Nachkommastellen. Als Ertragsverwendung gilt `ACCUMULATING` oder `DISTRIBUTING`. |
+
+Bei mehreren Notierungen derselben ISIN genügt das vollständige Profil in einer Zeile. Lasse die Profilfelder der übrigen Zeilen leer oder trage dieselben Werte ein. Mehrere Aktienklassen können sich ein Unternehmen teilen. Wiederhole dafür den exakten `organization_name` bei jeder ISIN. Widersprüche bei Profilen oder SEC-Kennungen brechen den gesamten Abgleich ab.
+
+Bei einer eingebetteten YAML-Liste stehen die Instrumentenfelder direkt am Eintrag und die Unternehmensfelder unter `organization`, etwa `organization: {name: "Apple Inc.", sec_cik: "0000320193", country_code: US}`. Verwende dort `description` für die Unternehmensbeschreibung.
+
+### Abgleich und Zeitplanung
+
 Beide Dateien sind versioniert und werden beim Build in das Image kopiert. Compose bindet die lokalen Dateien schreibgeschützt ein. Prüfe vor einem Commit oder der Weitergabe eines selbst gebauten Images, ob es private Instrumente enthält. Zugangsdaten gehören ausschließlich in die Umgebung.
 
 Die Konfiguration wird beim Start und vor manuellen Kursabrufen abgeglichen. Fehlerhafte oder leere Dateien werden abgewiesen. Das Entfernen einzelner Zeilen deaktiviert die zugehörigen Abrufe, die Kurshistorie bleibt abrufbar. Zum bewussten Deaktivieren aller Notierungen ersetze `instruments_file` durch `instruments: []`. Ein vorhandenes Anbietersymbol darf keiner anderen Notierung zugewiesen werden.
 
-Nach Änderungen die Konfiguration prüfen und den laufenden Dienst neu erstellen.
+Um nur die Stammdaten und Notierungen abzugleichen, genügt der folgende Befehl. Er braucht keinen EODHD-Schlüssel und lädt keine Kurse. Die vollständige Liste ist maßgeblich. Wenn du Profilfelder für eine ISIN leerst, entfernt der Dienst diese Angaben beim Abgleich. Eine bereits vergebene SEC-Kennung bleibt am Unternehmen erhalten.
+
+```sh
+docker compose exec market-data market-data sync --only catalog
+```
+
+Nach Änderungen an Zeitplänen oder falls der Container nach einem Dateiaustausch noch die alte Datei sieht, prüfe die Konfiguration und erstelle den Dienst neu.
 
 ```sh
 docker compose run --rm --no-deps market-data validate-config
@@ -87,28 +110,34 @@ docker compose exec market-data market-data export --output /tmp/market-data.zip
 docker compose cp market-data:/tmp/market-data.zip ./market-data.zip
 ```
 
-In Stockify unter **Einstellungen → Admin → Import & Export** das ZIP auswählen, die Vorschau prüfen und bestätigen. Der kombinierte Export enthält drei Dateien unter `stockify-data/`.
+In Stockify unter **Einstellungen → Admin → Import & Export** das ZIP auswählen, die Vorschau prüfen und bestätigen. Der kombinierte Export enthält unter `stockify-data/` die folgenden Dateien.
 
 | Datei | Inhalt |
 | --- | --- |
-| `instruments.csv` | Eine Zeile je ISIN mit `isin,symbol,name,kind,currency`. Stockify kann damit neue Instrumente vor den Kursen anlegen. |
-| `prices.csv` | Tageskurse je Notierung mit Handelsplatz und Anbieterschlüssel. Große Dateien werden in nummerierte Teile aufgeteilt. |
+| `instruments.csv` | Eine Zeile je ISIN mit Symbol, Name, Typ, Währung und optionalen Profilfeldern. Stockify kann damit neue Instrumente vor den Kursen anlegen. |
+| `organizations.csv` | Ein Eintrag je zugehörigem Unternehmen, sofern vorhanden. |
+| `exchanges.csv` | Die Handelsplätze der exportierten Kurse, sofern vorhanden. |
+| `prices.csv` | Tageskurse mit Handelsplatz und Anbieterschlüssel, z. B. `XNAS` und `EODHD.AMZN.US`. Große Dateien werden in nummerierte Teile aufgeteilt. |
 | `fx_rates.csv` | Wechselkurse in Euro je Fremdwährungseinheit |
 
-Die Stammdaten stammen aus der Datenbank. Bei mehreren Notierungen liefert die zuerst gespeicherte passende aktive Notierung Symbol und Währung. Auch Kurse deaktivierter Notierungen behalten ihre Stammdaten. Ein vollständiger Export enthält zusätzlich aktive Instrumente ohne Kurse. Bei einem Zeitfilter enthält das ZIP nur die Instrumente der ausgewählten Kurse. Die Währungen müssen im Zielkatalog bekannt sein. Der separate Export `prices.zip` setzt bereits vorhandene Instrumente voraus.
+Die Stammdaten stammen aus der Datenbank. Bei mehreren Notierungen liefert die zuerst gespeicherte passende aktive Notierung Symbol und Währung. Auch Kurse deaktivierter Notierungen behalten ihre Stammdaten. Ein vollständiger Export enthält zusätzlich aktive Instrumente ohne Kurse. Stockify erhält den Handelsplatz und das Anbietersymbol erst mit der zugehörigen Kurszeile. Der Import aktiviert keinen automatischen Abruf in Stockify.
+
+Bei einem Zeitfilter enthält das ZIP nur die Instrumente und Unternehmen der ausgewählten Kurse. Für reine Profiländerungen exportiere ohne Zeitfilter, auch ohne `updatedSince`. Die Währungen müssen im Zielkatalog bekannt sein. Der separate Export `prices.zip` setzt bereits vorhandene Instrumente voraus.
 
 **Kursrichtung**. Die EZB liefert Einheiten der Fremdwährung je Euro. Datenbank und JSON-API verwenden diese Originalrichtung mit expliziter Basis- und Zielwährung. Für Stockify wird beim CSV- und ZIP-Export der Kehrwert auf bis zu 18 Nachkommastellen gerundet. Bei einem Beispielkurs von 1,25 USD je EUR steht in `eur_per_unit` somit 0,8. Die Quelle ist `ECB`.
 
-**Korrekturen**. Der Dienst aktualisiert geänderte Kurse. Der aktuelle CSV-/ZIP-Import in Stockify überspringt vorhandene Werte derselben Reihe am selben Tag. Wiederholte Importe ergänzen deshalb nur fehlende Daten.
+**Erneuter Import**. Hat Stockify eine ISIN bereits ohne Unternehmensprofil angelegt, kannst du das vollständige ZIP erneut importieren. Stockify ergänzt fehlende Profilangaben und behält vorhandene Einträge bei. Prüfe bei einem abweichenden Unternehmen zuerst die Zuordnung. Geänderte Kurse aktualisiert der Dienst in seiner eigenen Datenbank. Der CSV-/ZIP-Import in Stockify überspringt vorhandene Werte derselben Reihe am selben Tag.
 
 | CLI-Optionen für `export` | Ausgabe |
 | --- | --- |
-| Ohne Optionen | `market-data.zip` mit Instrumenten, Tageskursen und Wechselkursen |
+| Ohne Optionen | `market-data.zip` mit Stammdaten, Tageskursen und Wechselkursen |
+| `--dataset instruments --format csv` | `stockify-instruments.csv` |
+| `--dataset organizations --format csv` | `stockify-organizations.csv` |
 | `--dataset prices` | `prices.zip` nur mit Wertpapierkursen |
 | `--format csv` | `prices.csv` |
 | `--dataset fx --format csv` | `fx-rates.csv` |
 
-`--from` und `--to` grenzen den Zeitraum inklusive beider Tage ein. Beim kombinierten Export wirkt `--isin` auf Instrumente und Wertpapierkurse und `--currency` nur auf die Wechselkurse. Bei Docker über `--output` einen beschreibbaren Pfad wie `/tmp/market-data.zip` angeben.
+`--from` und `--to` grenzen den Zeitraum inklusive beider Tage ein. Beim kombinierten Export wirkt `--isin` auf Instrumente, Unternehmen und Wertpapierkurse und `--currency` nur auf die Wechselkurse. Bei Docker über `--output` einen beschreibbaren Pfad wie `/tmp/market-data.zip` angeben. Die CLI schützt die geladene YAML- und Instrumentendatei vor Überschreiben. Der Stockify-Export und die Instrumentenliste für Market Data haben unterschiedliche Spalten.
 
 ## REST-API
 
@@ -116,6 +145,7 @@ Die [OpenAPI-Datei](openapi.yaml) verwendet `http://127.0.0.1:8081` als Serverad
 
 ```sh
 api=http://127.0.0.1:8081/api/v1
+curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/organizations?isin=US0231351067"
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/listings?isin=US0378331005"
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/prices?isin=US0378331005&limit=10"
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/fx-rates?currency=USD&from=2025-01-02"
@@ -125,13 +155,15 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/exports/market-d
 | GET | Ergebnis |
 | --- | --- |
 | `/health/live`, `/health/ready` | Prozess bzw. Datenbank erreichbar, ohne Schlüssel |
-| `/api/v1/instruments`, `/api/v1/instruments/{id}` | Instrumente und lokale IDs |
-| `/api/v1/listings` | Notierungen mit Handelsplatz und Währung |
+| `/api/v1/instruments`, `/api/v1/instruments/{id}` | Instrumente und lokale IDs, inklusive optionalem Profil und Unternehmen |
+| `/api/v1/organizations`, `/api/v1/organizations/{id}` | Unternehmen mit zugeordneten Instrumenten. Die Liste lässt sich über `isin` filtern. |
+| `/api/v1/listings` | Notierungen mit Handelsplatz, Währung und `feeds` mit Anbieter, Symbol und Aktivierungsstatus |
 | `/api/v1/listings/{id}/prices` | Tageskurse einer Notierung |
 | `/api/v1/listings/{id}/prices/latest` | Jüngster passender Tageskurs |
 | `/api/v1/prices` | Tageskurse aller passenden Notierungen |
 | `/api/v1/fx-rates` | EZB-Referenzkurse in Originalrichtung |
 | `/api/v1/exports/market-data.zip` | Gemeinsames Stockify-Archiv |
+| `/api/v1/exports/instruments.csv`, `/api/v1/exports/organizations.csv` | Einzelne Stammdatentabellen im Stockify-Format |
 | `/api/v1/exports/prices.csv`, `/api/v1/exports/prices.zip` | Nur Wertpapierkurse |
 | `/api/v1/exports/fx-rates.csv` | Wechselkurse in EUR je Einheit |
 

@@ -35,9 +35,14 @@ func loadInstruments(path string) ([]market.Subscription, error) {
 			return nil, fmt.Errorf("%s: missing CSV column %q", path, k)
 		}
 	}
-	kindColumn, hasKind := columns["kind"]
-	if hasKind {
-		fields = append(fields, "kind")
+	for _, optional := range []string{
+		"kind", "organization_name", "sec_cik", "organization_country_code", "industry_name",
+		"organization_description", "website", "country_code", "sector_code", "description",
+		"benchmark", "expense_ratio_pct", "distribution", "replication",
+	} {
+		if _, ok := columns[optional]; ok {
+			fields = append(fields, optional)
+		}
 	}
 	if len(header) != len(fields) {
 		return nil, fmt.Errorf("%s: unexpected or duplicate column", path)
@@ -57,14 +62,25 @@ func loadInstruments(path string) ([]market.Subscription, error) {
 			}
 			record[i] = strings.TrimSpace(s)
 		}
-		get := func(key string) string { return record[columns[key]] }
+		get := func(key string) string {
+			if index, ok := columns[key]; ok {
+				return record[index]
+			}
+			return ""
+		}
 		item := market.Subscription{
-			ISIN: get("isin"), Name: get("name"), Symbol: get("symbol"),
+			ISIN: get("isin"), Name: get("name"), Kind: get("kind"), Symbol: get("symbol"),
 			Exchange: get("exchange"), Currency: get("currency"),
 			Provider: get("provider"), ProviderSymbol: get("provider_symbol"),
-		}
-		if hasKind {
-			item.Kind = record[kindColumn]
+			Metadata: market.Metadata{
+				Organization: market.Organization{
+					Name: get("organization_name"), SECCIK: get("sec_cik"), CountryCode: get("organization_country_code"),
+					IndustryName: get("industry_name"), Description: get("organization_description"), Website: get("website"),
+				},
+				CountryCode: get("country_code"), SectorCode: get("sector_code"), Description: get("description"),
+				Benchmark: get("benchmark"), ExpenseRatioPct: get("expense_ratio_pct"),
+				Distribution: get("distribution"), Replication: get("replication"),
+			},
 		}
 		items = append(items, item)
 	}

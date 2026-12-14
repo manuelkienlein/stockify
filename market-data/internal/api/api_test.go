@@ -9,17 +9,30 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"stockify/market-data/internal/market"
 	"testing"
+
+	"stockify/market-data/internal/market"
 )
 
 type sample struct{ Store }
+
+var sampleIssuer = market.Organization{ID: 1, Name: "Apple Inc.", CountryCode: "US", SECCIK: "0000320193", Website: "https://www.apple.com/"}
+
+func (sample) Organizations(_ context.Context, isin string, id int64) ([]market.Organization, error) {
+	if (isin != "" && isin != "US0378331005") || (id != 0 && id != sampleIssuer.ID) {
+		return []market.Organization{}, nil
+	}
+	return []market.Organization{sampleIssuer}, nil
+}
 
 func (sample) Catalog(ctx context.Context, f market.Filter, visit func(market.Subscription) error) error {
 	if f.ISIN != "" && f.ISIN != "US0378331005" {
 		return nil
 	}
-	return visit(market.Subscription{ISIN: "US0378331005", Symbol: "AAPL", Name: "Apple, Inc.", Kind: "STOCK", Currency: "USD"})
+	return visit(market.Subscription{
+		ISIN: "US0378331005", Symbol: "AAPL", Name: "Apple, Inc.", Kind: "STOCK", Currency: "USD",
+		Metadata: market.Metadata{CountryCode: "US", SectorCode: "TECHNOLOGY", Organization: sampleIssuer},
+	})
 }
 
 func (sample) Quotes(ctx context.Context, f market.Filter, visit func(market.Quote) error) error {
@@ -37,6 +50,16 @@ func TestReadAPI(t *testing.T) {
 	}{
 		{"/health/live", "", 200},
 		{"/api/v1/prices", "bad", 401},
+		{"/api/v1/organizations", "", 401},
+		{"/api/v1/organizations", "test", 200},
+		{"/api/v1/organizations/1", "test", 200},
+		{"/api/v1/organizations/2", "test", 404},
+		{"/api/v1/organizations/0", "test", 400},
+		{"/api/v1/organizations?isin=bad", "test", 400},
+		{"/api/v1/organizations?isin=US0378331005&isin=US0231351067", "test", 400},
+		{"/api/v1/organizations?isin=", "test", 400},
+		{"/api/v1/organizations?symbol=AAPL", "test", 400},
+		{"/api/v1/exports/organizations.csv", "bad", 401},
 		{"/api/v1/exports/prices.zip", "", 401},
 		{"/api/v1/prices?from=2025-02-29", "test", 400},
 		{"/api/v1/prices?from=2025-01-02&to=2025-01-01", "test", 400},
@@ -126,7 +149,7 @@ func TestFXEndpoints(t *testing.T) {
 	}
 	zipBytes := get("exports/market-data.zip").Body.Bytes()
 	z, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
-	if err != nil || len(z.File) != 3 {
+	if err != nil || len(z.File) != 5 {
 		t.Fatal(err)
 	}
 	instruments, err := z.Open("stockify-data/instruments.csv")
@@ -134,9 +157,30 @@ func TestFXEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer instruments.Close()
-	want := "isin,symbol,name,kind,currency\nUS0378331005,AAPL,\"Apple, Inc.\",STOCK,USD\n"
-	if contents, err := io.ReadAll(instruments); err != nil || string(contents) != want {
+	want := "isin,symbol,name,kind,currency,organization_name,sec_cik,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication\n" +
+		"US0378331005,AAPL,\"Apple, Inc.\",STOCK,USD,Apple Inc.,0000320193,US,TECHNOLOGY,,,,,\n"
+	if contents, err := io.ReadAll(instruments); err != nil || string(contents) != want || get("exports/instruments.csv").Body.String() != want {
 		t.Fatal(string(contents), err)
+	}
+	for file, want := range map[string]string{
+		"organizations.csv": "organization_name,sec_cik,country_code,industry_name,description\nApple Inc.,0000320193,US,,\n",
+		"exchanges.csv":     "venue,venue_name,mic\nXNAS,,XNAS\n",
+	} {
+		f, err := z.Open("stockify-data/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		contents, err := io.ReadAll(f)
+		f.Close()
+		if err != nil || string(contents) != want {
+			t.Fatal(file, string(contents), err)
+		}
+		if file == "organizations.csv" && get("exports/"+file).Body.String() != want {
+			t.Fatal("standalone issuer export differs from ZIP")
+		}
+	}
+	if got := get("exports/organizations.csv?isin=US0231351067").Body.String(); got != "organization_name,sec_cik,country_code,industry_name,description\n" {
+		t.Fatal("unrelated organization in filtered export", got)
 	}
 	f, err := z.Open("stockify-data/fx_rates.csv")
 	if err != nil {

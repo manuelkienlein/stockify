@@ -1,0 +1,226 @@
+// Package api exposes only local data. Requests can never trigger a provider call.
+package api
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"stockify/market-data/internal/export"
+	"stockify/market-data/internal/market"
+)
+
+type Store interface {
+	export.Source
+	PingContext(context.Context) error
+	Instruments(context.Context, string, int64) ([]market.Instrument, error)
+	Listings(context.Context, string) ([]market.Listing, error)
+}
+
+type handler struct{ store Store }
+
+func New(store Store, key string) http.Handler {
+	h := handler{store}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { jsonResponse(w, map[string]string{"status": "live"}) })
+	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if store.PingContext(ctx) != nil {
+			http.Error(w, "unavailable", 503)
+			return
+		}
+		jsonResponse(w, map[string]string{"status": "ready"})
+	})
+	api := http.NewServeMux()
+	api.HandleFunc("GET /api/v1/instruments", h.catalog)
+	api.HandleFunc("GET /api/v1/instruments/{id}", h.catalog)
+	api.HandleFunc("GET /api/v1/listings", h.catalog)
+	api.HandleFunc("GET /api/v1/listings/{id}/prices", h.prices)
+	api.HandleFunc("GET /api/v1/listings/{id}/prices/latest", h.prices)
+	api.HandleFunc("GET /api/v1/prices", h.prices)
+	api.HandleFunc("GET /api/v1/exports/prices.zip", h.prices)
+	api.HandleFunc("GET /api/v1/exports/prices.csv", h.prices)
+	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if key == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+key)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		api.ServeHTTP(w, r)
+	}))
+	return mux
+}
+
+func jsonResponse(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		slog.Warn("write JSON", "error", err)
+	}
+}
+
+func fail(w http.ResponseWriter, err error) {
+	slog.Error("API request failed", "error", err)
+	http.Error(w, "request failed", 500)
+}
+
+func identifier(r *http.Request) (int64, error) {
+	if r.PathValue("id") == "" {
+		return 0, nil
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		return 0, errors.New("invalid id")
+	}
+	return id, nil
+}
+
+func (h handler) catalog(w http.ResponseWriter, r *http.Request) {
+	isin := r.URL.Query().Get("isin")
+	id, err := identifier(r)
+	if err != nil || isin != "" && !market.ValidISIN(isin) {
+		http.Error(w, "invalid id or ISIN", 400)
+		return
+	}
+	if r.URL.Path == "/api/v1/listings" {
+		items, err := h.store.Listings(r.Context(), isin)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		jsonResponse(w, items)
+		return
+	}
+	items, err := h.store.Instruments(r.Context(), isin, id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if id != 0 {
+		if len(items) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		jsonResponse(w, items[0])
+		return
+	}
+	jsonResponse(w, items)
+}
+
+func filter(r *http.Request, file bool) (market.Filter, error) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return market.Filter{}, errors.New("malformed query")
+	}
+	id, err := identifier(r)
+	if err != nil {
+		return market.Filter{}, err
+	}
+	f := market.Filter{ListingID: id, ISIN: q.Get("isin"), From: q.Get("from"), To: q.Get("to"), Latest: strings.HasSuffix(r.URL.Path, "/latest")}
+	if t := q.Get("updatedSince"); t != "" {
+		since, err := time.Parse(time.RFC3339, t)
+		if err != nil {
+			return f, errors.New("expected RFC3339 updatedSince")
+		}
+		f.UpdatedSince = &since
+	}
+	if !file && !f.Latest {
+		f.Limit = 1000
+		if q.Has("limit") {
+			f.Limit, err = strconv.Atoi(q.Get("limit"))
+			if err != nil || f.Limit < 1 || f.Limit > 10000 {
+				return f, errors.New("limit must be 1..10000")
+			}
+		}
+		if q.Has("offset") {
+			f.Offset, err = strconv.Atoi(q.Get("offset"))
+			if err != nil || f.Offset < 0 {
+				return f, errors.New("invalid offset")
+			}
+		}
+	}
+	for name, values := range q {
+		if len(values) != 1 {
+			return f, fmt.Errorf("duplicate query parameter %s", name)
+		}
+		switch name {
+		case "isin", "from", "to", "updatedSince":
+		case "limit", "offset":
+			if file || f.Latest {
+				return f, errors.New("pagination is only available for price lists")
+			}
+		default:
+			return f, errors.New("unknown query parameter")
+		}
+	}
+	return f, f.Validate()
+}
+
+func (h handler) prices(w http.ResponseWriter, r *http.Request) {
+	file := strings.Contains(r.URL.Path, "/exports/")
+	f, err := filter(r, file)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	if file {
+		format := "zip"
+		if strings.HasSuffix(r.URL.Path, ".csv") {
+			format = "csv"
+		}
+		h.download(w, r, f, format)
+		return
+	}
+	rows := []market.Quote{}
+	err = h.store.Quotes(r.Context(), f, func(row market.Quote) error { rows = append(rows, row); return nil })
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if f.Latest {
+		if len(rows) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		jsonResponse(w, rows[0])
+		return
+	}
+	jsonResponse(w, rows)
+}
+
+// Stage to disk so failed exports cannot be mistaken for successful downloads.
+func (h handler) download(w http.ResponseWriter, r *http.Request, f market.Filter, format string) {
+	tmp, err := os.CreateTemp("", "market-export-*")
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	if err := export.Write(r.Context(), tmp, h.store, f, format); err != nil {
+		if errors.Is(err, export.ErrSize) {
+			http.Error(w, err.Error(), 422)
+		} else {
+			fail(w, err)
+		}
+		return
+	}
+	filename := "prices." + format
+	w.Header().Set("Content-Disposition", "attachment; filename="+filename)
+	if format == "zip" {
+		w.Header().Set("Content-Type", "application/zip")
+	} else {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	}
+	http.ServeContent(w, r, filename, time.Time{}, tmp)
+}

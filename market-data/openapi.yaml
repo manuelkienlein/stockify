@@ -1,0 +1,228 @@
+openapi: 3.0.3
+info:
+  title: Market Data
+  version: 1.0.0
+  description: Local end-of-day prices. All amounts and volumes are exact decimal strings.
+security:
+  - bearer: []
+paths:
+  /health/live:
+    get:
+      operationId: liveness
+      security: []
+      responses:
+        '200': {description: Process is running}
+  /health/ready:
+    get:
+      operationId: readiness
+      security: []
+      responses:
+        '200': {description: Database is reachable}
+        '503': {description: Database unavailable}
+  /api/v1/instruments:
+    get:
+      operationId: listInstruments
+      parameters:
+        - $ref: '#/components/parameters/ISIN'
+      responses:
+        '200':
+          description: Instruments
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Instrument'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/instruments/{id}:
+    get:
+      operationId: getInstrument
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: Instrument
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Instrument'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {description: Instrument not found}
+  /api/v1/listings:
+    get:
+      operationId: listListings
+      parameters:
+        - $ref: '#/components/parameters/ISIN'
+      responses:
+        '200':
+          description: Listings
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Listing'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/prices:
+    get:
+      operationId: listPrices
+      parameters:
+        - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200': {$ref: '#/components/responses/Prices'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/listings/{id}/prices:
+    get:
+      operationId: listListingPrices
+      parameters:
+        - $ref: '#/components/parameters/ID'
+        - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200': {$ref: '#/components/responses/Prices'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/listings/{id}/prices/latest:
+    get:
+      operationId: latestPrice
+      parameters:
+        - $ref: '#/components/parameters/ID'
+        - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+      responses:
+        '200':
+          description: Most recent matching quote
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Quote'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {description: No matching quote}
+  /api/v1/exports/prices.zip:
+    get:
+      operationId: downloadZIP
+      parameters:
+        - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+      responses:
+        '200':
+          description: Stockify ZIP containing stockify-data/prices.csv and optional numbered parts
+          content:
+            application/zip:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {description: Export exceeds file size limit}
+  /api/v1/exports/prices.csv:
+    get:
+      operationId: downloadCSV
+      parameters:
+        - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+      responses:
+        '200':
+          description: Stockify prices CSV
+          content:
+            text/csv:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {description: Export exceeds file size limit}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: {type: integer, format: int64, minimum: 1}
+    ISIN:
+      name: isin
+      in: query
+      schema: {type: string, pattern: '^[A-Z]{2}[A-Z0-9]{9}[0-9]$'}
+    From:
+      name: from
+      in: query
+      description: First trading date, inclusive
+      schema: {type: string, format: date}
+    To:
+      name: to
+      in: query
+      description: Last trading date, inclusive
+      schema: {type: string, format: date}
+    UpdatedSince:
+      name: updatedSince
+      in: query
+      description: Earliest local update time, inclusive
+      schema: {type: string, format: date-time}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 10000, default: 1000}
+    Offset:
+      name: offset
+      in: query
+      schema: {type: integer, minimum: 0, default: 0}
+  responses:
+    Prices:
+      description: Quotes ordered by feed and trading date
+      content:
+        application/json:
+          schema:
+            type: array
+            items: {$ref: '#/components/schemas/Quote'}
+    BadRequest: {description: Invalid parameter}
+    Unauthorized: {description: Missing or invalid API key}
+  schemas:
+    Instrument:
+      type: object
+      required: [id, isin, name]
+      properties:
+        id: {type: integer, format: int64}
+        isin: {type: string}
+        name: {type: string}
+    Listing:
+      type: object
+      required: [id, instrumentId, isin, symbol, exchange, currency]
+      properties:
+        id: {type: integer, format: int64}
+        instrumentId: {type: integer, format: int64}
+        isin: {type: string}
+        symbol: {type: string}
+        exchange: {type: string}
+        currency: {type: string}
+    Quote:
+      type: object
+      required: [listingId, isin, symbol, exchange, currency, source, date, close, updatedAt]
+      properties:
+        listingId: {type: integer, format: int64}
+        isin: {type: string}
+        symbol: {type: string}
+        exchange: {type: string}
+        currency: {type: string}
+        source: {type: string}
+        date: {type: string, format: date}
+        open: {type: string}
+        high: {type: string}
+        low: {type: string}
+        close: {type: string}
+        adjustedClose: {type: string}
+        volume: {type: string}
+        updatedAt: {type: string, format: date-time}

@@ -1,0 +1,42 @@
+server:
+  port: 8080
+scheduler:
+  timezone: UTC
+
+providers:
+  eodhd:
+    enabled: true
+    daily_limit: 20
+    requests_per_minute: 20
+    timeout: 15s
+
+sync:
+  prices:
+    enabled: true
+    cron: "30 22 * * *"
+    initial_history_days: 365
+    overlap_days: 14
+    concurrency: 2
+
+archive:
+  enabled: false
+  storage: filesystem
+  path: /data/archive
+  format: csv.gz
+  raw: false
+
+instruments:
+  - isin: US0378331005
+    name: Apple Inc.
+    symbol: AAPL
+    exchange: XNAS
+    currency: USD
+    provider: eodhd
+    provider_symbol: AAPL.US
+  - isin: US5949181045
+    name: Microsoft Corporation
+    symbol: MSFT
+    exchange: XNAS
+    currency: USD
+    provider: eodhd
+    provider_symbol: MSFT.US

@@ -1,0 +1,217 @@
+package main
+
+import (
+	"compress/gzip"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"stockify/market-data/internal/archive"
+	"stockify/market-data/internal/collector"
+	"stockify/market-data/internal/config"
+	"stockify/market-data/internal/market"
+	"stockify/market-data/internal/postgres"
+)
+
+type fakeProvider struct {
+	close string
+	calls int
+}
+
+func (p *fakeProvider) Prices(ctx context.Context, symbol string, from, to time.Time) ([]market.Price, []byte, error) {
+	p.calls++
+	return []market.Price{{Date: "2026-01-02", Open: "91", High: "100", Low: "90", Close: p.close, Volume: "0", AdjustedClose: "92.75"}}, []byte("[]"), nil
+}
+
+// Use an ephemeral schema and a dedicated test database, never DATABASE_URL.
+func isolated(t *testing.T) *postgres.Store {
+	t.Helper()
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set TEST_DATABASE_URL to run PostgreSQL integration tests")
+	}
+	ctx := t.Context()
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal("invalid TEST_DATABASE_URL")
+	}
+	schema := fmt.Sprintf("market_test_%d", time.Now().UnixNano())
+	admin := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { admin.Close() })
+	if _, err := admin.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
+			t.Error(err)
+		}
+	})
+	db := stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(func(ctx context.Context, c *pgx.Conn) error {
+		_, err := c.Exec(ctx, "SET search_path TO "+schema+"; SET TIME ZONE 'UTC'")
+		return err
+	}))
+	t.Cleanup(func() { db.Close() })
+	s := &postgres.Store{DB: db}
+	if err := s.Exclusive(ctx, func() error { return s.Migrate(ctx) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestIntegration(t *testing.T) {
+	db := isolated(t)
+	ctx := t.Context()
+	cfg, err := config.Load("../../config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Configure(ctx, cfg.Instruments); err != nil {
+		t.Fatal(err)
+	}
+	wrong := cfg.Instruments[0]
+	wrong.Exchange = "XTST"
+	if err := db.Configure(ctx, []config.Instrument{wrong}); err == nil {
+		t.Fatal("provider symbol moved between listings")
+	}
+	feeds, err := db.Feeds(ctx, "")
+	if err != nil || len(feeds) != 2 {
+		t.Fatal(feeds, err)
+	}
+	provider := &fakeProvider{close: "93.233456789012345678"}
+	dir := t.TempDir()
+	target, err := archive.Open(ctx, config.Archive{Storage: "filesystem", Path: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := application{store: db, collector: collector.Collector{Provider: provider, Store: db, Schedule: cfg.Sync.Prices}, archive: &archive.Writer{Target: target, Store: db}}
+	day, _ := market.Date("2026-01-02")
+	req := collector.Request{Symbol: "AAPL.US", From: day, To: day}
+	for _, expected := range []int{1, 0, 1} {
+		if provider.calls == 2 {
+			provider.close = "94.25"
+		}
+		if err := app.sync(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		var changed int
+		if err := db.QueryRow("SELECT rows_written FROM sync_run WHERE status='ok' ORDER BY id DESC LIMIT 1").Scan(&changed); err != nil || changed != expected {
+			t.Fatal(err, changed)
+		}
+	}
+	if err := db.Configure(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err := db.Feeds(ctx, "")
+	if err != nil || len(remaining) > 0 {
+		t.Fatal(err, remaining)
+	}
+	rows := []market.Quote{}
+	err = db.Quotes(ctx, market.Filter{ISIN: "US0378331005", From: "2026-01-02", To: "2026-01-02"}, func(q market.Quote) error { rows = append(rows, q); return nil })
+	if err != nil || len(rows) != 1 || rows[0].Close != "94.25" || rows[0].Volume != "0" || rows[0].AdjustedClose != "92.75" {
+		t.Fatal(rows, err)
+	}
+	file, err := os.Open(filepath.Join(dir, "prices", "EODHD.AAPL.US", "2026.csv.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	rdr, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rdr.Close()
+	b, err := io.ReadAll(rdr)
+	if err != nil || !strings.Contains(string(b), "94.25,EODHD.AAPL.US") {
+		t.Fatal(err, string(b))
+	}
+}
+
+func TestQuota(t *testing.T) {
+	store := isolated(t)
+	ctx := t.Context()
+	if d, err := store.Reserve(ctx, 2, 1); d != 0 || err != nil {
+		t.Fatal(d, err)
+	}
+	if d, err := store.Reserve(ctx, 2, 1); d <= 0 || err != nil {
+		t.Fatal(d, err)
+	}
+	if _, err := store.Reserve(ctx, 1, 1); !errors.Is(err, market.ErrDailyLimit) {
+		t.Fatal(err)
+	}
+	if err := store.Block(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Reserve(ctx, 5, 10); !errors.Is(err, market.ErrBlocked) {
+		t.Fatal(err)
+	}
+}
+
+type failedArchive struct{}
+
+func (failedArchive) Put(context.Context, string, []byte) error { return errors.New("unavailable") }
+
+func TestArchiveRetryAndQuotaRotation(t *testing.T) {
+	db := isolated(t)
+	ctx := t.Context()
+	cfg, err := config.Load("../../config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Configure(ctx, cfg.Instruments); err != nil {
+		t.Fatal(err)
+	}
+	feeds, err := db.Feeds(ctx, "")
+	if err != nil || len(feeds) != 2 {
+		t.Fatal(feeds, err)
+	}
+	for n, feed := range feeds {
+		id, err := db.Start(ctx, feed.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cause error
+		if n == 1 {
+			cause = market.ErrDailyLimit
+		}
+		if err := db.Finish(ctx, id, 0, cause); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reordered, err := db.Feeds(ctx, "")
+	if err != nil || reordered[0] != feeds[1] {
+		t.Fatal("skipped feed must be retried first", err)
+	}
+	writer := archive.Writer{Target: failedArchive{}, Store: db, Destination: "test"}
+	if err := writer.Refresh(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Save(ctx, feeds[0].ID, []market.Price{{Date: "2026-03-03", Close: "123.45"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Refresh(ctx, false); err == nil {
+		t.Fatal("failed archive reported success")
+	}
+	dir := t.TempDir()
+	writer.Target, err = archive.Open(ctx, config.Archive{Storage: "filesystem", Path: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Refresh(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "prices", "EODHD.AAPL.US", "2026.csv.gz")); err != nil {
+		t.Fatal(err)
+	}
+}

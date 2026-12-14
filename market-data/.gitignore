@@ -1,0 +1,8 @@
+/.env
+/config.yaml
+/archive/
+/exports/
+/market-data
+*.zip
+*.csv
+*.gz

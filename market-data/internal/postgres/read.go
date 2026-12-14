@@ -1,0 +1,150 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"stockify/market-data/internal/market"
+)
+
+func (s *Store) Instruments(ctx context.Context, isin string, id int64) ([]market.Instrument, error) {
+	rows, err := s.QueryContext(ctx, "SELECT id,isin,name FROM instrument WHERE ($1='' OR isin=$1) AND ($2::bigint=0 OR id=$2) ORDER BY id", isin, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []market.Instrument{}
+	for rows.Next() {
+		var i market.Instrument
+		if err := rows.Scan(&i.ID, &i.ISIN, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) Listings(ctx context.Context, isin string) ([]market.Listing, error) {
+	rows, err := s.QueryContext(ctx, `
+ SELECT l.id,i.id,i.isin,l.symbol,l.exchange_mic,l.currency
+ FROM listing l JOIN instrument i ON i.id=l.instrument_id
+ WHERE ($1='' OR i.isin=$1) ORDER BY l.id`, isin)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []market.Listing{}
+	for rows.Next() {
+		var l market.Listing
+		if err := rows.Scan(&l.ID, &l.InstrumentID, &l.ISIN, &l.Symbol, &l.Exchange, &l.Currency); err != nil {
+			return nil, err
+		}
+		items = append(items, l)
+	}
+	return items, rows.Err()
+}
+
+// Quotes reads one consistent result set without buffering a full export in RAM.
+func (s *Store) Quotes(ctx context.Context, f market.Filter, visit func(market.Quote) error) error {
+	query := `
+ SELECT l.id,i.isin,l.symbol,l.exchange_mic,l.currency,f.provider||'.'||f.provider_symbol,
+ to_char(p.trading_date,'YYYY-MM-DD'),coalesce(p.open::text,''),coalesce(p.high::text,''),coalesce(p.low::text,''),
+ p.close::text,coalesce(p.adjusted_close::text,''),coalesce(p.volume::text,''),p.updated_at
+ FROM daily_price p JOIN price_feed f ON p.feed_id=f.id
+ JOIN listing l ON f.listing_id=l.id JOIN instrument i ON l.instrument_id=i.id
+ WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
+ AND p.trading_date>=coalesce(nullif($4,'')::date,'-infinity'::date)
+ AND p.trading_date<=coalesce(nullif($5,'')::date,'infinity'::date)
+ AND ($6::timestamptz IS NULL OR p.updated_at >= $6)`
+	if f.Latest {
+		query += " ORDER BY p.trading_date DESC,f.enabled DESC,f.id"
+		f.Limit = 1
+	} else {
+		query += " ORDER BY p.feed_id,p.trading_date"
+	}
+	query += " LIMIT nullif($7::bigint,0) OFFSET $8"
+	rows, err := s.QueryContext(ctx, query, f.ISIN, f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var q market.Quote
+		if err := rows.Scan(&q.ListingID, &q.ISIN, &q.Symbol, &q.Exchange, &q.Currency, &q.Source, &q.Date, &q.Open, &q.High, &q.Low, &q.Close, &q.AdjustedClose, &q.Volume, &q.Updated); err != nil {
+			return err
+		}
+		if err := visit(q); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+type Partition struct {
+	FeedID int64
+	Source string
+	Year   int
+}
+
+func (s *Store) Partitions(ctx context.Context, since *time.Time) ([]Partition, error) {
+	rows, err := s.QueryContext(ctx, `
+ SELECT DISTINCT f.id,f.provider||'.'||f.provider_symbol,extract(year from p.trading_date)::int
+ FROM daily_price p JOIN price_feed f ON f.id=p.feed_id WHERE $1::timestamptz IS NULL OR p.updated_at >= $1 ORDER BY 1,3`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var parts []Partition
+	for rows.Next() {
+		var p Partition
+		if err := rows.Scan(&p.FeedID, &p.Source, &p.Year); err != nil {
+			return nil, err
+		}
+		parts = append(parts, p)
+	}
+	return parts, rows.Err()
+}
+
+// Reserve counts every attempt including retries. The rolling minute is kept
+// across restarts. A nonzero delay tells the caller to wait outside the DB.
+func (s *Store) Reserve(ctx context.Context, daily, minute int) (time.Duration, error) {
+	tx, err := s.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var calls, count int
+	var now time.Time
+	var blocked, expires sql.NullTime
+	err = tx.QueryRowContext(ctx, `
+ SELECT now(),blocked_until,CASE WHEN usage_date=CURRENT_DATE THEN calls ELSE 0 END,
+ (SELECT count(*) FROM unnest(requests) t WHERE t>now()-interval '1 minute'),
+ (SELECT min(t)+interval '1 minute' FROM unnest(requests) t WHERE t>now()-interval '1 minute')
+ FROM provider_usage WHERE provider='EODHD' FOR UPDATE`).Scan(&now, &blocked, &calls, &count, &expires)
+	if err != nil {
+		return 0, err
+	}
+	if calls >= daily {
+		return 0, market.ErrDailyLimit
+	}
+	if blocked.Valid && blocked.Time.After(now) {
+		return 0, market.ErrBlocked
+	}
+	if count >= minute {
+		return expires.Time.Sub(now), nil
+	}
+	_, err = tx.ExecContext(ctx, `
+ UPDATE provider_usage SET usage_date=CURRENT_DATE,calls=$1,
+ requests=array_append(ARRAY(SELECT t FROM unnest(requests) t WHERE t>now()-interval '1 minute'),now())
+ WHERE provider='EODHD'`, calls+1)
+	if err != nil {
+		return 0, err
+	}
+	return 0, tx.Commit()
+}
+
+func (s *Store) Block(ctx context.Context, until time.Time) error {
+	_, err := s.ExecContext(ctx, "UPDATE provider_usage SET blocked_until=greatest(blocked_until,$1) WHERE provider='EODHD'", until)
+	return err
+}

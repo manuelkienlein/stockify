@@ -4,12 +4,23 @@ Verwende Docker Compose v2, Node.js 24 LTS ab 24.15 sowie für lokale Core-Build
 
 ## Lokaler Stack
 
-Die Entwicklungsdatei ergänzt die [Release-Konfiguration](../compose.yaml) um lokale Build-Kontexte und Ports. Beide Images tragen das lokale Tag `dev`. Du brauchst keinen Zugriff auf die Stockify-Registry.
+Die Entwicklungsdatei ergänzt die [Release-Konfiguration](../compose.yaml) um lokale Build-Kontexte und Ports. Die lokal gebauten Images tragen das Tag `dev`. Du brauchst keinen Zugriff auf die Stockify-Registry.
 
 ```sh
 docker compose -f compose.yaml -f compose.dev.yaml up --build --wait
 docker compose -f compose.yaml -f compose.dev.yaml down
 ```
+
+Für [Market Data](../market-data/README.md) setze zusätzlich nur `MARKET_DATA_API_KEY` in der `.env` im Hauptverzeichnis. Mit `compose.dev.yaml` verwenden Core und Market Data denselben PostgreSQL-Benutzer `stockify` und dasselbe `STOCKIFY_DB_PASSWORD`. In deinem Datenbank-Client erreichst du beide Datenbanken über `localhost:5432` oder den konfigurierten `STOCKIFY_DB_PORT`. Wähle als Datenbank `stockify` für Core und `marketdata` für den Go-Dienst.
+
+```sh
+docker compose -f compose.yaml -f compose.dev.yaml --profile market-data up --build --wait
+docker compose -f compose.yaml -f compose.dev.yaml --profile market-data down
+```
+
+Der Start legt die Datenbank `marketdata` bei Bedarf an. Vorhandene Datenbanken und Rollen bleiben erhalten. Die gemeinsame Rolle hat Administratorrechte auf dem PostgreSQL-Server. Verwende für das [Self-Hosting](installation.md#market-data-aktivieren) ein eigenes Volume mit der dort vorgesehenen separaten Rolle. Eine in der Entwicklung neu angelegte Datenbank gehört `stockify` und wird beim Wechsel zur Release-Konfiguration nicht automatisch umgeschrieben.
+
+Mit dem zusätzlichen Argument `market-data` am Ende des Startbefehls laufen nur der Go-Dienst und seine Abhängigkeiten. Den eigenständigen Stack unter `market-data/` kannst du unabhängig davon starten. Bei gleichzeitigem Betrieb braucht einer der beiden Dienste einen anderen `MARKET_DATA_PORT`.
 
 Für die Webentwicklung mit Hot Reload starte nur PostgreSQL und Core. Falls Web bereits im Container läuft, gib den Port zuerst mit `docker compose -f compose.yaml -f compose.dev.yaml stop web` frei.
 
@@ -34,6 +45,8 @@ Die Befehle in dieser Tabelle laufen im Hauptverzeichnis nach `npm --prefix web 
 | TypeScript und Vue | `npm --prefix web run typecheck` |
 | Produktionsbuild der Weboberfläche | `npm --prefix web run build` |
 | Backend-Tests und Build (JDK 25 und Maven) | `mvn -Pquality -f core/pom.xml verify` |
+| Market Data (Go ab 1.26.1) | `(cd market-data && go vet ./... && go test -race ./... && go run ./cmd/market-data validate-config)` |
+| Market Data mit PostgreSQL 17 und ZIP-Export | `sh market-data/scripts/test-docker.sh` |
 | Generierten API-Client prüfen | `npm --prefix web run api:check` |
 
 Die GitHub-Prüfungen bauen zusätzlich den Compose-Stack und testen unter anderem die Verbindung von der Weboberfläche zur API, den Katalogaustausch und die Wiederherstellung einer Datenbanksicherung. [CI-Workflow](../.github/workflows/ci.yml)
@@ -104,8 +117,8 @@ Der [Wiederaufnahmetest](../tests/integration/check-sync-recovery.sh) benötigt 
 
 Der [Verwaltungstest](../tests/integration/check-administration.mjs) prüft Nutzer- und Katalogpflege, abgewiesene Löschungen und den Widerruf von Zugängen. Der API-Test vergleicht den veröffentlichten OpenAPI-Vertrag mit der Projektdatei und prüft Ausstellung, Berechtigungen und Widerruf von Tokens. Er legt separate Depots mit synthetischen Testbuchungen an und ruft `check-market-events.mjs` für Fremdwährungsabrechnung, Stichtagsbewertung, Splitkonkurrenz, Reverse Splits und Brokerduplikate auf. Der enthaltene GitHub-Actions-Workflow führt Frontend- und Backend-Prüfungen, Docker-Smoke-Test und Wiederherstellungsprobe in einer temporären Umgebung aus.
 
-Der [Installationstest](../tests/integration/check-installation.sh) startet in der CI ein separates Compose-Projekt mit einem frischen Volume und den lokal als `local/stockify-web:ci` und `local/stockify-core:ci` markierten Images. Er prüft die Portfreigaben, Weboberfläche, Bereitschaft und erste Registrierung und entfernt nur sein eigenes Testprojekt.
+Der [Installationstest](../tests/integration/check-installation.sh) startet in der CI ein separates Compose-Projekt mit einem frischen Volume und lokal markierten Release-Images. Er prüft zuerst die Installation aus der Compose-Datei allein, einschließlich Portfreigaben, Weboberfläche, Bereitschaft und erster Registrierung. Danach aktiviert er [Market Data](../tests/integration/check-market-data.sh) und prüft die wiederholte Datenbankeinrichtung, die Trennung der Daten, den API-Zugriff und den ZIP-Export. Die externen Abrufe sind während der Tests deaktiviert.
 
 ## Release
 
-Ein Git-Tag im Format `v1.2.3` startet den [Release-Workflow](../.github/workflows/release.yml). Nach den [CI-Prüfungen](../.github/workflows/ci.yml) überträgt er die getesteten Linux-Images für AMD64 unter der Versionsnummer und `latest` nach `ghcr.io/<owner>/stockify-core` und `ghcr.io/<owner>/stockify-web`. Prüfe vor öffentlichem Self-Hosting die Sichtbarkeit beider Pakete. Für eine andere Organisation oder einen Fork setze `STOCKIFY_REGISTRY` auf den zugehörigen Namespace.
+Ein Git-Tag im Format `v1.2.3` startet den [Release-Workflow](../.github/workflows/release.yml). Nach den [CI-Prüfungen](../.github/workflows/ci.yml) überträgt er die getesteten Linux-Images für AMD64 unter der Versionsnummer und `latest` nach `ghcr.io/<owner>/stockify-core`, `ghcr.io/<owner>/stockify-web` und `ghcr.io/<owner>/stockify-market-data`. Prüfe vor öffentlichem Self-Hosting die Sichtbarkeit aller drei Pakete. Für eine andere Organisation oder einen Fork setze `STOCKIFY_REGISTRY` auf den zugehörigen Namespace.

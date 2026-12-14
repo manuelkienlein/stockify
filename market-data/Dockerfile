@@ -11,6 +11,7 @@ RUN apk add --no-cache ca-certificates && addgroup -S market && adduser -S -G ma
     && mkdir -p /data/archive && chown market:market /data/archive
 WORKDIR /app
 COPY --from=build /market-data /usr/local/bin/market-data
+COPY config.yaml instruments.csv ./
 USER market
 EXPOSE 8080
 ENTRYPOINT ["market-data"]

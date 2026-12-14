@@ -11,6 +11,7 @@ type Instrument struct {
 	ID   int64  `json:"id"`
 	ISIN string `json:"isin"`
 	Name string `json:"name"`
+	Kind string `json:"kind"`
 }
 
 type Listing struct {
@@ -20,6 +21,18 @@ type Listing struct {
 	Symbol       string `json:"symbol"`
 	Exchange     string `json:"exchange"`
 	Currency     string `json:"currency"`
+}
+
+// Subscription identifies an instrument, its listing and the external feed.
+type Subscription struct {
+	ISIN           string `json:"isin"`
+	Name           string `json:"name"`
+	Kind           string `json:"kind"`
+	Symbol         string `json:"symbol"`
+	Exchange       string `json:"mic"`
+	Currency       string `json:"currency"`
+	Provider       string `json:"provider"`
+	ProviderSymbol string `yaml:"provider_symbol" json:"provider_symbol"`
 }
 
 type Feed struct {
@@ -52,6 +65,7 @@ type Quote struct {
 }
 
 type Filter struct {
+	Currency          string
 	ISIN              string
 	ListingID, FeedID int64
 	From, To          string
@@ -73,6 +87,9 @@ func Date(s string) (time.Time, error) {
 }
 
 func (f Filter) Validate() error {
+	if f.Currency != "" && !ValidForeignCurrency(f.Currency) {
+		return errors.New("invalid quote currency")
+	}
 	if f.ISIN != "" && !ValidISIN(f.ISIN) {
 		return errors.New("invalid ISIN")
 	}
@@ -93,3 +110,17 @@ var (
 	ErrDailyLimit = errors.New("EODHD daily limit reached")
 	ErrBlocked    = errors.New("EODHD has paused requests")
 )
+
+// Rate is the number of quote currency units for one unit of the base.
+type Rate struct {
+	Base    string    `json:"base"`
+	Quote   string    `json:"quote"`
+	Date    string    `json:"date"`
+	Rate    string    `json:"rate"`
+	Source  string    `json:"source"`
+	Updated time.Time `json:"updatedAt"`
+}
+
+var currencyCode = regexp.MustCompile("^[A-Z]{3}$")
+
+func ValidForeignCurrency(code string) bool { return code != "EUR" && currencyCode.MatchString(code) }

@@ -32,9 +32,6 @@ type Request struct {
 // Sync is called with the database's writer lock held. Process older attempts
 // first so a daily quota smaller than the watchlist rotates fairly.
 func (c Collector) Sync(ctx context.Context, req Request) error {
-	if _, err := c.Store.ExecContext(ctx, "UPDATE sync_run SET status='failed',finished_at=now(),error_message='interrupted' WHERE status='running'"); err != nil {
-		return err
-	}
 	feeds, err := c.Store.Feeds(ctx, req.Symbol)
 	if err != nil {
 		return err

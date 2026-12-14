@@ -8,7 +8,7 @@ providers:
     enabled: true
     daily_limit: 20
     requests_per_minute: 20
-    timeout: 15s
+    timeout: 30s
 
 sync:
   prices:
@@ -18,6 +18,14 @@ sync:
     overlap_days: 14
     concurrency: 2
 
+  fx:
+    enabled: true
+    cron: "15 16 * * 1-5"
+    currencies: [USD, GBP, CHF]
+    initial_history_days: 365
+    overlap_days: 14
+    timeout: 45s
+
 archive:
   enabled: false
   storage: filesystem
@@ -25,18 +33,4 @@ archive:
   format: csv.gz
   raw: false
 
-instruments:
-  - isin: US0378331005
-    name: Apple Inc.
-    symbol: AAPL
-    exchange: XNAS
-    currency: USD
-    provider: eodhd
-    provider_symbol: AAPL.US
-  - isin: US5949181045
-    name: Microsoft Corporation
-    symbol: MSFT
-    exchange: XNAS
-    currency: USD
-    provider: eodhd
-    provider_symbol: MSFT.US
+instruments_file: instruments.csv

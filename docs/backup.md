@@ -14,6 +14,17 @@ Die Wiederherstellungsprobe legt eine neue Datenbank an, lädt den Dump transakt
 
 Ab V19 prüft die Wiederherstellungsprobe auch die Stückzahl gebuchter Splits und den Ausschluss zukünftiger Wechselkurse. Mit `STOCKIFY_NATIVE_PG=1` verwenden Sicherung und Wiederherstellung lokale PostgreSQL-Programme und die üblichen PG-Verbindungsvariablen. Für die Sicherung ist `PGDATABASE` erforderlich. Das Restore-Ziel muss ein neuer Name mit dem Präfix `stockify_restore_` sein.
 
+## Market Data sichern
+
+Im gemeinsamen Compose-Stack liegen `stockify` und `marketdata` im selben Volume. Das Stockify-Skript sichert ausschließlich die Datenbank von Core. Für Market Data erstelle zusätzlich einen eigenen Dump.
+
+```sh
+mkdir -p backups
+docker compose exec -T db pg_dump -U stockify -d marketdata -Fc > "backups/marketdata-$(date +%Y%m%d_%H%M%S).dump"
+```
+
+Sichere auch die verwendeten Konfigurationsdateien, die Zugangsdaten und bei aktiviertem Archiv das Volume `market_data_archive` oder die S3-Objekte. Die Wiederherstellungsprobe für Core setzt dessen Tabellenschema voraus. Prüfe den Market-Data-Dump separat in einer leeren Testdatenbank. Eigentümer neuer Datenbanken ist beim Self-Hosting `marketdata` und in der Entwicklung `stockify`.
+
 ## Eine Wiederherstellung übernehmen
 
 Unterbrich vor dem Umstieg die Schreibzugriffe und sichere den aktuellen Stand. Prüfe, ob die eingesetzte Core-Version zur Sicherung passt. Trage in der Compose-Konfiguration für Core bei `STOCKIFY_JDBC_URL` den Namen der erfolgreich geprüften Datenbank anstelle von `stockify` ein. Verwende denselben Namen bei `POSTGRES_DB` für den Dienst `db`, damit spätere Backups und der Healthcheck auf die richtige Datenbank zugreifen. Behalte das bestehende Volume und die Zugangsdaten bei.

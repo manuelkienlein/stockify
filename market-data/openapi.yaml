@@ -1,8 +1,11 @@
 openapi: 3.0.3
 info:
   title: Market Data
-  version: 1.0.0
-  description: Local end-of-day prices. All amounts and volumes are exact decimal strings.
+  version: 1.1.0
+  description: Local end-of-day prices and ECB reference rates. All amounts and volumes are exact decimal strings.
+servers:
+  - url: http://127.0.0.1:8081
+    description: Local Market Data service
 security:
   - bearer: []
 paths:
@@ -144,6 +147,55 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {description: Export exceeds file size limit}
+  /api/v1/fx-rates:
+    get:
+      operationId: listRates
+      parameters:
+        - $ref: '#/components/parameters/Currency'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200': {$ref: '#/components/responses/Rates'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/exports/market-data.zip:
+    get:
+      operationId: downloadMarketData
+      parameters:
+        - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/Currency'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+      responses:
+        '200':
+          description: Stockify ZIP containing instruments.csv, prices.csv and fx_rates.csv under stockify-data/. One instrument per ISIN, including active instruments without prices unless a time filter applies. ISIN filters instruments and prices. Currency filters FX only.
+          content:
+            application/zip:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {description: Export exceeds file size limit}
+  /api/v1/exports/fx-rates.csv:
+    get:
+      operationId: downloadRates
+      parameters:
+        - $ref: '#/components/parameters/Currency'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+      responses:
+        '200':
+          description: Stockify FX CSV with EUR per foreign currency unit
+          content:
+            text/csv:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {description: Export exceeds file size limit}
 components:
   securitySchemes:
     bearer: {type: http, scheme: bearer}
@@ -157,6 +209,11 @@ components:
       name: isin
       in: query
       schema: {type: string, pattern: '^[A-Z]{2}[A-Z0-9]{9}[0-9]$'}
+    Currency:
+      name: currency
+      in: query
+      description: Quote currency, excluding EUR
+      schema: {type: string, pattern: '^[A-Z]{3}$'}
     From:
       name: from
       in: query
@@ -188,16 +245,24 @@ components:
           schema:
             type: array
             items: {$ref: '#/components/schemas/Quote'}
+    Rates:
+      description: ECB rates ordered by quote currency and date
+      content:
+        application/json:
+          schema:
+            type: array
+            items: {$ref: '#/components/schemas/Rate'}
     BadRequest: {description: Invalid parameter}
     Unauthorized: {description: Missing or invalid API key}
   schemas:
     Instrument:
       type: object
-      required: [id, isin, name]
+      required: [id, isin, name, kind]
       properties:
         id: {type: integer, format: int64}
         isin: {type: string}
         name: {type: string}
+        kind: {type: string, enum: [STOCK, ETF, BOND_ETF, FUND, ETC, CRYPTO]}
     Listing:
       type: object
       required: [id, instrumentId, isin, symbol, exchange, currency]
@@ -225,4 +290,17 @@ components:
         close: {type: string}
         adjustedClose: {type: string}
         volume: {type: string}
+        updatedAt: {type: string, format: date-time}
+    Rate:
+      type: object
+      required: [base, quote, date, rate, source, updatedAt]
+      properties:
+        base: {type: string, enum: [EUR]}
+        quote: {type: string, example: USD}
+        date: {type: string, format: date}
+        rate:
+          type: string
+          description: Units of quote currency per 1 EUR, as published by the ECB
+          example: '1.25'
+        source: {type: string, enum: [ECB]}
         updatedAt: {type: string, format: date-time}

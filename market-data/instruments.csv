@@ -1,0 +1,3 @@
+isin,name,kind,symbol,exchange,currency,provider,provider_symbol
+US0378331005,Apple Inc.,STOCK,AAPL,XNAS,USD,eodhd,AAPL.US
+US0231351067,Amazon.com Inc.,STOCK,AMZN,XNAS,USD,eodhd,AMZN.US

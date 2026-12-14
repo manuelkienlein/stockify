@@ -27,13 +27,13 @@ jobs:
         with:
           name: stockify-images
       - run: docker load -i images.tar.gz
-      - name: Publish tested Core and Web images
+      - name: Publish tested Core, Web and Market Data images
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for tag in "$VERSION" latest; do
-            for service in core web; do
+            for service in core web market-data; do
               image="$REGISTRY/stockify-$service:$tag"
               docker tag "stockify-$service:dev" "$image"
               docker push "$image"

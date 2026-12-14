@@ -4,8 +4,8 @@ Compose liest die lokale `.env` neben [compose.yaml](../compose.yaml). Verwende 
 
 | Variable | Standard | Bedeutung |
 | --- | --- | --- |
-| `STOCKIFY_DB_PASSWORD` | erforderlich | Passwort für Core und PostgreSQL. PostgreSQL setzt es beim Erstellen des Volumes. |
-| `STOCKIFY_VERSION` | `latest` | Gemeinsames Image-Tag für Web und Core. Für kontrollierte Updates eine feste Version wählen. |
+| `STOCKIFY_DB_PASSWORD` | erforderlich | Passwort für Core und PostgreSQL, mit `compose.dev.yaml` auch für Market Data. PostgreSQL setzt es beim Erstellen des Volumes. |
+| `STOCKIFY_VERSION` | `latest` | Gemeinsames Image-Tag für Web, Core und Market Data. Für kontrollierte Updates eine feste Version wählen. |
 | `STOCKIFY_REGISTRY` | `ghcr.io/manuelkienlein` | Registry mit Namespace, ohne abschließenden Schrägstrich |
 | `STOCKIFY_WEB_PORT` | `3000` | Webzugriff auf dem Host über 127.0.0.1 |
 | `STOCKIFY_API_PORT` | `8080` | Direkter Core-Zugriff in der Entwicklung |
@@ -19,4 +19,24 @@ Compose liest die lokale `.env` neben [compose.yaml](../compose.yaml). Verwende 
 | `STOCKIFY_MARKET_SYNC_CRON` | `0 30 22 * * ?` | Kursabgleich täglich um 22:30 UTC. `off` deaktiviert ihn. |
 | `STOCKIFY_MARKET_SEC_REPORT_CRON` | `off` | Optionaler Zeitplan für SEC-Berichte in UTC |
 
-Web erreicht Core intern über `NUXT_BACKEND_BASE=http://core:8080`. Core verwendet `STOCKIFY_JDBC_URL=jdbc:postgresql://db:5432/stockify` und `STOCKIFY_DB_USER=stockify`. Diese internen Adressen sind unabhängig von den veröffentlichten Ports. Nur Core erhält die Anbieterzugänge. Symbole, Handelswährungen, SEC-CIK und aktive Feeds verwaltest du im [Instrumentenkatalog](usage.md#gemeinsamer-instrumentenkatalog).
+Web erreicht Core intern über `NUXT_BACKEND_BASE=http://core:8080`. Core verwendet `STOCKIFY_JDBC_URL=jdbc:postgresql://db:5432/stockify` und `STOCKIFY_DB_USER=stockify`. Diese internen Adressen sind unabhängig von den veröffentlichten Ports. Nur Core erhält die `STOCKIFY_MARKET_*`-Werte. Symbole, Handelswährungen, SEC-CIK und aktive Feeds verwaltest du im [Instrumentenkatalog](usage.md#gemeinsamer-instrumentenkatalog).
+
+## Market Data
+
+Für das [optionale Profil](installation.md#market-data-aktivieren) gilt die `.env` im Hauptverzeichnis. Der [eigenständige Betrieb](../market-data/README.md#eigenständiger-betrieb) verwendet eine separate `market-data/.env` und einen eigenen PostgreSQL-Container.
+
+| Variable | Standard | Bedeutung |
+| --- | --- | --- |
+| `COMPOSE_PROFILES` | leer | Mit `market-data` startet der Dienst bei `docker compose up` mit. |
+| `MARKET_DATA_DB_PASSWORD` | nur beim Self-Hosting erforderlich | Passwort der Rolle `marketdata`. Muss sich von `STOCKIFY_DB_PASSWORD` unterscheiden. Die Entwicklungsdatei verwendet immer den Zugang von Core. |
+| `MARKET_DATA_API_KEY` | bei Aktivierung erforderlich | Bearer-Token für die Lese-API und den ZIP-Download |
+| `MARKET_DATA_PORT` | `8081` | Hostport auf 127.0.0.1 |
+| `MARKET_DATA_EODHD_API_TOKEN` | `demo` | Für weitere Symbole eigenen Anbieterschlüssel verwenden. |
+| `MARKET_DATA_LOG_LEVEL` | `info` | Protokollstufe des Go-Dienstes |
+| `MARKET_DATA_CONFIG_FILE` | `./market-data/config.yaml` | Hostdatei für Zeitpläne, Anbieter und Archiv |
+| `MARKET_DATA_INSTRUMENTS_FILE` | `./market-data/instruments.csv` | Hostdatei für Notierungen, im Container immer `instruments.csv` |
+| `MARKET_DATA_AWS_ACCESS_KEY_ID`, `MARKET_DATA_AWS_SECRET_ACCESS_KEY`, `MARKET_DATA_AWS_SESSION_TOKEN` | leer | Optionale Zugangsdaten für das S3-Archiv |
+
+Die beiden Dateien werden schreibgeschützt eingebunden. Für private Anpassungen kannst du Kopien unter `private/` ablegen und die beiden Dateipfade in der `.env` setzen. Behalte in der YAML-Datei `instruments_file: instruments.csv` bei. Erstelle den Container nach Änderungen mit `docker compose --profile market-data up -d --force-recreate --no-deps market-data` neu, wenn die Datenbank bereits eingerichtet ist.
+
+Core und Market Data planen Abrufe unabhängig voneinander und zählen ihre Anfragen getrennt. Wenn nur Market Data Kurse abrufen soll, deaktiviere den Kursabgleich in Core mit `STOCKIFY_MARKET_SYNC_CRON=off`.

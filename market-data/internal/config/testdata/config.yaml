@@ -1,0 +1,7 @@
+# Load the mounted CSV in Docker smoke tests without contacting any provider.
+instruments_file: instruments.csv
+sync:
+  prices:
+    enabled: false
+  fx:
+    enabled: false

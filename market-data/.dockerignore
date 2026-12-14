@@ -3,3 +3,6 @@
 !go.sum
 !cmd/
 !internal/
+
+!config.yaml
+!instruments.csv

@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -45,11 +47,14 @@ func New(store Store, key string) http.Handler {
 	api.HandleFunc("GET /api/v1/instruments", h.catalog)
 	api.HandleFunc("GET /api/v1/instruments/{id}", h.catalog)
 	api.HandleFunc("GET /api/v1/listings", h.catalog)
-	api.HandleFunc("GET /api/v1/listings/{id}/prices", h.prices)
-	api.HandleFunc("GET /api/v1/listings/{id}/prices/latest", h.prices)
-	api.HandleFunc("GET /api/v1/prices", h.prices)
-	api.HandleFunc("GET /api/v1/exports/prices.zip", h.prices)
-	api.HandleFunc("GET /api/v1/exports/prices.csv", h.prices)
+	api.HandleFunc("GET /api/v1/listings/{id}/prices", h.marketData)
+	api.HandleFunc("GET /api/v1/listings/{id}/prices/latest", h.marketData)
+	api.HandleFunc("GET /api/v1/prices", h.marketData)
+	api.HandleFunc("GET /api/v1/fx-rates", h.marketData)
+	api.HandleFunc("GET /api/v1/exports/fx-rates.csv", h.marketData)
+	api.HandleFunc("GET /api/v1/exports/market-data.zip", h.marketData)
+	api.HandleFunc("GET /api/v1/exports/prices.zip", h.marketData)
+	api.HandleFunc("GET /api/v1/exports/prices.csv", h.marketData)
 	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if key == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+key)) != 1 {
@@ -126,7 +131,12 @@ func filter(r *http.Request, file bool) (market.Filter, error) {
 	if err != nil {
 		return market.Filter{}, err
 	}
-	f := market.Filter{ListingID: id, ISIN: q.Get("isin"), From: q.Get("from"), To: q.Get("to"), Latest: strings.HasSuffix(r.URL.Path, "/latest")}
+	fx := strings.HasPrefix(path.Base(r.URL.Path), "fx-rates")
+	combined := path.Base(r.URL.Path) == "market-data.zip"
+	if !combined && (fx && q.Has("isin") || !fx && q.Has("currency")) {
+		return market.Filter{}, errors.New("invalid filter for this dataset")
+	}
+	f := market.Filter{Currency: q.Get("currency"), ListingID: id, ISIN: q.Get("isin"), From: q.Get("from"), To: q.Get("to"), Latest: strings.HasSuffix(r.URL.Path, "/latest")}
 	if t := q.Get("updatedSince"); t != "" {
 		since, err := time.Parse(time.RFC3339, t)
 		if err != nil {
@@ -154,7 +164,7 @@ func filter(r *http.Request, file bool) (market.Filter, error) {
 			return f, fmt.Errorf("duplicate query parameter %s", name)
 		}
 		switch name {
-		case "isin", "from", "to", "updatedSince":
+		case "isin", "currency", "from", "to", "updatedSince":
 		case "limit", "offset":
 			if file || f.Latest {
 				return f, errors.New("pagination is only available for price lists")
@@ -166,7 +176,7 @@ func filter(r *http.Request, file bool) (market.Filter, error) {
 	return f, f.Validate()
 }
 
-func (h handler) prices(w http.ResponseWriter, r *http.Request) {
+func (h handler) marketData(w http.ResponseWriter, r *http.Request) {
 	file := strings.Contains(r.URL.Path, "/exports/")
 	f, err := filter(r, file)
 	if err != nil {
@@ -174,11 +184,17 @@ func (h handler) prices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if file {
-		format := "zip"
-		if strings.HasSuffix(r.URL.Path, ".csv") {
-			format = "csv"
+		h.download(w, r, f, path.Base(r.URL.Path))
+		return
+	}
+	if r.URL.Path == "/api/v1/fx-rates" {
+		rows := []market.Rate{}
+		err = h.store.Rates(r.Context(), f, func(row market.Rate) error { rows = append(rows, row); return nil })
+		if err != nil {
+			fail(w, err)
+			return
 		}
-		h.download(w, r, f, format)
+		jsonResponse(w, rows)
 		return
 	}
 	rows := []market.Quote{}
@@ -199,7 +215,7 @@ func (h handler) prices(w http.ResponseWriter, r *http.Request) {
 }
 
 // Stage to disk so failed exports cannot be mistaken for successful downloads.
-func (h handler) download(w http.ResponseWriter, r *http.Request, f market.Filter, format string) {
+func (h handler) download(w http.ResponseWriter, r *http.Request, f market.Filter, filename string) {
 	tmp, err := os.CreateTemp("", "market-export-*")
 	if err != nil {
 		fail(w, err)
@@ -207,7 +223,7 @@ func (h handler) download(w http.ResponseWriter, r *http.Request, f market.Filte
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
-	if err := export.Write(r.Context(), tmp, h.store, f, format); err != nil {
+	if err := export.Write(r.Context(), tmp, h.store, f, filename); err != nil {
 		if errors.Is(err, export.ErrSize) {
 			http.Error(w, err.Error(), 422)
 		} else {
@@ -215,12 +231,17 @@ func (h handler) download(w http.ResponseWriter, r *http.Request, f market.Filte
 		}
 		return
 	}
-	filename := "prices." + format
 	w.Header().Set("Content-Disposition", "attachment; filename="+filename)
-	if format == "zip" {
+	if path.Ext(filename) == ".zip" {
 		w.Header().Set("Content-Type", "application/zip")
 	} else {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	}
-	http.ServeContent(w, r, filename, time.Time{}, tmp)
+	info, err := tmp.Stat()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	// Read the exact, completed section even on systems without sendfile support.
+	http.ServeContent(w, r, filename, time.Time{}, io.NewSectionReader(tmp, 0, info.Size()))
 }

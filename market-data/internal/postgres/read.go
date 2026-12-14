@@ -9,7 +9,7 @@ import (
 )
 
 func (s *Store) Instruments(ctx context.Context, isin string, id int64) ([]market.Instrument, error) {
-	rows, err := s.QueryContext(ctx, "SELECT id,isin,name FROM instrument WHERE ($1='' OR isin=$1) AND ($2::bigint=0 OR id=$2) ORDER BY id", isin, id)
+	rows, err := s.QueryContext(ctx, "SELECT id,isin,name,kind FROM instrument WHERE ($1='' OR isin=$1) AND ($2::bigint=0 OR id=$2) ORDER BY id", isin, id)
 	if err != nil {
 		return nil, err
 	}
@@ -17,7 +17,7 @@ func (s *Store) Instruments(ctx context.Context, isin string, id int64) ([]marke
 	items := []market.Instrument{}
 	for rows.Next() {
 		var i market.Instrument
-		if err := rows.Scan(&i.ID, &i.ISIN, &i.Name); err != nil {
+		if err := rows.Scan(&i.ID, &i.ISIN, &i.Name, &i.Kind); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -45,6 +45,37 @@ func (s *Store) Listings(ctx context.Context, isin string) ([]market.Listing, er
 	return items, rows.Err()
 }
 
+const priceWindow = `
+ p.trading_date>=coalesce(nullif($4,'')::date,'-infinity'::date)
+ AND p.trading_date<=coalesce(nullif($5,'')::date,'infinity'::date)
+ AND ($6::timestamptz IS NULL OR p.updated_at >= $6)`
+
+// Catalog returns one representative listing per ISIN. A full export also
+// includes active instruments that have not received their first price yet.
+func (s *Store) Catalog(ctx context.Context, f market.Filter, visit func(market.Subscription) error) error {
+	rows, err := s.QueryContext(ctx, `
+ SELECT DISTINCT ON (i.isin) i.isin,i.name,i.kind,l.symbol,l.currency
+ FROM instrument i JOIN listing l ON l.instrument_id=i.id JOIN price_feed f ON f.listing_id=l.id
+ WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
+ AND ((f.enabled AND $4='' AND $5='' AND $6::timestamptz IS NULL)
+      OR EXISTS (SELECT FROM daily_price p WHERE p.feed_id=f.id AND `+priceWindow+`))
+ ORDER BY i.isin,f.enabled DESC,l.id`, f.ISIN, f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item market.Subscription
+		if err := rows.Scan(&item.ISIN, &item.Name, &item.Kind, &item.Symbol, &item.Currency); err != nil {
+			return err
+		}
+		if err := visit(item); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 // Quotes reads one consistent result set without buffering a full export in RAM.
 func (s *Store) Quotes(ctx context.Context, f market.Filter, visit func(market.Quote) error) error {
 	query := `
@@ -54,9 +85,7 @@ func (s *Store) Quotes(ctx context.Context, f market.Filter, visit func(market.Q
  FROM daily_price p JOIN price_feed f ON p.feed_id=f.id
  JOIN listing l ON f.listing_id=l.id JOIN instrument i ON l.instrument_id=i.id
  WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
- AND p.trading_date>=coalesce(nullif($4,'')::date,'-infinity'::date)
- AND p.trading_date<=coalesce(nullif($5,'')::date,'infinity'::date)
- AND ($6::timestamptz IS NULL OR p.updated_at >= $6)`
+ AND ` + priceWindow
 	if f.Latest {
 		query += " ORDER BY p.trading_date DESC,f.enabled DESC,f.id"
 		f.Limit = 1

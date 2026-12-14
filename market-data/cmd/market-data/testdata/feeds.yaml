@@ -1,0 +1,15 @@
+scheduler:
+  timezone: UTC
+sync:
+  prices:
+    cron: "30 22 * * *"
+    concurrency: 2
+  fx:
+    enabled: true
+    currencies: [USD, GBP, CHF]
+archive:
+  enabled: false
+  storage: filesystem
+instruments:
+  - {isin: US0378331005, name: Apple, symbol: AAPL, exchange: XNAS, currency: USD, provider: eodhd, provider_symbol: AAPL.US}
+  - {isin: US0231351067, name: Amazon, symbol: AMZN, exchange: XNAS, currency: USD, provider: eodhd, provider_symbol: AMZN.US}

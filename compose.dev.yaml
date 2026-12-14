@@ -15,3 +15,26 @@ services:
   db:
     ports:
       - "127.0.0.1:${STOCKIFY_DB_PORT:-5432}:5432"
+
+  # Local development shares the existing login, keeping both databases separate.
+  market-data-init:
+    environment:
+      MARKET_DATA_DB_PASSWORD: ""
+    command:
+      - |
+        psql -X -v ON_ERROR_STOP=1 <<'SQL'
+        SELECT pg_advisory_lock(7462291602);
+        SELECT NOT EXISTS (SELECT FROM pg_database WHERE datname = 'marketdata') AS create_db \gset
+        \if :create_db
+          CREATE DATABASE marketdata OWNER stockify;
+          REVOKE ALL ON DATABASE marketdata FROM PUBLIC;
+        \endif
+        SQL
+
+  market-data:
+    image: stockify-market-data:dev
+    build: ./market-data
+    pull_policy: build
+    environment:
+      DATABASE_URL: "host=db port=5432 dbname=marketdata user=stockify sslmode=disable"
+      PGPASSWORD: ${STOCKIFY_DB_PASSWORD:?Set STOCKIFY_DB_PASSWORD in .env}

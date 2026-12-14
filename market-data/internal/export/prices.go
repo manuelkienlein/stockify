@@ -15,6 +15,8 @@ import (
 )
 
 type Source interface {
+	Catalog(context.Context, market.Filter, func(market.Subscription) error) error
+	Rates(context.Context, market.Filter, func(market.Rate) error) error
 	Quotes(context.Context, market.Filter, func(market.Quote) error) error
 }
 
@@ -40,15 +42,61 @@ func (b *budget) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func Write(ctx context.Context, w io.Writer, db Source, f market.Filter, format string) error {
+// Write uses the requested public filename to select datasets. CSV files are
+// also used for individual archive partitions.
+func Write(ctx context.Context, w io.Writer, db Source, f market.Filter, filename string) error {
 	out := &budget{w, 512 << 20}
 	expanded := &budget{out, 4 << 30}
-	var archive *zip.Writer
-	if format == "zip" {
-		archive = zip.NewWriter(out)
-	} else if format != "csv" {
-		return errors.New("expected csv or zip")
+	switch filename {
+	case "prices.csv":
+		return writePrices(ctx, expanded, nil, db, f)
+	case "fx-rates.csv":
+		return writeRates(ctx, expanded, db, f)
+	case "prices.zip", "market-data.zip":
+		archive := zip.NewWriter(out)
+		if err := writePrices(ctx, expanded, archive, db, f); err != nil {
+			return err
+		}
+		if filename == "market-data.zip" {
+			instruments, err := archive.Create("stockify-data/instruments.csv")
+			if err != nil {
+				return err
+			}
+			expanded.w = instruments
+			if err := writeInstruments(ctx, expanded, db, f); err != nil {
+				return err
+			}
+			rates, err := archive.Create("stockify-data/fx_rates.csv")
+			if err != nil {
+				return err
+			}
+			expanded.w = rates
+			if err := writeRates(ctx, expanded, db, f); err != nil {
+				return err
+			}
+		}
+		return archive.Close()
+	default:
+		return errors.New("unsupported export filename")
 	}
+}
+
+func writeInstruments(ctx context.Context, w io.Writer, db Source, f market.Filter) error {
+	out := csv.NewWriter(w)
+	if err := out.Write([]string{"isin", "symbol", "name", "kind", "currency"}); err != nil {
+		return err
+	}
+	err := db.Catalog(ctx, f, func(i market.Subscription) error {
+		return out.Write([]string{i.ISIN, i.Symbol, i.Name, i.Kind, i.Currency})
+	})
+	if err != nil {
+		return err
+	}
+	out.Flush()
+	return out.Error()
+}
+
+func writePrices(ctx context.Context, expanded *budget, archive *zip.Writer, db Source, f market.Filter) error {
 	var csvOut *csv.Writer
 	part := 0
 	var partStart int64
@@ -91,9 +139,6 @@ func Write(ctx context.Context, w io.Writer, db Source, f market.Filter, format 
 	csvOut.Flush()
 	if err := csvOut.Error(); err != nil {
 		return err
-	}
-	if archive != nil {
-		return archive.Close()
 	}
 	return nil
 }

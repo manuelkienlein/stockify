@@ -45,6 +45,33 @@ jobs:
           cache-dependency-path: core/pom.xml
       - run: mvn -B -ntp -Pquality -f core/pom.xml verify
 
+  market-data:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: market-data
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: market-data/go.mod
+          cache-dependency-path: market-data/go.sum
+      - run: go mod verify
+      - name: Check Go formatting
+        run: |
+          files=$(gofmt -l cmd internal)
+          if [ -n "$files" ]; then
+            echo "$files"
+            exit 1
+          fi
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: go run ./cmd/market-data validate-config
+      - name: Test standalone service with PostgreSQL and ZIP exports
+        run: sh scripts/test-docker.sh
+
   contract:
     runs-on: ubuntu-latest
     steps:
@@ -57,11 +84,12 @@ jobs:
       - run: npm --prefix web run api:check
 
   integration:
-    needs: [web, core, contract]
+    needs: [web, core, contract, market-data]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       COMPOSE_FILE: compose.yaml:compose.dev.yaml
+      MARKET_DATA_CONFIG_FILE: ./market-data/internal/config/testdata/config.yaml
       STOCKIFY_MARKET_SYNC_CRON: 'off'
       STOCKIFY_SMOKE_EMAIL: ci-admin@example.test
     steps:
@@ -75,6 +103,7 @@ jobs:
         run: |
           echo "STOCKIFY_DB_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
           echo "STOCKIFY_SMOKE_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "MARKET_DATA_API_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - run: docker compose up --build --wait --wait-timeout 180
       - run: curl -fsS http://127.0.0.1:8080/q/health/ready
       - run: sh tests/integration/check-catalog-migration.sh
@@ -85,18 +114,23 @@ jobs:
         run: |
           sh scripts/backup.sh "$RUNNER_TEMP/stockify-ci.dump"
           sh scripts/restore-check.sh "$RUNNER_TEMP/stockify-ci.dump" stockify_restore_ci
-      - run: docker compose logs web core db
+      - name: Enable Market Data with the shared development login
+        run: |
+          docker compose --profile market-data up --build --wait --wait-timeout 180 market-data
+          sh tests/integration/check-market-data.sh dev
+      - run: docker compose --profile market-data logs
         if: failure()
-      - run: docker compose down -v
+      - run: docker compose --profile market-data down -v
         if: always()
       - name: Start fresh installation from just the release Compose file and tested images
         run: |
           docker tag stockify-web:dev local/stockify-web:ci
           docker tag stockify-core:dev local/stockify-core:ci
+          docker tag stockify-market-data:dev local/stockify-market-data:ci
           sh tests/integration/check-installation.sh
       - name: Save tested release images
         if: startsWith(github.ref, 'refs/tags/v')
-        run: docker save stockify-core:dev stockify-web:dev | gzip -1 > "$RUNNER_TEMP/images.tar.gz"
+        run: docker save stockify-core:dev stockify-web:dev stockify-market-data:dev | gzip -1 > "$RUNNER_TEMP/images.tar.gz"
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:

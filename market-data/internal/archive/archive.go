@@ -104,8 +104,19 @@ func (w Writer) writePartitions(ctx context.Context, since *time.Time) error {
 		key := fmt.Sprintf("prices/%s/%04d.csv.gz", part.Source, part.Year)
 		f := market.Filter{FeedID: part.FeedID, From: fmt.Sprintf("%04d-01-01", part.Year), To: fmt.Sprintf("%04d-12-31", part.Year)}
 		if err := w.put(ctx, key, func(dest io.Writer) error {
-			return export.Write(ctx, dest, w.Store, f, "csv")
+			return export.Write(ctx, dest, w.Store, f, "prices.csv")
 		}); err != nil {
+			return err
+		}
+	}
+	years, err := w.Store.RateYears(ctx, since)
+	if err != nil {
+		return err
+	}
+	for _, year := range years {
+		key := fmt.Sprintf("fx/ECB/%04d.csv.gz", year)
+		f := market.Filter{From: fmt.Sprintf("%04d-01-01", year), To: fmt.Sprintf("%04d-12-31", year)}
+		if err := w.put(ctx, key, func(dest io.Writer) error { return export.Write(ctx, dest, w.Store, f, "fx-rates.csv") }); err != nil {
 			return err
 		}
 	}
@@ -127,4 +138,9 @@ func (w Writer) put(ctx context.Context, key string, write func(io.Writer) error
 		return err
 	}
 	return w.Target.Put(ctx, key, b.Bytes())
+}
+
+func (w Writer) RawFX(ctx context.Context, data []byte) error {
+	key := "raw/ECB/" + time.Now().UTC().Format("2006/01/20060102T150405.000000000Z") + ".csv.gz"
+	return w.put(ctx, key, func(dest io.Writer) error { _, err := dest.Write(data); return err })
 }

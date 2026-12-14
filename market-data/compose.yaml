@@ -22,6 +22,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ./instruments.csv
+        target: /app/instruments.csv
+        read_only: true
+        bind:
+          create_host_path: false
       - archive:/data/archive
     ports:
       - "127.0.0.1:${MARKET_DATA_PORT:-8081}:8080"
@@ -41,7 +47,7 @@ services:
     volumes:
       - database:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U marketdata -d marketdata"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "marketdata", "-d", "marketdata"]
       interval: 5s
       timeout: 3s
       retries: 15

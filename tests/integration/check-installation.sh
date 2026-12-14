@@ -1,18 +1,24 @@
 #!/bin/sh
 # Exercise a fresh, isolated installation without source trees or development ports.
 set -eu
-unset COMPOSE_FILE COMPOSE_PROJECT_NAME
+unset COMPOSE_FILE COMPOSE_PROFILES MARKET_DATA_CONFIG_FILE MARKET_DATA_INSTRUMENTS_FILE
+unset MARKET_DATA_DB_PASSWORD MARKET_DATA_API_KEY
+root=$PWD
 tmp=$(mktemp -d)
 cp compose.yaml "$tmp/"
 cd "$tmp"
 export STOCKIFY_REGISTRY=local STOCKIFY_VERSION=ci STOCKIFY_WEB_PORT=13000
 export STOCKIFY_DB_PASSWORD=$(openssl rand -hex 24)
 export STOCKIFY_MARKET_SYNC_CRON=off
-project="stockify-install-$(openssl rand -hex 8)"
-stack() { docker compose -p "$project" -f compose.yaml "$@"; }
+export COMPOSE_PROJECT_NAME="stockify-install-$(openssl rand -hex 8)"
+stack() { docker compose -f compose.yaml "$@"; }
 cleanup() {
-  if [ "$?" -ne 0 ]; then stack logs; fi
-  stack down -v
+  if [ "$?" -ne 0 ]; then stack --profile market-data logs; fi
+  stack --profile market-data down -v
+  if [ -d market-data ]; then
+    rm -f market-data/config.yaml market-data/instruments.csv
+    rmdir market-data
+  fi
   rm compose.yaml
   rmdir "$tmp"
 }
@@ -29,3 +35,18 @@ curl -fsS "$base/backend/q/health/ready" | jq -e '.status == "UP"'
 curl -fsS "$base/backend/api/v1/registrations" -H 'X-Stockify-Request: 1' \
   -H 'Content-Type: application/json' \
   -d '{"email":"owner@example.test","password":"temporary-test-only"}' | jq -e '.role == "ADMIN"'
+
+# Enable the optional profile with just the two editable files beside Compose.
+mkdir market-data
+cp "$root/market-data/internal/config/testdata/config.yaml" market-data/config.yaml
+cp "$root/market-data/instruments.csv" market-data/instruments.csv
+export MARKET_DATA_DB_PASSWORD=$(openssl rand -hex 24)
+export MARKET_DATA_API_KEY=$(openssl rand -hex 32)
+export MARKET_DATA_PORT=18081
+stack --profile market-data config --format json | jq -e '
+  all(.services[]; has("build") | not) and
+  .services["market-data"].image == "local/stockify-market-data:ci"'
+docker run --rm --network none local/stockify-market-data:ci validate-config
+stack --profile market-data up --no-build --pull never --wait --wait-timeout 180 market-data
+sh "$root/tests/integration/check-market-data.sh"
+curl -fsS "$base/backend/q/health/ready" | jq -e '.status == "UP"'

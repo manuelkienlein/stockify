@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -20,9 +21,9 @@ import (
 	"stockify/market-data/internal/archive"
 	"stockify/market-data/internal/collector"
 	"stockify/market-data/internal/config"
+	"stockify/market-data/internal/ecb"
 	"stockify/market-data/internal/eodhd"
 	"stockify/market-data/internal/export"
-	"stockify/market-data/internal/market"
 	"stockify/market-data/internal/postgres"
 )
 
@@ -44,78 +45,32 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	command := "serve"
-	if len(args) > 0 {
-		command = args[0]
-		args = args[1:]
-	}
-	flags := flag.NewFlagSet(command, flag.ContinueOnError)
-	file := flags.String("config", "config.yaml", "YAML configuration file")
-	var filter market.Filter
-	var symbol, format, output string
-	switch command {
-	case "serve", "archive", "validate-config":
-	case "sync", "export":
-		flags.StringVar(&filter.From, "from", "", "first date (YYYY-MM-DD)")
-		flags.StringVar(&filter.To, "to", "", "last date (YYYY-MM-DD)")
-		if command == "sync" {
-			flags.StringVar(&symbol, "symbol", "", "only sync one EODHD symbol, e.g. AAPL.US")
-		} else {
-			flags.StringVar(&filter.ISIN, "isin", "", "export only this ISIN")
-			flags.StringVar(&format, "format", "zip", "zip or csv")
-			flags.StringVar(&output, "output", "", "output filename (default prices.<format>)")
-		}
-	default:
-		fmt.Fprintln(os.Stderr, "Usage: market-data [serve|sync|export|archive|validate-config] [flags]")
-		if command == "--help" || command == "-h" {
-			return nil
-		}
-		return errors.New("unknown command")
-	}
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if flags.NArg() > 0 {
-		return errors.New("unexpected arguments")
-	}
-	if err := filter.Validate(); err != nil {
-		return err
-	}
-	c, err := config.Load(*file)
+	o, err := parseArgs(args)
 	if err != nil {
 		return err
 	}
-	if command == "validate-config" {
+	c, err := config.Load(o.configFile)
+	if err != nil {
+		return err
+	}
+	if o.command == "validate-config" {
 		fmt.Println("Valid configuration")
 		return nil
 	}
-	if command == "export" {
-		if format != "csv" && format != "zip" {
-			return errors.New("expected csv or zip")
-		}
-		if output == "" {
-			output = "prices." + format
-		}
-	}
-	if command == "sync" && filter.To != "" && filter.From == "" {
-		return errors.New("sync --to requires --from")
-	}
-	if command == "sync" && filter.From > time.Now().UTC().Format(time.DateOnly) {
-		return errors.New("sync cannot start in the future")
-	}
-	if command == "archive" && !c.Archive.Enabled {
+	if o.command == "archive" && !c.Archive.Enabled {
 		return errors.New("archive is disabled")
+	}
+	selected, err := o.jobs(c)
+	if err != nil {
+		return err
 	}
 	key := strings.TrimSpace(os.Getenv("MARKET_DATA_API_KEY"))
 	token := strings.TrimSpace(os.Getenv("EODHD_API_TOKEN"))
-	schedule := c.Sync.Prices.Enabled && c.Providers.EODHD.Enabled
-	if command == "serve" && key == "" {
+	if o.command == "serve" && key == "" {
 		return errors.New("MARKET_DATA_API_KEY is required")
 	}
-	if command == "sync" || command == "serve" && schedule {
-		if !c.Providers.EODHD.Enabled || token == "" {
-			return errors.New("enable EODHD and set EODHD_API_TOKEN for synchronization")
-		}
+	if selected.prices && token == "" {
+		return errors.New("set EODHD_API_TOKEN for price synchronization")
 	}
 	initCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -124,8 +79,8 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	defer db.Close()
-	if command == "export" {
-		return export.Atomic(output, func(w io.Writer) error { return export.Write(ctx, w, db, filter, format) })
+	if o.command == "export" {
+		return export.Atomic(o.output, func(w io.Writer) error { return export.Write(ctx, w, db, o.filter, o.filename) })
 	}
 	app := application{cfg: c, store: db}
 	if c.Archive.Enabled {
@@ -139,72 +94,94 @@ func run(ctx context.Context, args []string) error {
 		}
 		app.archive = &archive.Writer{Target: target, Store: db, Destination: c.Archive.Storage + ":" + dest}
 	}
-	if command == "archive" {
+	if o.command == "archive" {
 		return db.Exclusive(ctx, func() error { return app.archive.Refresh(ctx, true) })
 	}
 	app.collector = collector.Collector{Store: db, Provider: eodhd.New(token, c.Providers.EODHD, db), Schedule: c.Sync.Prices}
+	app.fx = collector.FX{Store: db, Provider: ecb.New(c.Sync.FX.Timeout), Schedule: c.Sync.FX}
 	if c.Archive.Enabled && c.Archive.Raw {
+		app.fx.Raw = app.archive.RawFX
 		app.collector.Raw = app.archive.Raw
 	}
 	if err := db.Exclusive(ctx, func() error {
 		if err := db.Migrate(initCtx); err != nil {
 			return err
 		}
-		if err := db.Configure(initCtx, c.Instruments); err != nil {
+		if err := db.Recover(initCtx); err != nil {
 			return err
 		}
+		if o.command == "serve" || selected.prices {
+			if err := db.Configure(initCtx, c.Instruments); err != nil {
+				return err
+			}
+		}
 		cancel()
-		if command == "sync" {
-			req := collector.Request{Symbol: symbol}
-			if filter.From != "" {
-				req.From, _ = market.Date(filter.From)
-			}
-			if filter.To != "" {
-				req.To, _ = market.Date(filter.To)
-			}
-			return app.sync(ctx, req)
+		if o.command == "sync" {
+			return app.sync(ctx, selected, o.request())
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
-	if command == "sync" {
+	if o.command == "sync" {
 		return nil
 	}
-	return app.serve(ctx, key, schedule)
+	return app.serve(ctx, key, selected)
 }
 
 type application struct {
 	cfg       config.Config
 	store     *postgres.Store
 	collector collector.Collector
+	fx        collector.FX
 	archive   *archive.Writer
 }
 
-func (a application) sync(ctx context.Context, req collector.Request) error {
-	err := a.collector.Sync(ctx, req)
+func (a application) sync(ctx context.Context, selected jobs, req collector.Request) error {
+	var err error
+	if selected.fx {
+		err = a.fx.Sync(ctx, req)
+	}
+	if selected.prices {
+		err = errors.Join(err, a.collector.Sync(ctx, req))
+	}
 	if a.archive != nil {
 		err = errors.Join(err, a.archive.Refresh(ctx, false))
 	}
 	return err
 }
 
-func (a application) serve(ctx context.Context, key string, schedule bool) error {
+func (a application) serve(ctx context.Context, key string, selected jobs) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	zone, _ := time.LoadLocation(a.cfg.Scheduler.Timezone)
-	scheduler := cron.New(cron.WithLocation(zone))
-	if schedule {
-		_, err := scheduler.AddFunc(a.cfg.Sync.Prices.Cron, func() {
-			if err := a.store.Exclusive(ctx, func() error { return a.sync(ctx, collector.Request{}) }); err != nil {
+	scheduler := cron.New(cron.WithLocation(zone), cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger)))
+	// If both jobs share a minute, let the second one run once the first completes.
+	var writer sync.Mutex
+	add := func(spec string, job jobs) error {
+		_, err := scheduler.AddFunc(spec, func() {
+			writer.Lock()
+			defer writer.Unlock()
+			if ctx.Err() != nil {
+				return
+			}
+			if err := a.store.Exclusive(ctx, func() error { return a.sync(ctx, job, collector.Request{}) }); err != nil {
 				slog.Error("scheduled sync", "error", err)
 			}
 		})
-		if err != nil {
+		return err
+	}
+	if selected.prices {
+		if err := add(a.cfg.Sync.Prices.Cron, jobs{prices: true}); err != nil {
 			return err
 		}
-		scheduler.Start()
 	}
+	if selected.fx {
+		if err := add(a.cfg.Sync.FX.Cron, jobs{fx: true}); err != nil {
+			return err
+		}
+	}
+	scheduler.Start()
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", a.cfg.Server.Port),
 		Handler:           api.New(a.store, key),
@@ -215,7 +192,7 @@ func (a application) serve(ctx context.Context, key string, schedule bool) error
 	}
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServe() }()
-	slog.Info("market-data started", "address", server.Addr, "scheduler", schedule)
+	slog.Info("market-data started", "address", server.Addr, "prices", selected.prices, "fx", selected.fx)
 	var err error
 	select {
 	case <-ctx.Done():

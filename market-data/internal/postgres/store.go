@@ -14,7 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
-	"stockify/market-data/internal/config"
+
 	"stockify/market-data/internal/market"
 )
 
@@ -82,35 +82,62 @@ func (s *Store) Exclusive(ctx context.Context, fn func() error) error {
 
 // Reconcile the entire configured set atomically. A provider ticker must never
 // silently move to a new listing and take its historical prices along.
-func (s *Store) Configure(ctx context.Context, items []config.Instrument) error {
+func (s *Store) Configure(ctx context.Context, items []market.Subscription) error {
 	tx, err := s.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "UPDATE price_feed SET enabled=false WHERE enabled"); err != nil {
+	// Stage once per configuration so the number of round trips stays constant
+	// for large lists. Avoid rewriting unchanged listings or toggling every feed.
+	if items == nil {
+		items = []market.Subscription{}
+	}
+	data, err := json.Marshal(items)
+	if err != nil {
 		return err
 	}
-	for _, i := range items {
-		var id int64
-		err = tx.QueryRowContext(ctx, `
-   WITH asset AS (
-    INSERT INTO instrument(isin,name) VALUES($1,$2)
-    ON CONFLICT(isin) DO UPDATE SET name=excluded.name RETURNING id
-   ), venue AS (
-    INSERT INTO listing(instrument_id,symbol,exchange_mic,currency) SELECT id,$3,$4,$5 FROM asset
-    ON CONFLICT(instrument_id,exchange_mic,symbol,currency) DO UPDATE SET symbol=excluded.symbol RETURNING id
-   )
-   INSERT INTO price_feed(listing_id,provider,provider_symbol) SELECT id,'EODHD',$6 FROM venue
-   ON CONFLICT(provider,provider_symbol) DO UPDATE SET enabled=true
-   WHERE price_feed.listing_id=excluded.listing_id RETURNING id`,
-			i.ISIN, i.Name, i.Symbol, i.Exchange, i.Currency, i.ProviderSymbol).Scan(&id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("provider symbol %s is already bound to another listing", i.ProviderSymbol)
-		}
-		if err != nil {
-			return err
-		}
+	_, err = tx.ExecContext(ctx, `
+ CREATE TEMP TABLE requested_feeds ON COMMIT DROP AS
+ SELECT isin,name,kind,symbol,mic,currency,upper(provider) AS provider,provider_symbol
+ FROM jsonb_to_recordset($1::jsonb) AS t(isin text,name text,kind text,symbol text,mic text,currency text,provider text,provider_symbol text)`, string(data))
+	if err != nil {
+		return err
+	}
+	var conflict string
+	err = tx.QueryRowContext(ctx, `
+ SELECT r.provider_symbol FROM requested_feeds r JOIN price_feed f USING(provider,provider_symbol)
+ JOIN listing l ON l.id=f.listing_id JOIN instrument i ON i.id=l.instrument_id
+ WHERE (i.isin,l.symbol,l.exchange_mic,l.currency)<>(r.isin,r.symbol,r.mic,r.currency) LIMIT 1`).Scan(&conflict)
+	if err == nil {
+		return fmt.Errorf("provider symbol %s is already bound to another listing", conflict)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
+ INSERT INTO instrument(isin,name,kind)
+ SELECT DISTINCT r.isin,r.name,r.kind FROM requested_feeds r LEFT JOIN instrument i USING(isin)
+ WHERE (i.name,i.kind) IS DISTINCT FROM (r.name,r.kind)
+ ON CONFLICT(isin) DO UPDATE SET name=excluded.name,kind=excluded.kind;
+
+ INSERT INTO listing(instrument_id,symbol,exchange_mic,currency)
+ SELECT i.id,r.symbol,r.mic,r.currency FROM requested_feeds r JOIN instrument i USING(isin)
+ LEFT JOIN listing l ON (l.instrument_id,l.symbol,l.exchange_mic,l.currency)=(i.id,r.symbol,r.mic,r.currency)
+ WHERE l.id IS NULL;
+
+ INSERT INTO price_feed(listing_id,provider,provider_symbol)
+ SELECT l.id,r.provider,r.provider_symbol FROM requested_feeds r JOIN instrument i USING(isin)
+ JOIN listing l ON (l.instrument_id,l.symbol,l.exchange_mic,l.currency)=(i.id,r.symbol,r.mic,r.currency)
+ LEFT JOIN price_feed f ON (f.provider,f.provider_symbol)=(r.provider,r.provider_symbol)
+ WHERE f.id IS NULL;
+
+ UPDATE price_feed f SET enabled=NOT f.enabled
+ WHERE f.enabled IS DISTINCT FROM EXISTS (
+   SELECT 1 FROM requested_feeds r WHERE (r.provider,r.provider_symbol)=(f.provider,f.provider_symbol)
+ );`)
+	if err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -180,4 +207,17 @@ func (s *Store) Save(ctx context.Context, feedID int64, prices []market.Price) (
 	}
 	n, err := res.RowsAffected()
 	return int(n), err
+}
+
+func (s *Store) StartFX(ctx context.Context) (int64, error) {
+	var run int64
+	err := s.QueryRowContext(ctx, "INSERT INTO sync_run(dataset,status) VALUES('fx','running') RETURNING id").Scan(&run)
+	return run, err
+}
+
+// Called with the writer lock held. All remaining running jobs belong to a
+// previous process that exited before recording the result.
+func (s *Store) Recover(ctx context.Context) error {
+	_, err := s.ExecContext(ctx, "UPDATE sync_run SET status='failed',finished_at=now(),error_message='interrupted' WHERE status='running'")
+	return err
 }

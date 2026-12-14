@@ -1,6 +1,6 @@
 # Installation und Updates
 
-Stockify verwendet drei Linux-Container. Web liefert die Oberfläche aus und leitet API-Anfragen an Core weiter. Core verwaltet die Daten in PostgreSQL 17. Docker Compose legt dafür das benannte Volume `stockify_data` an. Der tatsächliche Volume-Name enthält auch den Compose-Projektnamen.
+Stockify verwendet standardmäßig drei Linux-Container. Web liefert die Oberfläche aus und leitet API-Anfragen an Core weiter. Core verwaltet die Daten in PostgreSQL 17. Docker Compose legt dafür das benannte Volume `stockify_data` an. Der tatsächliche Volume-Name enthält auch den Compose-Projektnamen.
 
 ## Neue Installation
 
@@ -22,6 +22,25 @@ docker compose ps
 
 Nur der Web-Port ist über die Loopback-Adresse des Hosts erreichbar. Für einen entfernten Server kannst du zunächst einen SSH-Tunnel verwenden, etwa `ssh -L 3000:127.0.0.1:3000 nutzer@server`. Bei einem Reverse Proxy auf dem Host leite die gesamte Domain an den Web-Port weiter. Richte HTTPS, sichere Cookies und den korrekten Ursprung ein. Die Registrierung weiterer Benutzer ist offen. Beschränke den Zugang für eine private Instanz auch am Proxy.
 
+## Market Data aktivieren
+
+Das optionale Profil startet [Market Data](../market-data/README.md) mit einer eigenen Datenbank auf dem PostgreSQL-Server von Stockify. Beim Self-Hosting erhält der Dienst einen eigenen Benutzer. In der [lokalen Entwicklung](development.md#lokaler-stack) verwenden beide Dienste den Benutzer `stockify` und sein Passwort.
+
+1. Bei einer Installation mit veröffentlichten Images lege neben `compose.yaml` einen Ordner `market-data/` an. Kopiere [config.yaml](../market-data/config.yaml) und [instruments.csv](../market-data/instruments.csv) aus derselben Version hinein. Im Quellcode sind beide Dateien bereits enthalten.
+2. Setze in der **.env im Hauptverzeichnis** den Wert `MARKET_DATA_API_KEY` und beim Self-Hosting zusätzlich `MARKET_DATA_DB_PASSWORD`. Erzeuge für jeden Wert ein eigenes Geheimnis mit `openssl rand -hex 32`. Behalte `STOCKIFY_DB_PASSWORD` bei.
+3. Ergänze `COMPOSE_PROFILES=market-data`, wenn das Profil bei allen Compose-Aufrufen aktiv sein soll. Alternativ gib es wie unten beim Aufruf an.
+
+```sh
+docker compose --profile market-data up --wait
+curl -fsS http://127.0.0.1:8081/health/ready
+```
+
+Beim Self-Hosting prüft `market-data-init` die Rolle und die Datenbank `marketdata`, legt fehlende Einträge an und beendet sich. Das funktioniert auch bei einem vorhandenen Stockify-Volume. Ein vorhandenes Passwort bleibt erhalten. Der Go-Dienst erhält nur seine eigenen Zugangsdaten. Die bestehende PostgreSQL-Administratorrolle `stockify` hat weiterhin Zugriff auf den gesamten Server.
+
+Die [Zeitpläne](configuration.md#market-data) laufen unabhängig von Core. Für eine sofortige Abfrage verwende `docker compose --profile market-data exec market-data market-data sync`. Der Datenaustausch mit Stockify erfolgt über den [manuellen ZIP-Import](../market-data/README.md#manueller-import-in-stockify).
+
+Zum Abschalten stoppe den Dienst mit `docker compose --profile market-data stop market-data` und entferne bei Bedarf `COMPOSE_PROFILES` aus der `.env`. Beide Datenbanken bleiben erhalten. Sichere sie [getrennt](backup.md#market-data-sichern).
+
 ## Umstieg von frontend und backend auf web und core
 
 Führe vor dem Wechsel eine [Sicherung](backup.md) durch. Verwende denselben Projektordner oder denselben Compose-Projektnamen wie bisher, damit Compose weiter dasselbe Volume einbindet. Der Dienst `db`, der Benutzer, der Datenbankname und der Volume-Schlüssel bleiben gleich.
@@ -35,8 +54,8 @@ Der Webpfad `/backend/api/v1` bleibt erhalten. Direkte Zugriffe über die Ports 
 ## Updates
 
 1. Plane eine Schreibpause ein und erstelle eine [geprüfte Sicherung](backup.md). Notiere die bisherige Version.
-2. Übernimm Änderungen der Compose-Datei und der [Konfigurationsvorlage](../.env.example) aus dem neuen Release. Setze beide Images über `STOCKIFY_VERSION` auf dieselbe Version.
-3. Führe `docker compose pull` und `docker compose up --wait` aus. Flyway migriert beim Start von Core automatisch das Schema.
+2. Übernimm Änderungen der Compose-Datei und der [Konfigurationsvorlage](../.env.example) aus dem neuen Release. Setze über `STOCKIFY_VERSION` die gemeinsame Version der Images. Erhalte eigene Änderungen an der Instrumentenliste und der YAML-Konfiguration.
+3. Führe `docker compose pull` und `docker compose up --wait` mit den gewünschten Profilen aus. Core und Market Data migrieren beim Start jeweils ihre eigene Datenbank.
 4. Prüfe Status, Anmeldung und Depot. Nach einem Schemawechsel erfordert eine Rückkehr gegebenenfalls die passende Sicherung und die dazugehörige Anwendungsversion.
 
-Mit `docker compose down` stoppst du die Installation und behältst das Volume. `docker compose down -v` löscht auch die Datenbank.
+Mit `docker compose down` stoppst du die Installation und behältst das Volume. Bei aktivem Profil verwenden beide Datenbanken dasselbe Volume. **`docker compose down -v` löscht damit auch beide Datenbanken.**

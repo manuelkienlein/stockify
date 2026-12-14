@@ -73,7 +73,7 @@ func isolated(t *testing.T) *postgres.Store {
 func TestIntegration(t *testing.T) {
 	db := isolated(t)
 	ctx := t.Context()
-	cfg, err := config.Load("../../config.example.yaml")
+	cfg, err := config.Load("testdata/feeds.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestIntegration(t *testing.T) {
 	}
 	wrong := cfg.Instruments[0]
 	wrong.Exchange = "XTST"
-	if err := db.Configure(ctx, []config.Instrument{wrong}); err == nil {
+	if err := db.Configure(ctx, []market.Subscription{wrong}); err == nil {
 		t.Fatal("provider symbol moved between listings")
 	}
 	feeds, err := db.Feeds(ctx, "")
@@ -102,7 +102,7 @@ func TestIntegration(t *testing.T) {
 		if provider.calls == 2 {
 			provider.close = "94.25"
 		}
-		if err := app.sync(ctx, req); err != nil {
+		if err := app.sync(ctx, jobs{prices: true}, req); err != nil {
 			t.Fatal(err)
 		}
 		var changed int
@@ -121,6 +121,29 @@ func TestIntegration(t *testing.T) {
 	err = db.Quotes(ctx, market.Filter{ISIN: "US0378331005", From: "2026-01-02", To: "2026-01-02"}, func(q market.Quote) error { rows = append(rows, q); return nil })
 	if err != nil || len(rows) != 1 || rows[0].Close != "94.25" || rows[0].Volume != "0" || rows[0].AdjustedClose != "92.75" {
 		t.Fatal(rows, err)
+	}
+	// Historical prices still need an instrument after its feed was disabled.
+	since := rows[0].Updated.Add(time.Second)
+	for _, tc := range []struct {
+		filter market.Filter
+		want   int
+	}{
+		{market.Filter{}, 1},
+		{market.Filter{From: "2026-01-02", To: "2026-01-02"}, 1},
+		{market.Filter{To: "2026-01-01"}, 0},
+		{market.Filter{UpdatedSince: &since}, 0},
+	} {
+		count := 0
+		err := db.Catalog(ctx, tc.filter, func(i market.Subscription) error {
+			count++
+			if i.ISIN != rows[0].ISIN || i.Kind != "STOCK" || i.Symbol != "AAPL" || i.Currency != "USD" {
+				t.Error(i)
+			}
+			return nil
+		})
+		if err != nil || count != tc.want {
+			t.Error(tc.filter, count, err)
+		}
 	}
 	file, err := os.Open(filepath.Join(dir, "prices", "EODHD.AAPL.US", "2026.csv.gz"))
 	if err != nil {
@@ -165,7 +188,7 @@ func (failedArchive) Put(context.Context, string, []byte) error { return errors.
 func TestArchiveRetryAndQuotaRotation(t *testing.T) {
 	db := isolated(t)
 	ctx := t.Context()
-	cfg, err := config.Load("../../config.example.yaml")
+	cfg, err := config.Load("testdata/feeds.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,5 +236,105 @@ func TestArchiveRetryAndQuotaRotation(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "prices", "EODHD.AAPL.US", "2026.csv.gz")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type fakeFX struct{ rate string }
+
+func (p *fakeFX) Rates(_ context.Context, _ []string, from, to time.Time) ([]market.Rate, []byte, error) {
+	return []market.Rate{{Date: "2026-01-02", Base: "EUR", Quote: "USD", Rate: p.rate, Source: "ECB"}}, nil, nil
+}
+
+func TestFXIntegration(t *testing.T) {
+	db := isolated(t)
+	ctx := t.Context()
+	provider := &fakeFX{rate: "1.25"}
+	dir := t.TempDir()
+	target, err := archive.Open(ctx, config.Archive{Storage: "filesystem", Path: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := application{store: db, fx: collector.FX{Store: db, Provider: provider, Schedule: config.FXSchedule{Currencies: []string{"USD"}, InitialDays: 365}}, archive: &archive.Writer{Target: target, Store: db}}
+	day, _ := market.Date("2026-01-02")
+	req := collector.Request{From: day, To: day}
+	for n, want := range []int{1, 0, 1} {
+		if n == 2 {
+			provider.rate = "1.5"
+		}
+		if err := app.sync(ctx, jobs{fx: true}, req); err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err := db.QueryRow("SELECT rows_written FROM sync_run WHERE dataset='fx' AND status='ok' AND feed_id IS NULL ORDER BY id DESC LIMIT 1").Scan(&count); err != nil || count != want {
+			t.Fatal(count, err)
+		}
+	}
+	last, err := db.LastRates(ctx)
+	if err != nil || !last["USD"].Equal(day) {
+		t.Fatal(last, err)
+	}
+	file, err := os.Open(filepath.Join(dir, "fx", "ECB", "2026.csv.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	rdr, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rdr.Close()
+	b, err := io.ReadAll(rdr)
+	if err != nil || !strings.Contains(string(b), "USD,2026-01-02,0.666666666666666667,ECB") {
+		t.Fatal(string(b), err)
+	}
+	id, err := db.StartFX(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := db.QueryRow("SELECT status FROM sync_run WHERE id=$1", id).Scan(&status); err != nil || status != "failed" {
+		t.Error(status, err)
+	}
+}
+
+func TestConfigurationReconciliation(t *testing.T) {
+	db := isolated(t)
+	ctx := t.Context()
+	cfg, err := config.Load("testdata/feeds.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := cfg.Instruments[0]
+	extra.Exchange, extra.Currency, extra.Symbol, extra.ProviderSymbol = "XETR", "EUR", "APC", "APC.XETRA"
+	items := append(cfg.Instruments, extra)
+	for _, subset := range [][]market.Subscription{items, items, items[:1], items, nil, items} {
+		if err := db.Configure(ctx, subset); err != nil {
+			t.Fatal(err)
+		}
+		active, err := db.Feeds(ctx, "")
+		if err != nil || len(active) != len(subset) {
+			t.Fatal(active, err)
+		}
+	}
+	listings, err := db.Listings(ctx, items[0].ISIN)
+	if err != nil || len(listings) != 2 || listings[0].InstrumentID != listings[1].InstrumentID {
+		t.Fatal(listings, err)
+	}
+	// A new instrument can be exported before the first sync. Its listings must
+	// not produce duplicate ISINs in the master data file.
+	items[0].Kind, items[2].Kind = "ETF", "ETF"
+	if err := db.Configure(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	var catalog []market.Subscription
+	err = db.Catalog(ctx, market.Filter{ISIN: items[0].ISIN}, func(i market.Subscription) error {
+		catalog = append(catalog, i)
+		return nil
+	})
+	if err != nil || len(catalog) != 1 || catalog[0].ISIN != items[0].ISIN || catalog[0].Kind != "ETF" || catalog[0].Symbol != listings[0].Symbol || catalog[0].Currency != listings[0].Currency {
+		t.Fatal(catalog, err)
 	}
 }

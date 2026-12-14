@@ -1,0 +1,17 @@
+# Use with docker compose -f compose.yaml -f compose.dev.yaml up --build
+services:
+  web:
+    image: stockify-web:dev
+    build: ./web
+    pull_policy: build
+
+  core:
+    image: stockify-core:dev
+    build: ./core
+    pull_policy: build
+    ports:
+      - "127.0.0.1:${STOCKIFY_API_PORT:-8080}:8080"
+
+  db:
+    ports:
+      - "127.0.0.1:${STOCKIFY_DB_PORT:-5432}:5432"

@@ -1,0 +1,111 @@
+# Lokal entwickeln
+
+Verwende Docker Compose v2, Node.js 24 LTS ab 24.15 sowie für lokale Core-Builds JDK 25 und Maven. Lege im Hauptverzeichnis eine `.env` nach [.env.example](../.env.example) mit `STOCKIFY_DB_PASSWORD` an. Behalte das Passwort eines bestehenden Volumes bei. Hinweise für frühere Installationen stehen unter [Umstieg](installation.md#umstieg-von-frontend-und-backend-auf-web-und-core).
+
+## Lokaler Stack
+
+Die Entwicklungsdatei ergänzt die [Release-Konfiguration](../compose.yaml) um lokale Build-Kontexte und Ports. Beide Images tragen das lokale Tag `dev`. Du brauchst keinen Zugriff auf die Stockify-Registry.
+
+```sh
+docker compose -f compose.yaml -f compose.dev.yaml up --build --wait
+docker compose -f compose.yaml -f compose.dev.yaml down
+```
+
+Für die Webentwicklung mit Hot Reload starte nur PostgreSQL und Core. Falls Web bereits im Container läuft, gib den Port zuerst mit `docker compose -f compose.yaml -f compose.dev.yaml stop web` frei.
+
+```sh
+docker compose -f compose.yaml -f compose.dev.yaml up --build --wait db core
+cd web
+npm ci
+npm --prefix web run dev
+```
+
+Bei geändertem API-Port setze `NUXT_BACKEND_BASE` für den Nuxt-Prozess. Für die separate Core-Entwicklung starte nur `db` und führe in `core/` den Befehl `mvn quarkus:dev` mit der passenden Umgebungsvariable `STOCKIFY_DB_PASSWORD` aus. Bei abweichendem Datenbankport setze auch `STOCKIFY_JDBC_URL`. Die Compose-Datei `.env` im Hauptverzeichnis ist keine Shell-Konfiguration für lokal gestartete Programme.
+
+## Prüfungen
+
+Die Befehle in dieser Tabelle laufen im Hauptverzeichnis nach `npm --prefix web ci`.
+
+| Prüfung | Befehl |
+| --- | --- |
+| ESLint und Vue-Regeln | `npm --prefix web run lint` |
+| Prettier prüfen oder anwenden | `npm --prefix web run format:check` oder `npm --prefix web run format` |
+| Frontend-Tests | `npm --prefix web test` |
+| TypeScript und Vue | `npm --prefix web run typecheck` |
+| Produktionsbuild der Weboberfläche | `npm --prefix web run build` |
+| Backend-Tests und Build (JDK 25 und Maven) | `mvn -Pquality -f core/pom.xml verify` |
+| Generierten API-Client prüfen | `npm --prefix web run api:check` |
+
+Die GitHub-Prüfungen bauen zusätzlich den Compose-Stack und testen unter anderem die Verbindung von der Weboberfläche zur API, den Katalogaustausch und die Wiederherstellung einer Datenbanksicherung. [CI-Workflow](../.github/workflows/ci.yml)
+
+ESLint und Prettier sind Entwicklungsabhängigkeiten von Web. Die optional integrierte ESLint-Prüfung von Vite ist deaktiviert. Die Versionsvorgabe für `vite-plugin-checker` in [package.json](../web/package.json) lässt den eigenständigen ESLint-Lauf mit dem Vue- und TypeScript-Parser zu.
+
+## Browser-URLs
+
+Nuxt erzeugt die Seiten aus `web/app/pages`. Verwende englische, kleingeschriebene Pfade mit Bindestrichen für mehrteilige Namen. Die Beschriftungen in der Oberfläche bleiben deutsch. Für Links und Navigation stehen die Pfade in [page-paths.ts](../web/app/shared/utils/page-paths.ts). Übergib Instrumenten-IDs unkodiert an die dortigen Funktionen.
+
+| Bereich | Browserpfade |
+| --- | --- |
+| Übersicht und Anmeldung | `/`, `/login`, `/register` |
+| Depot | `/portfolio/positions`, `/portfolio/transactions`, `/portfolio/taxes` |
+| Auswertungen | `/analytics/performance`, `/analytics/annual-reports`, `/analytics/annual-reports/2025` |
+| Research und Watchlist | `/research`, `/research/:id`, `/watchlist` |
+| Persönliche Einstellungen | `/settings/account`, `/settings/api-keys` |
+| Benutzer und Instrumente | `/admin/users`, `/admin/instruments`, `/admin/instruments/new`, `/admin/instruments/:id/edit` |
+| Datenverwaltung | `/admin/import-export`, `/admin/market-data`, `/admin/data-sync`, `/admin/instrument-mappings` |
+
+Auf der Transaktionsseite öffnen `?action=new` und `?action=import` den jeweiligen Dialog. Beim Schließen entfällt nur der Aktionsparameter. Die [Bereichseinstiege](../web/app/router.options.ts) führen zur jeweiligen Standardseite. Die [Navigationstests](../web/tests/page-paths.test.ts) prüfen Links und Weiterleitungen. Die Zugriffsprüfung gilt für die Zielseite.
+
+## API-Vertrag ändern
+
+Für eine neue Funktion zuerst den [OpenAPI-Vertrag](../core/src/main/resources/META-INF/openapi.json) ändern. Quarkus liefert ihn direkt unter `/q/openapi` aus. Der [Generator](../web/scripts/generate-api.mjs) liest dieselbe Datei und funktioniert ohne laufendes Backend und ohne Maven-Build.
+
+1. Methode, Ressourcenpfad und eindeutige `operationId` festlegen. Parameter, Medientypen, Statuscodes, Antworten, `security` und die benötigte Rolle dokumentieren. Mit `required` die Anwesenheit eines Feldes und mit dem JSON-Typ `null` seine möglichen Werte beschreiben.
+2. `npm --prefix web run api:generate` ausführen. Die [generierten Operationen und Typen](../web/app/shared/api/generated/stockify.ts) mit dem Vertrag einchecken. Nuxt verwendet `createApiClient` aus [http.ts](../web/app/shared/api/http.ts), etwa `api('listPrices', { path: { instrumentId }, query: { limit: 50 } })`.
+3. Quarkus-Ressource und Fachlogik implementieren. Neue Ressourcen sind ohne `@TokenAccess` auf Sitzungen beschränkt. Für private Depots den Pfadparameter `portfolioId` verwenden. `ApiAccess` prüft darüber die Eigentümerschaft. Bei Admin-Funktionen zusätzlich `account.requireAdmin()` aufrufen.
+4. Bei Änderungen die Nuxt-Aufrufer, HTTP-Tests und die [API-Dokumentation](api.md) gemeinsam aktualisieren. In der aktuellen v1 gibt es keine veralteten Routen. Die Vertragstests prüfen auch die vollständigen CRUD-Operationen der verwalteten Ressourcen.
+
+```bash
+npm --prefix web run api:check
+npm --prefix web run typecheck
+npm --prefix web test
+mvn -Pquality -f core/pom.xml clean verify
+```
+
+[ApiContractTest](../core/src/test/java/de/stockify/ApiContractTest.java) gleicht die kompilierten Ressourcen und Java-Datenklassen mit den dokumentierten Operationen ab. Die HTTP-Prüfungen im [Smoke-Test](../tests/integration/check-api.mjs) kontrollieren den veröffentlichten Vertrag, Berechtigungen, Fehlerformat und ausgewählte Statuscodes in einer isolierten Datenbank. [Beispiele für externe Clients](api.md)
+
+## Modulgrenzen
+
+Stockify bleibt ein modularer Monolith. Die Java-Pakete unter [de.stockify](../core/src/main/java/de/stockify/) trennen Buchungen und Importe (`ledger`), Depotbewertung und Berichte (`portfolio`), Katalog, Kurse, Unternehmensdaten, Synchronisation, Watchlist und Katalogaustausch. [ModuleDependenciesTest](../core/src/test/java/de/stockify/ModuleDependenciesTest.java) prüft Paketabhängigkeiten und direkte JDBC-Zugriffe in REST-Ressourcen. Das Maven-Profil `quality` ergänzt die Prüfung von Leerzeichen und Dateiende mit Spotless.
+
+Im Frontend bleiben die Routen unter `web/app/pages`. Fachliche Komponenten, Composables und Datenzugriffe stehen in `web/app/features`. Nuxt registriert die Komponentenverzeichnisse in [nuxt.config.ts](../web/nuxt.config.ts). Neue Feature-Verzeichnisse mit Komponenten dort ergänzen. Gemeinsame Infrastruktur und Datenmodelle liegen unter `web/app/shared`.
+
+## Daten laden und aktualisieren
+
+Die Übersicht lädt die Depotbewertung, Buchungssummen, die letzten vier Buchungen, die Watchlist und nur benötigte Instrumente. Nach einer Buchung aktualisiert sie die Depotdaten und lädt fehlende Instrumente nach. Eine Änderung der Watchlist wird erst nach Bestätigung durch das Backend lokal übernommen. Beim Abmelden oder Kontowechsel werden Depot- und Katalogdaten verworfen.
+
+Das Transaktionsbuch lädt zehn Zeilen je Seite. Der CSV-Export läuft in ursprünglicher Buchungsreihenfolge über alle Seiten derselben Filterauswahl. Steuern lädt die Buchungen des gewählten Jahres, die Detailansicht die des gewählten Instruments. Die globale Suche fragt bis zu sieben Vorschläge ab. Für den Katalogvergleich, die Watchlist-Auswahl und die Zuordnung beim Import steht ein separat geladener Katalog zur Verfügung.
+
+## Integrationstests
+
+Die Unit-Tests benötigen Java 25 und Maven. Verwende für den API-Test eine separate Docker-Testdatenbank und synthetische Anmeldedaten.
+
+```bash
+mvn -f core/pom.xml verify
+sh tests/integration/check-catalog-migration.sh
+export STOCKIFY_SMOKE_EMAIL=ci-admin@example.test STOCKIFY_SMOKE_PASSWORD=stockify-smoke-password
+node tests/integration/smoke-test.mjs
+python3 tests/integration/check-catalog-exchange.py
+```
+
+Für einen direkten Lauf ohne Docker kann `STOCKIFY_TEST_DB=stockify_test_migration` auf eine bereits angelegte isolierte PostgreSQL-Datenbank zeigen. Der Migrationstest baut darin ein eigenes Schema mit befüllten Altversionen auf und rollt die Transaktion zurück. Die HTTP-Tests akzeptieren `STOCKIFY_API_URL` für einen lokalen Quarkus-Server, etwa `http://127.0.0.1:18086`. Dafür eine eigene leere Testdatenbank mit `STOCKIFY_JDBC_URL` konfigurieren. Die HTTP-Tests ändern auch gemeinsame Katalogdaten.
+
+Der [Wiederaufnahmetest](../tests/integration/check-sync-recovery.sh) benötigt ein laufendes Backend und dieselbe isolierte `STOCKIFY_TEST_DB`. Er legt einen unterbrochenen Testlauf an und prüft, dass der Worker nur die offenen Instrumente bearbeitet. Die Test-IDs haben keine Zuordnung und lösen keine Anbieteranfragen aus. Der Lauf bleibt für den anschließenden API-Test in der Testdatenbank.
+
+Der [Verwaltungstest](../tests/integration/check-administration.mjs) prüft Nutzer- und Katalogpflege, abgewiesene Löschungen und den Widerruf von Zugängen. Der API-Test vergleicht den veröffentlichten OpenAPI-Vertrag mit der Projektdatei und prüft Ausstellung, Berechtigungen und Widerruf von Tokens. Er legt separate Depots mit synthetischen Testbuchungen an und ruft `check-market-events.mjs` für Fremdwährungsabrechnung, Stichtagsbewertung, Splitkonkurrenz, Reverse Splits und Brokerduplikate auf. Der enthaltene GitHub-Actions-Workflow führt Frontend- und Backend-Prüfungen, Docker-Smoke-Test und Wiederherstellungsprobe in einer temporären Umgebung aus.
+
+Der [Installationstest](../tests/integration/check-installation.sh) startet in der CI ein separates Compose-Projekt mit einem frischen Volume und den lokal als `local/stockify-web:ci` und `local/stockify-core:ci` markierten Images. Er prüft die Portfreigaben, Weboberfläche, Bereitschaft und erste Registrierung und entfernt nur sein eigenes Testprojekt.
+
+## Release
+
+Ein Git-Tag im Format `v1.2.3` startet den [Release-Workflow](../.github/workflows/release.yml). Nach den [CI-Prüfungen](../.github/workflows/ci.yml) überträgt er die getesteten Linux-Images für AMD64 unter der Versionsnummer und `latest` nach `ghcr.io/<owner>/stockify-core` und `ghcr.io/<owner>/stockify-web`. Prüfe vor öffentlichem Self-Hosting die Sichtbarkeit beider Pakete. Für eine andere Organisation oder einen Fork setze `STOCKIFY_REGISTRY` auf den zugehörigen Namespace.

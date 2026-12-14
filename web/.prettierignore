@@ -1,0 +1,4 @@
+app/shared/api/generated/
+package-lock.json
+.nuxt/
+.output/

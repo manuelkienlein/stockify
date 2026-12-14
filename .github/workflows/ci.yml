@@ -2,15 +2,19 @@ name: Stockify checks
 
 on:
   push:
+    branches: ['**']
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  checks:
+  web:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
     steps:
       - uses: actions/checkout@v6
         with:
@@ -19,45 +23,84 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            tools/quality/package-lock.json
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
           cache: maven
-          cache-dependency-path: backend/pom.xml
-      - run: npm ci
-      - run: npm run quality:install
-      - run: npm run lint
-      - run: npm run format:check
-      - run: mvn -B -ntp -Pquality -f backend/pom.xml verify
-      - run: npm run api:check
-      - run: npm test
-      - run: npm run typecheck
-      - run: npm run build
-      - name: Configure isolated test accounts
+          cache-dependency-path: core/pom.xml
+      - run: mvn -B -ntp -Pquality -f core/pom.xml verify
+
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm --prefix web run api:check
+
+  integration:
+    needs: [web, core, contract]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      COMPOSE_FILE: compose.yaml:compose.dev.yaml
+      STOCKIFY_MARKET_SYNC_CRON: 'off'
+      STOCKIFY_SMOKE_EMAIL: ci-admin@example.test
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Configure disposable database and test account
         run: |
-          {
-            printf 'STOCKIFY_SMOKE_EMAIL=ci-admin@example.test\n'
-            printf 'STOCKIFY_SMOKE_PASSWORD=%s\n' "$(openssl rand -hex 24)"
-          } >> "$GITHUB_ENV"
+          echo "STOCKIFY_DB_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "STOCKIFY_SMOKE_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
       - run: docker compose up --build --wait --wait-timeout 180
-      - run: curl -fsS --retry 20 --retry-connrefused --retry-delay 2 http://127.0.0.1:8080/q/health/ready
-      - name: Check the web interface and its API connection
+      - run: curl -fsS http://127.0.0.1:8080/q/health/ready
+      - run: sh tests/integration/check-catalog-migration.sh
+      - run: sh tests/integration/check-sync-recovery.sh
+      - run: node tests/integration/smoke-test.mjs
+      - run: python3 tests/integration/check-catalog-exchange.py
+      - name: Verify backup and restore
         run: |
-          curl -fsS http://127.0.0.1:3000/ -o "$RUNNER_TEMP/stockify.html"
-          grep -q 'id="__nuxt"' "$RUNNER_TEMP/stockify.html"
-          curl -fsS http://127.0.0.1:3000/backend/q/health/ready | jq -e '.status == "UP"'
-      - run: sh backend/scripts/check-catalog-migration.sh
-      - run: sh backend/scripts/check-sync-recovery.sh
-      - run: node backend/scripts/smoke-test.mjs
-      - run: python3 backend/scripts/check-catalog-exchange.py
-      - run: |
-          sh backend/scripts/backup.sh "$RUNNER_TEMP/stockify-ci.dump"
-          sh backend/scripts/restore-check.sh "$RUNNER_TEMP/stockify-ci.dump" stockify_restore_ci
-      - run: docker compose logs frontend backend db
+          sh scripts/backup.sh "$RUNNER_TEMP/stockify-ci.dump"
+          sh scripts/restore-check.sh "$RUNNER_TEMP/stockify-ci.dump" stockify_restore_ci
+      - run: docker compose logs web core db
         if: failure()
       - run: docker compose down -v
         if: always()
+      - name: Start fresh installation from just the release Compose file and tested images
+        run: |
+          docker tag stockify-web:dev local/stockify-web:ci
+          docker tag stockify-core:dev local/stockify-core:ci
+          sh tests/integration/check-installation.sh
+      - name: Save tested release images
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: docker save stockify-core:dev stockify-web:dev | gzip -1 > "$RUNNER_TEMP/images.tar.gz"
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: stockify-images
+          path: ${{ runner.temp }}/images.tar.gz
+          compression-level: 0
+          retention-days: 1

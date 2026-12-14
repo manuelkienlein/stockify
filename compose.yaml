@@ -1,15 +1,15 @@
 services:
-  frontend:
-    build: .
+  web:
+    image: ${STOCKIFY_REGISTRY:-ghcr.io/manuelkienlein}/stockify-web:${STOCKIFY_VERSION:-latest}
     environment:
-      NUXT_BACKEND_BASE: http://backend:8080
+      NUXT_BACKEND_BASE: http://core:8080
     depends_on:
-      - backend
+      - core
     ports:
       - "127.0.0.1:${STOCKIFY_WEB_PORT:-3000}:3000"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/backend/q/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
-      interval: 30s
+      interval: 10s
       start_period: 60s
       timeout: 5s
       retries: 5
@@ -20,11 +20,9 @@ services:
     environment:
       POSTGRES_DB: stockify
       POSTGRES_USER: stockify
-      POSTGRES_PASSWORD: ${STOCKIFY_DB_PASSWORD:-stockify-local}
+      POSTGRES_PASSWORD: ${STOCKIFY_DB_PASSWORD:?Set STOCKIFY_DB_PASSWORD in .env}
     volumes:
       - stockify_data:/var/lib/postgresql/data
-    ports:
-      - "127.0.0.1:${STOCKIFY_DB_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U stockify -d stockify"]
       interval: 3s
@@ -32,8 +30,8 @@ services:
       retries: 20
     restart: unless-stopped
 
-  backend:
-    build: ./backend
+  core:
+    image: ${STOCKIFY_REGISTRY:-ghcr.io/manuelkienlein}/stockify-core:${STOCKIFY_VERSION:-latest}
     depends_on:
       db:
         condition: service_healthy
@@ -41,7 +39,7 @@ services:
       STOCKIFY_HTTP_HOST: 0.0.0.0
       STOCKIFY_JDBC_URL: jdbc:postgresql://db:5432/stockify
       STOCKIFY_DB_USER: stockify
-      STOCKIFY_DB_PASSWORD: ${STOCKIFY_DB_PASSWORD:-stockify-local}
+      STOCKIFY_DB_PASSWORD: ${STOCKIFY_DB_PASSWORD:?Set STOCKIFY_DB_PASSWORD in .env}
       STOCKIFY_CORS_ORIGINS: ${STOCKIFY_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://[::1]:3000}
       STOCKIFY_MARKET_EODHD_API_TOKEN: ${STOCKIFY_MARKET_EODHD_API_TOKEN:-}
       STOCKIFY_MARKET_EODHD_DAILY_CALLS: ${STOCKIFY_MARKET_EODHD_DAILY_CALLS:-20}
@@ -50,8 +48,6 @@ services:
       STOCKIFY_MARKET_SEC_CONTACT: ${STOCKIFY_MARKET_SEC_CONTACT:-}
       STOCKIFY_MARKET_SYNC_CRON: ${STOCKIFY_MARKET_SYNC_CRON:-0 30 22 * * ?}
       STOCKIFY_AUTH_SECURE_COOKIE: ${STOCKIFY_AUTH_SECURE_COOKIE:-false}
-    ports:
-      - "127.0.0.1:${STOCKIFY_API_PORT:-8080}:8080"
     restart: unless-stopped
 
 volumes:

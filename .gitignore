@@ -1,20 +1,28 @@
+# Build output
 node_modules/
 .nuxt/
 .output/
 .data/
+/core/target/
+
+# Local tools
 .DS_Store
 .idea/
-/.stockify-git/
+
+# Credentials and private data
 .env
 .env.*
 !.env.example
-!.env.sample
-/[Pp]ublic/
-[Tt]ransaktionsexport*.csv
 *.pem
 *.key
 *.p12
 *.pfx
 *.jks
-/backend/target/
+/private/
 /backups/
+*.dump
+/[Pp]ublic/
+*.[Cc][Ss][Vv]
+!/web/public/prices.csv
+!/web/public/demo-transaktionen.csv
+!/web/tests/fixtures/trade-republic-synthetic.csv

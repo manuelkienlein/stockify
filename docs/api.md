@@ -1,16 +1,16 @@
 # Stockify an externe Systeme anbinden
 
-Die API ist lokal unter `http://127.0.0.1:8080/api/v1` erreichbar. Der [OpenAPI-Vertrag](../backend/src/main/resources/META-INF/openapi.json) enthält bereits den Präfix `/api/v1`. Wer daraus einen Client generiert, setzt als Serveradresse nur Host und Port. Bei laufendem Backend stehen [OpenAPI als JSON](http://127.0.0.1:8080/q/openapi?format=json) und [Swagger UI](http://127.0.0.1:8080/q/swagger-ui/) bereit.
+Über Web erreichst du die API unter `http://127.0.0.1:3000/backend/api/v1`. Der [OpenAPI-Vertrag](../core/src/main/resources/META-INF/openapi.json) enthält bereits den Präfix `/api/v1`. Für generierte Clients lautet die Basisadresse über Web daher `http://127.0.0.1:3000/backend`. Im [Entwicklungsbetrieb](development.md) stehen zusätzlich die direkte API unter `http://127.0.0.1:8080/api/v1`, [OpenAPI als JSON](http://127.0.0.1:8080/q/openapi?format=json) und [Swagger UI](http://127.0.0.1:8080/q/swagger-ui/) bereit.
 
 ## Ein Token ausstellen
 
-Unter **Einstellungen → API-Schlüssel** kannst du ein persönliches Token [direkt in Stockify erstellen](nutzung.md#api-schlüssel). Melde dich zur Einrichtung einmal mit einem bestehenden Konto an. Nutze außerhalb des lokalen Rechners HTTPS. Bewahre das Token im Secret Store der Integration auf und verwende für jedes System ein eigenes Token.
+Unter **Einstellungen → API-Schlüssel** kannst du ein persönliches Token [direkt in Stockify erstellen](usage.md#api-schlüssel). Melde dich zur Einrichtung einmal mit einem bestehenden Konto an. Nutze außerhalb des lokalen Rechners HTTPS. Bewahre das Token im Secret Store der Integration auf und verwende für jedes System ein eigenes Token.
 
 Das folgende Beispiel läuft mit Bash, curl und jq. Es fragt das Passwort verdeckt ab, legt ein Token mit Benutzerrechten für 30 Tage an und beendet die Anmeldesitzung. Der geheime Wert bleibt in der Shell-Variablen `token`. Die Ausgabe enthält nur die Kennung für den späteren Widerruf.
 
 ```bash
 set -euo pipefail
-api=http://127.0.0.1:8080/api/v1
+api=http://127.0.0.1:3000/backend/api/v1
 cookies=$(mktemp)
 trap 'rm -f "$cookies"' EXIT
 read -rp 'E-Mail: ' email
@@ -92,7 +92,7 @@ Die Antwort enthält die Buchung und den Header `Location`. Verwende je Buchung 
 
 Storniere eine Buchung mit `POST /portfolios/{portfolioId}/transactions/{transactionId}/cancellations`. Sende `{}` oder einen Grund mit höchstens 500 Zeichen, etwa `{"reason":"Doppelte Erfassung"}`. Bei Erfolg liefert die API `204`. Die stornierte Buchung bleibt im Journal erhalten.
 
-Für mehrere Buchungen prüft `POST /portfolios/{portfolioId}/import-previews` den normalisierten JSON-Stapel. `POST /portfolios/{portfolioId}/imports` verarbeitet denselben Stapel. Über die zurückgegebene `batchId` lässt sich mit `GET /portfolios/{portfolioId}/imports/{id}` der Status lesen. Für Marktdaten gibt es auch den [CSV- und ZIP-Austausch](../backend/README.md#katalog-zwischen-instanzen-übertragen).
+Für mehrere Buchungen prüft `POST /portfolios/{portfolioId}/import-previews` den normalisierten JSON-Stapel. `POST /portfolios/{portfolioId}/imports` verarbeitet denselben Stapel. Über die zurückgegebene `batchId` lässt sich mit `GET /portfolios/{portfolioId}/imports/{id}` der Status lesen. Für Marktdaten gibt es auch den [CSV- und ZIP-Austausch](../core/README.md#katalog-zwischen-instanzen-übertragen).
 
 ## Längere Abrufe und Fehler
 
@@ -100,7 +100,7 @@ Als Admin kannst du für ein aktiviertes Instrument mit `POST /catalog/instrumen
 
 `POST /admin/market-data/runs` startet einen Sammelabruf mit `202 Accepted`. Frage die URL aus `Location` ab, solange `state` den Wert `RUNNING` hat. Prüfe danach `outcomes` pro Instrument. Die Ergebnisse bleiben nach einem Neustart über `GET /admin/market-data/runs/{runId}` verfügbar. Eine unbekannte ID liefert `404`. Während ein Lauf aktiv ist, liefert ein weiterer Start `409`. Bei einem Abbruch setzt der Worker nach Ablauf der Reservierung am ersten offenen Instrument fort.
 
-`GET /admin/market-data/runs?limit=10` liefert die jüngsten Sammelabrufe mit Auslöser (`scheduled`), Fortschritt und Fehlerzahl. Das Limit reicht von 1 bis 100 und beträgt standardmäßig 10. Die Übersicht unter `GET /admin/market-data` enthält den aktuellen Stand. `GET /admin/metrics` liefert [Betriebsmetriken](../backend/README.md#betriebsmetriken) im Prometheus-Textformat. Alle diese Endpunkte benötigen Adminrechte.
+`GET /admin/market-data/runs?limit=10` liefert die jüngsten Sammelabrufe mit Auslöser (`scheduled`), Fortschritt und Fehlerzahl. Das Limit reicht von 1 bis 100 und beträgt standardmäßig 10. Die Übersicht unter `GET /admin/market-data` enthält den aktuellen Stand. `GET /admin/metrics` liefert [Betriebsmetriken](../core/README.md#betriebsmetriken) im Prometheus-Textformat. Alle diese Endpunkte benötigen Adminrechte.
 
 Die REST-API liefert Fehler als `application/problem+json`. Ein Beispiel für eine ungültige Seitengröße ist
 

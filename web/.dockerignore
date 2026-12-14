@@ -1,0 +1,13 @@
+**
+!package.json
+!package-lock.json
+!nuxt.config.ts
+!tsconfig.json
+!app/
+!app/**
+!server/
+!server/**
+!public/
+public/**
+!public/demo-transaktionen.csv
+!public/prices.csv

@@ -17,7 +17,6 @@ from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[2]
 MARKET = ROOT / "market-data"
-OFFLINE = Path(__file__).with_name("market-data.yaml").resolve()
 API = "/api/v1"
 
 
@@ -46,7 +45,9 @@ def isolated_stack(case, directory, **settings):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("COMPOSE_", "STOCKIFY_", "MARKET_DATA_", "AWS_", "EODHD_", "SEC_", "POSTGRES_"))}
     env.update(MARKET_DATA_API_KEY=secrets.token_hex(32), MARKET_DATA_ADMIN_KEY=secrets.token_hex(32),
-               MARKET_DATA_PORT="0", **settings)
+               MARKET_DATA_PORT="0", MARKET_DATA_PROVIDERS_EODHD_ENABLED="false",
+               MARKET_DATA_SYNC_PRICES_ENABLED="false", MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED="false",
+               MARKET_DATA_SYNC_FX_ENABLED="false", **settings)
     stack = Compose(directory, env, "--env-file", os.devnull, "-p", "stockify-test-" + secrets.token_hex(8))
     case.addClassCleanup(stack.run, "down", "-v", "--rmi", "local", "--remove-orphans")
     return stack
@@ -134,8 +135,7 @@ class MarketDataChecks:
 class Standalone(MarketDataChecks, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.stack = isolated_stack(cls, MARKET, POSTGRES_PASSWORD=secrets.token_hex(24),
-                                   MARKET_DATA_CONFIG_FILE=str(OFFLINE))
+        cls.stack = isolated_stack(cls, MARKET, POSTGRES_PASSWORD=secrets.token_hex(24))
         cls.stack.run("up", "--build", "--wait", "--wait-timeout", "180")
 
     def test_cli_preview_http_import_and_replay(self):
@@ -236,7 +236,7 @@ class Installation(StockifyChecks, unittest.TestCase):
         seed.mkdir(parents=True)
         for name in ("instruments.csv", "currencies.csv"):
             shutil.copy(MARKET / "init" / name, seed)
-        shutil.copy(OFFLINE, directory / "market-data/config.yaml")
+        shutil.copy(MARKET / "config.yaml", directory / "market-data/config.yaml")
         cls.stack.options += ("--profile", "market-data")
         cls.stack.env["STOCKIFY_MARKET_DATA_URL"] = "http://market-data:8080"
         cls.stack.env["STOCKIFY_MARKET_DATA_API_KEY"] = cls.stack.env["MARKET_DATA_API_KEY"]

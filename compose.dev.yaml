@@ -1,4 +1,5 @@
-# Use with docker compose -f compose.yaml -f compose.dev.yaml up --build
+# Local builds with host access to Core and PostgreSQL on loopback only.
+# docker compose -f compose.yaml -f compose.dev.yaml up --build --wait
 services:
   web:
     image: stockify-web:dev
@@ -16,7 +17,8 @@ services:
     ports:
       - "127.0.0.1:${STOCKIFY_DB_PORT:-5432}:5432"
 
-  # Local development shares the existing login, keeping both databases separate.
+  # Development shares the Core login across two separate databases.
+  # The profile, provider settings and file mounts come from compose.yaml.
   market-data-init:
     environment:
       MARKET_DATA_DB_PASSWORD: ""

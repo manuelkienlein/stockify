@@ -96,7 +96,11 @@ jobs:
     timeout-minutes: 25
     env:
       COMPOSE_FILE: compose.yaml:compose.dev.yaml
-      MARKET_DATA_CONFIG_FILE: ./tests/integration/market-data.yaml
+      # Keep the regular YAML and disable provider activity in integration tests.
+      MARKET_DATA_PROVIDERS_EODHD_ENABLED: 'false'
+      MARKET_DATA_SYNC_PRICES_ENABLED: 'false'
+      MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED: 'false'
+      MARKET_DATA_SYNC_FX_ENABLED: 'false'
       STOCKIFY_MARKET_SYNC_CRON: 'off'
       STOCKIFY_SMOKE_EMAIL: ci-admin@example.test
     steps:
@@ -106,6 +110,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - name: Check Compose examples and configuration
+        run: python3 tests/integration/test_configuration.py -v
       - name: Configure disposable database and test account
         run: |
           echo "STOCKIFY_DB_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"

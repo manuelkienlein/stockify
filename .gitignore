@@ -24,6 +24,7 @@ __pycache__/
 /backups/
 /market-data/archive/
 /market-data/config/
+/market-data/config.local.yaml
 /market-data/exports/
 /market-data/**/*.zip
 /market-data/**/*.gz

@@ -1,9 +1,8 @@
-// Package config reads public configuration. Secrets only come from the environment.
+// Package config loads and validates Market Data settings.
 package config
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -11,56 +10,7 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
-	"go.yaml.in/yaml/v3"
 )
-
-type Config struct {
-	Server    struct{ Port int }
-	Scheduler struct{ Timezone string }
-	Providers struct{ EODHD Provider }
-	Sync      struct {
-		Prices       Schedule
-		FX           FXSchedule
-		Fundamentals FundamentalsSchedule
-	}
-	Archive Archive
-}
-
-type FundamentalsSchedule struct {
-	Enabled      bool
-	Cron         string
-	Providers    []string
-	HistoryYears int `yaml:"history_years"`
-}
-
-type Schedule struct {
-	Enabled     bool
-	Cron        string
-	InitialDays int `yaml:"initial_history_days"`
-	Overlap     int `yaml:"overlap_days"`
-	Concurrency int
-}
-
-type FXSchedule struct {
-	Enabled     bool
-	Cron        string
-	InitialDays int `yaml:"initial_history_days"`
-	Overlap     int `yaml:"overlap_days"`
-	Timeout     time.Duration
-}
-
-type Provider struct {
-	Enabled bool
-	Daily   int `yaml:"daily_limit"`
-	Minute  int `yaml:"requests_per_minute"`
-	Timeout time.Duration
-}
-
-type Archive struct {
-	Enabled                                                 bool
-	Storage, Path, Bucket, Prefix, Region, Endpoint, Format string
-	Raw                                                     bool
-}
 
 func Load(path string) (Config, error) {
 	file, err := os.Open(path)
@@ -72,21 +22,9 @@ func Load(path string) (Config, error) {
 }
 
 func decode(r io.Reader) (Config, error) {
-	var c Config
-	c.Server.Port = 8080
-	c.Scheduler.Timezone = "UTC"
-	c.Providers.EODHD = Provider{Enabled: true, Daily: 20, Minute: 20, Timeout: 15 * time.Second}
-	c.Sync.Fundamentals = FundamentalsSchedule{Cron: "0 5 * * 0", Providers: []string{"sec"}, HistoryYears: 5}
-	c.Sync.Prices = Schedule{Enabled: true, Cron: "30 22 * * *", InitialDays: 365, Overlap: 14, Concurrency: 2}
-	c.Sync.FX = FXSchedule{Cron: "15 16 * * 1-5", InitialDays: 365, Overlap: 14, Timeout: 45 * time.Second}
-	c.Archive = Archive{Storage: "filesystem", Path: "archive", Format: "csv.gz"}
-	decoder := yaml.NewDecoder(r)
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&c); err != nil {
-		return c, fmt.Errorf("invalid YAML configuration: %w", err)
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return c, errors.New("expected exactly one YAML document")
+	c, err := readSettings(r)
+	if err != nil {
+		return Config{}, err
 	}
 	return c, c.validate()
 }

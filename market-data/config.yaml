@@ -1,40 +1,56 @@
+# Market Data | Shared by both Compose deployments.
+# Non-empty environment variables take precedence, e.g. sync.prices.enabled
+# becomes MARKET_DATA_SYNC_PRICES_ENABLED. Keep credentials in the environment.
+# For local changes, copy to config.local.yaml and set MARKET_DATA_CONFIG_FILE.
+
 server:
-  port: 8080
+  port: 8080 # Fixed inside Compose. Change MARKET_DATA_PORT on the host.
+
 scheduler:
-  timezone: UTC
+  timezone: UTC # Applies to all schedules, e.g. Europe/Berlin for local time.
 
 providers:
   eodhd:
     enabled: true
-    daily_limit: 20
-    requests_per_minute: 20
+    daily_limit: 20 # Credits per UTC day, shared by prices and fundamentals.
+    requests_per_minute: 20 # 1 to 1000 requests in a rolling 60-second window.
     timeout: 30s
 
+# Cron fields are minute, hour, day of month, month and day of week.
 sync:
   prices:
-    enabled: true
-    cron: "30 22 * * *"
-    initial_history_days: 365
-    overlap_days: 14
-    concurrency: 2
+    enabled: true # Disabling the schedule still allows manual EODHD requests.
+    cron: "30 22 * * *" # Daily at 22:30.
+    initial_history_days: 365 # First download for each series.
+    overlap_days: 14 # Revisit recent dates to pick up corrections.
+    concurrency: 2 # 1 to 16 parallel requests.
 
-  # Opt in after setting SEC_CONTACT or choosing EODHD with sufficient credits.
   fundamentals:
     enabled: false
-    cron: "0 5 * * 0"
-    providers: [sec]
-    history_years: 5
+    cron: "0 5 * * 0" # Sunday at 05:00.
+    providers: [sec] # SEC requires a contact email. EODHD requires a suitable plan.
+    history_years: 5 # 1 to 20 years.
 
   fx:
-    enabled: true
-    cron: "15 16 * * 1-5"
+    enabled: true # Enables the ECB data source for active currencies.
+    cron: "15 16 * * 1-5" # Weekdays at 16:15.
     initial_history_days: 365
     overlap_days: 14
     timeout: 45s
 
+# Archive one compressed CSV per price or exchange rate series and year.
+# For local storage, set enabled to true. Compose mounts a persistent volume.
+# For S3, set enabled to true and storage to s3, then fill in the
+# bucket and region below. Keep all credentials in the environment.
 archive:
   enabled: false
   storage: filesystem
-  path: /data/archive
+  path: /data/archive # Used only by the filesystem backend.
   format: csv.gz
-  raw: false
+  raw: false # Also store the original provider responses when enabled.
+
+  # S3 only. Use an existing bucket and its region.
+  # bucket: my-market-data
+  # region: eu-central-1
+  # prefix: stockify # Optional folder inside the bucket.
+  # endpoint: https://s3.example.com # Omit for AWS S3.

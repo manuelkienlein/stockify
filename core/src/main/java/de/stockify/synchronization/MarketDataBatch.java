@@ -48,7 +48,7 @@ class MarketDataBatch {
         return new Overview(instruments, sync.pricesEnabled(), fundamentals.secEnabled(), quota.snapshot(), jobs.latest(), pull.status());
     }
 
-    @Scheduled(identity = PRICE_SCHEDULE, cron = "${stockify.market.sync-cron:off}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    @Scheduled(identity = PRICE_SCHEDULE, cron = "${stockify.market.sync-cron}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     void schedulePrices() {
         if (pull.enabled()) {
             pull.schedule();
@@ -59,7 +59,7 @@ class MarketDataBatch {
                 .filter(item -> eligible(Mode.PRICES, item)).toList());
     }
 
-    @Scheduled(identity = SEC_SCHEDULE, cron = "${stockify.market.sec-report-cron:off}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    @Scheduled(identity = SEC_SCHEDULE, cron = "${stockify.market.sec-report-cron}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     void scheduleSecReports() {
         if (pull.enabled()) {
             pull.schedule();

@@ -14,7 +14,12 @@ export default defineNuxtConfig({
   ui: { fonts: false },
   colorMode: { preference: 'light', fallback: 'light' },
   icon: { serverBundle: { collections: ['lucide'] } },
-  runtimeConfig: { backendBase: 'http://127.0.0.1:8080', public: { apiBase: '/backend' } },
+  runtimeConfig: {
+    // NUXT_BACKEND_BASE selects the upstream server for the Nuxt proxy.
+    backendBase: 'http://127.0.0.1:8080',
+    // NUXT_PUBLIC_API_BASE is visible to the browser. Keep credentials out of public config.
+    public: { apiBase: '/backend' },
+  },
   app: {
     head: {
       title: 'Stockify – Portfolio & Research',

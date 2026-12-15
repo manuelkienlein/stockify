@@ -35,21 +35,19 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	var level slog.Level
-	if v := os.Getenv("LOG_LEVEL"); v != "" {
-		if err := level.UnmarshalText([]byte(v)); err != nil {
-			fmt.Fprintln(os.Stderr, "invalid LOG_LEVEL")
-			os.Exit(2)
-		}
+	env, err := config.LoadEnvironment()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
 	}
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
-	if err := run(ctx, os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: env.LogLevel})))
+	if err := run(ctx, os.Args[1:], env); err != nil && !errors.Is(err, flag.ErrHelp) {
 		slog.Error("market-data", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, args []string) error {
+func run(ctx context.Context, args []string, env config.Environment) error {
 	o, err := parseArgs(args)
 	if err != nil {
 		return err
@@ -80,34 +78,30 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	key := strings.TrimSpace(os.Getenv("MARKET_DATA_API_KEY"))
-	adminKey := strings.TrimSpace(os.Getenv("MARKET_DATA_ADMIN_KEY"))
-	if o.command == "serve" && adminKey != "" && adminKey == key {
+	if o.command == "serve" && env.AdminKey != "" && env.AdminKey == env.APIKey {
 		return errors.New("MARKET_DATA_ADMIN_KEY must be different from MARKET_DATA_API_KEY")
 	}
-	token := strings.TrimSpace(os.Getenv("EODHD_API_TOKEN"))
-	if o.command == "serve" && key == "" {
+	if o.command == "serve" && env.APIKey == "" {
 		return errors.New("MARKET_DATA_API_KEY is required")
 	}
 	if o.provider != "" {
 		c.Sync.Fundamentals.Providers = []string{o.provider}
 	}
-	contact := strings.TrimSpace(os.Getenv("SEC_CONTACT"))
 	useEODHD := selected.fundamentals && slices.Contains(c.Sync.Fundamentals.Providers, "eodhd")
 	if useEODHD && !c.Providers.EODHD.Enabled {
 		return errors.New("EODHD is disabled")
 	}
 	if selected.fundamentals && slices.Contains(c.Sync.Fundamentals.Providers, "sec") {
-		if _, err := sec.New(contact); err != nil {
+		if _, err := sec.New(env.SECContact); err != nil {
 			return err
 		}
 	}
-	if (selected.prices || useEODHD) && token == "" {
+	if (selected.prices || useEODHD) && env.EODHDToken == "" {
 		return errors.New("set EODHD_API_TOKEN for EODHD synchronization")
 	}
 	initCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	db, err := postgres.Open(initCtx, os.Getenv("DATABASE_URL"))
+	db, err := postgres.Open(initCtx, env.DatabaseURL)
 	if err != nil {
 		return err
 	}
@@ -134,8 +128,8 @@ func run(ctx context.Context, args []string) error {
 	if o.command == "export" {
 		return export.Atomic(o.output, func(w io.Writer) error { return export.Write(ctx, w, db, o.filter, o.filename) })
 	}
-	client := eodhd.New(token, c.Providers.EODHD, db)
-	app := application{cfg: c, store: db, eodhd: client, contact: contact, hasToken: token != ""}
+	client := eodhd.New(env.EODHDToken, c.Providers.EODHD, db)
+	app := application{cfg: c, store: db, eodhd: client, contact: env.SECContact, hasToken: env.EODHDToken != ""}
 	if c.Archive.Enabled && o.only != "fundamentals" && o.only != "catalog" {
 		target, err := archive.Open(initCtx, c.Archive)
 		if err != nil {
@@ -174,7 +168,7 @@ func run(ctx context.Context, args []string) error {
 	if o.command == "sync" {
 		return app.sync(ctx, selected, o.request())
 	}
-	return app.serve(ctx, key, adminKey, selected)
+	return app.serve(ctx, env.APIKey, env.AdminKey, selected)
 }
 
 type application struct {

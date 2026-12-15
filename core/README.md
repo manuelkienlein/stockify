@@ -6,7 +6,7 @@ Quarkus mit Java 25, PostgreSQL 17 und Flyway. Core verwaltet private Depots pro
 
 Starte PostgreSQL wie unter [Lokale Entwicklung](../docs/development.md) beschrieben. Mit einer passenden Datenbankverbindung startet `mvn quarkus:dev` aus `core/` den Entwicklungsserver. `mvn verify` baut und testet Core ohne laufenden Webserver. `docker build .` erzeugt das Image aus diesem Verzeichnis.
 
-Im Entwicklungsbetrieb erreichst du [Swagger UI](http://127.0.0.1:8080/q/swagger-ui/), [OpenAPI](http://127.0.0.1:8080/q/openapi) und [Bereitschaft](http://127.0.0.1:8080/q/health/ready) auf dem lokalen API-Port. Im normalen [Compose-Betrieb](../docs/installation.md) bleibt dieser Port intern. Hinweise zu Umgebungsvariablen stehen in der [Konfiguration](../docs/configuration.md).
+Im Entwicklungsbetrieb erreichst du [Swagger UI](http://127.0.0.1:8080/q/swagger-ui/), [OpenAPI](http://127.0.0.1:8080/q/openapi) und [Bereitschaft](http://127.0.0.1:8080/q/health/ready) auf dem lokalen API-Port. Im normalen [Compose-Betrieb](../docs/installation.md) bleibt dieser Port intern. Die [Konfiguration](../docs/configuration.md) beschreibt die Compose-Variablen. Für den [direkten Start](../docs/development.md#einzelne-dienste-ohne-compose) stehen die Standardwerte in [application.properties](src/main/resources/application.properties).
 
 ## REST-API
 
@@ -178,7 +178,7 @@ Der API-Endpunkt `GET /portfolios/{portfolioId}/stock-comparison` verwendet dies
 
 Unter **Einstellungen → Admin → Instrumentenkatalog → Unternehmensberichte** die Datenquelle wählen, **Berichte per API laden** anklicken und die angezeigten Berichte auswählen. Erst **Berichte speichern** übernimmt die Auswahl. Fehlende Anbieterwerte bleiben leer oder behalten bereits gespeicherte Werte derselben Quelle. Manuelle Berichte haben eine eigene Quelle. Die Vorschau gilt 15 Minuten.
 
-- **SEC EDGAR** liefert verfügbare Jahres- und Quartalskennzahlen der letzten fünf Jahre aus strukturierten SEC-Berichten. Setze `STOCKIFY_MARKET_SEC_CONTACT` in der lokalen `.env` auf eine Kontakt-E-Mail und starte das Backend neu. Stockify sendet diese Adresse im von der SEC verlangten `User-Agent`. Ein API-Key ist nicht erforderlich. US-ISIN und Ticker ermöglichen die automatische Zuordnung. Alternativ lässt sich die SEC-CIK eingeben. Die Vorschau zeigt den Namen des SEC-Emittenten zur Kontrolle. [SEC API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) · [SEC-Zugangsregeln](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
+- **SEC EDGAR** liefert verfügbare Jahres- und Quartalskennzahlen der letzten fünf Jahre aus strukturierten SEC-Berichten. Für den Direktabruf setze `STOCKIFY_MARKET_SEC_CONTACT` in der `.env` im Hauptverzeichnis auf eine Kontakt-E-Mail und [übernimm die Änderung](../docs/configuration.md#prüfen-und-übernehmen). Stockify sendet diese Adresse im von der SEC verlangten `User-Agent`. Ein API-Key ist nicht erforderlich. US-ISIN und Ticker ermöglichen die automatische Zuordnung. Alternativ lässt sich die SEC-CIK eingeben. Die Vorschau zeigt den Namen des SEC-Emittenten zur Kontrolle. [SEC API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) · [SEC-Zugangsregeln](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
 - **EODHD** verwendet `STOCKIFY_MARKET_EODHD_API_TOKEN` und das im Instrument gespeicherte EODHD-Symbol. Der manuelle Berichtsimport lädt Jahreszahlen ohne zusätzlichen Kursabruf. Der Token muss zum Abruf von Fundamentaldaten berechtigen. [EODHD-Fundamentaldaten](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds)
 
 SEC-Quartale folgen dem Geschäftsjahr des Emittenten. Wenn das einzelne Quartal fehlt, leitet Stockify additive Werte wie Umsatz oder Cashflow aus zusammenpassenden kumulierten Perioden ab. Gewinn je Aktie wird aus dem berichteten Zeitraum übernommen und bleibt bei fehlenden Einzelquartalswerten leer. Deutsche und andere ausländische Aktien können über SEC EDGAR weniger Berichte liefern.
@@ -211,30 +211,19 @@ Ein EODHD-Symbol genügt für den manuellen Kursabruf. Der Zeitplan wird in den 
 
 ### EODHD-Kontingent
 
-Setze die Werte passend zu deinem Tarif in der lokalen `.env` und starte das Backend mit der aktualisierten Konfiguration. Einzelabrufe, Sammelabrufe und Zeitpläne teilen ein Tagesbudget für ein EODHD-Konto pro Datenbank. Die Reservierung erfolgt vor dem HTTP-Aufruf und zählt auch bei einem Übertragungsfehler. Alle Instanzen müssen denselben Tarif verwenden. Beim Schlüsselwechsel bleibt der bisherige Tagesverbrauch erhalten.
+Passe die [Limits für den Direktabruf](../docs/configuration.md#direkte-anbieter-in-core) in der `.env` im Hauptverzeichnis an deinen Tarif an. Einzelabrufe, Sammelabrufe und Zeitpläne teilen ein Tagesbudget für ein EODHD-Konto pro Datenbank. Die Reservierung erfolgt vor dem HTTP-Aufruf und zählt auch bei einem Übertragungsfehler. Alle Instanzen müssen denselben Tarif verwenden. Beim Schlüsselwechsel bleibt der bisherige Tagesverbrauch erhalten.
 
 Flyway V33 übernimmt den Tagesverbrauch und die Sperrfrist aus `api_eodhd_quota` und entfernt die alte Tabelle. Die neue Tabelle enthält weder Schlüssel noch Tarifwerte oder einzelne Anfragezeitpunkte. Das gleitende Minutenlimit gilt pro Backend-Prozess und beginnt nach einem Neustart mit einem leeren Zeitfenster. Bei mehreren Instanzen das Minutenbudget auf die Instanzen aufteilen. V34 ergänzt Laufhistorie und Fortschritt. Beende vor dem Upgrade alte Backend-Instanzen und lasse laufende Abrufe abschließen.
 
 Andere Anwendungen mit demselben API-Konto sind in diesem Zähler nicht enthalten. Bei einer Tarifgrenze von EODHD pausiert Stockify weitere Abrufe. [EODHD-Tarifgrenzen und Kosten](https://eodhd.com/financial-apis/api-limits)
 
-| Variable | Standard | Bedeutung |
-|---|---:|---|
-| `STOCKIFY_MARKET_EODHD_DAILY_CALLS` | 20 | Credits pro UTC-Tag. Stockify reserviert 1 für Tageskurse und 10 für Berichte. |
-| `STOCKIFY_MARKET_EODHD_REQUESTS_PER_MINUTE` | 20 | HTTP-Anfragen pro Prozess im gleitenden 60-Sekunden-Fenster (1 bis 1.000). |
-
 Der Sammelabruf wartet am lokalen Minutenlimit und setzt seine Arbeit fort. Am Tageslimit endet der Lauf mit den bis dahin gespeicherten Ergebnissen. Offene Instrumente lassen sich für einen neuen Abruf auswählen. SEC EDGAR arbeitet mit einem eigenen Mindestabstand zwischen Anfragen. [SEC-Zugangsregeln](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
 
 ## Optionaler EODHD-Abgleich
 
-Hinterlege den API-Schlüssel lokal in der nicht versionierten `.env` oder stelle ihn dem Backend über die Laufzeitumgebung bereit. Der Instrumentenkatalog ist die einzige Quelle für Symbole, Handelswährungen, SEC-CIK und Feed-Aktivierung. `STOCKIFY_MARKET_SYNC_MAPPINGS` entfällt. Schon angelegte Feeds bleiben erhalten. Nur in der alten ENV-Datei vorhandene Zuordnungen müssen einmalig in den Katalog übernommen werden.
+Für den Direktbetrieb hinterlege [Anbieterzugänge](../docs/configuration.md#direkte-anbieter-in-core) und [Zeitpläne](../docs/configuration.md#zeitpläne-in-core) in der `.env` im Hauptverzeichnis oder in der Laufzeitumgebung von Core. Symbole, Handelswährungen, SEC-CIK und aktive Feeds pflegst du im Instrumentenkatalog. Übertrage noch benötigte Zuordnungen aus einer früheren `STOCKIFY_MARKET_SYNC_MAPPINGS` einmalig dorthin. Schon angelegte Feeds bleiben erhalten.
 
 Depotbuchungen bleiben in PostgreSQL. EODHD erhält die konfigurierten Anbietersymbole und Datumsbereiche zur Abfrage von Tageskursen und Finanzberichten.
-
-| Variable | Wert |
-|---|---|
-| `STOCKIFY_MARKET_EODHD_API_TOKEN` | API-Token des gewählten EODHD-Zugangs |
-| `STOCKIFY_MARKET_SEC_REPORT_CRON` | Optionaler SEC-Zeitplan in UTC (Standard `off`). Verwendet die CIK aus den Unternehmensstammdaten, auch ohne Kursfeed. Erfolgreich gespeicherte Berichte werden frühestens nach sieben Tagen erneut angefordert. Der letzte Import je Instrument und Quelle steht in `api_report_sync`. |
-| `STOCKIFY_MARKET_SYNC_CRON` | Quarkus-Cron-Ausdruck in UTC. Standard ist täglich 23:00 UTC (`0 0 23 * * ?`). `off` deaktiviert diesen Zeitplan. |
 
 Verwende die tatsächliche Handelswährung der Anbieterreihe. Für Pence ist `GBX` möglich. Der Abgleich speichert die gehandelten Kurse im Original. Fremdwährungskurse erscheinen in Research. Für Depotwerte in EUR kann Stockify ab V19 einen passenden Wechselkurs verwenden. Wechselkurse werden manuell oder über die API gepflegt.
 

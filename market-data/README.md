@@ -14,16 +14,7 @@ Die folgenden Befehle laufen im Verzeichnis `market-data/`. Die dortige Compose-
 cp .env.example .env
 ```
 
-Trage in der lokalen `.env` getrennte Zugangsdaten ein.
-
-| Variable | Verwendung |
-| --- | --- |
-| `POSTGRES_PASSWORD` | Passwort für die neue PostgreSQL-Datenbank. Wird beim Erstellen des Volumes gesetzt. |
-| `MARKET_DATA_API_KEY` | Eigener Schlüssel für Lesezugriffe. Beispielsweise mit `openssl rand -hex 32` erzeugen. |
-| `MARKET_DATA_ADMIN_KEY` | Optionaler separater Schlüssel für Stammdatenänderungen, CSV-Importe einschließlich Vorschau und den Start von Abrufen. Ohne diesen Schlüssel bleibt die API schreibgeschützt. |
-| `MARKET_DATA_INIT_DIR` | Optionaler Hostordner für die Startdateien, standardmäßig `./init`. |
-| `EODHD_API_TOKEN` | Anbieterschlüssel. Für die Tageskurse von Apple und Amazon in der Vorlage kann der öffentliche Testwert `demo` verwendet werden. |
-| `SEC_CONTACT` | Kontakt-E-Mail für SEC EDGAR, nur für SEC-Abrufe erforderlich. |
+Erzeuge mit `openssl rand -hex 32` je einen eigenen Wert für `POSTGRES_PASSWORD` und `MARKET_DATA_API_KEY`. Für Schreibzugriffe über die API setze zusätzlich `MARKET_DATA_ADMIN_KEY`. Die Vorlage enthält den Testwert `EODHD_API_TOKEN=demo` für Apple und Amazon. [Alle Variablen im Vergleich mit dem Stockify-Profil](../docs/configuration.md#zugänge-und-dateien-des-go-dienstes)
 
 ```sh
 docker compose up --build --wait
@@ -31,7 +22,7 @@ curl -fsS http://127.0.0.1:8081/health/ready
 docker compose exec market-data market-data sync
 ```
 
-Der letzte Befehl startet die konfigurierten Abrufe sofort. Ohne ihn wartet der Dienst auf die geplanten Termine. Für den alleinigen Betrieb mit der EZB setze `providers.eodhd.enabled` auf `false`. Der EZB-Abruf braucht keinen Anbieterschlüssel.
+Der letzte Befehl startet die konfigurierten Abrufe sofort. Überspringe ihn beim [reinen CSV-Betrieb](../docs/configuration.md#nur-csv-und-api). Ohne ihn wartet der Dienst auf die geplanten Termine. Für den alleinigen Betrieb mit der EZB setze `providers.eodhd.enabled` auf `false`. Der EZB-Abruf braucht keinen Anbieterschlüssel.
 
 Der Hostport ist mit `MARKET_DATA_PORT` einstellbar. Compose bindet die API lokal an 127.0.0.1. Der Container erwartet `server.port: 8080`. Mit `MARKET_DATA_CONFIG_FILE` kannst du anstelle von `./config.yaml` eine andere Konfigurationsdatei einbinden. PostgreSQL hat keinen veröffentlichten Port. Die Volumes `database` und `archive` bleiben bei `docker compose down` erhalten.
 
@@ -83,7 +74,7 @@ Bei mehreren Notierungen derselben ISIN genügt das vollständige Profil in eine
 
 ## CSV-Import in Market Data
 
-Für eigene Berichte brauchst du keinen Fundamentaldatentarif. Für einen reinen CSV-Betrieb setze in [config.yaml](config.yaml) die vier Schalter `providers.eodhd.enabled`, `sync.prices.enabled`, `sync.fx.enabled` und `sync.fundamentals.enabled` auf `false`. Starte den Dienst mit `docker compose up -d --build --wait`. Alternativ genügt für die CLI einmalig `docker compose run --rm market-data sync --only catalog`, um Datenbank und Startdaten einzurichten.
+Für eigene Berichte brauchst du keinen Fundamentaldatentarif. Mit [vier ENV-Schaltern](../docs/configuration.md#nur-csv-und-api) kannst du die automatischen Anbieterabrufe abschalten. Starte den Dienst mit `docker compose up -d --build --wait`. Alternativ genügt für die CLI einmalig `docker compose run --rm market-data sync --only catalog`, um Datenbank und Startdaten einzurichten.
 
 ### Beispiel für einen Jahresbericht
 
@@ -136,11 +127,20 @@ Pro Aufruf akzeptieren `import --dataset` und `POST /api/v1/imports/{dataset}` e
 
 ## Zeitplanung
 
-[config.yaml](config.yaml) enthält die Zeitpläne und Betriebsparameter. `validate-config` prüft die YAML-Datei und beide Startdateien ohne Datenbankzugriff. Erstelle den Container nach Änderungen an den Zeitplänen neu.
+Die Zeitpläne stehen in [config.yaml](config.yaml). Viper bevorzugt nicht leere Umgebungsvariablen vor YAML-Werten und verwendet für fehlende Einträge die eingebauten Standardwerte. Die Namen der [ENV-Überschreibungen](../docs/configuration.md#einstellungen-in-market-data-überschreiben) sind in beiden Compose-Varianten gleich.
+
+Das folgende Beispiel in der jeweiligen `.env` verschiebt den Kursabruf auf 21:15 Uhr von Montag bis Freitag in der Berliner Zeitzone. Die Zeitzone gilt für alle drei Zeitpläne in Market Data.
+
+```dotenv
+MARKET_DATA_SCHEDULER_TIMEZONE=Europe/Berlin
+MARKET_DATA_SYNC_PRICES_CRON="15 21 * * 1-5"
+```
+
+`validate-config` prüft die aufgelösten Einstellungen und beide Startdateien ohne Datenbankzugriff. Der zweite Befehl übernimmt die Änderungen bei laufender Datenbank.
 
 ```sh
 docker compose run --rm --no-deps market-data validate-config
-docker compose up -d --force-recreate market-data
+docker compose up -d --force-recreate --no-deps --wait market-data
 ```
 
 | Abschnitt | Standard in der Vorlage | Bedeutung |
@@ -179,7 +179,7 @@ docker compose exec market-data market-data export --dataset reports --format cs
 
 Für EODHD wähle stattdessen `--provider eodhd`. Das erfordert einen Schlüssel mit Zugriff auf die [Fundamentaldaten](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds). Profil und Berichte werden gemeinsam geladen. Pro Versuch reserviert der Dienst **zehn Einheiten** vom selben [Tagesbudget](https://course.eodhd.com/lessons/api-what-a-call-costs) wie für Tageskurse. Eine Kursanfrage kostet eine Einheit. Das Minutenlimit zählt HTTP-Anfragen. Bei der Standardgrenze von 20 Einheiten können zwei Fundamentaldatenabrufe bereits das Tagesbudget ausschöpfen. Lege den Zeitplan passend zum Kursabruf und deinem Tarif fest.
 
-Für regelmäßige Abrufe ändere den vorhandenen Abschnitt unter `sync` in `config.yaml` und erstelle den Dienst neu. Das Beispiel lädt sonntags die letzten fünf Jahre aus der SEC.
+Für regelmäßige Abrufe mit den mitgelieferten Einstellungen genügt `MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED=true` in der jeweiligen `.env`. Alternativ kannst du den folgenden Abschnitt in deiner YAML-Datei setzen. Das Beispiel lädt sonntags die letzten fünf Jahre aus der SEC.
 
 ```yaml
 sync:
@@ -370,30 +370,58 @@ ISIN und Währungscode sind unveränderlich. Für einen anderen Handelsplatz, ei
 
 ## Optionales Archiv
 
-Mit `archive.enabled: true` wird pro Kursreihe und Kalenderjahr eine komprimierte CSV erzeugt, etwa `/data/archive/prices/EODHD.AAPL.US/2025.csv.gz`. Wechselkurse werden im Stockify-Format unter `/data/archive/fx/ECB/2025.csv.gz` abgelegt. Das lokale Archiv liegt in Compose im Volume `archive`. Für einen Hostordner den Mount durch `./archive:/data/archive` ersetzen und dem Containerbenutzer mit UID 10001 Schreibzugriff geben.
+Das Archiv ist standardmäßig ausgeschaltet. Es speichert Kurse und Wechselkurse als komprimierte CSV-Dateien, jeweils eine pro Reihe und Kalenderjahr. Wähle **ein Ziel** und übernimm den passenden Block in die `.env` deiner Startart. Die mitgelieferte [config.yaml](config.yaml) kann unverändert bleiben.
 
-Manuelle Kurse liegen unter `prices/MANUAL.<Notierungs-ID>/`, manuelle Wechselkurse unter `fx/MANUAL/`. Der CSV-Import löst keine Archivierung aus. Starte dafür `docker compose exec market-data market-data archive` oder warte auf den nächsten Abruf des jeweiligen Bereichs.
+### Lokal im Docker-Volume
 
-Alternativ kann ein S3-kompatibles Ziel verwendet werden.
-
-```yaml
-archive:
-  enabled: true
-  storage: s3
-  region: eu-central-1
-  bucket: my-market-data
-  prefix: archive
-  # endpoint: https://s3.example.org
-  raw: false
+```dotenv
+MARKET_DATA_ARCHIVE_ENABLED=true
+MARKET_DATA_ARCHIVE_STORAGE=filesystem
 ```
 
-Zugangsdaten kommen über das AWS-SDK, etwa aus den AWS-Variablen in `.env`. Ein eigener `endpoint` aktiviert Pfadadressierung.
+Mit der mitgelieferten YAML-Datei genügt die erste Zeile. Die zweite legt das lokale Ziel ausdrücklich fest, etwa beim Wechsel von S3 zurück auf den Rechner.
 
-Bei der ersten Archivierung wird die bisherige Historie geschrieben. Danach werden nur geänderte Jahre neu erzeugt. Scheitert ein Upload, versucht der nächste Lauf es erneut. Mit `market-data archive` lässt sich das normalisierte Archiv neu aufbauen. `raw: true` speichert zusätzlich validierte Anbieterantworten als `.json.gz` für EODHD und `.csv.gz` für die EZB. Diese Originalantworten lassen sich aus normalisierten Kursen nicht wiederherstellen. Das Archiv ersetzt kein Datenbank-Backup.
+Im Container liegen die Dateien unter `/data/archive`, etwa `/data/archive/prices/EODHD.AAPL.US/2025.csv.gz`. Docker verwaltet das Volume im Stockify-Profil unter `market_data_archive` und beim eigenständigen Start unter `archive`. Für einen direkt sichtbaren Hostordner ersetze den Archiv-Mount im Stockify-Profil durch `./private/market-data-archive:/data/archive` oder beim eigenständigen Start durch `./archive:/data/archive`. Gib dem Containerbenutzer mit UID 10001 Schreibzugriff.
+
+### In einem S3-Bucket
+
+```dotenv
+MARKET_DATA_ARCHIVE_ENABLED=true
+MARKET_DATA_ARCHIVE_STORAGE=s3
+MARKET_DATA_ARCHIVE_BUCKET=my-market-data
+MARKET_DATA_ARCHIVE_REGION=eu-central-1
+MARKET_DATA_ARCHIVE_PREFIX=stockify
+```
+
+Trage den Namen eines vorhandenen Buckets und seine Region ein. Der optionale Präfix ergibt z. B. `s3://my-market-data/stockify/prices/EODHD.AAPL.US/2025.csv.gz`. Für AWS S3 lasse `MARKET_DATA_ARCHIVE_ENDPOINT` aus. Bei einem S3-kompatiblen Dienst setze die vom Anbieter vorgegebene Adresse, etwa `MARKET_DATA_ARCHIVE_ENDPOINT=https://s3.example.com`. Ein eigener Endpunkt aktiviert die Pfadadressierung.
+
+Das AWS-SDK benötigt Schreibzugriff auf das Ziel. Wenn der Container keine passenden Zugangsdaten über eine Rolle erhält, setze die Schlüssel in der jeweiligen `.env`.
+
+| Zugang | Stockify-Profil im Hauptverzeichnis | Eigenständig in `market-data/` |
+| --- | --- | --- |
+| Access Key ID | `MARKET_DATA_AWS_ACCESS_KEY_ID` | `AWS_ACCESS_KEY_ID` |
+| Secret Access Key | `MARKET_DATA_AWS_SECRET_ACCESS_KEY` | `AWS_SECRET_ACCESS_KEY` |
+| Nur bei temporären Schlüsseln | `MARKET_DATA_AWS_SESSION_TOKEN` | `AWS_SESSION_TOKEN` |
+
+### Übernehmen und prüfen
+
+Verwende dieselben Compose-Dateien und Profile wie beim Start. Bei bereits laufender Datenbank prüfen die folgenden Befehle die Konfiguration, übernehmen die Änderungen und schreiben einmalig die ganze Kurshistorie ins gewählte Ziel. Der letzte Befehl schreibt auch bei S3 echte Dateien und kann vorhandene Jahresdateien ersetzen.
+
+```sh
+docker compose run --rm --no-deps market-data validate-config
+docker compose up -d --no-deps --force-recreate --wait market-data
+docker compose exec market-data market-data archive
+```
+
+`validate-config` prüft die Einstellungen und Startdateien. Ob die Schreibrechte für das gewählte Ziel ausreichen, zeigt sich beim Archivieren. Lokal kannst du die Dateien mit `docker compose exec market-data ls -R /data/archive` anzeigen. Bei S3 prüfe den Bucket unter dem gewählten Präfix.
+
+Beim ersten Lauf schreibt Market Data die bisherige Historie. Automatische Folgeläufe aktualisieren nur geänderte Jahre. Scheitert ein Upload, versucht der nächste Lauf es erneut. Nach einem manuellen CSV-Import starte den Archivbefehl selbst oder warte auf den nächsten Abruf des jeweiligen Bereichs. Manuelle Kurse liegen unter `prices/MANUAL.<Notierungs-ID>/`, manuelle Wechselkurse unter `fx/MANUAL/` und EZB-Kurse unter `fx/ECB/`.
+
+Mit `MARKET_DATA_ARCHIVE_RAW=true` speicherst du bei künftigen Abrufen zusätzlich die validierten Anbieterantworten als `.json.gz` für EODHD und `.csv.gz` für die EZB. Die Originalantworten lassen sich aus normalisierten Kursen nicht wiederherstellen. Das Archiv ersetzt kein Datenbank-Backup.
 
 ## Entwicklung und Tests
 
-Go 1.26.1 oder neuer und eine eigene PostgreSQL-Datenbank mit direkter Verbindung verwenden. Das Binary liest die Prozessumgebung. Die lokale `.env` wird von Docker Compose geladen. Beim direkten Aufruf `DATABASE_URL` (PostgreSQL-URL oder pgx-Verbindungsparameter) und benötigte Schlüssel in der Shell setzen.
+Go 1.26.1 oder neuer und eine eigene PostgreSQL-Datenbank mit direkter Verbindung verwenden. Das Binary liest die Prozessumgebung. Die lokale `.env` wird von Docker Compose geladen. Beim direkten Aufruf `DATABASE_URL` (PostgreSQL-URL oder pgx-Verbindungsparameter) und benötigte Schlüssel in der Shell setzen. Für die API gilt `MARKET_DATA_API_KEY`, für Anbieter gelten `EODHD_API_TOKEN` und `SEC_CONTACT`. Für ein getrenntes PostgreSQL-Passwort verwende `PGPASSWORD`.
 
 ```sh
 go build -o market-data ./cmd/market-data

@@ -7,7 +7,9 @@ npm ci
 npm run dev
 ```
 
-Der Browser spricht mit Nuxt auf Port 3000. Die [Serverroute](server/routes/backend/) leitet `/backend/api/v1/` und die Bereitschaftsprüfung an Core weiter. Lokal verwendet sie `http://127.0.0.1:8080`. Mit `NUXT_BACKEND_BASE` kannst du das Ziel ändern.
+Der Browser spricht mit Nuxt auf Port 3000. Die [Serverroute](server/routes/backend/) leitet `/backend/api/v1/` und die Bereitschaftsprüfung an Core weiter. Lokal verwendet sie `http://127.0.0.1:8080`. Bei einem anderen Port setzt du das Ziel etwa mit `NUXT_BACKEND_BASE=http://127.0.0.1:9080 npm run dev`.
+
+In der [Nuxt-Konfiguration](nuxt.config.ts) bleibt `NUXT_BACKEND_BASE` serverseitig. `NUXT_PUBLIC_API_BASE` ist der im Browser sichtbare Pfad, standardmäßig `/backend`. Er enthält keine Zugangsdaten. Im [Compose-Stack](../docs/development.md#einzelne-dienste-ohne-compose) verbindet sich Nuxt intern mit `http://core:8080`, unabhängig vom veröffentlichten API-Port.
 
 - `app/pages/` enthält die Routen, `app/features/` die fachlichen Komponenten und `app/shared/` die gemeinsame Infrastruktur.
 - `public/` wird öffentlich ausgeliefert. Dort liegen ausschließlich Vorlagen und Beispieldaten. Bewahre persönliche Exporte außerhalb der Anwendung auf.

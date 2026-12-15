@@ -1,0 +1,117 @@
+package config
+
+import (
+	"log/slog"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSettingsPrecedence(t *testing.T) {
+	// Even an omitted section must be configurable from the environment.
+	t.Setenv("MARKET_DATA_SCHEDULER_TIMEZONE", "Europe/Berlin")
+	t.Setenv("MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT", "123")
+	t.Setenv("MARKET_DATA_PROVIDERS_EODHD_REQUESTS_PER_MINUTE", "")
+	t.Setenv("MARKET_DATA_SYNC_FX_TIMEOUT", "2m30s")
+	t.Setenv("MARKET_DATA_SYNC_PRICES_ENABLED", "false")
+	t.Setenv("MARKET_DATA_SYNC_PRICES_OVERLAP_DAYS", "0")
+	t.Setenv("MARKET_DATA_SYNC_PRICES_CRON", "0 1 * * *")
+	t.Setenv("MARKET_DATA_SYNC_FUNDAMENTALS_PROVIDERS", "sec, eodhd")
+	t.Setenv("MARKET_DATA_ARCHIVE_BUCKET", "example")
+	c, err := readSettings(strings.NewReader(`
+providers:
+  eodhd: {daily_limit: 99, requests_per_minute: 10}
+sync:
+  prices: {enabled: true, overlap_days: 7}
+  fundamentals: {providers: [eodhd]}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Scheduler.Timezone != "Europe/Berlin" || c.Providers.EODHD.Daily != 123 || c.Providers.EODHD.Minute != 10 ||
+		c.Sync.FX.Timeout != 150*time.Second || c.Sync.Prices.Enabled || c.Sync.Prices.Overlap != 0 ||
+		c.Sync.Prices.Cron != "0 1 * * *" || c.Archive.Bucket != "example" ||
+		!slices.Equal(c.Sync.Fundamentals.Providers, []string{"sec", "eodhd"}) {
+		t.Fatal("expected environment values to override YAML", c)
+	}
+}
+
+func TestSettingsFallback(t *testing.T) {
+	t.Setenv("MARKET_DATA_SYNC_FX_TIMEOUT", "")
+	t.Setenv("MARKET_DATA_SYNC_PRICES_ENABLED", "")
+	t.Setenv("MARKET_DATA_SYNC_FUNDAMENTALS_PROVIDERS", "")
+	c, err := readSettings(strings.NewReader("sync: {prices: {enabled: false}}"))
+	if err != nil || c.Sync.Prices.Enabled || c.Sync.FX.Timeout != 45*time.Second ||
+		!slices.Equal(c.Sync.Fundamentals.Providers, []string{"sec"}) {
+		t.Fatal("expected YAML followed by defaults", c, err)
+	}
+	c, err = readSettings(strings.NewReader("{}"))
+	if err != nil || !c.Sync.Prices.Enabled {
+		t.Fatal("settings leaked from a previous load", c, err)
+	}
+}
+
+func TestShippedSettings(t *testing.T) {
+	file, err := os.Open("../../config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	t.Setenv("MARKET_DATA_PROVIDERS_EODHD_TIMEOUT", "")
+	t.Setenv("MARKET_DATA_SYNC_PRICES_ENABLED", "false")
+	t.Setenv("MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED", "false")
+	t.Setenv("MARKET_DATA_SYNC_FX_ENABLED", "false")
+	t.Setenv("MARKET_DATA_PROVIDERS_EODHD_ENABLED", "false")
+	c, err := readSettings(file)
+	if err != nil || c.Providers.EODHD.Timeout != 30*time.Second || c.Providers.EODHD.Enabled ||
+		c.Sync.Prices.Enabled || c.Sync.Fundamentals.Enabled || c.Sync.FX.Enabled {
+		t.Fatal("could not disable providers with the shipped YAML", c, err)
+	}
+}
+
+func TestInvalidSettings(t *testing.T) {
+	for name, value := range map[string]string{
+		"MARKET_DATA_SYNC_PRICES_ENABLED":         "sometimes",
+		"MARKET_DATA_SYNC_FX_TIMEOUT":             "slow",
+		"MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT": "unlimited",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, value)
+			if _, err := readSettings(strings.NewReader("{}")); err == nil {
+				t.Fatal("malformed override ignored")
+			}
+		})
+	}
+	for _, data := range []string{
+		"unknown: {}", "{}\n---\n{}", "server: {port: 42, port: 43}",
+		"market_data_api_key: invalid", "providers: {eodhd: {api_token: invalid}}",
+	} {
+		if _, err := readSettings(strings.NewReader(data)); err == nil {
+			t.Errorf("accepted invalid YAML %q", data)
+		}
+	}
+}
+
+func TestEnvironmentOnly(t *testing.T) {
+	t.Setenv("LOG_LEVEL", "")
+	t.Setenv("DATABASE_URL", "host=db")
+	t.Setenv("MARKET_DATA_API_KEY", " read ")
+	t.Setenv("MARKET_DATA_ADMIN_KEY", "write")
+	t.Setenv("EODHD_API_TOKEN", "test-token")
+	t.Setenv("SEC_CONTACT", "contact@example.test")
+	e, err := LoadEnvironment()
+	if err != nil || e.LogLevel != slog.LevelInfo || e.DatabaseURL != "host=db" ||
+		e.APIKey != "read" || e.AdminKey != "write" || e.EODHDToken != "test-token" || e.SECContact != "contact@example.test" {
+		t.Fatal("unexpected process settings", err)
+	}
+	t.Setenv("LOG_LEVEL", "debug")
+	if e, err := LoadEnvironment(); err != nil || e.LogLevel != slog.LevelDebug {
+		t.Fatal("log level was not applied", err)
+	}
+	t.Setenv("LOG_LEVEL", "invalid")
+	if _, err := LoadEnvironment(); err == nil {
+		t.Fatal("expected an invalid log level error")
+	}
+}

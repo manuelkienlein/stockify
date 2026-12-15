@@ -53,7 +53,7 @@ class EodhdClient implements PriceProvider, ReportProvider {
     @Inject
     EodhdClient(ObjectMapper mapper, ProviderHttp http, EodhdQuota quota,
                 @ConfigProperty(name = "stockify.market.eodhd-token") Optional<String> token,
-                @ConfigProperty(name = "stockify.market.eodhd-base-url", defaultValue = "https://eodhd.com") String baseUrl) {
+                @ConfigProperty(name = "stockify.market.eodhd-base-url") String baseUrl) {
         this.http = http;
         this.json = mapper.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
                 .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);

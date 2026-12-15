@@ -4,7 +4,7 @@ Verwende Docker Compose v2, Node.js 24 LTS ab 24.15 sowie für lokale Core-Build
 
 ## Lokaler Stack
 
-Die Entwicklungsdatei ergänzt die [Release-Konfiguration](../compose.yaml) um lokale Build-Kontexte und Ports. Die lokal gebauten Images tragen das Tag `dev`. Du brauchst keinen Zugriff auf die Stockify-Registry.
+Die Entwicklungsdatei ergänzt die [Release-Konfiguration](../compose.yaml) um lokale Build-Kontexte und Ports. Die lokal gebauten Images tragen das Tag `dev`. Du brauchst keinen Zugriff auf die Stockify-Registry. Mit [`COMPOSE_FILE` in der `.env`](configuration.md#startart-und-ports) kannst du dir die beiden `-f`-Angaben sparen.
 
 ```sh
 docker compose -f compose.yaml -f compose.dev.yaml up --build --wait
@@ -22,7 +22,17 @@ Der Start legt die Datenbank `marketdata` bei Bedarf an. Vorhandene Datenbanken 
 
 Mit dem zusätzlichen Argument `market-data` am Ende des Startbefehls laufen nur der Go-Dienst und seine Abhängigkeiten. Den eigenständigen Stack unter `market-data/` kannst du unabhängig davon starten. Bei gleichzeitigem Betrieb braucht einer der beiden Dienste einen anderen `MARKET_DATA_PORT`.
 
-Für die Webentwicklung mit Hot Reload starte nur PostgreSQL und Core. Falls Web bereits im Container läuft, gib den Port zuerst mit `docker compose -f compose.yaml -f compose.dev.yaml stop web` frei.
+## Einzelne Dienste ohne Compose
+
+Die `.env` im Hauptverzeichnis konfiguriert Compose. Gib direkt gestarteten Prozessen nur die jeweils benötigten Werte mit. Hostports gelten für Zugriffe vom Rechner aus, Dienstnamen wie `core` oder `db` nur im Compose-Netz.
+
+| Verbindung | Lokal | Im gemeinsamen Compose-Netz |
+| --- | --- | --- |
+| Nuxt → Core (`NUXT_BACKEND_BASE`) | `http://127.0.0.1:8080` | `http://core:8080` |
+| Core → PostgreSQL (`STOCKIFY_JDBC_URL`) | `jdbc:postgresql://127.0.0.1:5432/stockify` | `jdbc:postgresql://db:5432/stockify` |
+| Core → Market Data (`STOCKIFY_MARKET_DATA_URL`, optional) | `http://127.0.0.1:8081` | `http://market-data:8080` |
+
+**Web.** Für Hot Reload starte nur PostgreSQL und Core. Falls Web bereits im Container läuft, gib den Port zuerst mit `docker compose -f compose.yaml -f compose.dev.yaml stop web` frei.
 
 ```sh
 docker compose -f compose.yaml -f compose.dev.yaml up --build --wait db core
@@ -31,14 +41,19 @@ npm ci
 npm run dev
 ```
 
-Bei geändertem API-Port setze `NUXT_BACKEND_BASE` für den Nuxt-Prozess. Für die separate Core-Entwicklung starte nur `db` und führe in `core/` den Befehl `mvn quarkus:dev` mit der passenden Umgebungsvariable `STOCKIFY_DB_PASSWORD` aus. Bei abweichendem Datenbankport setze auch `STOCKIFY_JDBC_URL`. Die Compose-Datei `.env` im Hauptverzeichnis ist keine Shell-Konfiguration für lokal gestartete Programme.
+Bei `STOCKIFY_API_PORT=9080` starte Nuxt mit `NUXT_BACKEND_BASE=http://127.0.0.1:9080 npm run dev`. Der Browser verwendet weiterhin `/backend`. [Nuxt-Konfiguration](../web/nuxt.config.ts)
+
+**Core.** Starte in Compose nur `db`. Setze in der Prozessumgebung `STOCKIFY_DB_PASSWORD` auf das vorhandene Passwort und bei abweichendem Port auch `STOCKIFY_JDBC_URL`. Core verwendet kein eingebautes Datenbankpasswort mehr. Starte dann `mvn quarkus:dev` in `core/`. Die [Anwendungseinstellungen](../core/src/main/resources/application.properties) verwenden lokal `STOCKIFY_HTTP_HOST=127.0.0.1`, `STOCKIFY_HTTP_PORT=8080` und `STOCKIFY_DB_USER=stockify`. Bei einer Verbindung zu Market Data gib auch den Leseschlüssel `STOCKIFY_MARKET_DATA_API_KEY` mit.
+
+**Market Data.** Das [Go-Programm](../market-data/README.md#entwicklung-und-tests) erwartet `DATABASE_URL` und die Prozessvariablen aus dem [eigenständigen Betrieb](configuration.md#zugänge-und-dateien-des-go-dienstes). Mit `--config` wählst du die YAML-Datei. Der Startordner `init/` liegt beim direkten Aufruf neben dieser Datei.
 
 ## Prüfungen
 
-Die Befehle in dieser Tabelle laufen im Hauptverzeichnis nach `npm --prefix web ci`.
+Die Befehle laufen im Hauptverzeichnis. Für die Webprüfungen zuerst `npm --prefix web ci` ausführen.
 
 | Prüfung | Befehl |
 | --- | --- |
+| Compose-Vorlagen und Standardeinstellungen mit Testwerten, ohne laufende Container | `python3 tests/integration/test_configuration.py -v` |
 | ESLint und Vue-Regeln | `npm --prefix web run lint` |
 | Prettier prüfen oder anwenden | `npm --prefix web run format:check` oder `npm --prefix web run format` |
 | Frontend-Tests | `npm --prefix web test` |

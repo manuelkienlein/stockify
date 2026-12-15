@@ -96,7 +96,10 @@ class MarketDataChecks:
 
     def test_health_and_access(self):
         self.assertEqual(self.market.request("/health/ready"), {"status": "ready"})
-        self.market.request(API + "/prices", status=401)
+        error = self.market.request(API + "/prices", status=401)
+        self.assertEqual((error["status"], error["code"]), (401, "unauthorized"))
+        build = self.read("/version")
+        self.assertTrue(all(build[key] for key in ("version", "revision", "goVersion", "apiVersion")))
         self.read("/currencies/CHF", method="DELETE", status=403)
         self.assertEqual(self.read("/reports"), [])
         self.assertEqual(self.read("/prices"), [])
@@ -107,6 +110,14 @@ class MarketDataChecks:
         if admin:
             self.assertIn("asOf", self.market.request(API + "/status", token=admin))
             self.assertIn(b"market_data_sync_jobs", self.market.request(API + "/metrics", token=admin))
+
+    def test_catalog_filters(self):
+        coins = self.read("/instruments?kind=CRYPTO&enabled=true")
+        self.assertEqual({coin["assetCode"] for coin in coins}, {"BTC", "ETH"})
+        self.assertEqual(self.read("/instruments?kind=CRYPTO&limit=1&offset=1"), coins[1:])
+        btc, = self.read("/listings?q=btc-usd.cc")
+        self.assertEqual(btc["feeds"][0]["interval"], "DAILY")
+        self.assertEqual(self.read("/listings?limit=0", status=400)["code"], "bad_request")
 
     def test_seed_and_export(self):
         self.assertEqual(self.read("/listings?isin=US0231351067")[0]["feeds"][0]["providerSymbol"], "AMZN.US")
@@ -208,6 +219,11 @@ class Development(StockifyChecks, unittest.TestCase):
         if not all(os.environ.get(key) for key in required):
             raise RuntimeError("Development requires the disposable Stockify smoke-test stack and credentials")
         cls.stack = Compose(ROOT, os.environ, "--profile", "market-data")
+
+    def test_market_data_build_matches_checkout(self):
+        build = self.read("/version")
+        self.assertEqual(build["version"], self.stack.env.get("STOCKIFY_VERSION") or "dev")
+        self.assertEqual(build["revision"], self.stack.env.get("STOCKIFY_REVISION") or "unknown")
 
     def test_core_previews_market_data_archive(self):
         api = Client(self.stack.url("core", 8080) + API)

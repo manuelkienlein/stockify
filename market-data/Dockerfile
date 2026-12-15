@@ -1,10 +1,12 @@
-FROM golang:1.26-alpine AS build
+FROM golang:1.26.12-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ cmd/
 COPY internal/ internal/
-RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w" -o /market-data ./cmd/market-data
+ARG VERSION=dev
+ARG REVISION=unknown
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w -X stockify/market-data/internal/buildinfo.Version=${VERSION} -X stockify/market-data/internal/buildinfo.Revision=${REVISION}" -o /market-data ./cmd/market-data
 
 FROM alpine:3.23
 RUN apk add --no-cache ca-certificates && addgroup -S market && adduser -S -G market -u 10001 market \

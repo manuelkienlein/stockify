@@ -1,0 +1,176 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"stockify/market-data/internal/collector"
+	"stockify/market-data/internal/config"
+	"stockify/market-data/internal/importcsv"
+	"stockify/market-data/internal/jobs"
+	"stockify/market-data/internal/market"
+	"stockify/market-data/internal/postgres"
+)
+
+func TestPriceIntervalsAndCatalogPages(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	db.DefaultInterval = "WEEKLY"
+	items := testInstruments()
+	items[1].Interval = "MANUAL"
+	initialize(t, db, items)
+	provider := &fakeProvider{close: "93"}
+	app := jobs.Service{Store: db, Prices: collector.Collector{Provider: provider, Schedule: config.Schedule{InitialDays: 365, Concurrency: 1}}}
+	cron := market.Job{Origin: "cron", Request: market.SyncRequest{Dataset: "prices", Provider: "eodhd"}}
+	for range 2 {
+		if err := app.Execute(ctx, cron); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if provider.calls != 1 {
+		t.Fatal("not due or manual feed fetched", provider.calls)
+	}
+	matches, err := db.Listings(ctx, market.CatalogFilter{Search: "apple", Kind: "STOCK", Limit: 1})
+	if err != nil || len(matches) != 1 || len(matches[0].Feeds) != 1 {
+		t.Fatal(matches, err)
+	}
+	feed := matches[0].Feeds[0]
+	if feed.Interval != "WEEKLY" || feed.LastSuccess == nil || feed.LastAttempt == nil || feed.NextSync == nil || feed.NextSync.Sub(*feed.LastSuccess) < 6*24*time.Hour {
+		t.Fatal(feed)
+	}
+	if err := app.Sync(ctx, jobs.Selection{Prices: true}, collector.Request{Symbol: "AMZN.US"}); err != nil || provider.calls != 2 {
+		t.Fatal(provider.calls, err)
+	}
+	if err := db.SavePriceSource(ctx, matches[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "AAPL.US", Interval: "DISABLED"}); err != nil {
+		t.Fatal(err)
+	}
+	// A replay without explicit flags must preserve the disabled state.
+	if err := db.SavePriceSource(ctx, matches[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "AAPL.US"}); err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	page, err := db.Instruments(ctx, market.CatalogFilter{Search: "aap", Enabled: &off, Limit: 1})
+	if err != nil || len(page) != 1 || page[0].ISIN != items[0].ISIN {
+		t.Fatal(page, err)
+	}
+	if _, err := db.SaveInstrument(ctx, page[0].ID, market.InstrumentInput{ISIN: items[0].ISIN, Kind: "ETF", Name: "Apple"}); !errors.Is(err, market.ErrConflict) {
+		t.Fatal(err)
+	}
+	if err := app.Sync(ctx, jobs.Selection{Prices: true}, collector.Request{Symbol: "AAPL.US"}); err == nil || provider.calls != 2 {
+		t.Fatal(provider.calls, err)
+	}
+	batch, err := importcsv.Read("instruments", strings.NewReader("isin,name,kind,symbol,exchange,currency,provider,provider_symbol\n,Bitcoin,CRYPTO,BTC,XOFF,USD,eodhd,BTC-USD.CC"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.DefaultInterval = "DISABLED"
+	if _, err := db.Import(ctx, batch, true); err != nil {
+		t.Fatal(err)
+	}
+	db.DefaultInterval = "MONTHLY"
+	if _, err := db.Import(ctx, batch, false); err != nil {
+		t.Fatal(err)
+	}
+	page2, err := db.Listings(ctx, market.CatalogFilter{Search: "btc-usd.cc", Limit: 1})
+	if err != nil || len(page2) != 1 || len(page2[0].Feeds) != 1 || page2[0].Feeds[0].Interval != "MONTHLY" {
+		t.Fatal(page2, err)
+	}
+}
+
+func TestCancellationAndRetention(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	db := isolated(t)
+	req := market.SyncRequest{Dataset: "fx", Provider: "ecb"}
+	for _, queued := range []bool{true, false} {
+		j, err := db.Enqueue(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if queued {
+			if err := db.CancelJob(ctx, j.ID); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			err = db.RunJob(ctx, j, func(child context.Context, s *postgres.Store) error {
+				if err := s.Plan(child, 2); err != nil {
+					return err
+				}
+				id, err := s.StartFX(child)
+				if err != nil {
+					return err
+				}
+				if err := s.Finish(child, id, 7, nil); err != nil {
+					return err
+				}
+				if err := db.CancelJob(ctx, j.ID); err != nil {
+					return err
+				}
+				<-child.Done()
+				return child.Err()
+			})
+			if !errors.Is(err, market.ErrCancelled) || ctx.Err() != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := db.CancelJob(ctx, j.ID); !errors.Is(err, market.ErrConflict) {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, "UPDATE sync_job SET finished_at=now()-interval '100 days' WHERE id=$1", j.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Prune(ctx, 90, 365); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := db.Jobs(ctx, j.ID, "", 1, 0)
+		if err != nil || len(rows) != 1 || rows[0].Status != "cancelled" || !rows[0].CancelRequested {
+			t.Fatal(rows, err)
+		}
+		if !queued && (rows[0].Rows != 7 || rows[0].Completed != 1 || rows[0].Planned != 2) {
+			t.Fatal(rows)
+		}
+		if runs, err := db.Runs(ctx, j.ID, 10, 0); err != nil || len(runs) != 0 {
+			t.Fatal(runs, err)
+		}
+	}
+	if err := db.Prune(ctx, 90, 90); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := db.Jobs(ctx, 0, "", 10, 0); err != nil || len(list) != 0 {
+		t.Fatal(list, err)
+	}
+}
+
+func TestReconciledQuotaAndFXConflict(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	db.ReserveUnits = 2
+	day := time.Now().UTC().Format(time.DateOnly)
+	for _, n := range []int{7, 6} {
+		if err := db.ReconcileUsage(ctx, day, n, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Reserve(ctx, 20, 20, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Reserve(ctx, 20, 20, 1); !errors.Is(err, market.ErrDailyLimit) {
+		t.Fatal(err)
+	}
+	state, err := db.Status(ctx)
+	if err != nil || state.EODHD.Used != 8 || state.EODHD.PriceUnits != 1 || state.EODHD.RemoteDaily != 10 {
+		t.Fatal(state, err)
+	}
+	for n, input := range []string{"currency,rate_date,eur_per_unit\nUSD,2025-01-03,0.91", "base_currency,quote_currency,rate_date,rate\nUSD,EUR,2025-01-03,0.92"} {
+		b, err := importcsv.Read("fx_rates", strings.NewReader(input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Import(ctx, b, false); n == 0 && err != nil || n == 1 && !errors.Is(err, market.ErrConflict) {
+			t.Fatal(n, err)
+		}
+	}
+}

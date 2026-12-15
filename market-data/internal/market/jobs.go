@@ -64,18 +64,26 @@ func (r *SyncRequest) Normalize(today time.Time) error {
 	return nil
 }
 
+var ErrCredentials = errors.New("provider credentials rejected")
+var ErrArchive = errors.New("archive failed")
+var ErrCancelled = errors.New("job cancelled")
+
 type Job struct {
-	ID       int64       `json:"id"`
-	Request  SyncRequest `json:"request"`
-	Origin   string      `json:"origin"`
-	Status   string      `json:"status"`
-	Created  time.Time   `json:"createdAt"`
-	Started  *time.Time  `json:"startedAt,omitempty"`
-	Finished *time.Time  `json:"finishedAt,omitempty"`
-	Error    string      `json:"error,omitempty"`
-	Runs     int         `json:"runs"`
-	Failed   int         `json:"failedRuns"`
-	Rows     int64       `json:"rowsWritten"`
+	Planned         int         `json:"plannedRuns"`
+	Completed       int         `json:"completedRuns"`
+	CancelRequested bool        `json:"cancelRequested"`
+	ArchiveFailed   bool        `json:"archiveFailed"`
+	ID              int64       `json:"id"`
+	Request         SyncRequest `json:"request"`
+	Origin          string      `json:"origin"`
+	Status          string      `json:"status"`
+	Created         time.Time   `json:"createdAt"`
+	Started         *time.Time  `json:"startedAt,omitempty"`
+	Finished        *time.Time  `json:"finishedAt,omitempty"`
+	Error           string      `json:"error,omitempty"`
+	Runs            int         `json:"runs"`
+	Failed          int         `json:"failedRuns"`
+	Rows            int64       `json:"rowsWritten"`
 }
 
 type Run struct {

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Market Data
-  version: 1.6.3
+  version: 1.7.0
   description: |
     Local instrument and issuer profiles, annual and quarterly financial statements, end-of-day prices and ECB reference rates. All amounts and volumes are exact decimal strings.
 
@@ -19,21 +19,49 @@ paths:
       operationId: liveness
       security: []
       responses:
-        '200': {description: Process is running}
+        default: {$ref: '#/components/responses/Failure'}
+        '200':
+          description: Process is running
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [live]}
   /health/ready:
     get:
       operationId: readiness
       security: []
       responses:
-        '200': {description: Database is reachable}
-        '503': {description: Database unavailable}
+        default: {$ref: '#/components/responses/Failure'}
+        '200':
+          description: Database is reachable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [ready]}
+        '503':
+          description: Database unavailable
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/instruments:
     get:
       operationId: listInstruments
       parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Kind'
+        - $ref: '#/components/parameters/Enabled'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
         - $ref: '#/components/parameters/ISIN'
         - $ref: '#/components/parameters/AssetCode'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Instruments
           content:
@@ -52,18 +80,20 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/InstrumentInput'}
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '201': {$ref: '#/components/responses/Created'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '415': {description: Expected application/json}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
   /api/v1/instruments/{id}:
     get:
       operationId: getInstrument
       parameters:
         - $ref: '#/components/parameters/ID'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Instrument
           content:
@@ -71,7 +101,7 @@ paths:
               schema: {$ref: '#/components/schemas/Instrument'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {description: Instrument not found}
+        '404': {$ref: '#/components/responses/NotFound'}
     put:
       operationId: replaceInstrument
       x-admin-required: true
@@ -83,31 +113,39 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/InstrumentInput'}
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '204': {description: Success}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {description: Entry not found}
+        '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '415': {description: Expected application/json}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
     delete:
       operationId: deleteInstrument
       x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/ID'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '204': {description: Success}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {description: Entry not found}
+        '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
   /api/v1/organizations:
     get:
       operationId: listOrganizations
       parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Kind'
+        - $ref: '#/components/parameters/Enabled'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
         - $ref: '#/components/parameters/ISIN'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: All issuers, optionally filtered by linked ISIN
           content:
@@ -126,18 +164,20 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/OrganizationInput'}
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '201': {$ref: '#/components/responses/Created'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '415': {description: Expected application/json}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
   /api/v1/organizations/{id}:
     get:
       operationId: getOrganization
       parameters:
         - $ref: '#/components/parameters/ID'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Organization
           content:
@@ -145,7 +185,7 @@ paths:
               schema: {$ref: '#/components/schemas/Organization'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {description: Organization not found}
+        '404': {$ref: '#/components/responses/NotFound'}
     put:
       operationId: replaceOrganization
       x-admin-required: true
@@ -157,32 +197,40 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/OrganizationInput'}
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '204': {description: Success}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {description: Entry not found}
+        '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '415': {description: Expected application/json}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
     delete:
       operationId: deleteOrganization
       x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/ID'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '204': {description: Success}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {description: Entry not found}
+        '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
   /api/v1/listings:
     get:
       operationId: listListings
       parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Kind'
+        - $ref: '#/components/parameters/Enabled'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
         - $ref: '#/components/parameters/ISIN'
         - $ref: '#/components/parameters/AssetCode'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Listings
           content:
@@ -201,18 +249,20 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/ListingInput'}
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '201': {$ref: '#/components/responses/Created'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '415': {description: Expected application/json}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
   /api/v1/listings/{id}:
     get:
       operationId: getListing
       parameters:
         - $ref: '#/components/parameters/ID'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Listing
           content:
@@ -220,7 +270,7 @@ paths:
               schema: {$ref: '#/components/schemas/Listing'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {description: Entry not found}
+        '404': {$ref: '#/components/responses/NotFound'}
     put:
       operationId: replaceListing
       x-admin-required: true
@@ -232,24 +282,26 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/ListingInput'}
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '204': {description: Success}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {description: Entry not found}
+        '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '415': {description: Expected application/json}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
     delete:
       operationId: deleteListing
       x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/ID'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '204': {description: Success}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {description: Entry not found}
+        '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
   /api/v1/listings/{id}/feeds/{provider}:
     put:
@@ -263,15 +315,16 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/SourceInput'}
+            schema: {$ref: '#/components/schemas/PriceSourceInput'}
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '204': {description: Success}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {description: Entry not found}
+        '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '415': {description: Expected application/json}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
   /api/v1/instruments/{id}/fundamentals/{provider}:
     put:
       operationId: setFundamentalsSource
@@ -286,17 +339,19 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/SourceInput'}
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '204': {description: Success}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {description: Entry not found}
+        '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '415': {description: Expected application/json}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
   /api/v1/currencies:
     get:
       operationId: listCurrencies
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Currencies
           content:
@@ -319,18 +374,20 @@ paths:
                 - type: object
                   required: [code]
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '201': {$ref: '#/components/responses/CurrencyCreated'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '415': {description: Expected application/json}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
   /api/v1/currencies/{code}:
     get:
       operationId: getCurrency
       parameters:
         - $ref: '#/components/parameters/Code'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Currency
           content:
@@ -338,7 +395,7 @@ paths:
               schema: {$ref: '#/components/schemas/Currency'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {description: Entry not found}
+        '404': {$ref: '#/components/responses/NotFound'}
     put:
       operationId: replaceCurrency
       x-admin-required: true
@@ -350,24 +407,26 @@ paths:
           application/json:
             schema: {$ref: '#/components/schemas/CurrencyInput'}
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '204': {description: Success}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {description: Entry not found}
+        '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '415': {description: Expected application/json}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
     delete:
       operationId: deleteCurrency
       x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/Code'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '204': {description: Success}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {description: Entry not found}
+        '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
   /api/v1/reports:
     get:
@@ -381,6 +440,7 @@ paths:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Financial statements
           content:
@@ -402,6 +462,7 @@ paths:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200': {$ref: '#/components/responses/Prices'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -418,6 +479,7 @@ paths:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200': {$ref: '#/components/responses/Prices'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -432,6 +494,7 @@ paths:
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Most recent matching quote
           content:
@@ -439,7 +502,7 @@ paths:
               schema: {$ref: '#/components/schemas/Quote'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {description: No matching quote}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/v1/exports/prices.zip:
     get:
       operationId: downloadZIP
@@ -450,6 +513,7 @@ paths:
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Stockify ZIP containing stockify-data/prices.csv and optional numbered parts
           content:
@@ -457,7 +521,8 @@ paths:
               schema: {type: string, format: binary}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '422': {description: Export exceeds file size limit}
+        '422': {$ref: '#/components/responses/ExportTooLarge'}
+        '429': {$ref: '#/components/responses/BusyExport'}
   /api/v1/exports/prices.csv:
     get:
       operationId: downloadCSV
@@ -468,6 +533,7 @@ paths:
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Stockify prices CSV
           content:
@@ -475,7 +541,8 @@ paths:
               schema: {type: string, format: binary}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '422': {description: Export exceeds file size limit}
+        '422': {$ref: '#/components/responses/ExportTooLarge'}
+        '429': {$ref: '#/components/responses/BusyExport'}
   /api/v1/exports/reports.csv:
     get:
       operationId: downloadReportsCSV
@@ -485,6 +552,7 @@ paths:
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Stockify reports CSV filtered by period end
           content:
@@ -492,7 +560,8 @@ paths:
               schema: {type: string, format: binary}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '422': {description: Export exceeds file size limit}
+        '422': {$ref: '#/components/responses/ExportTooLarge'}
+        '429': {$ref: '#/components/responses/BusyExport'}
   /api/v1/exports/instruments.csv:
     get:
       operationId: downloadInstrumentsCSV
@@ -503,6 +572,7 @@ paths:
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Stockify instruments CSV with active EODHD symbol and currency when available. Date filters select profiles through matching prices or reports.
           content:
@@ -510,7 +580,8 @@ paths:
               schema: {type: string, format: binary}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '422': {description: Export exceeds file size limit}
+        '422': {$ref: '#/components/responses/ExportTooLarge'}
+        '429': {$ref: '#/components/responses/BusyExport'}
   /api/v1/exports/organizations.csv:
     get:
       operationId: downloadOrganizationsCSV
@@ -520,6 +591,7 @@ paths:
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Stockify organizations CSV. Date filters select profiles through matching prices or reports.
           content:
@@ -527,7 +599,8 @@ paths:
               schema: {type: string, format: binary}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '422': {description: Export exceeds file size limit}
+        '422': {$ref: '#/components/responses/ExportTooLarge'}
+        '429': {$ref: '#/components/responses/BusyExport'}
   /api/v1/fx-rates:
     get:
       operationId: listRates
@@ -541,6 +614,7 @@ paths:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200': {$ref: '#/components/responses/Rates'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -557,6 +631,7 @@ paths:
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Stockify ZIP containing currencies.csv, instruments.csv, prices.csv, reports.csv and fx_rates.csv under stockify-data/. Prices and FX include source_updated_at for corrections. Includes organizations.csv for referenced issuers and exchanges.csv for venues with exported prices. One instrument per ISIN or native crypto asset code, including listings without a price source and stocks with only reports. Dates select prices by trading date and reports by period end. ISIN filters instruments, prices and reports. Currency filters FX only.
           content:
@@ -564,7 +639,8 @@ paths:
               schema: {type: string, format: binary}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '422': {description: Export exceeds file size limit}
+        '422': {$ref: '#/components/responses/ExportTooLarge'}
+        '429': {$ref: '#/components/responses/BusyExport'}
   /api/v1/exports/fx-rates.csv:
     get:
       operationId: downloadRates
@@ -576,6 +652,7 @@ paths:
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Stockify FX CSV with base_currency, quote_currency, rate_date, rate and source
           content:
@@ -583,7 +660,8 @@ paths:
               schema: {type: string, format: binary}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '422': {description: Export exceeds file size limit}
+        '422': {$ref: '#/components/responses/ExportTooLarge'}
+        '429': {$ref: '#/components/responses/BusyExport'}
   /api/v1/imports/{dataset}:
     post:
       operationId: importCSV
@@ -603,6 +681,7 @@ paths:
           text/csv:
             schema: {type: string, format: binary}
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Input row count and number of changes, including catalog dependencies for instruments.
           content:
@@ -619,8 +698,12 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '413': {description: File exceeds 16 MiB}
-        '415': {description: Expected text/csv}
+        '413':
+          description: File exceeds 16 MiB
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
   /api/v1/sync-jobs:
     post:
       operationId: enqueueSync
@@ -633,6 +716,7 @@ paths:
             schema: {$ref: '#/components/schemas/SyncRequest'}
             example: {dataset: fundamentals, provider: sec, isin: US0231351067}
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '202':
           description: Persisted job
           headers:
@@ -646,7 +730,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/Conflict'}
-        '415': {description: Expected application/json}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
     get:
       operationId: listSyncJobs
       parameters:
@@ -656,6 +740,7 @@ paths:
         - $ref: '#/components/parameters/JobLimit'
         - $ref: '#/components/parameters/Offset'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Most recent jobs first, including CLI and scheduled requests
           content:
@@ -671,6 +756,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ID'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Job with counts from individual runs
           content:
@@ -678,7 +764,7 @@ paths:
               schema: {$ref: '#/components/schemas/Job'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {description: Job not found}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/v1/sync-jobs/{id}/runs:
     get:
       operationId: listSyncRuns
@@ -687,6 +773,7 @@ paths:
         - $ref: '#/components/parameters/JobLimit'
         - $ref: '#/components/parameters/Offset'
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Per-feed, per-instrument or FX batch runs, newest first
           content:
@@ -696,11 +783,49 @@ paths:
                 items: {$ref: '#/components/schemas/SyncRun'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {description: Job not found}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/sync-jobs/{id}/cancel:
+    post:
+      operationId: cancelSyncJob
+      x-admin-required: true
+      description: Cancel a queued job or request cooperative cancellation of a running job. Committed observations remain available.
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        default: {$ref: '#/components/responses/Failure'}
+        '202':
+          description: Cancellation accepted
+          headers:
+            Location:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/version:
+    get:
+      operationId: getVersion
+      responses:
+        default: {$ref: '#/components/responses/Failure'}
+        '200':
+          description: Shared release tag, git revision, Go toolchain and API version
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, revision, apiVersion, goVersion]
+                properties:
+                  version: {type: string}
+                  revision: {type: string}
+                  goVersion: {type: string}
+                  apiVersion: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
   /api/v1/status:
     get:
       operationId: getStatus
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Catalog, data freshness, EODHD usage and job statistics
           content:
@@ -712,6 +837,7 @@ paths:
     get:
       operationId: getMetrics
       responses:
+        default: {$ref: '#/components/responses/Failure'}
         '200':
           description: Prometheus text format 0.0.4 with catalog, quota and job metrics
           content:
@@ -726,6 +852,20 @@ components:
       scheme: bearer
       description: Enter MARKET_DATA_API_KEY for read access or MARKET_DATA_ADMIN_KEY for read and write access. Omit the Bearer prefix.
   parameters:
+    Search:
+      name: q
+      in: query
+      description: Case-insensitive substring in names, listing or EODHD symbols. Organizations use issuer names.
+      schema: {type: string, minLength: 1, maxLength: 200}
+    Kind:
+      name: kind
+      in: query
+      schema: {type: string, enum: [STOCK, ETF, BOND_ETF, FUND, ETC, CRYPTO]}
+    Enabled:
+      name: enabled
+      in: query
+      description: Filter by presence of an enabled EODHD price feed, including MANUAL cadence. For issuers, match a linked instrument.
+      schema: {type: boolean}
     Provider:
       name: provider
       in: path
@@ -805,9 +945,21 @@ components:
           schema:
             type: array
             items: {$ref: '#/components/schemas/Rate'}
-    BadRequest: {description: Invalid parameter or request body}
-    Forbidden: {description: A distinct admin key is required for catalog writes}
-    Conflict: {description: Duplicate, immutable identifier, dependency, active currency limit or sync in progress}
+    BadRequest:
+      description: Invalid parameter or request body
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Forbidden:
+      description: A distinct admin key is required for catalog writes
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Conflict:
+      description: Duplicate, immutable identifier, dependency, active currency limit or sync in progress
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
     Created:
       description: Resource created
       headers:
@@ -834,13 +986,52 @@ components:
             required: [code]
             properties:
               code: {type: string, pattern: '^[A-Z]{3}$'}
-    Unauthorized: {description: Missing or invalid API key}
+    NotFound:
+      description: No matching resource
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    UnsupportedMediaType:
+      description: Content-Type does not match the request body format
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    ExportTooLarge:
+      description: Export exceeds file size limit
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    BusyExport:
+      description: All HTTP export slots in use. Retry after the indicated delay.
+      headers:
+        Retry-After:
+          schema: {type: integer, minimum: 1}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Failure:
+      description: Service error
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unauthorized:
+      description: Missing or invalid API key
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
   schemas:
+    Error:
+      type: object
+      required: [status, code, message]
+      properties:
+        status: {type: integer}
+        code: {type: string}
+        message: {type: string}
     SyncRequest:
       type: object
       additionalProperties: false
       required: [dataset]
-      description: Prices use EODHD, FX uses ECB, fundamentals default to SEC. Dates apply to prices and FX. Provide from when using to. For fundamentals select either symbol or isin.
+      description: Prices use EODHD, FX uses ECB, fundamentals default to SEC. Dates apply to prices and FX. Provide from when using to. For fundamentals select either symbol or isin. EODHD fundamentals require explicit activation in sync.fundamentals.providers. MANUAL price mappings require a symbol.
       properties:
         dataset: {type: string, enum: [prices, fx, fundamentals]}
         provider: {type: string, enum: [ecb, eodhd, sec]}
@@ -850,10 +1041,10 @@ components:
         to: {type: string, format: date}
     JobStatus:
       type: string
-      enum: [queued, running, ok, failed, deferred]
+      enum: [queued, running, ok, failed, partial, cancelled, deferred]
     Job:
       type: object
-      required: [id, request, origin, status, createdAt, runs, failedRuns, rowsWritten]
+      required: [id, request, origin, status, createdAt, plannedRuns, completedRuns, cancelRequested, archiveFailed, runs, failedRuns, rowsWritten]
       properties:
         id: {type: integer, format: int64}
         request: {$ref: '#/components/schemas/SyncRequest'}
@@ -862,7 +1053,11 @@ components:
         createdAt: {type: string, format: date-time}
         startedAt: {type: string, format: date-time}
         finishedAt: {type: string, format: date-time}
-        error: {type: string, enum: [provider_limit, interrupted, timeout, unavailable_source, sync_failed]}
+        error: {type: string, enum: [provider_limit, interrupted, timeout, unavailable_source, sync_failed, provider_auth, archive_failed]}
+        plannedRuns: {type: integer}
+        completedRuns: {type: integer}
+        cancelRequested: {type: boolean}
+        archiveFailed: {type: boolean}
         runs: {type: integer}
         failedRuns: {type: integer}
         rowsWritten: {type: integer, format: int64}
@@ -879,20 +1074,30 @@ components:
         rowsWritten: {type: integer}
     Status:
       type: object
-      required: [asOf, instruments, listings, activePriceFeeds, fxCurrencies, eodhd, sync]
+      required: [asOf, instruments, listings, activePriceFeeds, fxCurrencies, stalePriceFeeds, dbOpen, dbInUse, dbMax, eodhd, sync]
       properties:
         asOf: {type: string, format: date-time}
         instruments: {type: integer, format: int64}
         listings: {type: integer, format: int64}
         activePriceFeeds: {type: integer, format: int64}
         fxCurrencies: {type: integer, format: int64}
+        dbOpen: {type: integer}
+        dbInUse: {type: integer}
+        dbMax: {type: integer}
+        stalePriceFeeds: {type: integer}
         latestPriceDate: {type: string, format: date}
         latestRateDate: {type: string, format: date}
         latestReportEnd: {type: string, format: date}
         eodhd:
           type: object
-          required: [unitsUsedToday, dailyLimit, requestsPerMinute, requestsLastMinute]
+          required: [unitsUsedToday, dailyLimit, requestsPerMinute, requestsLastMinute, reserve, remaining, priceUnits, fundamentalUnits]
           properties:
+            reserve: {type: integer}
+            remaining: {type: integer}
+            checkedAt: {type: string, format: date-time}
+            remoteDailyLimit: {type: integer}
+            priceUnits: {type: integer}
+            fundamentalUnits: {type: integer}
             unitsUsedToday: {type: integer}
             dailyLimit: {type: integer}
             requestsPerMinute: {type: integer}
@@ -902,13 +1107,17 @@ components:
           type: array
           items:
             type: object
-            required: [scope, queued, running, succeeded, failed, deferred]
+            required: [scope, queued, running, succeeded, failed, deferred, partial, cancelled, lastDurationSeconds, archiveFailures]
             properties:
               scope: {type: string, enum: [prices, fx, sec, eodhd]}
               queued: {type: integer, format: int64}
               running: {type: integer, format: int64}
               succeeded: {type: integer, format: int64}
               failed: {type: integer, format: int64}
+              partial: {type: integer}
+              cancelled: {type: integer}
+              archiveFailures: {type: integer}
+              lastDurationSeconds: {type: number}
               deferred: {type: integer, format: int64}
               lastSuccess: {type: string, format: date-time}
               lastFailure: {type: string, format: date-time}
@@ -916,7 +1125,7 @@ components:
       type: object
       additionalProperties: false
       required: [name]
-      description: Supply an ISIN for securities. Native crypto uses kind CRYPTO and assetCode without an ISIN.
+      description: The identifier and kind are immutable. Supply an ISIN for securities. Native crypto uses kind CRYPTO and assetCode without an ISIN.
       oneOf:
         - required: [isin]
           not: {required: [assetCode]}
@@ -954,6 +1163,14 @@ components:
       properties:
         providerSymbol: {type: string, pattern: '^[A-Z0-9][A-Z0-9._-]{0,40}[.][A-Z0-9]{1,10}$'}
         enabled: {type: boolean, default: true}
+    PriceSourceInput:
+      type: object
+      additionalProperties: false
+      required: [providerSymbol]
+      properties:
+        providerSymbol: {type: string, pattern: '^[A-Z0-9][A-Z0-9._-]{0,40}[.][A-Z0-9]{1,10}$'}
+        enabled: {type: boolean, description: 'Omitting both enabled and interval preserves an existing mapping. Explicit values must agree.'}
+        interval: {$ref: '#/components/schemas/Interval'}
     ListingInput:
       type: object
       additionalProperties: false
@@ -965,7 +1182,8 @@ components:
         exchange: {type: string, pattern: '^[A-Z0-9]{4}$'}
         currency: {type: string, pattern: '^[A-Z]{3}$'}
         providerSymbol: {type: string, pattern: '^[A-Z0-9][A-Z0-9._-]{0,40}[.][A-Z0-9]{1,10}$'}
-        enabled: {type: boolean, default: true}
+        enabled: {type: boolean, description: 'Omitting both enabled and interval preserves an existing mapping. Explicit values must agree.'}
+        interval: {$ref: '#/components/schemas/Interval'}
     CurrencyInput:
       type: object
       additionalProperties: false
@@ -1029,6 +1247,10 @@ components:
         industryName: {type: string}
         description: {type: string}
         website: {type: string, format: uri}
+    Interval:
+      type: string
+      enum: [DAILY, WEEKLY, MONTHLY, MANUAL, DISABLED]
+      description: Defaults to the configured interval on creation. MANUAL requires an explicit symbol. DISABLED prevents all price requests.
     ListingFeed:
       type: object
       required: [provider, providerSymbol, enabled]
@@ -1036,6 +1258,11 @@ components:
         provider: {type: string}
         providerSymbol: {type: string}
         enabled: {type: boolean}
+        interval: {$ref: '#/components/schemas/Interval'}
+        lastAttemptAt: {type: string, format: date-time}
+        lastSuccessAt: {type: string, format: date-time}
+        nextSyncAt: {type: string, format: date-time, description: Earliest eligible UTC date. The cron schedule selects the actual start.}
+        consecutiveFailures: {type: integer}
     Listing:
       type: object
       required: [id, instrumentId, isin, symbol, exchange, currency, feeds]

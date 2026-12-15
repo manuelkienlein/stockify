@@ -115,3 +115,36 @@ func TestEnvironmentOnly(t *testing.T) {
 		t.Fatal("expected an invalid log level error")
 	}
 }
+
+func TestSchedulingDefaults(t *testing.T) {
+	c, err := decode(strings.NewReader("{}"))
+	if err != nil || c.Sync.Prices.DefaultInterval != "DAILY" || c.Retention.Runs != 90 || c.Retention.Jobs != 365 || c.Server.MaxExports != 2 {
+		t.Fatal(c, err)
+	}
+	t.Setenv("MARKET_DATA_SYNC_PRICES_DEFAULT_INTERVAL", "weekly")
+	c, err = decode(strings.NewReader("sync: {prices: {default_interval: MONTHLY}}"))
+	if err != nil || c.Sync.Prices.DefaultInterval != "WEEKLY" {
+		t.Fatal(c, err)
+	}
+	t.Setenv("MARKET_DATA_SYNC_PRICES_DEFAULT_INTERVAL", "")
+	for _, s := range []string{"sync: {prices: {default_interval: BAD}}", "retention: {run_days: 0}", "retention: {job_days: 1}", "server: {max_exports: 0}", "providers: {eodhd: {reserve: 20}}"} {
+		if _, err := decode(strings.NewReader(s)); err == nil {
+			t.Error(s)
+		}
+	}
+}
+
+func TestPriceIntervalCSV(t *testing.T) {
+	const head = "isin,symbol,exchange,currency,provider,provider_symbol,price_enabled,price_interval\nUS0378331005,AAPL,XNAS,USD,eodhd,AAPL.US,"
+	for _, value := range []string{"DAILY", "WEEKLY", "MONTHLY", "MANUAL", "DISABLED"} {
+		rows, err := ReadInstruments(strings.NewReader(head+","+value), "input", 1)
+		if err != nil || rows[0].Interval != value || rows[0].PriceDisabled != (value == "DISABLED") {
+			t.Fatal(value, rows, err)
+		}
+	}
+	for _, v := range []string{"true,DISABLED", "false,WEEKLY", ",ignored"} {
+		if _, err := ReadInstruments(strings.NewReader(head+v), "input", 1); err == nil {
+			t.Fatal(v)
+		}
+	}
+}

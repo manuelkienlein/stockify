@@ -19,7 +19,8 @@ type sample struct{ Store }
 
 var sampleIssuer = market.Organization{ID: 1, Name: "Apple Inc.", CountryCode: "US", SECCIK: "0000320193", Website: "https://www.apple.com/"}
 
-func (sample) Organizations(_ context.Context, isin string, id int64) ([]market.Organization, error) {
+func (sample) Organizations(_ context.Context, f market.CatalogFilter) ([]market.Organization, error) {
+	isin, id := f.Key, f.ID
 	if (isin != "" && isin != "US0378331005") || (id != 0 && id != sampleIssuer.ID) {
 		return []market.Organization{}, nil
 	}
@@ -158,7 +159,7 @@ func (sample) Reports(_ context.Context, f market.Filter, visit func(market.Repo
 	if f.ISIN != "" && f.ISIN != "US0378331005" {
 		return nil
 	}
-	return visit(market.Report{ISIN: "US0378331005", FiscalYear: 2025, FiscalPeriod: "FY", PeriodEnd: "2025-09-27", Currency: "CAD", Source: "SEC.0000320193", NetIncome: "-123.4"})
+	return visit(market.Report{ISIN: "US0378331005", FiscalYear: 2025, FiscalPeriod: "FY", PeriodEnd: "2025-09-27", Currency: "CAD", Source: "SEC.0000320193", Updated: updated, NetIncome: "-123.4"})
 }
 
 func (sample) Rates(ctx context.Context, f market.Filter, visit func(market.Rate) error) error {

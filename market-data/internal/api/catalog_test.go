@@ -26,14 +26,17 @@ func (s *catalogStub) SaveInstrument(_ context.Context, id int64, i market.Instr
 	s.instrument = i
 	return 17, nil
 }
+
 func (s *catalogStub) SaveListing(_ context.Context, id int64, l market.ListingInput) (int64, error) {
 	s.listing = l
 	return 18, nil
 }
+
 func (s *catalogStub) SaveOrganization(_ context.Context, id int64, o market.Organization) (int64, error) {
 	s.issuer = o
 	return 19, nil
 }
+
 func (s *catalogStub) SavePriceSource(_ context.Context, id int64, provider string, source market.SourceInput) error {
 	if id != 18 || provider != "eodhd" {
 		return market.ErrNotFound
@@ -41,6 +44,7 @@ func (s *catalogStub) SavePriceSource(_ context.Context, id int64, provider stri
 	s.priceSource = source
 	return nil
 }
+
 func (s *catalogStub) SaveFundamentalsSource(_ context.Context, id int64, provider string, source market.SourceInput) error {
 	if id != 17 || provider != "eodhd" {
 		return market.ErrNotFound
@@ -48,14 +52,20 @@ func (s *catalogStub) SaveFundamentalsSource(_ context.Context, id int64, provid
 	s.fundamentalsSource = source
 	return nil
 }
+
 func (s *catalogStub) SaveCurrency(_ context.Context, create bool, c market.Currency) error {
 	s.currency = c
 	return nil
 }
-func (s *catalogStub) DeleteInstrument(context.Context, int64) error   { return market.ErrConflict }
-func (s *catalogStub) DeleteListing(context.Context, int64) error      { return market.ErrBusy }
+
+func (s *catalogStub) DeleteInstrument(context.Context, int64) error { return market.ErrConflict }
+
+func (s *catalogStub) DeleteListing(context.Context, int64) error { return market.ErrBusy }
+
 func (s *catalogStub) DeleteOrganization(context.Context, int64) error { return nil }
-func (s *catalogStub) DeleteCurrency(context.Context, string) error    { return nil }
+
+func (s *catalogStub) DeleteCurrency(context.Context, string) error { return nil }
+
 func (s *catalogStub) Currencies(context.Context, string) ([]market.Currency, error) {
 	return []market.Currency{s.currency}, nil
 }
@@ -79,6 +89,7 @@ func TestCatalogWrites(t *testing.T) {
 		{"PUT", "listings/18/feeds/eodhd", "read", `{"providerSymbol":"AAPL.US"}`, 403, ""},
 		{"PUT", "listings/18/feeds/eodhd", "admin", `{"providerSymbol":"AAPL.US"}`, 204, ""},
 		{"PUT", "instruments/17/fundamentals/eodhd", "admin", `{"providerSymbol":"APC.XETRA","enabled":false}`, 204, ""},
+		{"PUT", "listings/18/feeds/eodhd", "admin", `{"providerSymbol":"AAPL.US","interval":"DISABLED","enabled":true}`, 400, ""},
 		{"PUT", "listings/18/feeds/other", "admin", `{"providerSymbol":"AAPL.US"}`, 400, ""},
 		{"PUT", "instruments/17/fundamentals/eodhd", "admin", `{"providerSymbol":"../x"}`, 400, ""},
 		{"POST", "listings", "admin", listing, 201, "listings/18"},
@@ -112,10 +123,10 @@ func TestCatalogWrites(t *testing.T) {
 			t.Errorf("%s %s: %d %v %s", tc.method, tc.path, w.Code, w.Header(), w.Body.String())
 		}
 	}
-	if !stub.priceSource.Enabled || stub.priceSource.ProviderSymbol != "AAPL.US" || stub.fundamentalsSource.Enabled || stub.fundamentalsSource.ProviderSymbol != "APC.XETRA" {
+	if stub.priceSource.Enabled != nil || stub.priceSource.ProviderSymbol != "AAPL.US" || stub.fundamentalsSource.Enabled == nil || *stub.fundamentalsSource.Enabled || stub.fundamentalsSource.ProviderSymbol != "APC.XETRA" {
 		t.Fatal(stub)
 	}
-	if stub.instrument.Kind != "STOCK" || stub.instrument.OrganizationID != 19 || !stub.listing.Enabled || stub.issuer.SECCIK != "0000320193" || !stub.currency.FXEnabled {
+	if stub.instrument.Kind != "STOCK" || stub.instrument.OrganizationID != 19 || stub.listing.Enabled != nil || stub.issuer.SECCIK != "0000320193" || !stub.currency.FXEnabled {
 		t.Fatal(stub)
 	}
 	for _, adminKey := range []string{"", "read"} {

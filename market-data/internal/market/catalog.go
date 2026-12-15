@@ -86,23 +86,51 @@ func (i *InstrumentInput) Normalize() error {
 	if utf8.RuneCountInString(i.Name) > 200 {
 		return errors.New("instrument name too long")
 	}
-	switch i.Kind {
-	case "":
+	if i.Kind == "" {
 		i.Kind = "STOCK"
-	case "STOCK", "ETF", "BOND_ETF", "FUND", "ETC", "CRYPTO":
-	default:
+	}
+	if !ValidKind(i.Kind) {
 		return errors.New("invalid instrument kind")
 	}
 	return i.InstrumentFields.Validate(i.Kind)
 }
 
+func ValidKind(kind string) bool {
+	switch kind {
+	case "STOCK", "ETF", "BOND_ETF", "FUND", "ETC", "CRYPTO":
+		return true
+	}
+	return false
+}
+
+func ValidInterval(value string) bool {
+	switch value {
+	case "DAILY", "WEEKLY", "MONTHLY", "MANUAL", "DISABLED":
+		return true
+	}
+	return false
+}
+
+func validSchedule(interval string, enabled *bool) bool {
+	return interval == "" || ValidInterval(interval) && (enabled == nil || *enabled == (interval != "DISABLED"))
+}
+
+type CatalogFilter struct {
+	Key           string
+	ID            int64
+	Search, Kind  string
+	Enabled       *bool
+	Limit, Offset int
+}
+
 type ListingInput struct {
+	Interval       string `json:"interval,omitempty"`
 	InstrumentID   int64  `json:"instrumentId"`
 	Symbol         string `json:"symbol"`
 	Exchange       string `json:"exchange"`
 	Currency       string `json:"currency"`
 	ProviderSymbol string `json:"providerSymbol"`
-	Enabled        bool   `json:"enabled"`
+	Enabled        *bool  `json:"enabled,omitempty"`
 }
 
 var (
@@ -116,6 +144,9 @@ func ValidListingFilter(ticker, exchange string) bool {
 }
 
 func (l ListingInput) Validate() error {
+	if l.Interval != "" && (l.ProviderSymbol == "" || !validSchedule(l.Interval, l.Enabled)) {
+		return ErrInvalid
+	}
 	if !mic.MatchString(l.Exchange) || !ValidCurrency(l.Currency) || !symbol.MatchString(l.Symbol) || (l.ProviderSymbol != "" && !providerSymbol.MatchString(l.ProviderSymbol)) {
 		return errors.New("invalid symbol, MIC, currency or EODHD providerSymbol")
 	}
@@ -124,12 +155,13 @@ func (l ListingInput) Validate() error {
 
 // A source can be configured independently of the listing or instrument.
 type SourceInput struct {
+	Interval       string `json:"interval,omitempty"`
 	ProviderSymbol string `json:"providerSymbol"`
-	Enabled        bool   `json:"enabled"`
+	Enabled        *bool  `json:"enabled,omitempty"`
 }
 
 func (s SourceInput) Valid(provider string) bool {
-	return provider == "eodhd" && providerSymbol.MatchString(s.ProviderSymbol)
+	return validSchedule(s.Interval, s.Enabled) && provider == "eodhd" && providerSymbol.MatchString(s.ProviderSymbol)
 }
 
 const MaxFXCurrencies = 50

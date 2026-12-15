@@ -13,12 +13,7 @@ import (
 // Rotate by instrument, even when a listing changes or there is no feed.
 // SEC resolves a missing CIK via a US ticker. An explicit EODHD fundamentals
 // mapping (including a disabled one) supersedes the legacy price mapping.
-type Target struct {
-	InstrumentID int64
-	Item         market.Subscription
-}
-
-func (s *Store) Targets(ctx context.Context, provider, symbol, isin string) ([]Target, error) {
+func (s *Store) Targets(ctx context.Context, provider, symbol, isin string) ([]market.Target, error) {
 	rows, err := s.QueryContext(ctx, `
  SELECT i.id,i.isin,coalesce(o.sec_cik,''),coalesce(fs.provider_symbol,feed.provider_symbol,'')
  FROM instrument i
@@ -41,9 +36,9 @@ func (s *Store) Targets(ctx context.Context, provider, symbol, isin string) ([]T
 		return nil, err
 	}
 	defer rows.Close()
-	var targets []Target
+	var targets []market.Target
 	for rows.Next() {
-		var t Target
+		var t market.Target
 		i := &t.Item
 		i.Kind, i.Provider = "STOCK", provider
 		if err := rows.Scan(&t.InstrumentID, &i.ISIN, &i.Organization.SECCIK, &i.ProviderSymbol); err != nil {

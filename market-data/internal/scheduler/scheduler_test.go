@@ -1,0 +1,40 @@
+package scheduler
+
+import (
+	"testing"
+	"time"
+
+	"stockify/market-data/internal/jobs"
+)
+
+func TestSchedules(t *testing.T) {
+	var app jobs.Service
+	app.Config.Scheduler.Timezone = "UTC"
+	app.Config.Sync.Prices.Cron = "30 22 * * *"
+	app.Config.Sync.FX.Cron = "15 16 * * 1-5"
+	app.Config.Sync.Fundamentals.Providers = []string{"sec"}
+	app.Config.Sync.Fundamentals.Cron = "0 5 * * 0"
+	start := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		selected jobs.Selection
+		times    map[string]bool
+	}{
+		{jobs.Selection{}, map[string]bool{"Mon 03:17": true}},
+		{jobs.Selection{FX: true, Prices: true, Fundamentals: true}, map[string]bool{"Mon 03:17": true, "Mon 22:30": true, "Mon 16:15": true, "Sun 05:00": true}},
+	} {
+		c, err := New(t.Context(), app, tc.selected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range c.Entries() {
+			next := entry.Schedule.Next(start).Format("Mon 15:04")
+			if !tc.times[next] {
+				t.Errorf("unexpected job at %s", next)
+			}
+			delete(tc.times, next)
+		}
+		if len(tc.times) > 0 {
+			t.Fatal("missing jobs", tc.times)
+		}
+	}
+}

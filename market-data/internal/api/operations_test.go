@@ -24,18 +24,21 @@ func (s *operationsStore) Enqueue(_ context.Context, r market.SyncRequest) (mark
 	if s.job.ID != 0 {
 		return market.Job{}, market.ErrBusy
 	}
-	s.job = market.Job{ID: 5, Status: "queued", Request: r}
+	s.job = market.Job{ID: 5, Origin: "api", Created: updated, Status: "queued", Request: r}
 	return s.job, nil
 }
+
 func (s *operationsStore) Jobs(_ context.Context, id int64, status string, limit, offset int) ([]market.Job, error) {
 	if id != 0 && id != 5 || status != "" && status != s.job.Status || offset > 0 {
 		return []market.Job{}, nil
 	}
 	return []market.Job{s.job}, nil
 }
+
 func (s *operationsStore) Runs(context.Context, int64, int, int) ([]market.Run, error) {
 	return []market.Run{}, nil
 }
+
 func (s *operationsStore) Status(context.Context) (market.Status, error) {
 	return market.Status{Instruments: 2, Sync: []market.SyncStatus{{Scope: "prices", Failed: 1}}}, nil
 }
@@ -100,5 +103,69 @@ func TestOperations(t *testing.T) {
 	}
 	if db.imports != 2 {
 		t.Fatal(db.imports)
+	}
+}
+
+func TestCatalogFilterAndErrors(t *testing.T) {
+	r := httptest.NewRequest("GET", "/api/v1/listings?limit=8&offset=2&q=biTc&kind=CRYPTO&enabled=false&assetCode=BTC", nil)
+	f, err := catalogFilter(r)
+	if err != nil || f.Limit != 8 || f.Offset != 2 || f.Search != "biTc" || f.Kind != "CRYPTO" || f.Enabled == nil || *f.Enabled || f.Key != "crypto:BTC" {
+		t.Fatal(f, err)
+	}
+	h := New(contractStore{}, "key", "admin", Options{})
+	for _, suffix := range []string{"?q=", "?offset=-1", "?limit=0", "?limit=10001", "?kind=UNKNOWN", "?enabled=0", "?enabled=true&enabled=false", "?assetCode=BTC&isin=US0378331005", "/1?q=a", "/2/missing"} {
+		req := httptest.NewRequest("GET", "/api/v1/listings"+suffix, nil)
+		req.Header.Set("Authorization", "Bearer key")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code < 400 || w.Header().Get("Content-Type") != "application/json" || !strings.Contains(w.Body.String(), `"message":`) {
+			t.Fatal(suffix, w.Code, w.Body)
+		}
+	}
+}
+
+func TestExportSlots(t *testing.T) {
+	slots := make(chan struct{}, 1)
+	slots <- struct{}{}
+	h := handler{store: sample{}, exports: slots}
+	req := httptest.NewRequest("GET", "/api/v1/exports/prices.csv", nil)
+	w := httptest.NewRecorder()
+	h.marketData(w, req)
+	if w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Fatal(w.Code)
+	}
+	<-slots
+	w = httptest.NewRecorder()
+	h.marketData(w, req)
+	if w.Code != 200 || len(slots) != 0 {
+		t.Fatal(w.Code)
+	}
+}
+
+func TestHTTPMetrics(t *testing.T) {
+	h := New(new(operationsStore), "read", "admin", Options{})
+	get := func(path string) string {
+		r := httptest.NewRequest("GET", "/api/v1/"+path, nil)
+		r.Header.Set("Authorization", "Bearer read")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	get("version")
+	get("unknown?symbol=private")
+	metrics := get("metrics")
+	for _, fragment := range []string{
+		`market_data_http_requests_total{class="2xx"} 1`,
+		`market_data_http_requests_total{class="4xx"} 1`,
+		`market_data_http_request_duration_seconds_bucket{le="+Inf"} 2`,
+		`market_data_http_request_duration_seconds_count 2`,
+		`market_data_build_info{`,
+	} {
+		if !strings.Contains(metrics, fragment) {
+			t.Error("missing metric", fragment)
+		}
+	}
+	if strings.Contains(metrics, "private") {
+		t.Fatal("unexpected request data in metrics")
 	}
 }

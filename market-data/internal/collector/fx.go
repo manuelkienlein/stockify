@@ -9,7 +9,6 @@ import (
 
 	"stockify/market-data/internal/config"
 	"stockify/market-data/internal/market"
-	"stockify/market-data/internal/postgres"
 )
 
 type RateProvider interface {
@@ -17,7 +16,7 @@ type RateProvider interface {
 }
 
 type FX struct {
-	Store    *postgres.Store
+	Store    RateStore
 	Provider RateProvider
 	Schedule config.FXSchedule
 	Raw      func(context.Context, []byte) error
@@ -60,6 +59,9 @@ func (c FX) Sync(ctx context.Context, req Request) (cause error) {
 	if len(codes) == 0 {
 		return nil
 	}
+	if err := c.Store.Plan(ctx, 1); err != nil {
+		return err
+	}
 	id, err := c.Store.StartFX(ctx)
 	if err != nil {
 		return err
@@ -92,7 +94,7 @@ func (c FX) Sync(ctx context.Context, req Request) (cause error) {
 		changed += n
 		if c.Raw != nil && len(raw) > 0 {
 			if err := c.Raw(ctx, raw); err != nil {
-				return fmt.Errorf("FX rates saved but raw archive failed: %w", err)
+				return fmt.Errorf("%w: FX rates saved but raw archive failed: %w", market.ErrArchive, err)
 			}
 		}
 		from = end.AddDate(0, 0, 1)

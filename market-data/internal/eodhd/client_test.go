@@ -91,3 +91,30 @@ func TestNetworkErrorRedactsURL(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type usageRecorder struct{ used, limit int }
+
+func (r *usageRecorder) ReconcileUsage(_ context.Context, _ string, used, limit int) error {
+	r.used, r.limit = used, limit
+	return nil
+}
+
+func TestUsageAndAuth(t *testing.T) {
+	q := new(allowance)
+	client := New("test", config.Provider{Timeout: time.Second}, q)
+	var store usageRecorder
+	status := 200
+	client.http.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/api/user" {
+			t.Fatal("wrong endpoint")
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"apiRequests":59,"apiRequestsDate":"2026-01-02","dailyRateLimit":100000}`))}, nil
+	})
+	if err := client.Reconcile(t.Context(), &store); err != nil || store.used != 59 || store.limit != 100000 {
+		t.Fatal(store, err)
+	}
+	status = 401
+	if err := client.Reconcile(t.Context(), &store); !errors.Is(err, market.ErrCredentials) {
+		t.Fatal(err)
+	}
+}

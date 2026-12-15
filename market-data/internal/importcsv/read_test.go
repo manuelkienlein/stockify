@@ -108,3 +108,12 @@ func TestPairRatesAndNativeCoins(t *testing.T) {
 		t.Fatal(prices, err)
 	}
 }
+
+func TestRejectAmbiguousEURKeys(t *testing.T) {
+	const file = "currency,eur_per_unit,base_currency,quote_currency,rate,rate_date\nUSD,0.91,,,,2025-01-03\n"
+	for _, pair := range []string{"USD,EUR", "EUR,USD"} {
+		if _, err := Read("fx_rates", strings.NewReader(file+",,"+pair+",0.92,2025-01-03")); err == nil {
+			t.Fatal(pair)
+		}
+	}
+}

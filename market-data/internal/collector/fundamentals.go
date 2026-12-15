@@ -8,15 +8,14 @@ import (
 	"time"
 
 	"stockify/market-data/internal/market"
-	"stockify/market-data/internal/postgres"
-	"stockify/market-data/internal/sec"
 )
 
 type FundamentalsProvider interface {
 	Fundamentals(context.Context, market.Subscription, time.Time, int) (market.Fundamentals, error)
 }
+
 type Fundamentals struct {
-	Store    *postgres.Store
+	Store    FundamentalsStore
 	Provider FundamentalsProvider
 	Source   string
 	Years    int
@@ -32,8 +31,14 @@ func (f Fundamentals) Sync(ctx context.Context, req Request, today time.Time) er
 	if len(targets) == 0 && (req.Symbol != "" || req.ISIN != "") {
 		return fmt.Errorf("no eligible %s stock for %s", f.Source, req.Symbol+req.ISIN)
 	}
+	if err := f.Store.Plan(ctx, len(targets)); err != nil {
+		return err
+	}
 	var failures []error
 	for _, t := range targets {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		i := t.Item
 		run, err := f.Store.StartFundamentals(ctx, t.InstrumentID, f.Source)
 		if err != nil {
@@ -52,7 +57,7 @@ func (f Fundamentals) Sync(ctx context.Context, req Request, today time.Time) er
 		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s %s: %w", f.Source, i.ISIN, err))
-			if errors.Is(err, market.ErrBlocked) || errors.Is(err, market.ErrDailyLimit) || errors.Is(err, sec.ErrLimited) {
+			if errors.Is(err, market.ErrBlocked) || errors.Is(err, market.ErrDailyLimit) || errors.Is(err, market.ErrLimited) || errors.Is(err, market.ErrCredentials) {
 				break
 			}
 			continue

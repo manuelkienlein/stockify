@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -33,7 +34,7 @@ func (s *Store) Import(ctx context.Context, b market.Import, preview bool) (mark
 		switch b.Dataset {
 		case "instruments":
 			out.Rows = len(b.Instruments)
-			out.Changes, err = mergeInstruments(ctx, tx, b.Instruments)
+			out.Changes, err = s.mergeInstruments(ctx, tx, b.Instruments)
 		case "organizations":
 			out.Rows = len(b.Organizations)
 			for i, o := range b.Organizations {
@@ -95,6 +96,28 @@ func (s *Store) Import(ctx context.Context, b market.Import, preview bool) (mark
 						}
 						codes[code] = true
 					}
+				}
+			}
+			// A legacy EUR-per-unit observation and an explicit pair must not
+			// overwrite each other in storage or collapse onto the same ZIP key.
+			data, e := json.Marshal(b.Rates)
+			if e != nil {
+				return e
+			}
+			if len(b.Rates) > 0 {
+				var conflict bool
+				e = tx.QueryRowContext(ctx, `SELECT EXISTS (
+                  SELECT FROM jsonb_to_recordset($1::jsonb) r(base text,quote text,date date,"eurPerUnit" numeric)
+                  JOIN exchange_rate e ON e.source='MANUAL' AND e.rate_date=r.date
+                   AND ((e.base_currency=r.base AND e.quote_currency=r.quote
+                         AND (e.manual_eur_per_unit IS NULL)<>(r."eurPerUnit" IS NULL))
+                      OR (e.base_currency=r.quote AND e.quote_currency=r.base
+                         AND (e.manual_eur_per_unit IS NOT NULL OR r."eurPerUnit" IS NOT NULL))))`, string(data)).Scan(&conflict)
+				if e != nil {
+					return e
+				}
+				if conflict {
+					return fmt.Errorf("%w: conflicting EUR rate formats for the same date, use the original format", market.ErrConflict)
 				}
 			}
 			out.Changes, err = saveRates(ctx, tx, b.Rates)

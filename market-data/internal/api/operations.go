@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"stockify/market-data/internal/buildinfo"
 	"stockify/market-data/internal/importcsv"
 	"stockify/market-data/internal/market"
 )
@@ -16,21 +17,21 @@ import (
 func (h handler) importCSV(w http.ResponseWriter, r *http.Request) {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "text/csv" {
-		http.Error(w, "expected text/csv", http.StatusUnsupportedMediaType)
+		problem(w, "expected text/csv", http.StatusUnsupportedMediaType)
 		return
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || (len(q) != 0 && (len(q) != 1 || len(q["preview"]) != 1 || (q.Get("preview") != "true" && q.Get("preview") != "false"))) {
-		http.Error(w, "expected optional preview=true or false", 400)
+		problem(w, "expected optional preview=true or false", 400)
 		return
 	}
 	batch, err := importcsv.Read(r.PathValue("dataset"), r.Body)
 	if errors.Is(err, importcsv.ErrTooLarge) {
-		http.Error(w, err.Error(), 413)
+		problem(w, err.Error(), 413)
 		return
 	}
 	if err != nil {
-		http.Error(w, err.Error(), 400)
+		problem(w, err.Error(), 400)
 		return
 	}
 	result, err := h.store.Import(r.Context(), batch, q.Get("preview") == "true")
@@ -43,7 +44,7 @@ func (h handler) importCSV(w http.ResponseWriter, r *http.Request) {
 
 func (h handler) enqueue(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {
-		http.Error(w, "unexpected query", 400)
+		problem(w, "unexpected query", 400)
 		return
 	}
 	var req market.SyncRequest
@@ -51,11 +52,11 @@ func (h handler) enqueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := req.Normalize(time.Now()); err != nil {
-		http.Error(w, err.Error(), 400)
+		problem(w, err.Error(), 400)
 		return
 	}
 	if h.options.Check == nil {
-		http.Error(w, "sync not configured", 503)
+		problem(w, "sync not configured", 503)
 		return
 	}
 	if err := h.options.Check(req); err != nil {
@@ -99,7 +100,7 @@ func page(r *http.Request, filter bool) (status string, limit, offset int, ok bo
 				return
 			}
 			switch v[0] {
-			case "queued", "running", "ok", "failed", "deferred":
+			case "queued", "running", "ok", "failed", "partial", "cancelled", "deferred":
 				status = v[0]
 			default:
 				return
@@ -116,7 +117,7 @@ func (h handler) jobs(w http.ResponseWriter, r *http.Request) {
 	id, err := identifier(r)
 	status, limit, offset, ok := page(r, true)
 	if err != nil || !ok || (id != 0 && r.URL.RawQuery != "") {
-		http.Error(w, "invalid job filter or id", 400)
+		problem(w, "invalid job filter or id", 400)
 		return
 	}
 	jobs, err := h.store.Jobs(r.Context(), id, status, limit, offset)
@@ -127,7 +128,7 @@ func (h handler) runs(w http.ResponseWriter, r *http.Request) {
 	id, err := identifier(r)
 	_, limit, offset, ok := page(r, false)
 	if err != nil || !ok {
-		http.Error(w, "invalid pagination or job id", 400)
+		problem(w, "invalid pagination or job id", 400)
 		return
 	}
 	jobs, err := h.store.Jobs(r.Context(), id, "", 1, 0)
@@ -136,7 +137,7 @@ func (h handler) runs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(jobs) == 0 {
-		http.NotFound(w, r)
+		problem(w, "not found", 404)
 		return
 	}
 	runs, err := h.store.Runs(r.Context(), id, limit, offset)
@@ -145,7 +146,7 @@ func (h handler) runs(w http.ResponseWriter, r *http.Request) {
 
 func (h handler) status(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {
-		http.Error(w, "unexpected query", 400)
+		problem(w, "unexpected query", 400)
 		return
 	}
 	v, err := h.store.Status(r.Context())
@@ -154,6 +155,11 @@ func (h handler) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.EODHD.Daily, v.EODHD.Minute = h.options.Daily, h.options.Minute
+	v.EODHD.Reserve = h.options.Reserve
+	if v.EODHD.RemoteDaily > 0 {
+		v.EODHD.Daily = min(v.EODHD.Daily, v.EODHD.RemoteDaily)
+	}
+	v.EODHD.Remaining = max(0, v.EODHD.Daily-v.EODHD.Reserve-v.EODHD.Used)
 	if r.URL.Path == "/api/v1/status" {
 		jsonResponse(w, v)
 		return
@@ -165,11 +171,17 @@ func (h handler) status(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "market_data_eodhd_units_today %d\nmarket_data_eodhd_daily_limit %d\nmarket_data_eodhd_requests_last_minute %d\nmarket_data_eodhd_minute_limit %d\n",
 		v.EODHD.Used, v.EODHD.Daily, v.EODHD.LastMinute, v.EODHD.Minute)
 	fmt.Fprintf(w, "market_data_eodhd_blocked_until_seconds %d\n", unix(v.EODHD.BlockedUntil))
+	h.metrics.write(w)
+	build := buildinfo.Current()
+	fmt.Fprintf(w, "market_data_build_info{version=%q,revision=%q,go_version=%q,api_version=%q} 1\n", build.Version, build.Revision, build.Go, build.API)
+	fmt.Fprintf(w, "market_data_stale_price_feeds %d\nmarket_data_db_connections_open %d\nmarket_data_db_connections_in_use %d\nmarket_data_db_connections_max %d\nmarket_data_active_exports %d\n", v.StaleFeeds, v.DBOpen, v.DBInUse, v.DBMax, len(h.exports))
+	fmt.Fprintf(w, "market_data_eodhd_units_remaining %d\nmarket_data_eodhd_units_reserved %d\nmarket_data_eodhd_price_units_today %d\nmarket_data_eodhd_fundamental_units_today %d\n", v.EODHD.Remaining, v.EODHD.Reserve, v.EODHD.PriceUnits, v.EODHD.FundamentalUnits)
 	for _, s := range v.Sync {
+		fmt.Fprintf(w, "market_data_sync_last_duration_seconds{scope=%q} %g\nmarket_data_archive_failures{scope=%q} %d\n", s.Scope, s.Duration, s.Scope, s.ArchiveFailures)
 		for _, value := range []struct {
 			name string
 			n    int64
-		}{{"queued", s.Queued}, {"running", s.Running}, {"ok", s.Succeeded}, {"failed", s.Failed}, {"deferred", s.Deferred}} {
+		}{{"queued", s.Queued}, {"running", s.Running}, {"ok", s.Succeeded}, {"failed", s.Failed}, {"deferred", s.Deferred}, {"partial", s.Partial}, {"cancelled", s.Cancelled}} {
 			fmt.Fprintf(w, "market_data_sync_jobs{scope=%q,status=%q} %d\n", s.Scope, value.name, value.n)
 		}
 		fmt.Fprintf(w, "market_data_sync_last_success_seconds{scope=%q} %d\nmarket_data_sync_last_failure_seconds{scope=%q} %d\n", s.Scope, unix(s.LastSuccess), s.Scope, unix(s.LastFailure))
@@ -181,4 +193,18 @@ func unix(t *time.Time) int64 {
 		return 0
 	}
 	return t.Unix()
+}
+
+func (h handler) cancel(w http.ResponseWriter, r *http.Request) {
+	id, err := identifier(r)
+	if err != nil || r.URL.RawQuery != "" || r.ContentLength != 0 {
+		problem(w, "expected a job id without body or query", 400)
+		return
+	}
+	if err = h.store.CancelJob(r.Context(), id); err != nil {
+		writeResult(w, r, 0, "", err)
+		return
+	}
+	w.Header().Set("Location", fmt.Sprintf("/api/v1/sync-jobs/%d", id))
+	w.WriteHeader(http.StatusAccepted)
 }

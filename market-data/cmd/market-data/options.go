@@ -11,6 +11,7 @@ import (
 
 	"stockify/market-data/internal/collector"
 	"stockify/market-data/internal/config"
+	"stockify/market-data/internal/jobs"
 	"stockify/market-data/internal/market"
 )
 
@@ -21,10 +22,6 @@ type options struct {
 	filename, output       string
 	dataset, input         string
 	preview                bool
-}
-
-type jobs struct {
-	prices, fx, fundamentals bool
 }
 
 func parseArgs(args []string) (options, error) {
@@ -161,18 +158,18 @@ func (o options) request() collector.Request {
 	return r
 }
 
-func (o options) jobs(c config.Config) (jobs, error) {
+func (o options) jobs(c config.Config) (jobs.Selection, error) {
 	prices := c.Providers.EODHD.Enabled
 	fx := c.Sync.FX.Enabled
 	fund := c.Sync.Fundamentals.Enabled
 	if o.command == "serve" {
-		return jobs{prices: prices && c.Sync.Prices.Enabled, fx: fx, fundamentals: fund}, nil
+		return jobs.Selection{Prices: prices && c.Sync.Prices.Enabled, FX: fx, Fundamentals: fund}, nil
 	}
 	if o.command != "sync" || o.only == "catalog" {
-		return jobs{}, nil
+		return jobs.Selection{}, nil
 	}
 	if o.only == "fundamentals" {
-		return jobs{fundamentals: true}, nil
+		return jobs.Selection{Fundamentals: true}, nil
 	}
 	fund = fund && o.only == "" && o.filter.From == ""
 	if o.only == "fx" {
@@ -182,9 +179,9 @@ func (o options) jobs(c config.Config) (jobs, error) {
 		fx = false
 	}
 	if !prices && !fx && !fund {
-		return jobs{}, errors.New("no active sources for the requested sync")
+		return jobs.Selection{}, errors.New("no active sources for the requested sync")
 	}
-	return jobs{prices: prices, fx: fx, fundamentals: fund}, nil
+	return jobs.Selection{Prices: prices, FX: fx, Fundamentals: fund}, nil
 }
 
 func (o options) initDir() string {

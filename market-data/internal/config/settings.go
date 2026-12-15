@@ -14,13 +14,20 @@ import (
 )
 
 type Config struct {
-	Server    struct{ Port int }
+	Server struct {
+		Port       int
+		MaxExports int `yaml:"max_exports"`
+	}
 	Scheduler struct{ Timezone string }
 	Providers struct{ EODHD Provider }
 	Sync      struct {
 		Prices       Schedule
 		FX           FXSchedule
 		Fundamentals FundamentalsSchedule
+	}
+	Retention struct {
+		Runs int `yaml:"run_days"`
+		Jobs int `yaml:"job_days"`
 	}
 	Archive Archive
 }
@@ -33,11 +40,12 @@ type FundamentalsSchedule struct {
 }
 
 type Schedule struct {
-	Enabled     bool
-	Cron        string
-	InitialDays int `yaml:"initial_history_days"`
-	Overlap     int `yaml:"overlap_days"`
-	Concurrency int
+	Enabled         bool
+	Cron            string
+	InitialDays     int `yaml:"initial_history_days"`
+	Overlap         int `yaml:"overlap_days"`
+	Concurrency     int
+	DefaultInterval string `yaml:"default_interval"`
 }
 
 type FXSchedule struct {
@@ -49,10 +57,12 @@ type FXSchedule struct {
 }
 
 type Provider struct {
-	Enabled bool
-	Daily   int `yaml:"daily_limit"`
-	Minute  int `yaml:"requests_per_minute"`
-	Timeout time.Duration
+	Enabled    bool
+	Reserve    int  `yaml:"reserve"`
+	CheckUsage bool `yaml:"check_usage"`
+	Daily      int  `yaml:"daily_limit"`
+	Minute     int  `yaml:"requests_per_minute"`
+	Timeout    time.Duration
 }
 
 type Archive struct {
@@ -71,6 +81,12 @@ func settings() *viper.Viper {
 	v.AutomaticEnv()
 
 	v.SetDefault("server.port", 8080)
+	v.SetDefault("server.max_exports", 2)
+	v.SetDefault("retention.run_days", 90)
+	v.SetDefault("retention.job_days", 365)
+	v.SetDefault("providers.eodhd.reserve", 0)
+	v.SetDefault("providers.eodhd.check_usage", false)
+	v.SetDefault("sync.prices.default_interval", "DAILY")
 	v.SetDefault("scheduler.timezone", "UTC")
 
 	v.SetDefault("providers.eodhd.enabled", true)
@@ -131,6 +147,7 @@ func readSettings(r io.Reader) (Config, error) {
 	if err := v.UnmarshalExact(&c, func(d *mapstructure.DecoderConfig) { d.TagName = "yaml" }); err != nil {
 		return Config{}, fmt.Errorf("invalid configuration: %w", err)
 	}
+	c.Sync.Prices.DefaultInterval = strings.ToUpper(strings.TrimSpace(c.Sync.Prices.DefaultInterval))
 	for i, provider := range c.Sync.Fundamentals.Providers {
 		c.Sync.Fundamentals.Providers[i] = strings.TrimSpace(provider)
 	}

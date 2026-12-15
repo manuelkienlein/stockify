@@ -47,9 +47,14 @@ type Instrument struct {
 }
 
 type ProviderMapping struct {
-	Provider       string `json:"provider"`
-	ProviderSymbol string `json:"providerSymbol"`
-	Enabled        bool   `json:"enabled"`
+	Interval       string     `json:"interval,omitempty"`
+	LastAttempt    *time.Time `json:"lastAttemptAt,omitempty"`
+	LastSuccess    *time.Time `json:"lastSuccessAt,omitempty"`
+	NextSync       *time.Time `json:"nextSyncAt,omitempty"`
+	Failures       int        `json:"consecutiveFailures,omitempty"`
+	Provider       string     `json:"provider"`
+	ProviderSymbol string     `json:"providerSymbol"`
+	Enabled        bool       `json:"enabled"`
 }
 
 type Listing struct {
@@ -65,6 +70,7 @@ type Listing struct {
 
 // Subscription describes an instrument with an optional listing and provider.
 type Subscription struct {
+	Interval      string `json:"interval"`
 	PriceDisabled bool   `json:"priceDisabled"`
 	AssetCode     string `json:"assetCode,omitempty"`
 	Metadata
@@ -211,5 +217,6 @@ type Rate struct {
 
 var currencyCode = regexp.MustCompile("^[A-Z]{3}$")
 
-func ValidCurrency(code string) bool        { return currencyCode.MatchString(code) }
+func ValidCurrency(code string) bool { return currencyCode.MatchString(code) }
+
 func ValidForeignCurrency(code string) bool { return code != "EUR" && ValidCurrency(code) }

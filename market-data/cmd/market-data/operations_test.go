@@ -20,6 +20,7 @@ import (
 	"stockify/market-data/internal/config"
 	"stockify/market-data/internal/export"
 	"stockify/market-data/internal/importcsv"
+	"stockify/market-data/internal/jobs"
 	"stockify/market-data/internal/market"
 	"stockify/market-data/internal/postgres"
 )
@@ -29,7 +30,7 @@ func TestImportCommand(t *testing.T) {
 	if err != nil || o.dataset != "prices" || !o.preview {
 		t.Fatal(o, err)
 	}
-	if tasks, err := o.jobs(config.Config{}); err != nil || tasks != (jobs{}) {
+	if tasks, err := o.jobs(config.Config{}); err != nil || tasks != (jobs.Selection{}) {
 		t.Fatal(tasks, err)
 	}
 	for _, args := range [][]string{{"import"}, {"import", "--input", "-"}, {"import", "--input", "x", "--symbol", "EX.US"}} {
@@ -37,12 +38,12 @@ func TestImportCommand(t *testing.T) {
 			t.Error("accepted", args)
 		}
 	}
-	app := application{contact: "qa@example.test"}
-	if err := app.available(market.SyncRequest{Provider: "sec"}); err != nil {
+	app := jobs.Service{Contact: "qa@example.test"}
+	if err := app.Available(market.SyncRequest{Provider: "sec"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, provider := range []string{"ecb", "eodhd"} {
-		if !errors.Is(app.available(market.SyncRequest{Provider: provider}), market.ErrInvalid) {
+		if !errors.Is(app.Available(market.SyncRequest{Provider: provider}), market.ErrInvalid) {
 			t.Error(provider)
 		}
 	}
@@ -109,7 +110,7 @@ func TestManualImportIntegration(t *testing.T) {
 	if result := load("instruments", asset, true); result.Changes == 0 {
 		t.Fatal(result)
 	}
-	if list, err := db.Listings(ctx, "", 0); err != nil || len(list) != 0 {
+	if list, err := db.Listings(ctx, market.CatalogFilter{}); err != nil || len(list) != 0 {
 		t.Fatal("preview was persisted", list, err)
 	}
 	for _, item := range []struct{ dataset, data string }{
@@ -172,7 +173,7 @@ func TestManualImportIntegration(t *testing.T) {
 	if _, err := db.Import(ctx, conflict, false); !errors.Is(err, market.ErrConflict) {
 		t.Fatal(err)
 	}
-	if issuers, err := db.Organizations(ctx, "", 0); err != nil || len(issuers) != 1 {
+	if issuers, err := db.Organizations(ctx, market.CatalogFilter{}); err != nil || len(issuers) != 1 {
 		t.Fatal("partial import", issuers, err)
 	}
 }
@@ -253,7 +254,7 @@ func TestScopedJobsAndRecovery(t *testing.T) {
 	if err != nil || len(queued) != 1 || queued[0].Request != request {
 		t.Fatal(queued, err)
 	}
-	err = db.RunJob(ctx, queued[0], func(local *postgres.Store) error {
+	err = db.RunJob(ctx, queued[0], func(ctx context.Context, local *postgres.Store) error {
 		if _, err := db.Enqueue(ctx, request); !errors.Is(err, market.ErrBusy) {
 			t.Fatal("simultaneous jobs", err)
 		}
@@ -293,14 +294,14 @@ func TestScopedJobsAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := db.Jobs(ctx, j.ID, "", 1, 0)
-	if err != nil || len(got) != 1 || got[0].Rows != 3 || got[0].Status != "deferred" || got[0].Error != "provider_limit" {
+	if err != nil || len(got) != 1 || got[0].Rows != 3 || got[0].Status != "partial" || got[0].Error != "provider_limit" {
 		t.Fatal(got, err)
 	}
 	runs, err := db.Runs(ctx, j.ID, 10, 0)
 	if err != nil || len(runs) != 1 || runs[0].Symbol != "AMZN.US" || runs[0].Status != "deferred" {
 		t.Fatal(runs, err)
 	}
-	if err := db.RunJob(ctx, j, func(*postgres.Store) error { t.Fatal("claimed twice"); return nil }); !errors.Is(err, market.ErrBusy) {
+	if err := db.RunJob(ctx, j, func(context.Context, *postgres.Store) error { t.Fatal("claimed twice"); return nil }); !errors.Is(err, market.ErrBusy) {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO sync_job(scope,request,origin,status) VALUES('fx','{"dataset":"fx"}','cli','running')`); err != nil {
@@ -323,9 +324,9 @@ func TestPersistentAPIWorker(t *testing.T) {
 	initialize(t, db, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	app := application{store: db, fx: collector.FX{Provider: &fakeFX{rate: "1.25"}}}
-	app.cfg.Sync.FX.Enabled = true
-	handler := api.New(db, "read", "admin", api.Options{Check: app.available})
+	app := jobs.Service{Store: db, FX: collector.FX{Provider: &fakeFX{rate: "1.25"}}}
+	app.Config.Sync.FX.Enabled = true
+	handler := api.New(db, "read", "admin", api.Options{Check: app.Available})
 	const path = "/api/v1/sync-jobs"
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(`{"dataset":"fx","from":"2026-01-02","to":"2026-01-02"}`))
 	req.Header.Set("Authorization", "Bearer admin")
@@ -340,7 +341,7 @@ func TestPersistentAPIWorker(t *testing.T) {
 		t.Fatal("invalid job location", got)
 	}
 	done := make(chan struct{})
-	go func() { defer close(done); app.work(ctx) }()
+	go func() { defer close(done); app.Work(ctx) }()
 	defer func() { cancel(); <-done }()
 	for {
 		jobs, err := db.Jobs(ctx, j.ID, "", 1, 0)

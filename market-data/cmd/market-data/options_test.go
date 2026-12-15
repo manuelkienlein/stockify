@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"stockify/market-data/internal/config"
+	"stockify/market-data/internal/jobs"
 )
 
 func TestCommandSelection(t *testing.T) {
@@ -15,18 +16,18 @@ func TestCommandSelection(t *testing.T) {
 	c.Sync.FX.Enabled = true
 	for _, test := range []struct {
 		args     []string
-		want     jobs
+		want     jobs.Selection
 		filename string
 	}{
-		{[]string{"serve"}, jobs{prices: true, fx: true}, ""},
-		{[]string{"sync", "--only", "fx"}, jobs{fx: true}, ""},
-		{[]string{"sync", "--only", "catalog"}, jobs{}, ""},
-		{[]string{"export", "--format", "csv", "--dataset", "instruments"}, jobs{}, "instruments.csv"},
-		{[]string{"export", "--format", "csv", "--dataset", "organizations"}, jobs{}, "organizations.csv"},
-		{[]string{"sync", "--symbol", "AAPL.US"}, jobs{prices: true}, ""},
-		{[]string{"export"}, jobs{}, "market-data.zip"},
-		{[]string{"export", "--dataset", "prices"}, jobs{}, "prices.zip"},
-		{[]string{"export", "--format", "csv", "--dataset", "fx"}, jobs{}, "fx-rates.csv"},
+		{[]string{"serve"}, jobs.Selection{Prices: true, FX: true}, ""},
+		{[]string{"sync", "--only", "fx"}, jobs.Selection{FX: true}, ""},
+		{[]string{"sync", "--only", "catalog"}, jobs.Selection{}, ""},
+		{[]string{"export", "--format", "csv", "--dataset", "instruments"}, jobs.Selection{}, "instruments.csv"},
+		{[]string{"export", "--format", "csv", "--dataset", "organizations"}, jobs.Selection{}, "organizations.csv"},
+		{[]string{"sync", "--symbol", "AAPL.US"}, jobs.Selection{Prices: true}, ""},
+		{[]string{"export"}, jobs.Selection{}, "market-data.zip"},
+		{[]string{"export", "--dataset", "prices"}, jobs.Selection{}, "prices.zip"},
+		{[]string{"export", "--format", "csv", "--dataset", "fx"}, jobs.Selection{}, "fx-rates.csv"},
 	} {
 		o, err := parseArgs(test.args)
 		if err != nil {

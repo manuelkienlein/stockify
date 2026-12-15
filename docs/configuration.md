@@ -110,12 +110,20 @@ In beiden Compose-Varianten gilt für die 26 überschreibbaren YAML-Einstellunge
 
 | YAML-Pfad | Variable | Beispiel |
 | --- | --- | --- |
+| `server.max_exports` | `MARKET_DATA_SERVER_MAX_EXPORTS` | `2` |
+| `retention.run_days` | `MARKET_DATA_RETENTION_RUN_DAYS` | `90` |
+| `retention.job_days` | `MARKET_DATA_RETENTION_JOB_DAYS` | `365` |
 | `scheduler.timezone` | `MARKET_DATA_SCHEDULER_TIMEZONE` | `Europe/Berlin` |
 | `providers.eodhd.daily_limit` | `MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT` | `20` |
+| `providers.eodhd.reserve` | `MARKET_DATA_PROVIDERS_EODHD_RESERVE` | `0` |
+| `providers.eodhd.check_usage` | `MARKET_DATA_PROVIDERS_EODHD_CHECK_USAGE` | `false` |
+| `sync.prices.default_interval` | `MARKET_DATA_SYNC_PRICES_DEFAULT_INTERVAL` | `DAILY` |
 | `sync.prices.cron` | `MARKET_DATA_SYNC_PRICES_CRON` | `"15 21 * * 1-5"` |
-| `sync.fundamentals.providers` | `MARKET_DATA_SYNC_FUNDAMENTALS_PROVIDERS` | `sec,eodhd` |
+| `sync.fundamentals.providers` | `MARKET_DATA_SYNC_FUNDAMENTALS_PROVIDERS` | `sec` |
 | `sync.fx.timeout` | `MARKET_DATA_SYNC_FX_TIMEOUT` | `45s` |
 | `archive.enabled` | `MARKET_DATA_ARCHIVE_ENABLED` | `true` |
+
+Das [Abrufintervall pro Kursquelle](../market-data/README.md#abrufintervall-pro-kursquelle) greift beim Anlegen einer Quelle ohne eigenes Intervall. Änderungen am Standard lassen vorhandene Zuordnungen unberührt. Für EODHD bleibt der [Kontingentabgleich](../market-data/README.md#eodhd-kontingent) optional. Die mitgelieferte Konfiguration erlaubt EODHD nur für Kursdaten.
 
 Ein Beispiel für die Rangfolge ist das EODHD-Zeitlimit. Mit `MARKET_DATA_PROVIDERS_EODHD_TIMEOUT=60s` gilt eine Minute. Ohne diese Variable gilt der Eintrag `30s` der mitgelieferten Datei. Fehlt auch der YAML-Eintrag, verwendet der Dienst `15s`.
 

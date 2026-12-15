@@ -17,21 +17,23 @@ import (
 	"strings"
 	"time"
 
+	"stockify/market-data/internal/buildinfo"
 	"stockify/market-data/internal/export"
 	"stockify/market-data/internal/market"
 )
 
 type Store interface {
 	Import(context.Context, market.Import, bool) (market.ImportResult, error)
+	CancelJob(context.Context, int64) error
 	Enqueue(context.Context, market.SyncRequest) (market.Job, error)
 	Jobs(context.Context, int64, string, int, int) ([]market.Job, error)
 	Runs(context.Context, int64, int, int) ([]market.Run, error)
 	Status(context.Context) (market.Status, error)
 	export.Source
 	PingContext(context.Context) error
-	Organizations(context.Context, string, int64) ([]market.Organization, error)
-	Instruments(context.Context, string, int64) ([]market.Instrument, error)
-	Listings(context.Context, string, int64) ([]market.Listing, error)
+	Organizations(context.Context, market.CatalogFilter) ([]market.Organization, error)
+	Instruments(context.Context, market.CatalogFilter) ([]market.Instrument, error)
+	Listings(context.Context, market.CatalogFilter) ([]market.Listing, error)
 	SaveOrganization(context.Context, int64, market.Organization) (int64, error)
 	SaveInstrument(context.Context, int64, market.InstrumentInput) (int64, error)
 	SaveListing(context.Context, int64, market.ListingInput) (int64, error)
@@ -45,17 +47,22 @@ type Store interface {
 }
 
 type Options struct {
-	Check         func(market.SyncRequest) error
-	Daily, Minute int
+	Check                              func(market.SyncRequest) error
+	Daily, Minute, Reserve, MaxExports int
 }
 
 type handler struct {
 	store   Store
 	options Options
+	exports chan struct{}
+	metrics *httpMetrics
 }
 
 func New(store Store, key, adminKey string, opts Options) http.Handler {
-	h := handler{store, opts}
+	if opts.MaxExports <= 0 {
+		opts.MaxExports = 2
+	}
+	h := handler{store, opts, make(chan struct{}, opts.MaxExports), new(httpMetrics)}
 	mux := http.NewServeMux()
 	api := http.NewServeMux()
 	h.registerRoutes(mux, api)
@@ -65,16 +72,16 @@ func New(store Store, key, adminKey string, opts Options) http.Handler {
 		admin := adminKey != "" && adminKey != key && subtle.ConstantTimeCompare(auth, []byte(adminKey)) == 1
 		if !admin && (key == "" || subtle.ConstantTimeCompare(auth, []byte(key)) != 1) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "unauthorized", 401)
+			problem(w, "unauthorized", 401)
 			return
 		}
 		if !admin && r.Method != http.MethodGet && r.Method != http.MethodHead {
-			http.Error(w, "admin key required", http.StatusForbidden)
+			problem(w, "admin key required", http.StatusForbidden)
 			return
 		}
 		api.ServeHTTP(w, r)
 	}))
-	return mux
+	return h.metrics.wrap(mux)
 }
 
 func bearerToken(header http.Header) string {
@@ -99,12 +106,14 @@ func (h handler) registerRoutes(mux, api routeRegistrar) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if h.store.PingContext(ctx) != nil {
-			http.Error(w, "unavailable", 503)
+			problem(w, "unavailable", 503)
 			return
 		}
 		jsonResponse(w, map[string]string{"status": "ready"})
 	})
 	api.HandleFunc("POST /api/v1/imports/{dataset}", h.importCSV)
+	api.HandleFunc("GET /api/v1/version", func(w http.ResponseWriter, r *http.Request) { jsonResponse(w, buildinfo.Current()) })
+	api.HandleFunc("POST /api/v1/sync-jobs/{id}/cancel", h.cancel)
 	api.HandleFunc("POST /api/v1/sync-jobs", h.enqueue)
 	api.HandleFunc("GET /api/v1/sync-jobs", h.jobs)
 	api.HandleFunc("GET /api/v1/sync-jobs/{id}", h.jobs)
@@ -149,7 +158,7 @@ func jsonResponse(w http.ResponseWriter, v any) {
 
 func fail(w http.ResponseWriter, err error) {
 	slog.Error("API request failed", "error", err)
-	http.Error(w, "request failed", 500)
+	problem(w, "request failed", 500)
 }
 
 func identifier(r *http.Request) (int64, error) {
@@ -164,33 +173,21 @@ func identifier(r *http.Request) (int64, error) {
 }
 
 func (h handler) catalog(w http.ResponseWriter, r *http.Request) {
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(q) > 1 || len(q) == 1 && len(q["isin"])+len(q["assetCode"]) != 1 {
-		http.Error(w, "expected one isin or assetCode filter", 400)
+	f, err := catalogFilter(r)
+	if err != nil {
+		problem(w, err.Error(), 400)
 		return
 	}
-	isin := q.Get("isin")
-	if q.Has("assetCode") {
-		if !market.ValidAssetCode(q.Get("assetCode")) || strings.Contains(r.URL.Path, "/organizations") {
-			http.Error(w, "invalid assetCode", 400)
-			return
-		}
-		isin = market.InstrumentKey("", q.Get("assetCode"))
-	}
-	id, err := identifier(r)
-	if err != nil || q.Has("isin") && !market.ValidISIN(isin) {
-		http.Error(w, "invalid id or ISIN", 400)
-		return
-	}
+	id := f.ID
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/api/v1/listings"):
-		items, err := h.store.Listings(r.Context(), isin, id)
+		items, err := h.store.Listings(r.Context(), f)
 		catalogResponse(w, r, items, id != 0, err)
 	case strings.HasPrefix(r.URL.Path, "/api/v1/organizations"):
-		items, err := h.store.Organizations(r.Context(), isin, id)
+		items, err := h.store.Organizations(r.Context(), f)
 		catalogResponse(w, r, items, id != 0, err)
 	default:
-		items, err := h.store.Instruments(r.Context(), isin, id)
+		items, err := h.store.Instruments(r.Context(), f)
 		catalogResponse(w, r, items, id != 0, err)
 	}
 }
@@ -202,7 +199,7 @@ func catalogResponse[T any](w http.ResponseWriter, r *http.Request, items []T, s
 	}
 	if single {
 		if len(items) == 0 {
-			http.NotFound(w, r)
+			problem(w, "not found", 404)
 			return
 		}
 		jsonResponse(w, items[0])
@@ -279,7 +276,7 @@ func (h handler) marketData(w http.ResponseWriter, r *http.Request) {
 	file := strings.Contains(r.URL.Path, "/exports/")
 	f, err := filter(r, file)
 	if err != nil {
-		http.Error(w, err.Error(), 400)
+		problem(w, err.Error(), 400)
 		return
 	}
 	if file {
@@ -314,7 +311,7 @@ func (h handler) marketData(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.Latest {
 		if len(rows) == 0 {
-			http.NotFound(w, r)
+			problem(w, "not found", 404)
 			return
 		}
 		jsonResponse(w, rows[0])
@@ -325,6 +322,14 @@ func (h handler) marketData(w http.ResponseWriter, r *http.Request) {
 
 // Stage to disk so failed exports cannot be mistaken for successful downloads.
 func (h handler) download(w http.ResponseWriter, r *http.Request, f market.Filter, filename string) {
+	select {
+	case h.exports <- struct{}{}:
+		defer func() { <-h.exports }()
+	default:
+		w.Header().Set("Retry-After", "5")
+		problem(w, "all export slots are busy", http.StatusTooManyRequests)
+		return
+	}
 	tmp, err := os.CreateTemp("", "market-export-*")
 	if err != nil {
 		fail(w, err)
@@ -334,7 +339,7 @@ func (h handler) download(w http.ResponseWriter, r *http.Request, f market.Filte
 	defer tmp.Close()
 	if err := export.Write(r.Context(), tmp, h.store, f, filename); err != nil {
 		if errors.Is(err, export.ErrSize) {
-			http.Error(w, err.Error(), 422)
+			problem(w, err.Error(), 422)
 		} else {
 			fail(w, err)
 		}

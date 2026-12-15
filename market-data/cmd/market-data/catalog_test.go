@@ -9,6 +9,7 @@ import (
 
 	"stockify/market-data/internal/collector"
 	"stockify/market-data/internal/config"
+	"stockify/market-data/internal/jobs"
 	"stockify/market-data/internal/market"
 )
 
@@ -26,7 +27,7 @@ func TestSeedOnce(t *testing.T) {
 		t.Fatal("partial seed", items, err)
 	}
 	initialize(t, db, testInstruments()[:1])
-	listings, err := db.Listings(ctx, "", 0)
+	listings, err := db.Listings(ctx, market.CatalogFilter{})
 	if err != nil || len(listings) != 1 {
 		t.Fatal(listings, err)
 	}
@@ -48,7 +49,7 @@ func TestSeedOnce(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := db.Instruments(ctx, "", 0); err != nil || len(rows) != 0 {
+	if rows, err := db.Instruments(ctx, market.CatalogFilter{}); err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
 	}
 	if rows, err := db.Currencies(ctx, "USD"); err != nil || len(rows) != 0 {
@@ -64,16 +65,16 @@ func TestScheduledPricesIncludeSeededCoins(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	app := application{
-		store: db,
-		collector: collector.Collector{
+	app := jobs.Service{
+		Store: db,
+		Prices: collector.Collector{
 			Provider: &fakeProvider{close: "93"},
 			Schedule: config.Schedule{Concurrency: 1},
 		},
 	}
 	day, _ := market.Date("2026-01-02")
-	job := app.requests(jobs{prices: true}, collector.Request{From: day, To: day}, "cron")[0]
-	if err := app.execute(ctx, job); err != nil {
+	job := app.Requests(jobs.Selection{Prices: true}, collector.Request{From: day, To: day}, "cron")[0]
+	if err := app.Execute(ctx, job); err != nil {
 		t.Fatal(err)
 	}
 	for _, code := range []string{"BTC", "ETH"} {
@@ -103,7 +104,7 @@ func TestExistingCatalogUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := db.Instruments(ctx, "", 0); err != nil || len(rows) != 1 || rows[0].Name != "Edited" {
+	if rows, err := db.Instruments(ctx, market.CatalogFilter{}); err != nil || len(rows) != 1 || rows[0].Name != "Edited" {
 		t.Fatal(rows, err)
 	}
 	if rows, err := db.Currencies(ctx, "CHF"); err != nil || len(rows) != 1 || !rows[0].FXEnabled {
@@ -147,7 +148,7 @@ func TestCatalogChangesAffectNextSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := db.Organizations(ctx, "", org); err != nil || len(rows) != 1 {
+	if rows, err := db.Organizations(ctx, market.CatalogFilter{ID: org}); err != nil || len(rows) != 1 {
 		t.Fatal(rows, err)
 	}
 	input := market.InstrumentInput{ISIN: "US0231351067", Name: "Amazon", Kind: "STOCK", OrganizationID: org}
@@ -155,7 +156,7 @@ func TestCatalogChangesAffectNextSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listing := market.ListingInput{InstrumentID: id, Symbol: "AMZN", Exchange: "XNAS", Currency: "USD", ProviderSymbol: "AMZN.US", Enabled: true}
+	listing := market.ListingInput{InstrumentID: id, Symbol: "AMZN", Exchange: "XNAS", Currency: "USD", ProviderSymbol: "AMZN.US", Enabled: new(true)}
 	lid, err := db.SaveListing(ctx, 0, listing)
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +181,7 @@ func TestCatalogChangesAffectNextSync(t *testing.T) {
 	if err := prices.Sync(ctx, collector.Request{Symbol: "AMZN.US"}); err != nil || provider.calls != 1 {
 		t.Fatal(err)
 	}
-	listing.Enabled = false
+	listing.Enabled = new(false)
 	if _, err := db.SaveListing(ctx, lid, listing); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestCatalogDeltaWithoutPrices(t *testing.T) {
 		items[i].Organization = company
 	}
 	initialize(t, db, items)
-	instruments, err := db.Instruments(ctx, items[0].ISIN, 0)
+	instruments, err := db.Instruments(ctx, market.CatalogFilter{Key: items[0].ISIN})
 	if err != nil || len(instruments) != 1 {
 		t.Fatal(instruments, err)
 	}
@@ -239,11 +240,11 @@ func TestCatalogDeltaWithoutPrices(t *testing.T) {
 		}
 		check(want)
 	}
-	listings, err := db.Listings(ctx, stock.ISIN, 0)
+	listings, err := db.Listings(ctx, market.CatalogFilter{Key: stock.ISIN})
 	if err != nil || len(listings) != 1 {
 		t.Fatal(listings, err)
 	}
-	if err := db.SavePriceSource(ctx, listings[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "NEW.US", Enabled: true}); err != nil {
+	if err := db.SavePriceSource(ctx, listings[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "NEW.US", Enabled: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	check(1)

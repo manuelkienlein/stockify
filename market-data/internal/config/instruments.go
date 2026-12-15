@@ -47,7 +47,7 @@ func ReadInstruments(f io.Reader, path string, limit int) ([]market.Subscription
 		}
 	}
 	for _, optional := range []string{
-		"name", "kind", "price_enabled", "organization_name", "sec_cik", "organization_country_code", "industry_name",
+		"name", "kind", "price_enabled", "price_interval", "organization_name", "sec_cik", "organization_country_code", "industry_name",
 		"organization_description", "website", "country_code", "sector_code", "description",
 		"benchmark", "expense_ratio_pct", "distribution", "replication",
 	} {
@@ -86,8 +86,13 @@ func ReadInstruments(f io.Reader, path string, limit int) ([]market.Subscription
 		if enabled != "" && (get("provider_symbol") == "" || enabled != "false" && enabled != "true") {
 			return nil, fmt.Errorf("%s: price_enabled requires true or false and a provider symbol", path)
 		}
+		interval := strings.ToUpper(get("price_interval"))
+		if interval != "" && (!market.ValidInterval(interval) || get("provider_symbol") == "" || enabled != "" && (enabled == "false") != (interval == "DISABLED")) {
+			return nil, fmt.Errorf("%s: invalid or conflicting price_interval at record %d", path, len(items)+2)
+		}
 		item := market.Subscription{
-			PriceDisabled: enabled == "false",
+			Interval:      interval,
+			PriceDisabled: enabled == "false" || interval == "DISABLED",
 			ISIN:          get("isin"), Name: get("name"), Kind: get("kind"), Symbol: get("symbol"),
 			Exchange: get("exchange"), Currency: get("currency"),
 			Provider: get("provider"), ProviderSymbol: get("provider_symbol"),

@@ -75,12 +75,12 @@ func (s *Store) SaveInstrument(ctx context.Context, id int64, i market.Instrumen
 		query := `INSERT INTO instrument(isin,name,kind,organization_id,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication,asset_code)
             VALUES(nullif($1,''),$2,$3,nullif($4::bigint,0),nullif($5,''),nullif($6,''),nullif($7,''),nullif($8,''),nullif($9,'')::numeric,nullif($10,''),nullif($11,''),nullif($12,'')) RETURNING id`
 		if id != 0 {
-			var isin, assetCode string
-			if err := tx.QueryRowContext(ctx, "SELECT coalesce(isin,''),coalesce(asset_code,'') FROM instrument WHERE id=$1", id).Scan(&isin, &assetCode); err != nil {
+			var isin, assetCode, kind string
+			if err := tx.QueryRowContext(ctx, "SELECT coalesce(isin,''),coalesce(asset_code,''),kind FROM instrument WHERE id=$1 FOR UPDATE", id).Scan(&isin, &assetCode, &kind); err != nil {
 				return err
 			}
-			if isin != i.ISIN || assetCode != i.AssetCode {
-				return fmt.Errorf("%w: instrument identifier is immutable", market.ErrConflict)
+			if isin != i.ISIN || assetCode != i.AssetCode || kind != i.Kind {
+				return fmt.Errorf("%w: instrument identifier and kind are immutable", market.ErrConflict)
 			}
 			query = `UPDATE instrument SET isin=nullif($1,''),asset_code=nullif($12,''),name=$2,kind=$3,organization_id=nullif($4::bigint,0),
                 country_code=nullif($5,''),sector_code=nullif($6,''),description=nullif($7,''),benchmark=nullif($8,''),
@@ -114,7 +114,7 @@ func (s *Store) SaveListing(ctx context.Context, id int64, l market.ListingInput
 		if l.ProviderSymbol == "" {
 			return nil
 		}
-		return setPriceSource(ctx, tx, id, "eodhd", market.SourceInput{ProviderSymbol: l.ProviderSymbol, Enabled: l.Enabled})
+		return s.setPriceSource(ctx, tx, id, "eodhd", market.SourceInput{Interval: l.Interval, ProviderSymbol: l.ProviderSymbol, Enabled: l.Enabled})
 	}, "prices", "sec", "eodhd")
 	return id, err
 }
@@ -125,24 +125,40 @@ func (s *Store) SavePriceSource(ctx context.Context, listingID int64, provider s
 		if err := tx.QueryRowContext(ctx, "SELECT id FROM listing WHERE id=$1", listingID).Scan(&id); err != nil {
 			return err
 		}
-		return setPriceSource(ctx, tx, id, provider, source)
+		return s.setPriceSource(ctx, tx, id, provider, source)
 	}, "prices", "sec", "eodhd")
 }
 
 // A new symbol starts a separate series. Never move a historical feed or
 // disable a different provider when replacing an active mapping.
-func setPriceSource(ctx context.Context, tx *sql.Tx, id int64, provider string, source market.SourceInput) error {
+func (s *Store) setPriceSource(ctx context.Context, tx *sql.Tx, id int64, provider string, source market.SourceInput) error {
 	if !source.Valid(provider) {
 		return market.ErrInvalid
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE price_feed SET enabled=false
+	if _, err := tx.ExecContext(ctx, `UPDATE price_feed SET enabled=false,next_sync_at=NULL
         WHERE listing_id=$1 AND provider=upper($2) AND provider_symbol<>$3 AND enabled`, id, provider, source.ProviderSymbol); err != nil {
 		return err
 	}
+	// A new feed inherits the configured interval. Omitted values on an
+	// existing feed must not re-enable it or reset its schedule on a retry.
+	enabled := source.Enabled
+	if source.Interval != "" {
+		enabled = new(source.Interval != "DISABLED")
+	}
+	interval := source.Interval
+	if interval == "" {
+		interval = s.DefaultInterval
+	}
+	setInterval := source.Interval != "" && source.Interval != "DISABLED"
 	res, err := tx.ExecContext(ctx, `
-        INSERT INTO price_feed(listing_id,provider,provider_symbol,enabled) VALUES($1,upper($2),$3,$4)
-        ON CONFLICT(provider,provider_symbol) DO UPDATE SET enabled=excluded.enabled
-        WHERE price_feed.listing_id=excluded.listing_id`, id, provider, source.ProviderSymbol, source.Enabled)
+        INSERT INTO price_feed AS old(listing_id,provider,provider_symbol,enabled,sync_interval)
+        VALUES($1,upper($2),$3,coalesce($4::boolean,$5<>'DISABLED'),coalesce(nullif($5,'DISABLED'),'DAILY'))
+        ON CONFLICT(provider,provider_symbol) DO UPDATE SET
+          enabled=coalesce($4,old.enabled),
+          sync_interval=CASE WHEN $6 THEN excluded.sync_interval ELSE old.sync_interval END,
+          next_sync_at=CASE WHEN old.enabled<>$4 OR ($6 AND old.sync_interval<>excluded.sync_interval)
+             THEN NULL ELSE old.next_sync_at END
+        WHERE old.listing_id=excluded.listing_id`, id, provider, source.ProviderSymbol, enabled, interval, setInterval)
 	if err != nil {
 		return err
 	}
@@ -167,7 +183,7 @@ func (s *Store) SaveFundamentalsSource(ctx context.Context, instrumentID int64, 
 			return fmt.Errorf("%w: fundamentals require a stock", market.ErrInvalid)
 		}
 		_, err := tx.ExecContext(ctx, `
-            INSERT INTO fundamentals_source(instrument_id,provider,provider_symbol,enabled) VALUES($1,upper($2),$3,$4)
+            INSERT INTO fundamentals_source(instrument_id,provider,provider_symbol,enabled) VALUES($1,upper($2),$3,coalesce($4::boolean,true))
             ON CONFLICT(instrument_id,provider) DO UPDATE SET provider_symbol=excluded.provider_symbol, enabled=excluded.enabled`,
 			instrumentID, provider, source.ProviderSymbol, source.Enabled)
 		return err

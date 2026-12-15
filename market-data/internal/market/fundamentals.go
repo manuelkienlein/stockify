@@ -16,6 +16,11 @@ type Profile struct {
 	Organization Organization `json:"organization,omitzero"`
 }
 
+type Target struct {
+	InstrumentID int64
+	Item         Subscription
+}
+
 type Fundamentals struct {
 	Profile Profile
 	Reports []Report

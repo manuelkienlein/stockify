@@ -24,7 +24,11 @@ var migrations embed.FS
 type Store struct {
 	*sql.DB
 	reader
-	jobID int64
+	jobID           int64
+	ReserveUnits    int
+	DefaultInterval string
+	scheduled       bool
+	historical      bool
 }
 
 type reader struct {
@@ -34,7 +38,7 @@ type reader struct {
 }
 
 func NewStore(db *sql.DB) *Store {
-	return &Store{DB: db, reader: reader{db}}
+	return &Store{DB: db, reader: reader{db}, DefaultInterval: "DAILY"}
 }
 
 // Keep every file in a ZIP on the same snapshot during concurrent syncs.
@@ -118,8 +122,10 @@ func (s *Store) Feeds(ctx context.Context, symbol string) ([]market.Feed, error)
 	rows, err := s.QueryContext(ctx, `
  SELECT f.id,f.provider_symbol,
    (SELECT max(p.trading_date) FROM daily_price p WHERE p.feed_id=f.id)
- FROM price_feed f WHERE f.provider='EODHD' AND f.enabled AND ($1='' OR provider_symbol=$1)
- ORDER BY (SELECT max(started_at) FROM sync_run r WHERE r.feed_id=f.id AND r.dataset='prices' AND r.status<>'deferred') NULLS FIRST, f.id`, symbol)
+ FROM price_feed f WHERE f.provider='EODHD' AND f.enabled AND
+ (($1<>'' AND provider_symbol=$1) OR ($1='' AND f.sync_interval<>'MANUAL'
+    AND (NOT $2::boolean OR f.next_sync_at IS NULL OR f.next_sync_at<=now())))
+ ORDER BY f.last_attempt_at NULLS FIRST, f.id`, symbol, s.scheduled)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +158,17 @@ func (s *Store) Finish(ctx context.Context, run int64, count int, cause error) e
 		desc := cause.Error()
 		msg = &desc
 	}
-	_, err := s.ExecContext(ctx, "UPDATE sync_run SET finished_at=now(),status=$2,rows_written=$3,error_message=$4 WHERE id=$1", run, status, count, msg)
+	_, err := s.ExecContext(ctx, `WITH done AS (
+        UPDATE sync_run SET finished_at=now(),status=$2,rows_written=$3,error_message=$4 WHERE id=$1
+        RETURNING feed_id,started_at,status,dataset)
+    UPDATE price_feed f SET last_attempt_at=d.started_at,
+        last_success_at=CASE WHEN d.status='ok' THEN now() ELSE last_success_at END,
+        consecutive_failures=CASE WHEN d.status='ok' THEN 0 ELSE consecutive_failures+1 END,
+        next_sync_at=CASE WHEN d.status<>'ok' OR $5::boolean THEN next_sync_at
+             WHEN sync_interval='DAILY' THEN CURRENT_DATE + interval '1 day'
+             WHEN sync_interval='WEEKLY' THEN CURRENT_DATE + interval '7 days'
+             WHEN sync_interval='MONTHLY' THEN CURRENT_DATE + interval '1 month' END
+    FROM done d WHERE f.id=d.feed_id AND d.dataset='prices' AND d.status<>'deferred'`, run, status, count, msg, s.historical)
 	return err
 }
 

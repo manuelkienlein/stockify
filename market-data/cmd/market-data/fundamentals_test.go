@@ -8,6 +8,7 @@ import (
 
 	"stockify/market-data/internal/collector"
 	"stockify/market-data/internal/config"
+	"stockify/market-data/internal/jobs"
 	"stockify/market-data/internal/market"
 )
 
@@ -17,7 +18,7 @@ func TestFundamentalsOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if j, err := o.jobs(c); err != nil || j != (jobs{fundamentals: true}) {
+	if j, err := o.jobs(c); err != nil || j != (jobs.Selection{Fundamentals: true}) {
 		t.Fatal(err, j)
 	}
 	target, err := parseArgs([]string{"sync", "--only", "fundamentals", "--provider", "sec", "--isin", "US0231351067"})
@@ -34,7 +35,7 @@ func TestFundamentalsOptions(t *testing.T) {
 		}
 	}
 	c.Sync.Fundamentals.Enabled = true
-	if j, err := (options{command: "serve"}).jobs(c); err != nil || !j.fundamentals {
+	if j, err := (options{command: "serve"}).jobs(c); err != nil || !j.Fundamentals {
 		t.Fatal(err, j)
 	}
 	for _, args := range [][]string{{"sync", "--provider", "eodhd"}, {"sync", "--only", "fundamentals", "--provider", "nope"}, {"sync", "--only", "fundamentals", "--from", "2020-01-01"}, {"export", "--dataset", "reports", "--format", "csv", "--currency", "USD"}} {
@@ -102,13 +103,13 @@ func TestFundamentalsReconciliation(t *testing.T) {
 	}
 	check := func(name, industry string) {
 		t.Helper()
-		rows, err := s.Instruments(ctx, i.ISIN, 0)
+		rows, err := s.Instruments(ctx, market.CatalogFilter{Key: i.ISIN})
 		if err != nil || len(rows) != 1 || rows[0].Name != name || rows[0].Organization.IndustryName != industry || rows[0].SectorCode != "TECHNOLOGY" {
 			t.Fatal(rows, err)
 		}
 	}
 	check("Discovered name", "Retail")
-	stored, err := s.Instruments(ctx, i.ISIN, 0)
+	stored, err := s.Instruments(ctx, market.CatalogFilter{Key: i.ISIN})
 	if err != nil || len(stored) != 1 {
 		t.Fatal(stored, err)
 	}
@@ -174,7 +175,7 @@ func TestIndependentSources(t *testing.T) {
 	stock := market.Subscription{ISIN: "US0231351067", Name: "Test stock", Kind: "STOCK", Metadata: market.Metadata{Organization: company}}
 	fund := market.Subscription{ISIN: "DE0000000123", Kind: "ETF", Name: "Test fund", Symbol: "FND", Exchange: "XETR", Currency: "EUR", Metadata: stock.Metadata}
 	initialize(t, db, []market.Subscription{stock, fund})
-	listings, err := db.Listings(ctx, "", 0)
+	listings, err := db.Listings(ctx, market.CatalogFilter{})
 	if err != nil || len(listings) != 1 || listings[0].Feeds == nil || len(listings[0].Feeds) > 0 {
 		t.Fatal(listings, err)
 	}
@@ -198,7 +199,7 @@ func TestIndependentSources(t *testing.T) {
 	if err != nil || len(catalog) != 2 || catalog[1].Symbol != stock.ISIN || catalog[1].Currency != "CAD" || catalog[1].ProviderSymbol != "" {
 		t.Fatal(catalog, err)
 	}
-	source := market.SourceInput{ProviderSymbol: "AMZN.US", Enabled: true}
+	source := market.SourceInput{ProviderSymbol: "AMZN.US", Enabled: new(true)}
 	if err := db.SaveFundamentalsSource(ctx, id, "eodhd", source); err != nil {
 		t.Fatal(err)
 	}
@@ -212,11 +213,11 @@ func TestIndependentSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source.Enabled = false
+	source.Enabled = new(false)
 	if err := db.SaveFundamentalsSource(ctx, id, "eodhd", source); err != nil {
 		t.Fatal(err)
 	}
-	price := market.SourceInput{ProviderSymbol: "AMZN.US", Enabled: true}
+	price := market.SourceInput{ProviderSymbol: "AMZN.US", Enabled: new(true)}
 	if err := db.SavePriceSource(ctx, listing, "eodhd", price); err != nil {
 		t.Fatal(err)
 	}
@@ -226,14 +227,14 @@ func TestIndependentSources(t *testing.T) {
 	if feeds, err := db.Feeds(ctx, ""); err != nil || len(feeds) != 1 {
 		t.Fatal(feeds, err)
 	}
-	price.Enabled = false
+	price.Enabled = new(false)
 	if err := db.SavePriceSource(ctx, listing, "eodhd", price); err != nil {
 		t.Fatal(err)
 	}
 	if targets, err := db.Targets(ctx, "sec", "", stock.ISIN); err != nil || len(targets) != 1 || targets[0].Item.ProviderSymbol != "" {
 		t.Fatal(targets, err)
 	}
-	if rows, err := db.Instruments(ctx, "", id); err != nil || len(rows) != 1 || len(rows[0].Fundamentals) != 1 || rows[0].Fundamentals[0].Enabled {
+	if rows, err := db.Instruments(ctx, market.CatalogFilter{ID: id}); err != nil || len(rows) != 1 || len(rows[0].Fundamentals) != 1 || rows[0].Fundamentals[0].Enabled {
 		t.Fatal(rows, err)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
+
+	"stockify/market-data/internal/market"
 )
 
 func Load(path string) (Config, error) {
@@ -30,6 +32,15 @@ func decode(r io.Reader) (Config, error) {
 }
 
 func (c Config) validate() error {
+	if !market.ValidInterval(c.Sync.Prices.DefaultInterval) {
+		return errors.New("invalid sync.prices.default_interval")
+	}
+	if c.Server.MaxExports < 1 || c.Server.MaxExports > 16 {
+		return errors.New("server.max_exports must be 1..16")
+	}
+	if c.Retention.Runs < 1 || c.Retention.Jobs < c.Retention.Runs || c.Retention.Jobs > 36500 {
+		return errors.New("expected 1 <= retention.run_days <= retention.job_days <= 36500")
+	}
 	if c.Server.Port < 1 || c.Server.Port > 65535 {
 		return errors.New("invalid server.port")
 	}
@@ -65,7 +76,7 @@ func (c Config) validate() error {
 		return errors.New("invalid sync.fx history, overlap or timeout")
 	}
 	p := c.Providers.EODHD
-	if p.Timeout <= 0 || p.Timeout > 5*time.Minute || p.Daily < 1 || p.Minute < 1 || p.Minute > 1000 {
+	if p.Timeout <= 0 || p.Timeout > 5*time.Minute || p.Reserve < 0 || p.Reserve >= p.Daily || p.Daily > 2147483647 || p.Daily < 1 || p.Minute < 1 || p.Minute > 1000 {
 		return errors.New("invalid EODHD timeout or limits")
 	}
 	a := c.Archive

@@ -18,6 +18,7 @@ import (
 	"stockify/market-data/internal/archive"
 	"stockify/market-data/internal/collector"
 	"stockify/market-data/internal/config"
+	"stockify/market-data/internal/jobs"
 	"stockify/market-data/internal/market"
 	"stockify/market-data/internal/postgres"
 )
@@ -91,7 +92,7 @@ func initialize(t *testing.T, db *postgres.Store, items []market.Subscription) {
 }
 
 func listingInput(l market.Listing) market.ListingInput {
-	return market.ListingInput{InstrumentID: l.InstrumentID, Symbol: l.Symbol, Exchange: l.Exchange, Currency: l.Currency, ProviderSymbol: l.Feeds[0].ProviderSymbol, Enabled: l.Feeds[0].Enabled}
+	return market.ListingInput{InstrumentID: l.InstrumentID, Symbol: l.Symbol, Exchange: l.Exchange, Currency: l.Currency, ProviderSymbol: l.Feeds[0].ProviderSymbol, Enabled: new(l.Feeds[0].Enabled)}
 }
 
 func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
@@ -99,7 +100,7 @@ func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
 	ctx := t.Context()
 
 	initialize(t, db, testInstruments())
-	listings, err := db.Listings(ctx, "", 0)
+	listings, err := db.Listings(ctx, market.CatalogFilter{})
 	if err != nil || len(listings) != 2 {
 		t.Fatal(err, listings)
 	}
@@ -118,10 +119,10 @@ func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := application{
-		store:     db,
-		collector: collector.Collector{Provider: provider, Store: db, Schedule: config.Schedule{Concurrency: 2}},
-		archive:   &archive.Writer{Target: target, Store: db},
+	app := jobs.Service{
+		Store:   db,
+		Prices:  collector.Collector{Provider: provider, Store: db, Schedule: config.Schedule{Concurrency: 2}},
+		Archive: &archive.Writer{Target: target, Store: db},
 	}
 	day, _ := market.Date("2026-01-02")
 	req := collector.Request{Symbol: "AAPL.US", From: day, To: day}
@@ -129,7 +130,7 @@ func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
 		if provider.calls == 2 {
 			provider.close = "94.25"
 		}
-		if err := app.sync(ctx, jobs{prices: true}, req); err != nil {
+		if err := app.Sync(ctx, jobs.Selection{Prices: true}, req); err != nil {
 			t.Fatal(err)
 		}
 		var changed int
@@ -144,7 +145,7 @@ func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
 			}
 		}
 		input := listingInput(l)
-		input.Enabled = false
+		input.Enabled = new(false)
 		if _, err := db.SaveListing(ctx, l.ID, input); err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +165,7 @@ func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
 		filter market.Filter
 		want   int
 	}{
-		{market.Filter{}, 1},
+		{market.Filter{}, 2},
 		{market.Filter{From: "2026-01-02", To: "2026-01-02"}, 1},
 		{market.Filter{To: "2026-01-01"}, 0},
 		{market.Filter{UpdatedSince: &since}, 0},
@@ -172,7 +173,7 @@ func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
 		count := 0
 		err := db.Catalog(ctx, tc.filter, func(i market.Subscription) error {
 			count++
-			if i.ISIN != rows[0].ISIN || i.Kind != "STOCK" || i.Symbol != "AAPL" || i.Currency != "USD" {
+			if (i.ISIN != rows[0].ISIN && i.Symbol != "AMZN") || i.Kind != "STOCK" || i.ProviderSymbol != "" || i.Currency != "USD" {
 				t.Error(i)
 			}
 			return nil
@@ -285,14 +286,14 @@ func TestFXIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := application{store: db, fx: collector.FX{Store: db, Provider: provider, Schedule: config.FXSchedule{InitialDays: 365}}, archive: &archive.Writer{Target: target, Store: db}}
+	app := jobs.Service{Store: db, FX: collector.FX{Store: db, Provider: provider, Schedule: config.FXSchedule{InitialDays: 365}}, Archive: &archive.Writer{Target: target, Store: db}}
 	day, _ := market.Date("2026-01-02")
 	req := collector.Request{From: day, To: day}
 	for n, want := range []int{1, 0, 1} {
 		if n == 2 {
 			provider.rate = "1.5"
 		}
-		if err := app.sync(ctx, jobs{fx: true}, req); err != nil {
+		if err := app.Sync(ctx, jobs.Selection{FX: true}, req); err != nil {
 			t.Fatal(err)
 		}
 		var count int
@@ -339,7 +340,7 @@ func TestSeveralListings(t *testing.T) {
 	extra := items[0]
 	extra.Exchange, extra.Currency, extra.Symbol, extra.ProviderSymbol = "XETR", "EUR", "APC", "APC.XETRA"
 	initialize(t, db, append(items, extra))
-	listings, err := db.Listings(ctx, items[0].ISIN, 0)
+	listings, err := db.Listings(ctx, market.CatalogFilter{Key: items[0].ISIN})
 	if err != nil || len(listings) != 2 || listings[0].InstrumentID != listings[1].InstrumentID {
 		t.Fatal(listings, err)
 	}
@@ -367,18 +368,18 @@ func TestStoredProfiles(t *testing.T) {
 		Currency: "EUR", Provider: "eodhd", ProviderSymbol: "FND.XETRA",
 		Metadata: market.Metadata{InstrumentFields: market.InstrumentFields{CountryCode: "DE", Benchmark: "World", ExpenseRatioPct: "0.12345", Distribution: "ACCUMULATING", Replication: "Physical"}}}
 	initialize(t, db, []market.Subscription{a, b, fund})
-	issuers, err := db.Organizations(ctx, "", 0)
+	issuers, err := db.Organizations(ctx, market.CatalogFilter{})
 	if err != nil || len(issuers) != 1 || issuers[0].ID == 0 {
 		t.Fatal(issuers, err)
 	}
 	issuer := issuers[0]
 	for _, i := range []market.Subscription{a, b} {
-		rows, err := db.Instruments(ctx, i.ISIN, 0)
+		rows, err := db.Instruments(ctx, market.CatalogFilter{Key: i.ISIN})
 		if err != nil || len(rows) != 1 || rows[0].Organization != issuer || rows[0].Description != i.Description {
 			t.Fatal(rows, err)
 		}
 	}
-	rows, err := db.Instruments(ctx, fund.ISIN, 0)
+	rows, err := db.Instruments(ctx, market.CatalogFilter{Key: fund.ISIN})
 	if err != nil || len(rows) != 1 || rows[0].Metadata != fund.Metadata {
 		t.Fatal(rows, err)
 	}
@@ -395,7 +396,7 @@ func TestStoredProfiles(t *testing.T) {
 	if _, err := db.SaveOrganization(ctx, issuer.ID, issuer); err != nil {
 		t.Fatal(err)
 	}
-	list, err := db.Listings(ctx, a.ISIN, 0)
+	list, err := db.Listings(ctx, market.CatalogFilter{Key: a.ISIN})
 	if err != nil || len(list) != 1 {
 		t.Fatal(list, err)
 	}
@@ -404,11 +405,11 @@ func TestStoredProfiles(t *testing.T) {
 	if _, err := db.SaveListing(ctx, list[0].ID, input); err != nil {
 		t.Fatal(err)
 	}
-	orgs, err := db.Organizations(ctx, b.ISIN, issuer.ID)
+	orgs, err := db.Organizations(ctx, market.CatalogFilter{Key: b.ISIN, ID: issuer.ID})
 	if err != nil || len(orgs) != 1 || orgs[0].Description != issuer.Description {
 		t.Fatal(orgs, err)
 	}
-	list, err = db.Listings(ctx, a.ISIN, 0)
+	list, err = db.Listings(ctx, market.CatalogFilter{Key: a.ISIN})
 	if err != nil || len(list) != 1 || len(list[0].Feeds) != 2 || list[0].Feeds[0].ProviderSymbol != "NEW.US" || !list[0].Feeds[0].Enabled || list[0].Feeds[1].Enabled {
 		t.Fatal(list, err)
 	}

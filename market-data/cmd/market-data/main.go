@@ -17,8 +17,6 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/robfig/cron/v3"
-
 	"stockify/market-data/internal/api"
 	"stockify/market-data/internal/archive"
 	"stockify/market-data/internal/collector"
@@ -27,8 +25,10 @@ import (
 	"stockify/market-data/internal/eodhd"
 	"stockify/market-data/internal/export"
 	"stockify/market-data/internal/importcsv"
+	"stockify/market-data/internal/jobs"
 	"stockify/market-data/internal/market"
 	"stockify/market-data/internal/postgres"
+	"stockify/market-data/internal/scheduler"
 	"stockify/market-data/internal/sec"
 )
 
@@ -84,19 +84,22 @@ func run(ctx context.Context, args []string, env config.Environment) error {
 	if o.command == "serve" && env.APIKey == "" {
 		return errors.New("MARKET_DATA_API_KEY is required")
 	}
+	if o.provider == "eodhd" && !slices.Contains(c.Sync.Fundamentals.Providers, "eodhd") {
+		return errors.New("EODHD fundamentals require explicit configuration in sync.fundamentals.providers")
+	}
 	if o.provider != "" {
 		c.Sync.Fundamentals.Providers = []string{o.provider}
 	}
-	useEODHD := selected.fundamentals && slices.Contains(c.Sync.Fundamentals.Providers, "eodhd")
+	useEODHD := selected.Fundamentals && slices.Contains(c.Sync.Fundamentals.Providers, "eodhd")
 	if useEODHD && !c.Providers.EODHD.Enabled {
 		return errors.New("EODHD is disabled")
 	}
-	if selected.fundamentals && slices.Contains(c.Sync.Fundamentals.Providers, "sec") {
+	if selected.Fundamentals && slices.Contains(c.Sync.Fundamentals.Providers, "sec") {
 		if _, err := sec.New(env.SECContact); err != nil {
 			return err
 		}
 	}
-	if (selected.prices || useEODHD) && env.EODHDToken == "" {
+	if (selected.Prices || useEODHD) && env.EODHDToken == "" {
 		return errors.New("set EODHD_API_TOKEN for EODHD synchronization")
 	}
 	initCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -106,6 +109,8 @@ func run(ctx context.Context, args []string, env config.Environment) error {
 		return err
 	}
 	defer db.Close()
+	db.DefaultInterval = c.Sync.Prices.DefaultInterval
+	db.ReserveUnits = c.Providers.EODHD.Reserve
 	if o.command == "import" {
 		src := os.Stdin
 		if o.input != "-" {
@@ -129,7 +134,7 @@ func run(ctx context.Context, args []string, env config.Environment) error {
 		return export.Atomic(o.output, func(w io.Writer) error { return export.Write(ctx, w, db, o.filter, o.filename) })
 	}
 	client := eodhd.New(env.EODHDToken, c.Providers.EODHD, db)
-	app := application{cfg: c, store: db, eodhd: client, contact: env.SECContact, hasToken: env.EODHDToken != ""}
+	app := jobs.Service{Config: c, Store: db, EODHD: client, Contact: env.SECContact, HasToken: env.EODHDToken != ""}
 	if c.Archive.Enabled && o.only != "fundamentals" && o.only != "catalog" {
 		target, err := archive.Open(initCtx, c.Archive)
 		if err != nil {
@@ -139,16 +144,16 @@ func run(ctx context.Context, args []string, env config.Environment) error {
 		if c.Archive.Storage == "s3" {
 			dest = strings.Join([]string{c.Archive.Endpoint, c.Archive.Bucket, c.Archive.Prefix}, "/")
 		}
-		app.archive = &archive.Writer{Target: target, Store: db, Destination: c.Archive.Storage + ":" + dest}
+		app.Archive = &archive.Writer{Target: target, Store: db, Destination: c.Archive.Storage + ":" + dest}
 	}
 	if o.command == "archive" {
-		return app.archive.Refresh(ctx, true)
+		return app.Archive.Refresh(ctx, true)
 	}
-	app.collector = collector.Collector{Store: db, Provider: client, Schedule: c.Sync.Prices}
-	app.fx = collector.FX{Store: db, Provider: ecb.New(c.Sync.FX.Timeout), Schedule: c.Sync.FX}
-	if app.archive != nil && c.Archive.Raw {
-		app.fx.Raw = app.archive.RawFX
-		app.collector.Raw = app.archive.Raw
+	app.Prices = collector.Collector{Store: db, Provider: client, Schedule: c.Sync.Prices}
+	app.FX = collector.FX{Store: db, Provider: ecb.New(c.Sync.FX.Timeout), Schedule: c.Sync.FX}
+	if app.Archive != nil && c.Archive.Raw {
+		app.FX.Raw = app.Archive.RawFX
+		app.Prices.Raw = app.Archive.Raw
 	}
 	if err := db.Exclusive(ctx, func() error {
 		if err := db.Migrate(initCtx); err != nil {
@@ -166,49 +171,30 @@ func run(ctx context.Context, args []string, env config.Environment) error {
 	}
 	cancel()
 	if o.command == "sync" {
-		return app.sync(ctx, selected, o.request())
+		return app.Sync(ctx, selected, o.request())
 	}
-	return app.serve(ctx, env.APIKey, env.AdminKey, selected)
+	return serve(app, ctx, env.APIKey, env.AdminKey, selected)
 }
 
-type application struct {
-	cfg       config.Config
-	store     *postgres.Store
-	collector collector.Collector
-	eodhd     *eodhd.Client
-	contact   string
-	hasToken  bool
-	fx        collector.FX
-	archive   *archive.Writer
-}
-
-func (a application) serve(ctx context.Context, key, adminKey string, selected jobs) error {
+func serve(a jobs.Service, ctx context.Context, key, adminKey string, selected jobs.Selection) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	zone, _ := time.LoadLocation(a.cfg.Scheduler.Timezone)
-	scheduler := cron.New(cron.WithLocation(zone), cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger)))
-	for _, j := range a.requests(selected, collector.Request{}, "cron") {
-		spec := a.cfg.Sync.Fundamentals.Cron
-		switch j.Request.Dataset {
-		case "fx":
-			spec = a.cfg.Sync.FX.Cron
-		case "prices":
-			spec = a.cfg.Sync.Prices.Cron
-		}
-		if _, err := scheduler.AddFunc(spec, func() {
-			if err := a.execute(ctx, j); err != nil {
-				slog.Error("scheduled sync", "scope", j.Request.Scope(), "error", err)
-			}
-		}); err != nil {
-			return err
-		}
+	timer, err := scheduler.New(ctx, a, selected)
+	if err != nil {
+		return err
 	}
 	workersDone := make(chan struct{})
-	go func() { defer close(workersDone); a.work(ctx) }()
-	scheduler.Start()
+	go func() { defer close(workersDone); a.Work(ctx) }()
+	timer.Start()
 	server := &http.Server{
-		Addr:              fmt.Sprintf(":%d", a.cfg.Server.Port),
-		Handler:           api.New(a.store, key, adminKey, api.Options{Check: a.available, Daily: a.cfg.Providers.EODHD.Daily, Minute: a.cfg.Providers.EODHD.Minute}),
+		Addr: fmt.Sprintf(":%d", a.Config.Server.Port),
+		Handler: api.New(a.Store, key, adminKey, api.Options{
+			Check:      a.Available,
+			MaxExports: a.Config.Server.MaxExports,
+			Reserve:    a.Config.Providers.EODHD.Reserve,
+			Daily:      a.Config.Providers.EODHD.Daily,
+			Minute:     a.Config.Providers.EODHD.Minute,
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      5 * time.Minute,
@@ -216,14 +202,14 @@ func (a application) serve(ctx context.Context, key, adminKey string, selected j
 	}
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServe() }()
-	slog.Info("market-data started", "address", server.Addr, "prices", selected.prices, "fx", selected.fx, "fundamentals", selected.fundamentals)
-	var err error
+	slog.Info("market-data started", "address", server.Addr, "prices", selected.Prices, "fx", selected.FX, "fundamentals", selected.Fundamentals)
+	err = nil
 	select {
 	case <-ctx.Done():
 	case err = <-done:
 	}
 	cancel()
-	stopped := scheduler.Stop()
+	stopped := timer.Stop()
 	shutdown, stop := context.WithTimeout(context.Background(), 15*time.Second)
 	defer stop()
 	if shutdownErr := server.Shutdown(shutdown); shutdownErr != nil {

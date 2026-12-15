@@ -104,6 +104,9 @@ func (c *Client) get(ctx context.Context, endpoint string, cost int, size int64)
 					}
 					return nil, market.ErrBlocked
 				}
+				if code == 401 || code == 403 {
+					return nil, market.ErrCredentials
+				}
 				if code < 500 && code != 408 {
 					return nil, fmt.Errorf("EODHD HTTP %d", code)
 				}

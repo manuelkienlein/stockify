@@ -4,7 +4,12 @@
 # For local changes, copy to config.local.yaml and set MARKET_DATA_CONFIG_FILE.
 
 server:
+  max_exports: 2 # Concurrent HTTP exports per process.
   port: 8080 # Fixed inside Compose. Change MARKET_DATA_PORT on the host.
+
+retention:
+  run_days: 90 # Individual sync attempts.
+  job_days: 365 # Job summaries. Market data never expires.
 
 scheduler:
   timezone: UTC # Applies to all schedules, e.g. Europe/Berlin for local time.
@@ -12,6 +17,8 @@ scheduler:
 providers:
   eodhd:
     enabled: true
+    reserve: 0 # Credits to keep unused, below daily_limit.
+    check_usage: false # Reconcile with EODHD /user before a price job.
     daily_limit: 20 # Credits per UTC day, shared by prices and fundamentals.
     requests_per_minute: 20 # 1 to 1000 requests in a rolling 60-second window.
     timeout: 30s
@@ -23,6 +30,7 @@ sync:
     cron: "30 22 * * *" # Daily at 22:30.
     initial_history_days: 365 # First download for each series.
     overlap_days: 14 # Revisit recent dates to pick up corrections.
+    default_interval: DAILY # New feeds only. DAILY, WEEKLY, MONTHLY, MANUAL, DISABLED.
     concurrency: 2 # 1 to 16 parallel requests.
 
   fundamentals:

@@ -27,7 +27,7 @@ func (s *Store) recoverScope(ctx context.Context, scope string) error {
 	_, err := s.ExecContext(ctx, `WITH interrupted AS (
         UPDATE sync_run SET status='failed',finished_at=now(),error_message='interrupted'
         WHERE dataset=$1 AND status='running')
-        UPDATE sync_job SET status='failed',finished_at=now(),error_code='interrupted'
+        UPDATE sync_job SET status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,finished_at=now(),error_code=CASE WHEN NOT cancel_requested THEN 'interrupted' END
         WHERE scope=$1 AND status='running'`, scope)
 	return err
 }
@@ -71,7 +71,19 @@ func (s *Store) Enqueue(ctx context.Context, r market.SyncRequest) (market.Job, 
 }
 
 func limited(err error) bool {
-	return errors.Is(err, market.ErrDailyLimit) || errors.Is(err, market.ErrBlocked) || errors.Is(err, market.ErrLimited)
+	// A joined limit and a real failure must never be reported as a pure deferral.
+	if group, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range group.Unwrap() {
+			if !limited(e) {
+				return false
+			}
+		}
+		return true
+	}
+	if next := errors.Unwrap(err); next != nil {
+		return limited(next)
+	}
+	return err == market.ErrDailyLimit || err == market.ErrBlocked || err == market.ErrLimited
 }
 
 // Store only public error codes on jobs. Provider and database errors belong
@@ -80,6 +92,10 @@ func outcome(err error) (string, string) {
 	switch {
 	case err == nil:
 		return "ok", ""
+	case errors.Is(err, market.ErrArchive):
+		return "failed", "archive_failed"
+	case errors.Is(err, market.ErrCredentials):
+		return "failed", "provider_auth"
 	case limited(err):
 		return "deferred", "provider_limit"
 	case errors.Is(err, context.Canceled):
@@ -95,7 +111,7 @@ func outcome(err error) (string, string) {
 
 // CLI and cron create jobs immediately. API jobs are durably queued before
 // the response and claimed by ID so competing workers cannot execute twice.
-func (s *Store) RunJob(ctx context.Context, j market.Job, run func(*Store) error) error {
+func (s *Store) RunJob(ctx context.Context, j market.Job, run func(context.Context, *Store) error) error {
 	scope := j.Request.Scope()
 	return s.WithScope(ctx, scope, func() error {
 		if err := s.recoverScope(ctx, scope); err != nil {
@@ -120,13 +136,24 @@ func (s *Store) RunJob(ctx context.Context, j market.Job, run func(*Store) error
 		}
 		local := *s
 		local.jobID = j.ID
+		local.scheduled = j.Origin == "cron"
+		local.historical = j.Request.To != ""
 		slog.Info("sync job started", "job", j.ID, "scope", scope, "origin", j.Origin)
-		cause := run(&local)
+		cause := local.runCancellable(ctx, run)
 		status, code := outcome(cause)
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_, err := s.ExecContext(finish, `UPDATE sync_job SET status=$2,error_code=nullif($3,''),finished_at=clock_timestamp()
-            WHERE id=$1 AND status='running'`, j.ID, status, code)
+		err := s.QueryRowContext(finish, `UPDATE sync_job SET status=CASE
+             WHEN cancel_requested THEN 'cancelled'
+             WHEN $2 IN ('failed','deferred') AND $3<>'interrupted'
+               AND EXISTS(SELECT FROM sync_run WHERE job_id=$1 AND (status='ok' OR rows_written>0))
+             THEN 'partial' ELSE $2 END,
+             error_code=CASE WHEN cancel_requested THEN NULL ELSE nullif($3,'') END,
+             archive_failed=$4,finished_at=clock_timestamp()
+            WHERE id=$1 AND status='running' RETURNING status,coalesce(error_code,'')`, j.ID, status, code, errors.Is(cause, market.ErrArchive)).Scan(&status, &code)
+		if status == "cancelled" {
+			cause = market.ErrCancelled
+		}
 		slog.Info("sync job finished", "job", j.ID, "scope", scope, "status", status, "errorCode", code)
 		return errors.Join(cause, err)
 	})
@@ -134,10 +161,11 @@ func (s *Store) RunJob(ctx context.Context, j market.Job, run func(*Store) error
 
 func (s *Store) Jobs(ctx context.Context, id int64, status string, limit, offset int) ([]market.Job, error) {
 	rows, err := s.QueryContext(ctx, `SELECT j.id,j.request,j.origin,j.status,j.created_at,j.started_at,j.finished_at,
-        coalesce(j.error_code,''),stats.runs,stats.failed,stats.written
+        coalesce(j.error_code,''),stats.runs+j.archived_runs,stats.failed+j.archived_failed,stats.written+j.archived_rows,
+        j.planned,stats.completed+j.archived_runs,j.cancel_requested,j.archive_failed
         FROM (SELECT * FROM sync_job WHERE ($1::bigint=0 OR id=$1) AND ($2='' OR status=$2)
               ORDER BY id DESC LIMIT $3 OFFSET $4) j
-        CROSS JOIN LATERAL (SELECT count(*) runs,count(*) FILTER(WHERE status='failed') failed,
+        CROSS JOIN LATERAL (SELECT count(*) runs,count(finished_at) completed,count(*) FILTER(WHERE status='failed') failed,
               coalesce(sum(rows_written),0) written FROM sync_run WHERE job_id=j.id) stats
         ORDER BY j.id DESC`, id, status, limit, offset)
 	if err != nil {
@@ -148,7 +176,7 @@ func (s *Store) Jobs(ctx context.Context, id int64, status string, limit, offset
 	for rows.Next() {
 		var j market.Job
 		var data []byte
-		if err := rows.Scan(&j.ID, &data, &j.Origin, &j.Status, &j.Created, &j.Started, &j.Finished, &j.Error, &j.Runs, &j.Failed, &j.Rows); err != nil {
+		if err := rows.Scan(&j.ID, &data, &j.Origin, &j.Status, &j.Created, &j.Started, &j.Finished, &j.Error, &j.Runs, &j.Failed, &j.Rows, &j.Planned, &j.Completed, &j.CancelRequested, &j.ArchiveFailed); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(data, &j.Request); err != nil {

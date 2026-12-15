@@ -3,6 +3,10 @@ package market
 import "time"
 
 type Status struct {
+	StaleFeeds   int64        `json:"stalePriceFeeds"`
+	DBOpen       int          `json:"dbOpen"`
+	DBInUse      int          `json:"dbInUse"`
+	DBMax        int          `json:"dbMax"`
 	AsOf         time.Time    `json:"asOf"`
 	Instruments  int64        `json:"instruments"`
 	Listings     int64        `json:"listings"`
@@ -16,20 +20,30 @@ type Status struct {
 }
 
 type Quota struct {
-	Used         int        `json:"unitsUsedToday"`
-	Daily        int        `json:"dailyLimit"`
-	Minute       int        `json:"requestsPerMinute"`
-	LastMinute   int        `json:"requestsLastMinute"`
-	BlockedUntil *time.Time `json:"blockedUntil,omitempty"`
+	Reserve          int        `json:"reserve"`
+	Remaining        int        `json:"remaining"`
+	RemoteDaily      int        `json:"remoteDailyLimit,omitempty"`
+	Checked          *time.Time `json:"checkedAt,omitempty"`
+	PriceUnits       int        `json:"priceUnits"`
+	FundamentalUnits int        `json:"fundamentalUnits"`
+	Used             int        `json:"unitsUsedToday"`
+	Daily            int        `json:"dailyLimit"`
+	Minute           int        `json:"requestsPerMinute"`
+	LastMinute       int        `json:"requestsLastMinute"`
+	BlockedUntil     *time.Time `json:"blockedUntil,omitempty"`
 }
 
 type SyncStatus struct {
-	Scope       string     `json:"scope"`
-	Queued      int64      `json:"queued"`
-	Running     int64      `json:"running"`
-	Succeeded   int64      `json:"succeeded"`
-	Failed      int64      `json:"failed"`
-	Deferred    int64      `json:"deferred"`
-	LastSuccess *time.Time `json:"lastSuccess,omitempty"`
-	LastFailure *time.Time `json:"lastFailure,omitempty"`
+	Cancelled       int64      `json:"cancelled"`
+	Partial         int64      `json:"partial"`
+	ArchiveFailures int64      `json:"archiveFailures"`
+	Duration        float64    `json:"lastDurationSeconds"`
+	Scope           string     `json:"scope"`
+	Queued          int64      `json:"queued"`
+	Running         int64      `json:"running"`
+	Succeeded       int64      `json:"succeeded"`
+	Failed          int64      `json:"failed"`
+	Deferred        int64      `json:"deferred"`
+	LastSuccess     *time.Time `json:"lastSuccess,omitempty"`
+	LastFailure     *time.Time `json:"lastFailure,omitempty"`
 }

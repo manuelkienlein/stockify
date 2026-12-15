@@ -79,6 +79,7 @@ func Read(dataset string, src io.Reader) (market.Import, error) {
 		}
 	}
 	seen := map[string]bool{}
+	storedRates := map[string]bool{}
 	for n := 2; ; n++ {
 		values, err := r.Read()
 		if errors.Is(err, io.EOF) {
@@ -102,6 +103,14 @@ func Read(dataset string, src io.Reader) (market.Import, error) {
 		key, err := row.add(&b)
 		if err != nil {
 			return b, fmt.Errorf("record %d: %w", n, err)
+		}
+		if dataset == "fx_rates" {
+			r := b.Rates[len(b.Rates)-1]
+			stored := r.Base + r.Quote + r.Date
+			if storedRates[stored] {
+				return b, fmt.Errorf("record %d: duplicate exchange rate", n)
+			}
+			storedRates[stored] = true
 		}
 		if seen[key] {
 			return b, fmt.Errorf("record %d: duplicate entry", n)
@@ -158,7 +167,7 @@ func (r record) add(b *market.Import) (string, error) {
 			return "", errors.New("rate outside supported precision")
 		}
 		b.Rates = append(b.Rates, market.Rate{Base: "EUR", Quote: code, Source: "MANUAL", Date: r["rate_date"], Rate: inverse.String(), EURPerUnit: v})
-		return code + r["rate_date"], nil
+		return code + "EUR" + r["rate_date"], nil
 	}
 	if b.Dataset == "prices" && r["isin"] == "" {
 		if r["asset_code"] == "" {

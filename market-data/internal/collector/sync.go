@@ -10,7 +10,6 @@ import (
 
 	"stockify/market-data/internal/config"
 	"stockify/market-data/internal/market"
-	"stockify/market-data/internal/postgres"
 )
 
 type Provider interface {
@@ -18,7 +17,7 @@ type Provider interface {
 }
 
 type Collector struct {
-	Store    *postgres.Store
+	Store    PriceStore
 	Provider Provider
 	Schedule config.Schedule
 	Raw      func(context.Context, string, []byte) error
@@ -39,6 +38,9 @@ func (c Collector) Sync(ctx context.Context, req Request) error {
 	if req.Symbol != "" && len(feeds) == 0 {
 		return fmt.Errorf("unknown enabled feed %s", req.Symbol)
 	}
+	if err := c.Store.Plan(ctx, len(feeds)); err != nil {
+		return err
+	}
 	var mu sync.Mutex
 	var failures []error
 	var wg sync.WaitGroup
@@ -57,7 +59,7 @@ func (c Collector) Sync(ctx context.Context, req Request) error {
 				if err := c.run(ctx, feed, req); err != nil {
 					mu.Lock()
 					failures = append(failures, fmt.Errorf("%s: %w", feed.Symbol, err))
-					if errors.Is(err, market.ErrDailyLimit) || errors.Is(err, market.ErrBlocked) {
+					if errors.Is(err, market.ErrCredentials) || errors.Is(err, market.ErrDailyLimit) || errors.Is(err, market.ErrBlocked) {
 						halted = true
 					}
 					mu.Unlock()
@@ -86,9 +88,6 @@ func (c Collector) bounds(feed market.Feed, r Request) (time.Time, time.Time) {
 
 func (c Collector) run(ctx context.Context, f market.Feed, r Request) (cause error) {
 	from, to := c.bounds(f, r)
-	if from.After(to) {
-		return nil
-	}
 	id, err := c.Store.Start(ctx, f.ID)
 	if err != nil {
 		return err
@@ -116,7 +115,7 @@ func (c Collector) run(ctx context.Context, f market.Feed, r Request) (cause err
 		count += n
 		if c.Raw != nil {
 			if err := c.Raw(ctx, f.Symbol, raw); err != nil {
-				return fmt.Errorf("prices saved but raw archive failed: %w", err)
+				return fmt.Errorf("%w: prices saved but raw archive failed: %w", market.ErrArchive, err)
 			}
 		}
 		from = end.AddDate(0, 0, 1)

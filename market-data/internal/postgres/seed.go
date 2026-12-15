@@ -41,7 +41,7 @@ func (s *Store) Initialize(ctx context.Context, load func(bool) (market.Seed, er
 		}
 	}
 	if empty && len(seed.Instruments) > 0 {
-		if _, err := mergeInstruments(ctx, tx, seed.Instruments); err != nil {
+		if _, err := s.mergeInstruments(ctx, tx, seed.Instruments); err != nil {
 			return err
 		}
 	}
@@ -49,7 +49,7 @@ func (s *Store) Initialize(ctx context.Context, load func(bool) (market.Seed, er
 }
 
 // Stage the complete list once, including instruments with several listings.
-func stageInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscription) error {
+func (s *Store) stageInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscription) error {
 	data, err := json.Marshal(items)
 	if err != nil {
 		return err
@@ -58,26 +58,29 @@ func stageInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscripti
  CREATE TEMP TABLE requested_feeds ON COMMIT DROP AS
  SELECT nullif(isin,'') AS isin, "assetCode" AS asset_code,
         instrument_key(nullif(isin,''),"assetCode") AS instrument_key,
-        name,kind,symbol,mic,currency,NOT "priceDisabled" AS enabled,upper(provider) AS provider,provider_symbol,
+        name,kind,symbol,mic,currency,
+        coalesce(nullif(coalesce(nullif("interval",''),$2),'DISABLED'),'DAILY') AS sync_interval,
+        NOT "priceDisabled" AND coalesce(nullif("interval",''),$2)<>'DISABLED' AS enabled,
+        upper(provider) AS provider,provider_symbol,
         organization->>'name' AS issuer,organization->>'secCik' AS cik,
         organization->>'countryCode' AS issuer_country,organization->>'industryName' AS industry,
         organization->>'description' AS issuer_description,organization->>'website' AS website,
         "countryCode" AS country_code,"sectorCode" AS sector_code,description,
         benchmark,"expenseRatioPct" AS expense_ratio_pct,distribution,replication
  FROM jsonb_to_recordset($1::jsonb) AS t(
-    isin text,"assetCode" text,"priceDisabled" boolean,name text,kind text,symbol text,mic text,currency text,provider text,provider_symbol text,
+    isin text,"assetCode" text,"interval" text,"priceDisabled" boolean,name text,kind text,symbol text,mic text,currency text,provider text,provider_symbol text,
     organization jsonb,"countryCode" text,"sectorCode" text,description text,
-    benchmark text,"expenseRatioPct" numeric,distribution text,replication text)`, string(data))
+    benchmark text,"expenseRatioPct" numeric,distribution text,replication text)`, string(data), s.DefaultInterval)
 	return err
 }
 
 // CSVs may add listings and fill gaps. Changing existing identities or
 // replacing active subscriptions remains an explicit catalog operation.
-func mergeInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscription) (int, error) {
+func (s *Store) mergeInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscription) (int, error) {
 	if len(items) == 0 {
 		return 0, nil
 	}
-	if err := stageInstruments(ctx, tx, items); err != nil {
+	if err := s.stageInstruments(ctx, tx, items); err != nil {
 		return 0, err
 	}
 	var conflict bool
@@ -128,8 +131,8 @@ func mergeInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscripti
 		`INSERT INTO listing(instrument_id,symbol,exchange_mic,currency)
          SELECT i.id,r.symbol,r.mic,r.currency FROM requested_feeds r JOIN instrument i ON instrument_key(i.isin,i.asset_code)=r.instrument_key WHERE r.symbol <> ''
          ON CONFLICT DO NOTHING`,
-		`INSERT INTO price_feed(listing_id,provider,provider_symbol,enabled)
-         SELECT l.id,r.provider,r.provider_symbol,r.enabled FROM requested_feeds r JOIN instrument i ON instrument_key(i.isin,i.asset_code)=r.instrument_key
+		`INSERT INTO price_feed(listing_id,provider,provider_symbol,enabled,sync_interval)
+         SELECT l.id,r.provider,r.provider_symbol,r.enabled,r.sync_interval FROM requested_feeds r JOIN instrument i ON instrument_key(i.isin,i.asset_code)=r.instrument_key
          JOIN listing l ON (l.instrument_id,l.symbol,l.exchange_mic,l.currency)=(i.id,r.symbol,r.mic,r.currency)
          WHERE r.provider <> '' ON CONFLICT DO NOTHING`,
 	} {

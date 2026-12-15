@@ -60,7 +60,7 @@ Die Befehle laufen im Hauptverzeichnis. Für die Webprüfungen zuerst `npm --pre
 | TypeScript und Vue | `npm --prefix web run typecheck` |
 | Produktionsbuild der Weboberfläche | `npm --prefix web run build` |
 | Backend-Tests und Build (JDK 25 und Maven) | `mvn -Pquality -f core/pom.xml verify` |
-| Market Data (Go ab 1.26.1) | `(cd market-data && go vet ./... && go test -race ./... && go run ./cmd/market-data validate-config)` |
+| Market Data (Go ab 1.26.12) | `(cd market-data && go vet ./... && go test -race ./... && go run ./cmd/market-data validate-config)` |
 | Market Data als eigenständiger Dienst mit PostgreSQL 17, CLI und HTTP-API | `python3 tests/integration/test_deployment.py -v Standalone` |
 | Generierten API-Client prüfen | `npm --prefix web run api:check` |
 
@@ -138,4 +138,6 @@ Die [Deployment-Tests](../tests/integration/test_deployment.py) prüfen in der C
 
 ## Release
 
-Ein Git-Tag im Format `v1.2.3` startet den [Release-Workflow](../.github/workflows/release.yml). Nach den [CI-Prüfungen](../.github/workflows/ci.yml) überträgt er die getesteten Linux-Images für AMD64 unter der Versionsnummer und `latest` nach `ghcr.io/<owner>/stockify-core`, `ghcr.io/<owner>/stockify-web` und `ghcr.io/<owner>/stockify-market-data`. Prüfe vor öffentlichem Self-Hosting die Sichtbarkeit aller drei Pakete. Für eine andere Organisation oder einen Fork setze `STOCKIFY_REGISTRY` auf den zugehörigen Namespace.
+Ein Git-Tag im Format `v1.2.3` startet den [Release-Workflow](../.github/workflows/release.yml). Nach den [CI-Prüfungen](../.github/workflows/ci.yml) überträgt er die getesteten Linux-Images für AMD64 unter der Versionsnummer und `latest` nach `ghcr.io/<owner>/stockify-core`, `ghcr.io/<owner>/stockify-web` und `ghcr.io/<owner>/stockify-market-data`. Im getesteten Market-Data-Image stehen die Versionsnummer und die Git-Revision unter `GET /api/v1/version` mit Leseschlüssel zur Verfügung. Der Deployment-Test vergleicht beide Werte mit dem Build. Der Go-Job prüft erreichbare Schwachstellen mit `govulncheck`. Trivy prüft das getestete Market-Data-Image vor dem Veröffentlichen und blockiert behebbare Befunde der Stufen `HIGH` und `CRITICAL`.
+
+Prüfe vor öffentlichem Self-Hosting die Sichtbarkeit aller drei Pakete. Für eine andere Organisation oder einen Fork setze `STOCKIFY_REGISTRY` auf den zugehörigen Namespace.

@@ -35,7 +35,11 @@ services:
 
   market-data:
     image: stockify-market-data:dev
-    build: ./market-data
+    build:
+      context: ./market-data
+      args:
+        VERSION: ${STOCKIFY_VERSION:-dev}
+        REVISION: ${STOCKIFY_REVISION:-unknown}
     pull_policy: build
     environment:
       DATABASE_URL: "host=db port=5432 dbname=marketdata user=stockify sslmode=disable"

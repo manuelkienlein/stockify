@@ -103,16 +103,27 @@ class Configuration(unittest.TestCase):
             with self.subTest(folder=folder):
                 self.example(folder, **required, MARKET_DATA_API_KEY=SECRET + "-read",
                              MARKET_DATA_SYNC_PRICES_ENABLED="false", MARKET_DATA_SYNC_FX_OVERLAP_DAYS="0",
-                             MARKET_DATA_SYNC_PRICES_CRON='"0 6 * * *"', MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT="81")
+                             MARKET_DATA_SYNC_PRICES_CRON='"0 6 * * *"', MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT="81",
+                             MARKET_DATA_SYNC_PRICES_DEFAULT_INTERVAL="WEEKLY", MARKET_DATA_SERVER_MAX_EXPORTS="4",
+                             MARKET_DATA_RETENTION_RUN_DAYS="60", MARKET_DATA_RETENTION_JOB_DAYS="400",
+                             MARKET_DATA_PROVIDERS_EODHD_RESERVE="5", MARKET_DATA_PROVIDERS_EODHD_CHECK_USAGE="true")
                 services = self.services()
                 market = services["market-data"]["environment"]
                 self.assertEqual(market["MARKET_DATA_SYNC_PRICES_ENABLED"], "false")
                 self.assertEqual(market["MARKET_DATA_SYNC_FX_OVERLAP_DAYS"], "0")
                 self.assertEqual(market["MARKET_DATA_SYNC_PRICES_CRON"], "0 6 * * *")
                 self.assertEqual(market["MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT"], "81")
+                for name, value in {
+                    "SYNC_PRICES_DEFAULT_INTERVAL": "WEEKLY", "SERVER_MAX_EXPORTS": "4",
+                    "RETENTION_RUN_DAYS": "60", "RETENTION_JOB_DAYS": "400",
+                    "PROVIDERS_EODHD_RESERVE": "5", "PROVIDERS_EODHD_CHECK_USAGE": "true",
+                }.items():
+                    self.assertEqual(market["MARKET_DATA_" + name], value)
                 self.assertFalse(market.get("MARKET_DATA_SCHEDULER_TIMEZONE"))
                 output = self.check()
                 self.assertIn("MARKET_DATA_SYNC_PRICES_ENABLED", output)
+                self.assertIn("MARKET_DATA_SERVER_MAX_EXPORTS", output)
+                self.assertIn("MARKET_DATA_RETENTION_RUN_DAYS", output)
                 self.assertNotIn("MARKET_DATA_SCHEDULER_TIMEZONE", output)
                 for name, service in services.items():
                     if name != "market-data":

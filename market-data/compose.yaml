@@ -19,7 +19,7 @@ services:
       AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
     volumes:
       - type: bind
-        source: ./config.yaml
+        source: ${MARKET_DATA_CONFIG_FILE:-./config.yaml}
         target: /app/config.yaml
         read_only: true
         bind:

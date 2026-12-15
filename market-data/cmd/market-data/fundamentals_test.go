@@ -12,10 +12,7 @@ import (
 )
 
 func TestFundamentalsOptions(t *testing.T) {
-	c, err := config.Load("testdata/feeds.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	var c config.Config
 	o, err := parseArgs([]string{"sync", "--only", "fundamentals", "--provider", "eodhd", "--symbol", "AAPL.US"})
 	if err != nil {
 		t.Fatal(err)

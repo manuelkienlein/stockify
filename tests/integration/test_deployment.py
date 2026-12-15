@@ -1,0 +1,275 @@
+"""Black-box checks for the standalone service, development stack and release images."""
+import csv
+import io
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from http.cookiejar import CookieJar
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import HTTPCookieProcessor, Request, build_opener
+
+ROOT = Path(__file__).resolve().parents[2]
+MARKET = ROOT / "market-data"
+OFFLINE = Path(__file__).with_name("market-data.yaml").resolve()
+API = "/api/v1"
+
+
+class Compose:
+    """Only stacks created by a test own their volumes and may remove them."""
+
+    def __init__(self, directory, env, *options):
+        self.directory = directory
+        self.env = env
+        self.options = options
+
+    def run(self, *args, data=None, **env):
+        return subprocess.run(
+            ["docker", "compose", *self.options, *args], cwd=self.directory, env={**self.env, **env},
+            input=data, stdout=subprocess.PIPE, check=True, timeout=300,
+        ).stdout
+
+    def url(self, service, port):
+        address = self.run("port", service, str(port)).decode().strip()
+        if not address.startswith("127.0.0.1:"):
+            raise ValueError(f"{service} must be bound to loopback")
+        return "http://" + address
+
+
+def isolated_stack(case, directory, **settings):
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("COMPOSE_", "STOCKIFY_", "MARKET_DATA_", "AWS_", "EODHD_", "SEC_", "POSTGRES_"))}
+    env.update(MARKET_DATA_API_KEY=secrets.token_hex(32), MARKET_DATA_ADMIN_KEY=secrets.token_hex(32),
+               MARKET_DATA_PORT="0", **settings)
+    stack = Compose(directory, env, "--env-file", os.devnull, "-p", "stockify-test-" + secrets.token_hex(8))
+    case.addClassCleanup(stack.run, "down", "-v", "--rmi", "local", "--remove-orphans")
+    return stack
+
+
+class Client:
+    def __init__(self, base):
+        self.base = base
+        self.session = build_opener(HTTPCookieProcessor(CookieJar()))
+
+    def request(self, path, *, token=None, method="GET", body=None, status=200, media="application/json"):
+        headers = {"Content-Type": media}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        if method != "GET":
+            headers["X-Stockify-Request"] = "1"
+        if body is not None and not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        req = Request(self.base + path, data=body, headers=headers, method=method)
+        try:
+            response = self.session.open(req, timeout=30)
+        except HTTPError as error:
+            response = error
+        with response:
+            payload = response.read()
+            if response.status != status:
+                raise AssertionError(f"{method} {path}: expected {status}, got {response.status} {payload[:250]!r}")
+            if payload and response.headers.get_content_type() == "application/json":
+                return json.loads(payload)
+            return payload
+
+
+class MarketDataChecks:
+    def setUp(self):
+        self.market = Client(self.stack.url("market-data", 8080))
+
+    def read(self, path, **kwargs):
+        return self.market.request(API + path, token=self.stack.env["MARKET_DATA_API_KEY"], **kwargs)
+
+    def admin(self, method, path, body=None, status=204, **kwargs):
+        return self.market.request(API + path, token=self.stack.env["MARKET_DATA_ADMIN_KEY"],
+                                   method=method, body=body, status=status, **kwargs)
+
+    def cli(self, *args, data=None):
+        return self.stack.run("exec", "-T", "market-data", "market-data", *args, data=data)
+
+    def test_health_and_access(self):
+        self.assertEqual(self.market.request("/health/ready"), {"status": "ready"})
+        self.market.request(API + "/prices", status=401)
+        self.read("/currencies/CHF", method="DELETE", status=403)
+        self.assertEqual(self.read("/reports"), [])
+        self.assertEqual(self.read("/prices"), [])
+        self.assertEqual(self.read("/sync-jobs"), [])
+        self.assertIn(b'market_data_sync_jobs{scope="prices",status="queued"} 0', self.read("/metrics"))
+
+    def test_seed_and_export(self):
+        self.assertEqual(self.read("/listings?isin=US0231351067")[0]["feeds"][0]["providerSymbol"], "AMZN.US")
+        organizations = self.read("/organizations?isin=US0231351067")
+        self.assertEqual([o["secCik"] for o in organizations], ["0001018724"])
+        self.assertEqual([c["code"] for c in self.read("/currencies") if c["fxEnabled"]], ["CHF", "GBP", "USD"])
+        data = self.read("/exports/market-data.zip")
+        self.cli("export", "--output", "/tmp/cli.zip")
+        cli_zip = self.stack.run("exec", "-T", "market-data", "cat", "/tmp/cli.zip")
+        self.assertTrue(data == cli_zip, "CLI and HTTP ZIP archives differ")
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            self.assertIsNone(archive.testzip())
+            for name in ("currencies", "instruments", "organizations", "prices", "reports", "fx_rates"):
+                self.assertIn(f"stockify-data/{name}.csv", archive.namelist())
+            instruments = csv.DictReader(io.StringIO(archive.read("stockify-data/instruments.csv").decode()))
+            self.assertEqual(instruments.fieldnames, [
+                "isin", "symbol", "name", "kind", "currency", "organization_name", "sec_cik", "country_code",
+                "sector_code", "description", "benchmark", "expense_ratio_pct", "distribution", "replication",
+                "eodhd_symbol", "eodhd_currency",
+            ])
+            amazon = next(row for row in instruments if row["isin"] == "US0231351067")
+            self.assertEqual((amazon["eodhd_symbol"], amazon["eodhd_currency"]), ("AMZN.US", "USD"))
+            self.assertIn(b'"Amazon.com, Inc.",0001018724,US,', archive.read("stockify-data/organizations.csv"))
+
+
+class Standalone(MarketDataChecks, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.stack = isolated_stack(cls, MARKET, POSTGRES_PASSWORD=secrets.token_hex(24),
+                                   MARKET_DATA_CONFIG_FILE=str(OFFLINE))
+        cls.stack.run("up", "--build", "--wait", "--wait-timeout", "180")
+
+    def test_cli_preview_http_import_and_replay(self):
+        self.cli("sync", "--only", "catalog")
+        amount = "0.812345678901234567"
+        data = f"currency,rate_date,eur_per_unit\nUSD,2025-01-03,{amount}\n".encode()
+        command = ("import", "--dataset", "fx_rates", "--input", "-")
+        preview = json.loads(self.cli(*command, "--preview", data=data))
+        self.assertEqual(preview, {"dataset": "fx_rates", "preview": True, "changes": 1, "rows": 1})
+        self.assertEqual(self.read("/fx-rates"), [])
+        result = self.admin("POST", "/imports/fx_rates", data, 200, media="text/csv")
+        self.assertEqual(result, {**preview, "preview": False})
+        self.assertEqual(self.read("/status")["latestRateDate"], "2025-01-03")
+        self.assertEqual(self.read("/fx-rates")[0]["eurPerUnit"], amount)
+        self.assertEqual(json.loads(self.cli(*command, data=data))["changes"], 0)
+        with zipfile.ZipFile(io.BytesIO(self.read("/exports/market-data.zip"))) as archive:
+            rows = list(csv.DictReader(io.StringIO(archive.read("stockify-data/fx_rates.csv").decode())))
+            self.assertEqual(rows, [{"currency": "USD", "rate_date": "2025-01-03", "eur_per_unit": amount,
+                                     "source": "MANUAL", "source_updated_at": ""}])
+
+
+class StockifyChecks(MarketDataChecks):
+    def test_database_isolation_and_repeatable_setup(self):
+        self.stack.run("run", "--rm", "--no-deps", "-T", "market-data-init")
+
+        def verify(database, user, password, query):
+            result = self.stack.run("exec", "-T", "-e", "PGPASSWORD", "db", "psql", "-XAt",
+                                    "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-U", user, "-d", database,
+                                    "-c", query, PGPASSWORD=self.stack.env[password])
+            self.assertEqual(result.strip(), b"t", query)
+
+        core = ("stockify", "stockify", "STOCKIFY_DB_PASSWORD")
+        verify(*core, """SELECT to_regclass('public.portfolio') IS NOT NULL
+                         AND to_regclass('public.daily_price') IS NULL""")
+        if self.db_user == "stockify":
+            verify(*core, "SELECT NOT EXISTS (SELECT FROM pg_roles WHERE rolname='marketdata')")
+        else:
+            verify(*core, """SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+                             AND NOT has_table_privilege('marketdata','public.portfolio','SELECT')
+                             FROM pg_roles WHERE rolname='marketdata'""")
+        verify("marketdata", self.db_user, self.db_password, """
+            SELECT current_user = pg_get_userbyid(datdba)
+               AND (SELECT tableowner = current_user FROM pg_tables
+                    WHERE schemaname='public' AND tablename='daily_price')
+               AND to_regclass('public.exchange_rate') IS NOT NULL
+               AND to_regclass('public.portfolio') IS NULL
+            FROM pg_database WHERE datname=current_database()""")
+
+
+class Development(StockifyChecks, unittest.TestCase):
+    """Use only the disposable development project provisioned by CI."""
+    db_user = "stockify"
+    db_password = "STOCKIFY_DB_PASSWORD"
+
+    @classmethod
+    def setUpClass(cls):
+        required = ("STOCKIFY_SMOKE_EMAIL", "STOCKIFY_SMOKE_PASSWORD", "STOCKIFY_DB_PASSWORD", "MARKET_DATA_API_KEY")
+        if not all(os.environ.get(key) for key in required):
+            raise RuntimeError("Development requires the disposable Stockify smoke-test stack and credentials")
+        cls.stack = Compose(ROOT, os.environ, "--profile", "market-data")
+
+    def test_core_previews_market_data_archive(self):
+        api = Client(self.stack.url("core", 8080) + API)
+        api.request("/sessions", method="POST", status=201,
+                    body={"email": os.environ["STOCKIFY_SMOKE_EMAIL"], "password": os.environ["STOCKIFY_SMOKE_PASSWORD"]})
+        preview = api.request("/catalog/exchange/import/zip?preview=true", method="POST",
+                              body=self.read("/exports/market-data.zip"), media="application/zip")
+        self.assertTrue({"CURRENCIES", "ORGANIZATIONS", "INSTRUMENTS"} <= {r["dataset"] for r in preview})
+
+
+class Installation(StockifyChecks, unittest.TestCase):
+    db_user = "marketdata"
+    db_password = "MARKET_DATA_DB_PASSWORD"
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        directory = Path(tmp.name)
+        shutil.copy(ROOT / "compose.yaml", directory)
+        cls.stack = isolated_stack(cls, directory, STOCKIFY_VERSION="ci", STOCKIFY_REGISTRY="local",
+                                   STOCKIFY_WEB_PORT="0", STOCKIFY_MARKET_SYNC_CRON="off",
+                                   STOCKIFY_DB_PASSWORD=secrets.token_hex(24), MARKET_DATA_DB_PASSWORD=secrets.token_hex(24))
+        up = ("up", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180")
+        cls.services = json.loads(cls.stack.run("config", "--format", "json"))["services"]
+        cls.stack.run(*up)
+        cls.web = Client(cls.stack.url("web", 3000))
+        cls.homepage = cls.web.request("/")
+        cls.ready = cls.web.request("/backend/q/health/ready")
+        cls.owner = cls.web.request("/backend/api/v1/registrations", method="POST", status=201,
+                                    body={"email": "owner@example.test", "password": secrets.token_hex(16)})
+
+        # Enable the optional service on an already initialized installation.
+        seed = directory / "market-data/init"
+        seed.mkdir(parents=True)
+        for name in ("instruments.csv", "currencies.csv"):
+            shutil.copy(MARKET / "init" / name, seed)
+        shutil.copy(OFFLINE, directory / "market-data/config.yaml")
+        cls.stack.options += ("--profile", "market-data")
+        cls.stack.run(*up, "market-data")
+
+    def test_release_configuration_and_first_account(self):
+        self.assertEqual(set(self.services), {"core", "db", "web"})
+        self.assertFalse(any("build" in service for service in self.services.values()))
+        for name in ("core", "db"):
+            self.assertFalse(self.services[name].get("ports"))
+        all_services = json.loads(self.stack.run("config", "--format", "json"))["services"]
+        self.assertFalse(any("build" in service for service in all_services.values()))
+        self.assertEqual(all_services["market-data"]["image"], "local/stockify-market-data:ci")
+        self.assertIn(b'id="__nuxt"', self.homepage)
+        self.assertEqual(self.ready["status"], "UP")
+        self.assertEqual(self.owner["role"], "ADMIN")
+        self.assertEqual(self.web.request("/backend/q/health/ready")["status"], "UP")
+
+    def test_catalog_crud_survives_reinitialization(self):
+        currency = {"code": "CAD", "name": "Dollar", "fxEnabled": True}
+        self.assertEqual(self.admin("POST", "/currencies", currency, 201)["code"], "CAD")
+        self.addCleanup(self.admin, "DELETE", "/currencies/CAD")
+        self.admin("PUT", "/currencies/CAD", {"name": "Canadian dollar", "fxEnabled": False})
+        issuer = self.admin("POST", "/organizations", {"name": "Test issuer"}, 201)["id"]
+        self.addCleanup(self.admin, "DELETE", f"/organizations/{issuer}")
+        stock = {"isin": "CA0000000001", "name": "Test", "organizationId": issuer}
+        instrument = self.admin("POST", "/instruments", stock, 201)["id"]
+        self.addCleanup(self.admin, "DELETE", f"/instruments/{instrument}")
+        venue = {"instrumentId": instrument, "symbol": "TST", "exchange": "XTSE", "currency": "CAD"}
+        listing = self.admin("POST", "/listings", venue, 201)["id"]
+        self.addCleanup(self.admin, "DELETE", f"/listings/{listing}")
+        self.assertEqual(self.read(f"/listings/{listing}")["feeds"], [])
+        self.admin("PUT", f"/listings/{listing}/feeds/eodhd", {"providerSymbol": "TST.TO"})
+        self.admin("PUT", f"/instruments/{instrument}/fundamentals/eodhd", {"providerSymbol": "TST.TO", "enabled": False})
+        self.assertFalse(self.read(f"/instruments/{instrument}")["fundamentals"][0]["enabled"])
+        self.admin("DELETE", "/currencies/CHF")
+        self.addCleanup(self.admin, "POST", "/currencies", {"code": "CHF", "name": "Schweizer Franken", "fxEnabled": True}, 201)
+        self.cli("sync", "--only", "catalog")
+        result = self.read(f"/listings/{listing}")
+        self.assertEqual(result["isin"], stock["isin"])
+        self.assertTrue(result["feeds"][0]["enabled"])
+        self.assertEqual(self.read("/currencies/CAD"), {"code": "CAD", "name": "Canadian dollar", "fxEnabled": False})
+        self.read("/currencies/CHF", status=404)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -28,7 +28,7 @@ Für die Webentwicklung mit Hot Reload starte nur PostgreSQL und Core. Falls Web
 docker compose -f compose.yaml -f compose.dev.yaml up --build --wait db core
 cd web
 npm ci
-npm --prefix web run dev
+npm run dev
 ```
 
 Bei geändertem API-Port setze `NUXT_BACKEND_BASE` für den Nuxt-Prozess. Für die separate Core-Entwicklung starte nur `db` und führe in `core/` den Befehl `mvn quarkus:dev` mit der passenden Umgebungsvariable `STOCKIFY_DB_PASSWORD` aus. Bei abweichendem Datenbankport setze auch `STOCKIFY_JDBC_URL`. Die Compose-Datei `.env` im Hauptverzeichnis ist keine Shell-Konfiguration für lokal gestartete Programme.
@@ -46,7 +46,7 @@ Die Befehle in dieser Tabelle laufen im Hauptverzeichnis nach `npm --prefix web 
 | Produktionsbuild der Weboberfläche | `npm --prefix web run build` |
 | Backend-Tests und Build (JDK 25 und Maven) | `mvn -Pquality -f core/pom.xml verify` |
 | Market Data (Go ab 1.26.1) | `(cd market-data && go vet ./... && go test -race ./... && go run ./cmd/market-data validate-config)` |
-| Market Data mit PostgreSQL 17 und ZIP-Export | `sh market-data/scripts/test-docker.sh` |
+| Market Data als eigenständiger Dienst mit PostgreSQL 17, CLI und HTTP-API | `python3 tests/integration/test_deployment.py -v Standalone` |
 | Generierten API-Client prüfen | `npm --prefix web run api:check` |
 
 Die GitHub-Prüfungen bauen zusätzlich den Compose-Stack und testen unter anderem die Verbindung von der Weboberfläche zur API, den Katalogaustausch und die Wiederherstellung einer Datenbanksicherung. [CI-Workflow](../.github/workflows/ci.yml)
@@ -101,23 +101,25 @@ Das Transaktionsbuch lädt zehn Zeilen je Seite. Der CSV-Export läuft in urspr�
 
 ## Integrationstests
 
-Die Unit-Tests benötigen Java 25 und Maven. Verwende für den API-Test eine separate Docker-Testdatenbank und synthetische Anmeldedaten.
+Für die [Go-Integrationstests](../market-data/README.md#entwicklung-und-tests) setzt die CI `TEST_DATABASE_URL` auf eine eigene PostgreSQL-Instanz. Der separate Test `Standalone` aus der Tabelle startet die Container selbst. Er braucht nur Docker Compose und Python 3 mit der Standardbibliothek.
+
+Für die folgenden Core-Integrationstests muss ein lokales Backend mit einer **ausschließlich für Tests vorgesehenen Datenbank** laufen. Lege dafür eine leere Datenbank wie `stockify_test_integration` an. Richte `STOCKIFY_JDBC_URL` und die Verbindungsparameter von `psql` auf dieselbe Datenbank aus. Die HTTP-Tests verwenden standardmäßig `http://127.0.0.1:8080`. Bei einem anderen Port setze zusätzlich `STOCKIFY_API_URL`.
 
 ```bash
-mvn -f core/pom.xml verify
-sh tests/integration/check-catalog-migration.sh
+export PGDATABASE=stockify_test_integration
+psql -X -f tests/integration/catalog-migration.sql -f tests/integration/sync-recovery.sql
 export STOCKIFY_SMOKE_EMAIL=ci-admin@example.test STOCKIFY_SMOKE_PASSWORD=stockify-smoke-password
 node tests/integration/smoke-test.mjs
 python3 tests/integration/check-catalog-exchange.py
 ```
 
-Für einen direkten Lauf ohne Docker kann `STOCKIFY_TEST_DB=stockify_test_migration` auf eine bereits angelegte isolierte PostgreSQL-Datenbank zeigen. Der Migrationstest baut darin ein eigenes Schema mit befüllten Altversionen auf und rollt die Transaktion zurück. Die HTTP-Tests akzeptieren `STOCKIFY_API_URL` für einen lokalen Quarkus-Server, etwa `http://127.0.0.1:18086`. Dafür eine eigene leere Testdatenbank mit `STOCKIFY_JDBC_URL` konfigurieren. Die HTTP-Tests ändern auch gemeinsame Katalogdaten.
+Der [Migrationstest](../tests/integration/catalog-migration.sql) lädt die originalen Migrationen in einem eigenen Schema, prüft das Upgrade befüllter Altversionen und rollt die Transaktion zurück. Er lässt sich auch ohne laufendes Backend einzeln ausführen.
 
-Der [Wiederaufnahmetest](../tests/integration/check-sync-recovery.sh) benötigt ein laufendes Backend und dieselbe isolierte `STOCKIFY_TEST_DB`. Er legt einen unterbrochenen Testlauf an und prüft, dass der Worker nur die offenen Instrumente bearbeitet. Die Test-IDs haben keine Zuordnung und lösen keine Anbieteranfragen aus. Der Lauf bleibt für den anschließenden API-Test in der Testdatenbank.
+Der [Wiederaufnahmetest](../tests/integration/sync-recovery.sql) akzeptiert lokal nur Datenbanknamen mit dem Präfix `stockify_test_`. Er speichert einen unterbrochenen Testlauf und prüft, ob der Worker nur die offenen Instrumente bearbeitet. Die Test-IDs lösen keine Anbieteranfragen aus. Der Lauf bleibt für den anschließenden API-Test erhalten. Die HTTP-Tests ändern auch gemeinsame Katalogdaten.
 
 Der [Verwaltungstest](../tests/integration/check-administration.mjs) prüft Nutzer- und Katalogpflege, abgewiesene Löschungen und den Widerruf von Zugängen. Der API-Test vergleicht den veröffentlichten OpenAPI-Vertrag mit der Projektdatei und prüft Ausstellung, Berechtigungen und Widerruf von Tokens. Er legt separate Depots mit synthetischen Testbuchungen an und ruft `check-market-events.mjs` für Fremdwährungsabrechnung, Stichtagsbewertung, Splitkonkurrenz, Reverse Splits und Brokerduplikate auf. Der enthaltene GitHub-Actions-Workflow führt Frontend- und Backend-Prüfungen, Docker-Smoke-Test und Wiederherstellungsprobe in einer temporären Umgebung aus.
 
-Der [Installationstest](../tests/integration/check-installation.sh) startet in der CI ein separates Compose-Projekt mit einem frischen Volume und lokal markierten Release-Images. Er prüft zuerst die Installation aus der Compose-Datei allein, einschließlich Portfreigaben, Weboberfläche, Bereitschaft und erster Registrierung. Danach aktiviert er [Market Data](../tests/integration/check-market-data.sh) und prüft die wiederholte Datenbankeinrichtung, die Trennung der Daten, den API-Zugriff und den ZIP-Export. Die externen Abrufe sind während der Tests deaktiviert.
+Die [Deployment-Tests](../tests/integration/test_deployment.py) prüfen in der CI auch zwei Varianten des Gesamtprojekts. `Development` testet die ZIP-Vorschau in Core mit dem temporären Testkonto. `Installation` startet die Release-Images mit einem frischen Volume und prüft die erste Registrierung vor der Aktivierung von Market Data. Beide Varianten prüfen die wiederholte Datenbankeinrichtung, die Trennung der Daten und die Zugriffsrechte. Externe Anbieterabrufe sind deaktiviert.
 
 ## Release
 

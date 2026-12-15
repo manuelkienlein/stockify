@@ -10,24 +10,17 @@ import (
 )
 
 func TestConfiguration(t *testing.T) {
-	const file = "../../cmd/market-data/testdata/feeds.yaml"
-	c, err := Load(file)
-	if err != nil || !c.Sync.FX.Enabled || !c.Providers.EODHD.Enabled {
+	c, err := decode(strings.NewReader("sync: {fx: {enabled: true}}"))
+	if err != nil || !c.Sync.FX.Enabled || !c.Providers.EODHD.Enabled || c.Scheduler.Timezone != "UTC" {
 		t.Fatal(c, err)
 	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	good := string(data)
 	for _, bad := range []string{
-		good + "\nunknown: true", good + "\n---\nx: 1", good + "\ninstruments_file: instruments.csv",
-		strings.Replace(good, "UTC", "bad/zone", 1),
-		strings.Replace(good, "30 22 * * *", "* *", 1),
-		strings.Replace(good, "concurrency: 2", "concurrency: 0", 1),
-		strings.Replace(strings.Replace(good, "storage: filesystem", "storage: s3", 1), "enabled: false", "enabled: true", 1),
+		"unknown: true", "{}\n---\nx: 1", "instruments_file: instruments.csv",
+		"scheduler: {timezone: bad/zone}",
+		"sync: {prices: {cron: '* *'}}",
+		"sync: {prices: {concurrency: 0}}",
+		"archive: {enabled: true, storage: s3}",
 		"sync: {fx: {currencies: [USD]}}", "instruments: []",
-		"instruments_file: ../instruments.csv",
 	} {
 		if _, err := decode(strings.NewReader(bad)); err == nil {
 			t.Error("invalid configuration accepted", bad)

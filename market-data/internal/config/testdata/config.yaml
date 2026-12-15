@@ -1,6 +1,0 @@
-# Load the mounted CSV in Docker smoke tests without contacting any provider.
-sync:
-  prices:
-    enabled: false
-  fx:
-    enabled: false

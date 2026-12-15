@@ -33,7 +33,7 @@ docker compose exec market-data market-data sync
 
 Der letzte Befehl startet die konfigurierten Abrufe sofort. Ohne ihn wartet der Dienst auf die geplanten Termine. Für den alleinigen Betrieb mit der EZB setze `providers.eodhd.enabled` auf `false`. Der EZB-Abruf braucht keinen Anbieterschlüssel.
 
-Der Hostport ist mit `MARKET_DATA_PORT` einstellbar. Compose bindet die API lokal an 127.0.0.1. Der Container erwartet `server.port: 8080`. PostgreSQL hat keinen veröffentlichten Port. Die Volumes `database` und `archive` bleiben bei `docker compose down` erhalten.
+Der Hostport ist mit `MARKET_DATA_PORT` einstellbar. Compose bindet die API lokal an 127.0.0.1. Der Container erwartet `server.port: 8080`. Mit `MARKET_DATA_CONFIG_FILE` kannst du anstelle von `./config.yaml` eine andere Konfigurationsdatei einbinden. PostgreSQL hat keinen veröffentlichten Port. Die Volumes `database` und `archive` bleiben bei `docker compose down` erhalten.
 
 ## Einmalige Initialisierung
 
@@ -401,13 +401,23 @@ go build -o market-data ./cmd/market-data
 
 Der Standardpfad ist `config.yaml` im aktuellen Verzeichnis. Mit `--config` kannst du eine andere Datei wählen. Die Konfigurationsprüfung benötigt keine Datenbank und keine Anbieteraufrufe. `serve` und `sync` initialisieren die Datenbank mit den eingebetteten Migrationen. `import`, `export` und `archive` setzen eine initialisierte Datenbank voraus. `sync_job` speichert Aufträge, `sync_run` die einzelnen Abrufe und deren Ergebnisse.
 
+Alle folgenden Befehle laufen im Verzeichnis `market-data/`. Die Go-Tests vergleichen auch die HTTP-Routen und Zugriffsrechte mit [OpenAPI](openapi.yaml). Ohne `TEST_DATABASE_URL` überspringen sie die PostgreSQL-Tests.
+
 ```sh
 go vet ./...
 go test -race ./...
-./scripts/test-docker.sh --check
-./scripts/test-docker.sh
 ```
 
-Mit `TEST_DATABASE_URL` auf eine **separate Testdatenbank** laufen zusätzlich die SQL-Integrationstests. Jeder Test erstellt ein eigenes Schema und entfernt es danach. Das Docker-Skript erstellt ein isoliertes Compose-Projekt mit PostgreSQL 17 und deaktivierten Anbieterabrufen. Es führt die Go-Tests einschließlich Migrationen, Auftragsverarbeitung und Sperren aus. Anschließend prüft es am laufenden Dienst die CLI-Vorschau, den CSV-Import per API, den wiederholten Import, Status, Metriken und die Übereinstimmung der ZIP-Exporte. Es entfernt danach nur sein eigenes Testprojekt. Mit `--check` wird ausschließlich die Compose-Konfiguration geprüft.
+Für Migrationen, manuelle Importe, Auftragsverarbeitung und Sperren brauchst du eine **separate Testdatenbank** mit dem Recht, Schemas anzulegen. Jeder Test erstellt sein eigenes Schema und entfernt es anschließend. Die CI stellt dafür PostgreSQL 17 bereit. Lokal kannst du eine bereits angelegte Testdatenbank verwenden.
+
+```sh
+TEST_DATABASE_URL='postgres://localhost/marketdata_test?sslmode=disable' go test -race -shuffle=on -count=1 ./...
+```
+
+Der [Deployment-Test](../tests/integration/test_deployment.py) benötigt Python 3 und Docker Compose. Er baut das Image und startet ein eigenes Compose-Projekt mit PostgreSQL, zufälligen Testschlüsseln und deaktivierten Anbieterabrufen. Er prüft CLI-Vorschau, HTTP-Import, wiederholten Import, Status, Metriken und identische ZIP-Exporte. Anschließend entfernt er die Testcontainer und ihre Volumes. Die lokale `.env` wird dabei ignoriert.
+
+```sh
+python3 ../tests/integration/test_deployment.py -v Standalone
+```
 
 Anbieterreferenzen sind die [EODHD-Dokumentation](https://eodhd.com/financial-apis/api-for-historical-data-and-volumes) und die [EZB-Abfragebeispiele](https://data.ecb.europa.eu/help/api/data-examples).

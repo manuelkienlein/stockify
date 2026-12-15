@@ -9,10 +9,10 @@ import (
 )
 
 func TestCommandSelection(t *testing.T) {
-	c, err := config.Load("testdata/feeds.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	var c config.Config
+	c.Providers.EODHD.Enabled = true
+	c.Sync.Prices.Enabled = true
+	c.Sync.FX.Enabled = true
 	for _, test := range []struct {
 		args     []string
 		want     jobs

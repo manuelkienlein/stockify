@@ -57,17 +57,41 @@ type handler struct {
 func New(store Store, key, adminKey string, opts Options) http.Handler {
 	h := handler{store, opts}
 	mux := http.NewServeMux()
+	api := http.NewServeMux()
+	h.registerRoutes(mux, api)
+	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		auth := []byte(r.Header.Get("Authorization"))
+		admin := adminKey != "" && adminKey != key && subtle.ConstantTimeCompare(auth, []byte("Bearer "+adminKey)) == 1
+		if !admin && (key == "" || subtle.ConstantTimeCompare(auth, []byte("Bearer "+key)) != 1) {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		if !admin && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "admin key required", http.StatusForbidden)
+			return
+		}
+		api.ServeHTTP(w, r)
+	}))
+	return mux
+}
+
+type routeRegistrar interface {
+	HandleFunc(string, func(http.ResponseWriter, *http.Request))
+}
+
+func (h handler) registerRoutes(mux, api routeRegistrar) {
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { jsonResponse(w, map[string]string{"status": "live"}) })
 	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		if store.PingContext(ctx) != nil {
+		if h.store.PingContext(ctx) != nil {
 			http.Error(w, "unavailable", 503)
 			return
 		}
 		jsonResponse(w, map[string]string{"status": "ready"})
 	})
-	api := http.NewServeMux()
 	api.HandleFunc("POST /api/v1/imports/{dataset}", h.importCSV)
 	api.HandleFunc("POST /api/v1/sync-jobs", h.enqueue)
 	api.HandleFunc("GET /api/v1/sync-jobs", h.jobs)
@@ -102,22 +126,6 @@ func New(store Store, key, adminKey string, opts Options) http.Handler {
 	api.HandleFunc("GET /api/v1/exports/organizations.csv", h.marketData)
 	api.HandleFunc("GET /api/v1/exports/prices.zip", h.marketData)
 	api.HandleFunc("GET /api/v1/exports/prices.csv", h.marketData)
-	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		auth := []byte(r.Header.Get("Authorization"))
-		admin := adminKey != "" && adminKey != key && subtle.ConstantTimeCompare(auth, []byte("Bearer "+adminKey)) == 1
-		if !admin && (key == "" || subtle.ConstantTimeCompare(auth, []byte("Bearer "+key)) != 1) {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "unauthorized", 401)
-			return
-		}
-		if !admin && r.Method != http.MethodGet && r.Method != http.MethodHead {
-			http.Error(w, "admin key required", http.StatusForbidden)
-			return
-		}
-		api.ServeHTTP(w, r)
-	}))
-	return mux
 }
 
 func jsonResponse(w http.ResponseWriter, v any) {

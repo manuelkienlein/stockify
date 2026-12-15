@@ -1,28 +1,18 @@
-#!/bin/sh
-# Exercise populated pre-V7 tables in an isolated, rolled-back schema on the CI PostgreSQL instance.
-set -eu
-migrations=core/src/main/resources/db/migration
-run_psql() {
-  if [ -n "${STOCKIFY_TEST_DB:-}" ]; then
-    case "$STOCKIFY_TEST_DB" in
-      stockify_test_*) psql -X -v ON_ERROR_STOP=1 -d "$STOCKIFY_TEST_DB" ;;
-      *) echo 'STOCKIFY_TEST_DB must start with stockify_test_' >&2; exit 1 ;;
-    esac
-  else
-    docker compose exec -T db sh -c 'exec psql --no-psqlrc --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --set=ON_ERROR_STOP=on'
-  fi
-}
-{
-  cat <<'SQL'
+-- Test upgrades of populated legacy tables in a rolled-back schema.
+\set ON_ERROR_STOP on
+
 BEGIN;
 -- Flush deferred foreign keys before later migrations alter populated tables.
 SET CONSTRAINTS ALL IMMEDIATE;
 SET LOCAL plpgsql.check_asserts=on;
 CREATE SCHEMA stockify_catalog_migration_test;
 SET LOCAL search_path TO stockify_catalog_migration_test;
-SQL
-  cat "$migrations"/V[1-6]__*.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V1__portfolio_and_ledger.sql
+\ir ../../core/src/main/resources/db/migration/V2__default_portfolio.sql
+\ir ../../core/src/main/resources/db/migration/V3__instrument_fundamentals.sql
+\ir ../../core/src/main/resources/db/migration/V4__manual_price_recorded_at.sql
+\ir ../../core/src/main/resources/db/migration/V5__accounts_and_sessions.sql
+\ir ../../core/src/main/resources/db/migration/V6__remove_empty_legacy_portfolio.sql
 INSERT INTO instrument (id,symbol,name,kind,currency) VALUES ('example','EX','Example','STOCK','EUR');
 INSERT INTO portfolio (id,name,base_currency) VALUES ('book-one','One','EUR'), ('book-two','Two','EUR');
 INSERT INTO stockify_user (id,email,password_hash,role,portfolio_id) VALUES
@@ -38,12 +28,10 @@ INSERT INTO instrument_fundamentals(instrument_id,fiscal_year,fiscal_period,peri
 VALUES ('example',2023,'FY','2023-12-31','MANUAL','EUR',30);
 INSERT INTO ledger_entry (id,portfolio_id,instrument_id,booking_date,type,amount,fee,quantity,unit_price,currency,source)
 VALUES ('00000000-0000-0000-0000-000000000003','book-one','example','2024-01-02','BUY',10,0,1,10,'EUR','MANUAL');
-SQL
-  cat "$migrations"/V7__shared_catalog.sql
-  cat "$migrations"/V8__per_share_report_metrics.sql
-  cat "$migrations"/V9__reported_ratios.sql
-  cat "$migrations"/V10__eodhd_quota.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V7__shared_catalog.sql
+\ir ../../core/src/main/resources/db/migration/V8__per_share_report_metrics.sql
+\ir ../../core/src/main/resources/db/migration/V9__reported_ratios.sql
+\ir ../../core/src/main/resources/db/migration/V10__eodhd_quota.sql
 INSERT INTO organization(name) VALUES ('Example AG');
 INSERT INTO instrument(id,symbol,name,kind,currency,issuer_id)
 SELECT 'second-class','EX2','Example B','STOCK','EUR',id FROM organization WHERE name='Example AG';
@@ -54,9 +42,7 @@ INSERT INTO instrument_fundamentals(instrument_id,fiscal_year,fiscal_period,peri
 VALUES ('example',2024,'FY','2024-12-31','SEC.0000000123','EUR',2),
        ('second-class',2024,'FY','2024-12-31','SEC.0000000123','EUR',4);
 CREATE TEMP TABLE expected_reports AS SELECT * FROM reported_fundamentals;
-SQL
-  cat "$migrations"/V11__financial_reports_and_market_catalog.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V11__financial_reports_and_market_catalog.sql
 INSERT INTO instrument_valuation VALUES ('example','2024-01-02','MANUAL',20),('example','2024-01-03','MANUAL',18);
 DO $$
 BEGIN
@@ -79,9 +65,7 @@ INSERT INTO pending_import(id,portfolio_id,filename,payload)
 VALUES ('10000000-0000-0000-0000-000000000001','book-one','sample.csv','{"source":"CSV"}');
 INSERT INTO pending_identifier(import_id,broker_id,name)
 VALUES ('10000000-0000-0000-0000-000000000001','external','Example');
-SQL
-  cat "$migrations"/V12__catalog_and_import_history.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V12__catalog_and_import_history.sql
 DO $$
 BEGIN
     ASSERT (SELECT count(*)=2 FROM "user");
@@ -104,9 +88,7 @@ UPDATE organization SET industry_name='Halbleiter' WHERE name='Example AG';
 UPDATE instrument SET country='DE' WHERE id='example';
 SET CONSTRAINTS ALL IMMEDIATE;
 INSERT INTO country(name) VALUES ('Frankreich'),('Irland'),('Schweiz'),('Luxemburg'),('Dänemark'),('Taiwan'),('USA'),('Eigenes Land');
-SQL
-  cat "$migrations"/V13__reference_ids_and_codes.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V13__reference_ids_and_codes.sql
 DO $$
 BEGIN
     ASSERT (SELECT name='Euro' AND symbol='€' FROM currency WHERE code='EUR');
@@ -132,9 +114,7 @@ FROM organization WHERE sec_cik='0000000456';
 CREATE TEMP TABLE pre_v14_prices AS TABLE instrument_price;
 CREATE TEMP TABLE pre_v14_reports AS TABLE reported_fundamentals;
 CREATE TEMP TABLE pre_v14_catalog AS TABLE instrument_catalog;
-SQL
-  cat "$migrations"/V14__normalize_currency_references.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V14__normalize_currency_references.sql
 DO $$
 BEGIN
     ASSERT NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema=current_schema()
@@ -159,12 +139,10 @@ BEGIN
     EXCEPTION WHEN foreign_key_violation THEN NULL;
     END;
 END $$;
-SQL
-  cat "$migrations"/V15__ledger_and_catalog_invariants.sql
-  cat "$migrations"/V16__organization_identity.sql
-  cat "$migrations"/V17__providers_and_exchanges.sql
-  cat "$migrations"/V18__versioned_reports.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V15__ledger_and_catalog_invariants.sql
+\ir ../../core/src/main/resources/db/migration/V16__organization_identity.sql
+\ir ../../core/src/main/resources/db/migration/V17__providers_and_exchanges.sql
+\ir ../../core/src/main/resources/db/migration/V18__versioned_reports.sql
 DO $$
 DECLARE
     org bigint;
@@ -330,9 +308,7 @@ BEGIN
     EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL;
     END;
 END $$;
-SQL
-  cat "$migrations"/V19__corporate_actions_and_fx.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V19__corporate_actions_and_fx.sql
 DO $$
 DECLARE
     owner_uuid uuid := '00000000-0000-0000-0000-000000000001';
@@ -384,9 +360,7 @@ END $$;
 DELETE FROM organization_identifier WHERE scheme='SEC_CIK' AND identifier='0000000789';
 CREATE TEMP TABLE pre_v20_identifiers AS TABLE organization_identifier;
 CREATE TEMP TABLE pre_v20_revisions AS TABLE report_revision;
-SQL
-  cat "$migrations"/V20__retire_cik_review.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V20__retire_cik_review.sql
 DO $$
 DECLARE
     a bigint := (SELECT id FROM organization WHERE name='Legacy A');
@@ -432,9 +406,7 @@ BEGIN
         '{"revenue":40}','PROVIDER');
     ASSERT sec_source_cik(a,resolve_source('SEC.0000000789'))='0000000789';
 END $$;
-SQL
-  cat "$migrations"/V21__financial_report_names.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V21__financial_report_names.sql
 DO $$
 DECLARE
     issuer bigint := (SELECT id FROM organization WHERE name='Legacy B');
@@ -453,9 +425,7 @@ BEGIN
 END $$;
 UPDATE instrument SET sector_id=resolve_sector('Zyklischer Konsum') WHERE id='example';
 SELECT resolve_sector('CONSUMER_STAPLES');
-SQL
-  cat "$migrations"/V22__consumer_sectors.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V22__consumer_sectors.sql
 DO $$
 BEGIN
     ASSERT (SELECT s.code='CONSUMER_DISCRETIONARY' AND s.name='Zyklischer Konsum'
@@ -463,18 +433,14 @@ BEGIN
     ASSERT (SELECT name='Nichtzyklischer Konsum' FROM sector WHERE code='CONSUMER_STAPLES');
     ASSERT (SELECT name='Konsum' FROM sector WHERE code='CONSUMER');
 END $$;
-SQL
-  cat "$migrations"/V23__portable_instrument_identity.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V23__portable_instrument_identity.sql
 DO $$
 BEGIN
     ASSERT (SELECT count(DISTINCT public_id)=count(*) FROM instrument);
     INSERT INTO instrument_alias(public_id,instrument_id) VALUES(gen_random_uuid(),'example');
     ASSERT (SELECT count(*)=1 FROM instrument_alias WHERE instrument_id='example');
 END $$;
-SQL
-  cat "$migrations"/V24__personal_access_tokens.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V24__personal_access_tokens.sql
 DO $$
 BEGIN
     INSERT INTO access_token(id, user_id, name, scope, token_hash, expires_at)
@@ -487,9 +453,7 @@ BEGIN
     EXCEPTION WHEN check_violation THEN NULL;
     END;
 END $$;
-SQL
-  cat "$migrations"/V25__user_administration_scope.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V25__user_administration_scope.sql
 DO $$
 BEGIN
     ASSERT (SELECT scope='READ_ONLY' FROM access_token);
@@ -504,9 +468,7 @@ END $$;
 INSERT INTO access_token(id, user_id, name, scope, token_hash, created_at, expires_at)
 VALUES (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'Expired', 'READ_ONLY',
         decode(repeat('11', 32), 'hex'), now() - interval '2 days', now() - interval '1 day');
-SQL
-  cat "$migrations"/V26__account_keys.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V26__account_keys.sql
 DO $$
 BEGIN
     ASSERT (SELECT role='ADMIN' AND scope='USER_ADMIN' FROM access_token WHERE name='Reporting');
@@ -521,9 +483,7 @@ BEGIN
     EXCEPTION WHEN check_violation THEN NULL;
     END;
 END $$;
-SQL
-  cat "$migrations"/V27__remove_access_token_scope.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V27__remove_access_token_scope.sql
 DO $$
 BEGIN
     ASSERT NOT EXISTS (SELECT 1 FROM information_schema.columns
@@ -536,9 +496,7 @@ BEGIN
             decode(repeat('33', 32), 'hex'), now() + interval '30 days');
     ASSERT (SELECT role='ADMIN' FROM access_token WHERE name='Admin');
 END $$;
-SQL
-  cat "$migrations"/V28__optional_access_token_expiry.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V28__optional_access_token_expiry.sql
 DO $$
 BEGIN
     ASSERT (SELECT expires_at = now() - interval '1 day' FROM access_token WHERE name='Expired');
@@ -553,9 +511,7 @@ BEGIN
     ASSERT timestamp '2024-02-29 12:00' + CAST('P1Y' AS interval) = timestamp '2025-02-28 12:00';
     ASSERT timestamp '2023-03-01 12:00' + CAST('P5Y' AS interval) = timestamp '2028-03-01 12:00';
 END $$;
-SQL
-  cat "$migrations"/V29__instrument_daily_change.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V29__instrument_daily_change.sql
 DO $$
 BEGIN
     ASSERT (SELECT daily_change_pct IS NULL FROM instrument_catalog WHERE id='example');
@@ -566,18 +522,15 @@ BEGIN
         (ensure_price_feed('example','MANUAL','EUR'),'2024-01-08',105);
     ASSERT (SELECT daily_change_pct=5 FROM instrument_catalog WHERE id='example');
 END $$;
-SQL
-  cat "$migrations"/V30__retire_portable_instrument_ids.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V30__retire_portable_instrument_ids.sql
 DO $$
 BEGIN
     ASSERT (SELECT count(*)=1 FROM instrument_alias WHERE instrument_id='example');
     ASSERT (SELECT public_id IS NOT NULL FROM instrument WHERE id='example');
 END $$;
 DELETE FROM instrument_alias WHERE instrument_id='example';
-SQL
-  cat "$migrations"/V30__retire_portable_instrument_ids.sql
-  cat <<'SQL'
+-- Repeat V30 after removing the alias that prevented retirement.
+\ir ../../core/src/main/resources/db/migration/V30__retire_portable_instrument_ids.sql
 DO $$
 DECLARE
     batch uuid := gen_random_uuid();
@@ -604,9 +557,7 @@ BEGIN
         (NULL,'DEPOSIT',42,second_ref)
     ) AS incoming(ts,kind,gross,ref);
 END $$;
-SQL
-  cat "$migrations"/V31__exact_csv_references.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V31__exact_csv_references.sql
 DO $$
 DECLARE
     expected text := 'csv:sha256:'||repeat('b',64)||':3';
@@ -622,9 +573,7 @@ BEGIN
                    pending_payload#>>'{transactions,1,externalReference}'='tr:pending'
             FROM import_batch WHERE filename='exact.csv');
 END $$;
-SQL
-  cat "$migrations"/V32__carry_forward_fx_rates.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V32__carry_forward_fx_rates.sql
 DO $$
 DECLARE
     owner_uuid uuid := '00000000-0000-0000-0000-000000000001';
@@ -651,10 +600,8 @@ BEGIN
 END $$;
 UPDATE api_eodhd_quota SET utc_day = DATE '2026-03-01', calls_used = 11,
     request_times = ARRAY[1704067200000]::bigint[], blocked_until = 1704067200123;
-SQL
-  cat "$migrations"/V33__provider_usage.sql
-  cat "$migrations"/V34__persistent_market_sync.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V33__provider_usage.sql
+\ir ../../core/src/main/resources/db/migration/V34__persistent_market_sync.sql
 DO $$
 DECLARE
     first_run uuid := gen_random_uuid();
@@ -676,10 +623,8 @@ BEGIN
     ASSERT (SELECT count(*) = 1 FROM market_sync_item WHERE run_id = first_run AND state IS NULL);
     ASSERT (SELECT count(*) = 2 FROM market_sync_run);
 END $$;
-SQL
-  cat "$migrations"/V35__preferred_price_feed.sql
-  cat "$migrations"/V36__market_data_revisions.sql
-  cat <<'SQL'
+\ir ../../core/src/main/resources/db/migration/V35__preferred_price_feed.sql
+\ir ../../core/src/main/resources/db/migration/V36__market_data_revisions.sql
 DO $$
 DECLARE
     original bigint;
@@ -721,5 +666,3 @@ BEGIN
     ASSERT NOT EXISTS (SELECT FROM instrument_price_preference WHERE instrument_id='imported');
 END $$;
 ROLLBACK;
-SQL
-} | run_psql

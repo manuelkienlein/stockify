@@ -94,13 +94,10 @@ func listingInput(l market.Listing) market.ListingInput {
 	return market.ListingInput{InstrumentID: l.InstrumentID, Symbol: l.Symbol, Exchange: l.Exchange, Currency: l.Currency, ProviderSymbol: l.Feeds[0].ProviderSymbol, Enabled: l.Feeds[0].Enabled}
 }
 
-func TestIntegration(t *testing.T) {
+func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
 	db := isolated(t)
 	ctx := t.Context()
-	cfg, err := config.Load("testdata/feeds.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+
 	initialize(t, db, testInstruments())
 	listings, err := db.Listings(ctx, "", 0)
 	if err != nil || len(listings) != 2 {
@@ -121,7 +118,11 @@ func TestIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := application{store: db, collector: collector.Collector{Provider: provider, Store: db, Schedule: cfg.Sync.Prices}, archive: &archive.Writer{Target: target, Store: db}}
+	app := application{
+		store:     db,
+		collector: collector.Collector{Provider: provider, Store: db, Schedule: config.Schedule{Concurrency: 2}},
+		archive:   &archive.Writer{Target: target, Store: db},
+	}
 	day, _ := market.Date("2026-01-02")
 	req := collector.Request{Symbol: "AAPL.US", From: day, To: day}
 	for _, expected := range []int{1, 0, 1} {

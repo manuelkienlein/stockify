@@ -53,18 +53,49 @@ func TestStartupValidationBeforeConnecting(t *testing.T) {
 	}
 }
 
-func TestSchemaCompatibility(t *testing.T) {
+func TestInitialSchema(t *testing.T) {
+	// isolated runs migrations twice, before the optional CSV seed.
+	db := isolated(t)
+	var applied int
+	if err := db.QueryRow("SELECT count(*) FROM market_data_migrations WHERE version_id=1 AND is_applied").Scan(&applied); err != nil || applied != 1 {
+		t.Fatalf("initial migration applied %d times: %v", applied, err)
+	}
+	var ready bool
+	if err := db.QueryRow(`SELECT
+        EXISTS (SELECT FROM currency WHERE code='EUR' AND NOT fx_enabled)
+        AND EXISTS (SELECT FROM provider_usage WHERE provider='EODHD' AND calls=0)
+        AND NOT EXISTS (SELECT FROM catalog_initialization)`).Scan(&ready); err != nil || !ready {
+		t.Fatalf("unexpected state before catalog initialization: ready=%t, err=%v", ready, err)
+	}
+}
+
+func TestInitialMigrationCanRetryAfterFailure(t *testing.T) {
 	ctx := t.Context()
-	db := schemaAtVersion(t, 14)
+	db := emptySchema(t)
+	// Force a conflict near the end of the migration, after the tables and seeds.
+	if _, err := db.ExecContext(ctx, "CREATE VIEW organization_details AS SELECT 1 AS placeholder"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(ctx); err == nil {
+		t.Fatal("expected view name conflict")
+	}
 	if err := db.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "upgrade") {
-		t.Fatalf("stale schema: %v", err)
+		t.Fatalf("pending migration: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, "DROP VIEW organization_details"); err != nil {
+		t.Fatal(err)
 	}
 	if err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
+		t.Fatal("retry after rollback", err)
 	}
 	if err := db.CheckSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestRejectNewerSchema(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
 	if _, err := db.ExecContext(ctx, "INSERT INTO market_data_migrations(version_id,is_applied) VALUES(999999,true)"); err != nil {
 		t.Fatal(err)
 	}

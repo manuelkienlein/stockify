@@ -28,18 +28,14 @@ Der Hostport ist mit `MARKET_DATA_PORT` einstellbar. Compose bindet die API loka
 
 ## Einmalige Initialisierung
 
+**Für den Wechsel auf diese Version brauchst du eine leere Market-Data-Datenbank.** [001_initial.sql](internal/postgres/migrations/001_initial.sql) legt das vollständige Schema als Version 1 an. Es gibt keinen Upgrade-Pfad von der früheren Migrationsreihe. Nach der ersten Einrichtung verwendest du die Datenbank bei jedem Neustart weiter.
+
 Beim ersten `serve` oder `sync` importiert der Dienst die Startdaten aus dem Ordner `init/` neben der YAML-Datei in PostgreSQL. Die mitgelieferten Beispiele enthalten Apple, Amazon, Bitcoin und Ether sowie EUR, USD, GBP und CHF. Beide CSV-Dateien dürfen für einen leeren Start nur die Kopfzeile enthalten. EUR bleibt als Basis für EZB-Kurse vorhanden.
 
 - [init/currencies.csv](init/currencies.csv) enthält `code,name,fx_enabled`. Bei `true` berücksichtigt die EZB-Synchronisierung die Fremdwährung. Bis zu 50 Fremdwährungen können gleichzeitig aktiv sein.
 - [init/instruments.csv](init/instruments.csv) enthält Instrumente, Unternehmen und Notierungen. Zusätzliche Handelswährungen legt der Erstimport mit deaktiviertem EZB-Abruf an. Dasselbe gilt für neue Berichtswährungen beim Fundamentaldatenabruf.
 
 Der Dienst speichert den erfolgreichen Import zusammen mit den Daten in einer Transaktion. Bei einem Fehler kannst du die Datei korrigieren und den Start wiederholen. Danach liest der Dienst für alle Abrufe die Datenbank. Änderungen an den CSV-Dateien wirken sich nur auf neue Installationen aus. Auch nach dem Löschen des letzten Instruments bleibt der Katalog leer.
-
-**Upgrade auf Migration 015.** Entferne den Abschnitt `archive:` aus eigenen YAML-Dateien, bevor du den Dienst aktualisierst. Market Data akzeptiert nur bekannte Felder. Die Migration entfernt die Archiv-Checkpoints und das Fehlerkennzeichen der Archivierung. Vorhandene Dateien und S3-Objekte bleiben erhalten. Die Job-API liefert bei früheren Archivfehlern `sync_failed`. Die Felder `archiveFailed` und `archiveFailures` sowie die Metrik `market_data_archive_failures` entfallen.
-
-**Umstieg auf explizite Währungspaare.** Aktualisiere Core und Market Data mit demselben Monorepo-Tag, während der automatische Abgleich pausiert. Die Migration 013 übernimmt manuelle Altwerte exakt und markiert alle EZB-Kurse für den nächsten Abgleich. Bei doppelten aktiven Quellen oder widersprüchlichen Paaren stoppt das Upgrade. Prüfe die gemeldeten Schlüssel und entscheide vor dem erneuten Start, welche Reihe gültig ist. Aktualisiere eigene CSV-Vorlagen und API-Clients vor dem Import.
-
-**Beim Update** bleiben vorhandene Instrumente, Notierungen, Aktivierungen und Kursreihen erhalten. Sobald Instrumente vorhanden sind, überspringt der Dienst die Beispielinstrumente. Er übernimmt die Währungsliste beim ersten Start der neuen Version. Übertrage dafür eigene Werte aus `sync.fx.currencies` vor dem Update in `init/currencies.csv`. Entferne `sync.fx.currencies`, `instruments` und `instruments_file` aus eigenen YAML-Dateien. Ersetze den bisherigen Dateipfad `MARKET_DATA_INSTRUMENTS_FILE` durch den Ordner `MARKET_DATA_INIT_DIR`. Bereits gespeicherte Profilwerte behalten Vorrang vor Anbieterdaten.
 
 Um die Datenbank ohne Kursabruf und ohne Anbieterschlüssel zu initialisieren, kannst du auch diesen Befehl verwenden. Bei einer bereits initialisierten Datenbank ändert er keine Stammdaten.
 
@@ -87,7 +83,7 @@ Die CSV verwendet UTF-8 und Kommas. Setze Namen mit Komma in doppelte Anführung
 
 ### Abrufintervall pro Kursquelle
 
-Die optionale CSV-Spalte `price_interval` gilt für die Initialisierung und den Import von Instrumenten. Über die API heißt das Feld `interval`. Ohne Angabe verwendet eine neue Zuordnung standardmäßig `DAILY`. Ein erneuter Import lässt die gespeicherte Zuordnung unverändert. Die Migration behält die Aktivierung vorhandener Quellen bei und setzt ihr Intervall auf `DAILY`.
+Die optionale CSV-Spalte `price_interval` gilt für die Initialisierung und den Import von Instrumenten. Über die API heißt das Feld `interval`. Ohne Angabe verwendet eine neue Zuordnung standardmäßig `DAILY`. Ein erneuter Import lässt die gespeicherte Zuordnung unverändert.
 
 | Wert | Abruf |
 | --- | --- |
@@ -492,6 +488,8 @@ go build -o market-data ./cmd/market-data
 ```
 
 Der Standardpfad ist `config.yaml` im aktuellen Verzeichnis. Mit `--config` kannst du eine andere Datei wählen. Die Konfigurationsprüfung benötigt keine Datenbank und keine Anbieteraufrufe. `serve` und `sync` initialisieren die Datenbank mit den eingebetteten Migrationen. `import` und `export` setzen eine initialisierte Datenbank voraus. `sync_job` speichert Aufträge, `sync_run` die einzelnen Abrufe und deren Ergebnisse.
+
+Ergänze Schemaänderungen nach dem Release als neue, fortlaufend nummerierte Goose-Migrationen unter [internal/postgres/migrations/](internal/postgres/migrations/). Die nächste Datei beginnt mit `002_`. Bereits veröffentlichte Migrationen bleiben unverändert.
 
 Alle folgenden Befehle laufen im Verzeichnis `market-data/`. Die Go-Tests prüfen die HTTP-Routen, Zugriffsrechte und Antwortschemas aller Operationen gegen [OpenAPI](openapi.yaml). Die CI prüft außerdem mit `govulncheck` den Go-Code und mit Trivy das getestete Image. Core, Web und Market Data werden gemeinsam über einen Tag der Form `vX.Y.Z` veröffentlicht. Die API-Vertragsversion ist davon unabhängig. Ohne `TEST_DATABASE_URL` überspringen sie die PostgreSQL-Tests.
 

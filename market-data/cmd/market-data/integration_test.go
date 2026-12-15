@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 
 	"stockify/market-data/internal/collector"
 	"stockify/market-data/internal/config"
@@ -385,65 +384,6 @@ func TestStoredProfiles(t *testing.T) {
 	list, err = db.Listings(ctx, market.CatalogFilter{Key: a.ISIN})
 	if err != nil || len(list) != 1 || len(list[0].Feeds) != 2 || list[0].Feeds[0].ProviderSymbol != "NEW.US" || !list[0].Feeds[0].Enabled || list[0].Feeds[1].Enabled {
 		t.Fatal(list, err)
-	}
-}
-
-func schemaAtVersion(t *testing.T, version int64) *postgres.Store {
-	t.Helper()
-	db := emptySchema(t)
-	migrations, err := goose.NewProvider(goose.DialectPostgres, db.DB, os.DirFS("../../internal/postgres/migrations"), goose.WithTableName("market_data_migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrations.UpTo(t.Context(), version); err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
-
-func TestUpgradePreservesOriginalManualRate(t *testing.T) {
-	ctx := t.Context()
-	db := schemaAtVersion(t, 12)
-	if _, err := db.ExecContext(ctx, `
-        INSERT INTO currency(code) VALUES('USD');
-        INSERT INTO exchange_rate(base_currency,quote_currency,rate_date,source,rate,manual_eur_per_unit) VALUES
-            ('EUR','USD','2025-01-03','MANUAL',1.231,0.812345678901234567),
-            ('EUR','USD','2025-01-03','ECB',1.25,NULL)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var rates []market.Rate
-	if err := db.Rates(ctx, market.Filter{}, func(r market.Rate) error { rates = append(rates, r); return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if len(rates) != 2 || rates[0].Base != "EUR" || rates[0].Quote != "USD" || rates[0].Source != "ECB" || rates[0].Rate != "1.25" ||
-		rates[1].Base != "USD" || rates[1].Quote != "EUR" || rates[1].Source != "MANUAL" || rates[1].Rate != "0.812345678901234567" {
-		t.Fatal(rates)
-	}
-}
-
-func TestRemoveArchiveMigration(t *testing.T) {
-	ctx := t.Context()
-	db := schemaAtVersion(t, 14)
-	if _, err := db.ExecContext(ctx, `
-        INSERT INTO archive_checkpoint VALUES ('test:prices', now());
-        INSERT INTO sync_job(scope, request, origin, status, error_code, archive_failed, archived_runs, archived_rows)
-        VALUES ('prices', '{"dataset":"prices"}', 'cron', 'partial', 'archive_failed', true, 1, 25)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var removed bool
-	if err := db.QueryRowContext(ctx, `SELECT to_regclass('archive_checkpoint') IS NULL
-        AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='sync_job'::regclass AND attname='archive_failed')`).Scan(&removed); err != nil || !removed {
-		t.Fatal("archive metadata still present", err)
-	}
-	history, err := db.Jobs(ctx, 0, "", 10, 0)
-	if err != nil || len(history) != 1 || history[0].Status != "partial" || history[0].Error != "sync_failed" || history[0].Runs != 1 || history[0].Rows != 25 {
-		t.Fatal(history, err)
 	}
 }
 

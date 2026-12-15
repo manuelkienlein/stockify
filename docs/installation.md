@@ -26,6 +26,8 @@ Nur der Web-Port ist über die Loopback-Adresse des Hosts erreichbar. Für einen
 
 Das optionale Profil startet [Market Data](../market-data/README.md) mit einer eigenen Datenbank auf dem PostgreSQL-Server von Stockify. Beim Self-Hosting erhält der Dienst einen eigenen Benutzer. In der [lokalen Entwicklung](development.md#lokaler-stack) verwenden beide Dienste den Benutzer `stockify` und sein Passwort.
 
+Für den Wechsel von einer älteren Market-Data-Version auf das [neue Initialschema](../market-data/README.md#einmalige-initialisierung) muss die Datenbank `marketdata` leer sein. Die Core-Datenbank bleibt erhalten. Lösche dafür keinesfalls das gemeinsame PostgreSQL-Volume.
+
 1. Bei einer Installation mit veröffentlichten Images lege neben `compose.yaml` einen Ordner `market-data/` an. Kopiere [config.yaml](../market-data/config.yaml) sowie den Ordner [init/](../market-data/init/) mit `instruments.csv` und `currencies.csv` aus derselben Version hinein. Auch für [reinen CSV-Betrieb](configuration.md#nur-csv-und-api) genügt dieselbe YAML-Datei. Im Quellcode sind die Dateien bereits enthalten.
 2. Setze in der **.env im Hauptverzeichnis** den Wert `MARKET_DATA_API_KEY` und beim Self-Hosting zusätzlich `MARKET_DATA_DB_PASSWORD`. Erzeuge für jeden Wert ein eigenes Geheimnis mit `openssl rand -hex 32`. Behalte `STOCKIFY_DB_PASSWORD` bei. Setze zusätzlich `MARKET_DATA_ADMIN_KEY`, wenn du über die [Market-Data-API](../market-data/README.md#rest-api) Stammdaten ändern, CSV-Dateien importieren oder Abrufe starten möchtest.
 3. Ergänze `COMPOSE_PROFILES=market-data`, wenn das Profil bei allen Compose-Aufrufen aktiv sein soll. Alternativ gib es wie unten beim Aufruf an.

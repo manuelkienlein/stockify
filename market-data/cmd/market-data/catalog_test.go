@@ -89,7 +89,7 @@ func TestScheduledPricesIncludeSeededCoins(t *testing.T) {
 	}
 }
 
-func TestExistingCatalogUpgrade(t *testing.T) {
+func TestSeedPreservesExistingInstruments(t *testing.T) {
 	ctx := t.Context()
 	db := isolated(t)
 	if _, err := db.ExecContext(ctx, "INSERT INTO instrument(isin,name) VALUES('US0231351067','Edited')"); err != nil {

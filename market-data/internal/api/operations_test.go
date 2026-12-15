@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"stockify/market-data/internal/market"
 )
@@ -43,7 +44,7 @@ func (s *operationsStore) Runs(context.Context, int64, int, int) ([]market.Run, 
 }
 
 func (s *operationsStore) Status(context.Context) (market.Status, error) {
-	return market.Status{Instruments: 2, Sync: []market.SyncStatus{{Scope: "prices", Failed: 1}}}, nil
+	return market.Status{Instruments: 2, DueFeeds: 3, DueSplits: 1, EODHD: market.Quota{Used: 7}, Sync: []market.SyncStatus{{Scope: "prices", Failed: 1}}}, nil
 }
 
 func TestOperations(t *testing.T) {
@@ -53,7 +54,13 @@ func TestOperations(t *testing.T) {
 			return market.ErrInvalid
 		}
 		return nil
-	}, Daily: 20, Minute: 5})
+	}, Daily: 20, Minute: 5, Reserve: 2, Next: func(scope string) *time.Time {
+		if scope != "prices" {
+			t.Error(scope)
+		}
+		dt := time.Date(2026, 1, 1, 22, 30, 0, 0, time.UTC)
+		return &dt
+	}})
 	const csv = "base_currency,quote_currency,rate_date,rate\nUSD,EUR,2025-01-02,0.95"
 	const job = `{"dataset":"fundamentals","isin":"US0231351067"}`
 	for _, tc := range []struct {
@@ -87,6 +94,10 @@ func TestOperations(t *testing.T) {
 		{"GET", "status", "", "", 401, ""},
 		{"GET", "status", "read", "", 200, `"dailyLimit":20`},
 		{"GET", "status", "admin", "", 200, `"dailyLimit":20`},
+		{"GET", "status", "read", "", 200, `"nextScheduledAt":"2026-01-01T22:30:00Z"`},
+		{"GET", "status", "read", "", 200, `"remaining":11`},
+		{"GET", "status", "read", "", 200, `"duePriceFeeds":3`},
+		{"GET", "status", "read", "", 200, `"dueSplitChecks":1`},
 		{"GET", "metrics", "", "", 401, ""},
 		{"GET", "metrics", "read", "", 200, `market_data_sync_jobs{scope="prices",status="failed"} 1`},
 		{"GET", "metrics", "admin", "", 200, `market_data_sync_jobs{scope="prices",status="failed"} 1`},

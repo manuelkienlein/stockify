@@ -102,6 +102,10 @@ class MarketDataClient {
         }
     }
 
+    MarketDataStatus status() {
+        return MarketDataStatus.read(json("status"));
+    }
+
     record Key(String isin, String assetCode) {
         static Key forInstrument(InstrumentKind kind, String isin, String symbol) {
             String asset = kind == InstrumentKind.CRYPTO && isin == null && symbol != null

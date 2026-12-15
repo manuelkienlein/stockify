@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -25,11 +27,12 @@ var migrations embed.FS
 type Store struct {
 	*sql.DB
 	reader
-	jobID           int64
-	ReserveUnits    int
-	DefaultInterval string
-	scheduled       bool
-	historical      bool
+	jobID             int64
+	ReserveUnits      int
+	DefaultInterval   string
+	SplitIntervalDays int
+	scheduled         bool
+	historical        bool
 }
 
 type reader struct {
@@ -160,11 +163,20 @@ func (s *Store) lock(ctx context.Context, key int64, fn func() error) error {
 func (s *Store) Feeds(ctx context.Context, symbol string) ([]market.Feed, error) {
 	rows, err := s.QueryContext(ctx, `
  SELECT f.id,f.provider_symbol,CASE WHEN i.kind<>'CRYPTO' THEN coalesce(i.isin,'') ELSE '' END,
-   (SELECT max(p.trading_date) FROM daily_price p WHERE p.feed_id=f.id)
- FROM price_feed f JOIN listing l ON l.id=f.listing_id JOIN instrument i ON i.id=l.instrument_id WHERE f.provider='EODHD' AND f.enabled AND
+        p.trading_date,coalesce(p.close::text,''),sc.checked_on,
+        $2::boolean AND coalesce(f.next_sync_at>now(),false) AS split_only,
+        CASE WHEN $2::boolean AND f.next_sync_at>now() THEN
+            (SELECT max(started_at) FROM sync_run WHERE feed_id=f.id AND dataset='splits' AND status='failed')
+        ELSE f.last_attempt_at END
+ FROM price_feed f JOIN listing l ON l.id=f.listing_id JOIN instrument i ON i.id=l.instrument_id
+ LEFT JOIN split_check sc ON sc.instrument_id=i.id
+ LEFT JOIN LATERAL (
+     SELECT trading_date,close FROM daily_price WHERE feed_id=f.id ORDER BY trading_date DESC LIMIT 1
+ ) p ON true
+ WHERE f.provider='EODHD' AND f.enabled AND
  (($1<>'' AND provider_symbol=$1) OR ($1='' AND f.sync_interval<>'MANUAL'
-    AND (NOT $2::boolean OR f.next_sync_at IS NULL OR f.next_sync_at<=now())))
- ORDER BY f.last_attempt_at NULLS FIRST, f.id`, symbol, s.scheduled)
+    AND (NOT $2::boolean OR f.next_sync_at IS NULL OR f.next_sync_at<=now()
+         OR ($3::int>0 AND i.kind<>'CRYPTO' AND (sc.checked_on IS NULL OR sc.checked_on<=current_date-$3::int)))))`, symbol, s.scheduled, s.SplitIntervalDays)
 	if err != nil {
 		return nil, err
 	}
@@ -172,12 +184,51 @@ func (s *Store) Feeds(ctx context.Context, symbol string) ([]market.Feed, error)
 	var feeds []market.Feed
 	for rows.Next() {
 		var f market.Feed
-		if err := rows.Scan(&f.ID, &f.Symbol, &f.ISIN, &f.Last); err != nil {
+		if err := rows.Scan(&f.ID, &f.Symbol, &f.ISIN, &f.Last, &f.LastClose, &f.SplitChecked, &f.SplitOnly, &f.LastAttempt); err != nil {
 			return nil, err
 		}
 		feeds = append(feeds, f)
 	}
-	return feeds, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	orderFeeds(feeds)
+	return feeds, nil
+}
+
+// A real attempt counts for rotation even on a holiday or a broken symbol.
+// A refusal before spending quota leaves the feed in place. Split-only work
+// rotates by its own check date without changing the price schedule.
+func orderFeeds(feeds []market.Feed) {
+	value := func(t *time.Time) time.Time {
+		if t == nil {
+			return time.Time{}
+		}
+		return t.UTC()
+	}
+	priority := func(f market.Feed) (time.Time, time.Time, time.Time) {
+		latest := value(f.Last)
+		if f.SplitOnly {
+			latest = value(f.SplitChecked)
+		}
+		attempt := value(f.LastAttempt)
+		day := attempt.Truncate(24 * time.Hour)
+		if latest.After(day) {
+			day = latest
+		}
+		return day, latest, attempt
+	}
+	slices.SortFunc(feeds, func(a, b market.Feed) int {
+		ad, al, aa := priority(a)
+		bd, bl, ba := priority(b)
+		return cmp.Or(ad.Compare(bd), al.Compare(bl), aa.Compare(ba), cmp.Compare(a.ID, b.ID))
+	})
+}
+
+func (s *Store) StartSplit(ctx context.Context, id int64) (int64, error) {
+	var run int64
+	err := s.QueryRowContext(ctx, "INSERT INTO sync_run(feed_id,dataset,status,job_id) VALUES($1,'splits','running',nullif($2::bigint,0)) RETURNING id", id, s.jobID).Scan(&run)
+	return run, err
 }
 
 func (s *Store) Start(ctx context.Context, id int64) (int64, error) {
@@ -187,6 +238,16 @@ func (s *Store) Start(ctx context.Context, id int64) (int64, error) {
 }
 
 func (s *Store) Finish(ctx context.Context, run int64, count int, cause error) error {
+	return s.finish(ctx, run, count, cause, false)
+}
+
+// A subsequent split or history request can exhaust the budget even after
+// a successful price response. Rotate that feed but keep the work due.
+func (s *Store) FinishPrice(ctx context.Context, run int64, count int, cause error, received bool) error {
+	return s.finish(ctx, run, count, cause, received)
+}
+
+func (s *Store) finish(ctx context.Context, run int64, count int, cause error, received bool) error {
 	status := "ok"
 	if cause != nil {
 		status = "failed"
@@ -199,12 +260,12 @@ func (s *Store) Finish(ctx context.Context, run int64, count int, cause error) e
         RETURNING feed_id,started_at,status,dataset)
     UPDATE price_feed f SET last_attempt_at=d.started_at,
         last_success_at=CASE WHEN d.status='ok' THEN now() ELSE last_success_at END,
-        consecutive_failures=CASE WHEN d.status='ok' THEN 0 ELSE consecutive_failures+1 END,
+        consecutive_failures=CASE d.status WHEN 'ok' THEN 0 WHEN 'failed' THEN consecutive_failures+1 ELSE consecutive_failures END,
         next_sync_at=CASE WHEN d.status<>'ok' OR $4::boolean THEN next_sync_at
              WHEN sync_interval='DAILY' THEN CURRENT_DATE + interval '1 day'
              WHEN sync_interval='WEEKLY' THEN CURRENT_DATE + interval '7 days'
              WHEN sync_interval='MONTHLY' THEN CURRENT_DATE + interval '1 month' END
-    FROM done d WHERE f.id=d.feed_id AND d.dataset='prices' AND d.status<>'deferred'`, run, status, count, s.historical)
+    FROM done d WHERE f.id=d.feed_id AND d.dataset='prices' AND (d.status<>'deferred' OR $5::boolean)`, run, status, count, s.historical, received)
 	return err
 }
 

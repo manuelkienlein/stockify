@@ -226,6 +226,18 @@ func TestQuotaRotation(t *testing.T) {
 	if err != nil || reordered[0] != feeds[1] {
 		t.Fatal("skipped feed must be retried first", err)
 	}
+	// An empty quote response used a credit before the split request hit the limit.
+	id, err := db.Start(ctx, reordered[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FinishPrice(ctx, id, 0, market.ErrDailyLimit, true); err != nil {
+		t.Fatal(err)
+	}
+	retried, err := db.Feeds(ctx, "")
+	if err != nil || retried[0].ID != feeds[0].ID || retried[1].LastAttempt == nil {
+		t.Fatal("completed price did not rotate", err, retried)
+	}
 }
 
 type fakeFX struct{ rate string }
@@ -410,7 +422,7 @@ func TestSplitsAndRefreshIntegration(t *testing.T) {
 	reverse := market.Split{ISIN: feed.ISIN, ExDate: "2021-01-01", NewUnits: 1, OldUnits: 2, Source: "EODHD"}
 	future := market.Split{ISIN: feed.ISIN, ExDate: "2100-01-01", NewUnits: 3, OldUnits: 2, Source: "EODHD"}
 	for _, want := range []int{3, 0} {
-		if n, err := db.SaveSplits(ctx, []market.Split{split, reverse, future}); err != nil || n != want {
+		if n, err := db.SaveSplitCheck(ctx, feed.ISIN, time.Now().UTC(), []market.Split{split, reverse, future}); err != nil || n != want {
 			t.Fatal(n, err)
 		}
 	}
@@ -418,7 +430,7 @@ func TestSplitsAndRefreshIntegration(t *testing.T) {
 	conflict.NewUnits = 3
 	extra := split
 	extra.ExDate = "2019-01-02"
-	if _, err := db.SaveSplits(ctx, []market.Split{extra, conflict}); !errors.Is(err, market.ErrConflict) {
+	if _, err := db.SaveSplitCheck(ctx, feed.ISIN, time.Now().UTC(), []market.Split{extra, conflict}); !errors.Is(err, market.ErrConflict) {
 		t.Fatal(err)
 	}
 	var rows []market.Quote
@@ -476,7 +488,7 @@ func TestSplitChangesJSONDeltaWithoutRevisingRawPrices(t *testing.T) {
 	if _, err := db.ExecContext(ctx, "UPDATE daily_price SET updated_at='2020-09-01T00:00:00Z'"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.SaveSplits(ctx, []market.Split{
+	if _, err := db.SaveSplitCheck(ctx, f.ISIN, time.Now().UTC(), []market.Split{
 		{ISIN: f.ISIN, ExDate: "2020-08-31", NewUnits: 4, OldUnits: 1, Source: "MANUAL"},
 		{ISIN: f.ISIN, ExDate: "2100-01-01", NewUnits: 2, OldUnits: 1, Source: "MANUAL"},
 	}); err == nil {
@@ -486,7 +498,7 @@ func TestSplitChangesJSONDeltaWithoutRevisingRawPrices(t *testing.T) {
 		{ISIN: f.ISIN, ExDate: "2020-08-31", NewUnits: 4, OldUnits: 1, Source: "EODHD"},
 		{ISIN: f.ISIN, ExDate: "2100-01-01", NewUnits: 2, OldUnits: 1, Source: "EODHD"},
 	}
-	if n, err := db.SaveSplits(ctx, events); err != nil || n != 2 {
+	if n, err := db.SaveSplitCheck(ctx, f.ISIN, time.Now().UTC(), events); err != nil || n != 2 {
 		t.Fatal(n, err)
 	}
 	since, _ := market.Date("2021-01-01")

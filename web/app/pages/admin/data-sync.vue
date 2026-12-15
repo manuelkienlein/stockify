@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MarketDataStatusPanel from '~/features/catalog/components/MarketDataStatusPanel.vue'
 import SyncHistory from '~/features/catalog/components/SyncHistory.vue'
 import { selectedInstruments } from '~/features/catalog/utils/sync-selection'
 import { catalogProgress, syncProgress } from '~/features/catalog/utils/sync-progress'
@@ -26,6 +27,7 @@ const api = catalogClient(useApiBase())
 const { refreshBackend } = usePortfolio()
 const controller = new AbortController()
 const overview = shallowRef<Overview>()
+const statusRevision = ref(0)
 const run = shallowRef<Run | null>(null)
 const refresh = ref<'manual' | 'background' | null>('manual')
 const toast = useToast()
@@ -148,6 +150,7 @@ async function load(silent = false) {
     const data = await api('getMarketDataOverview', { signal: controller.signal })
     if (!overview.value && data.latest?.state === 'RUNNING') mode.value = data.latest.mode
     overview.value = data
+    statusRevision.value++
     run.value = data.latest
     pollingIssue.value = ''
     schedulePoll()
@@ -321,11 +324,14 @@ onBeforeUnmount(() => {
         <div class="catalog-info text-muted">
           <span>{{
             remote.watermark
-              ? 'Datenstand ' + dateTime.format(new Date(remote.watermark))
+              ? 'Importierter Datenstand ' + dateTime.format(new Date(remote.watermark))
               : 'Erster Import mit vollständiger Historie'
           }}</span>
+          <span v-if="remote.state === 'SUCCEEDED' && remote.finishedAt"
+            >Letzter Core-Import {{ dateTime.format(new Date(remote.finishedAt)) }}</span
+          >
           <span v-if="remote.nextScheduledAt"
-            >Nächster Abgleich {{ dateTime.format(new Date(remote.nextScheduledAt)) }} ·
+            >Nächster Core-Import {{ dateTime.format(new Date(remote.nextScheduledAt)) }} ·
             {{ remote.scheduledFull || !remote.watermark ? 'gesamte Historie' : 'Änderungen' }}</span
           >
           <span v-else>Zeitplan deaktiviert</span>
@@ -351,6 +357,7 @@ onBeforeUnmount(() => {
         </p>
         <p v-if="remote.error" role="alert" class="text-error">{{ remote.error }}</p>
       </section>
+      <MarketDataStatusPanel v-if="remote" :revision="statusRevision" />
       <section v-if="run && progress" class="surface run-panel" aria-label="Letzter Instrumentenabruf">
         <div class="run-head">
           <div>

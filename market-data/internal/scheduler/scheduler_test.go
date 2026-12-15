@@ -26,6 +26,14 @@ func TestSchedules(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		c.Start()
+		defer c.Stop()
+		for scope, want := range map[string]bool{"prices": tc.selected.Prices, "sec": tc.selected.Fundamentals, "fx": tc.selected.FX, "eodhd": false} {
+			next := c.Next(scope)
+			if (next != nil) != want || next != nil && next.Location() != time.UTC {
+				t.Errorf("%s unexpected next run %v", scope, next)
+			}
+		}
 		for _, entry := range c.Entries() {
 			next := entry.Schedule.Next(start).Format("Mon 15:04")
 			if !tc.times[next] {

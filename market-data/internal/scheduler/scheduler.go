@@ -11,12 +11,33 @@ import (
 	"stockify/market-data/internal/jobs"
 )
 
-func New(ctx context.Context, a jobs.Service, selected jobs.Selection) (*cron.Cron, error) {
+type Scheduler struct {
+	*cron.Cron
+	entries map[string]cron.EntryID
+}
+
+// Use the running scheduler's clock and time zone, including DST changes.
+func (s *Scheduler) Next(scope string) *time.Time {
+	id, ok := s.entries[scope]
+	if !ok {
+		return nil
+	}
+	next := s.Entry(id).Next.UTC()
+	if next.IsZero() {
+		return nil
+	}
+	return &next
+}
+
+func New(ctx context.Context, a jobs.Service, selected jobs.Selection) (*Scheduler, error) {
 	zone, err := time.LoadLocation(a.Config.Scheduler.Timezone)
 	if err != nil {
 		return nil, err
 	}
-	scheduler := cron.New(cron.WithLocation(zone), cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger)))
+	scheduler := &Scheduler{
+		Cron:    cron.New(cron.WithLocation(zone), cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger))),
+		entries: make(map[string]cron.EntryID),
+	}
 	for _, j := range a.Requests(selected, collector.Request{}, "cron") {
 		spec := a.Config.Sync.Fundamentals.Cron
 		switch j.Request.Dataset {
@@ -25,13 +46,15 @@ func New(ctx context.Context, a jobs.Service, selected jobs.Selection) (*cron.Cr
 		case "prices":
 			spec = a.Config.Sync.Prices.Cron
 		}
-		if _, err := scheduler.AddFunc(spec, func() {
+		id, err := scheduler.AddFunc(spec, func() {
 			if err := a.Execute(ctx, j); err != nil {
 				slog.Error("scheduled sync", "scope", j.Request.Scope(), "error", err)
 			}
-		}); err != nil {
+		})
+		if err != nil {
 			return nil, err
 		}
+		scheduler.entries[j.Request.Scope()] = id
 	}
 
 	if _, err := scheduler.AddFunc("17 3 * * *", func() {

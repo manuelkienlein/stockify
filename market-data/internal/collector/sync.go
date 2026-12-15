@@ -5,8 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/shopspring/decimal"
 
 	"stockify/market-data/internal/config"
 	"stockify/market-data/internal/market"
@@ -32,8 +36,8 @@ type Request struct {
 	From, To     time.Time
 }
 
-// Sync holds the price scope. Process older attempts
-// first so a daily quota smaller than the watchlist rotates fairly.
+// Consume the ordered queue within the price scope. Stop issuing new work
+// when the provider budget is exhausted.
 func (c Collector) Sync(ctx context.Context, req Request) error {
 	feeds, err := c.Store.Feeds(ctx, req.Symbol)
 	if err != nil {
@@ -42,17 +46,9 @@ func (c Collector) Sync(ctx context.Context, req Request) error {
 	if req.Symbol != "" && len(feeds) == 0 {
 		return fmt.Errorf("unknown enabled feed %s", req.Symbol)
 	}
+	feeds, actions := c.plan(feeds, time.Now().UTC().Truncate(24*time.Hour))
 	if err := c.Store.Plan(ctx, len(feeds)); err != nil {
 		return err
-	}
-	// Gate the refresh of other venues until the shared actions have committed.
-	actions := make(map[string]*splitRun)
-	if c.Schedule.Splits && c.Splits != nil {
-		for _, f := range feeds {
-			if f.ISIN != "" && actions[f.ISIN] == nil {
-				actions[f.ISIN] = &splitRun{symbol: f.Symbol}
-			}
-		}
 	}
 	var mu sync.Mutex
 	var failures []error
@@ -84,6 +80,32 @@ func (c Collector) Sync(ctx context.Context, req Request) error {
 	return errors.Join(append(failures, ctx.Err())...)
 }
 
+// A split check belongs to the security, even if several listings are due.
+// Keep one split-only task when its listing has a longer price interval.
+func (c Collector) plan(feeds []market.Feed, today time.Time) ([]market.Feed, map[string]*splitRun) {
+	actions := make(map[string]*splitRun)
+	if c.Schedule.Splits && c.Splits != nil {
+		for _, f := range feeds {
+			if f.ISIN == "" {
+				continue
+			}
+			if existing := actions[f.ISIN]; existing != nil && (!existing.only || f.SplitOnly) {
+				continue
+			}
+			due := f.SplitChecked == nil || !today.Before(f.SplitChecked.AddDate(0, 0, c.Schedule.SplitIntervalDays))
+			actions[f.ISIN] = &splitRun{symbol: f.Symbol, only: f.SplitOnly, due: due, today: today}
+		}
+	}
+	work := feeds[:0]
+	for _, f := range feeds {
+		a := actions[f.ISIN]
+		if !f.SplitOnly || (a != nil && a.only && a.due && a.symbol == f.Symbol) {
+			work = append(work, f)
+		}
+	}
+	return work, actions
+}
+
 func (c Collector) bounds(feed market.Feed, r Request) (time.Time, time.Time) {
 	to := r.To
 	if to.IsZero() {
@@ -101,46 +123,74 @@ func (c Collector) bounds(feed market.Feed, r Request) (time.Time, time.Time) {
 
 func (c Collector) run(ctx context.Context, f market.Feed, r Request, actions *splitRun) (cause error) {
 	from, to := c.bounds(f, r)
-	id, err := c.Store.Start(ctx, f.ID)
+	start := c.Store.Start
+	if f.SplitOnly {
+		start = c.Store.StartSplit
+	}
+	id, err := start(ctx, f.ID)
 	if err != nil {
 		return err
 	}
 	count := 0
+	received := false
 	defer func() {
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		cause = errors.Join(cause, c.Store.Finish(finish, id, count, cause))
+		cause = errors.Join(cause, c.Store.FinishPrice(finish, id, count, cause, received))
 		slog.Info("sync finished", "symbol", f.Symbol, "changed", count, "error", cause)
 	}()
+	// Check an overdue history before refreshing an existing series. Even
+	// a one-credit budget can then complete both tasks across two days.
+	if f.SplitOnly {
+		return c.checkSplits(ctx, actions, f.ISIN, &count)
+	}
+	if actions != nil && actions.due && f.Last != nil {
+		err := c.checkSplits(ctx, actions, f.ISIN, &count)
+		if errors.Is(err, market.ErrDailyLimit) || errors.Is(err, market.ErrBlocked) || errors.Is(err, market.ErrCredentials) {
+			return err
+		}
+		// An unavailable split history must not suppress the price request.
+		if err != nil {
+			defer func() { cause = errors.Join(cause, err) }()
+		}
+	}
 	// A successful HTTP response may omit a previously stored trading day.
 	// Only skip dates actually received when processing a pending restatement.
 	var fresh map[string]bool
 	if f.ISIN != "" && r.To.IsZero() {
 		fresh = make(map[string]bool)
 	}
+	check := actions != nil && actions.due && f.Last == nil
 	for !from.After(to) {
 		end := from.AddDate(0, 0, 729)
 		if end.After(to) {
 			end = to
 		}
-		n, err := c.download(ctx, f, from, end, nil, fresh)
+		rows, err := c.Provider.Prices(ctx, f.Symbol, from, end)
+		if err != nil {
+			return err
+		}
+		received = true
+		if actions != nil && !actions.due && !check && largeMove(f, rows) {
+			check = true
+		}
+		if fresh != nil {
+			for _, row := range rows {
+				fresh[row.Date] = true
+			}
+		}
+		n, err := c.Store.Save(ctx, f.ID, rows)
 		count += n
 		if err != nil {
 			return err
 		}
-		from = end.AddDate(0, 0, 1)
-	}
-	if actions != nil {
-		actions.once.Do(func() {
-			var n int
-			// Even a backfill ending years ago needs all subsequent splits.
-			today := time.Now().UTC().Truncate(24 * time.Hour)
-			n, actions.err = c.syncSplits(ctx, actions.symbol, f.ISIN, today)
-			count += n
-		})
-		if actions.err != nil {
-			return fmt.Errorf("splits: %w", actions.err)
+		if check {
+			if err := c.checkSplits(ctx, actions, f.ISIN, &count); err != nil {
+				return err
+			}
+			check = false
 		}
+		from = end.AddDate(0, 0, 1)
 	}
 	// Keep explicitly bounded runs in their window. A later regular run
 	// will pick up pending revisions outside it.
@@ -179,7 +229,7 @@ func (c Collector) refreshHistory(ctx context.Context, f market.Feed, before tim
 			size++
 		}
 		begin := days[size-1]
-		n, err := c.download(ctx, f, begin, end, days[:size], nil)
+		n, err := c.downloadHistory(ctx, f, begin, end, days[:size])
 		*count += n
 		if err != nil {
 			return err
@@ -196,36 +246,78 @@ func (c Collector) refreshHistory(ctx context.Context, f market.Feed, before tim
 }
 
 type splitRun struct {
-	once   sync.Once
-	symbol string
-	err    error
+	once      sync.Once
+	symbol    string
+	only, due bool
+	today     time.Time
+	err       error
 }
 
-func (c Collector) syncSplits(ctx context.Context, symbol, isin string, to time.Time) (int, error) {
-	rows, err := c.Splits.Splits(ctx, symbol, isin, to)
-	if err != nil {
-		return 0, err
+// All listings share one request, including an early check after a large move.
+func (c Collector) checkSplits(ctx context.Context, a *splitRun, isin string, count *int) error {
+	a.once.Do(func() {
+		if !a.due {
+			// If quota runs out after saving the jump, retry on the next run.
+			if a.err = c.Store.InvalidateSplitCheck(ctx, isin); a.err != nil {
+				return
+			}
+		}
+		rows, err := c.Splits.Splits(ctx, a.symbol, isin, a.today)
+		if err != nil {
+			a.err = err
+			return
+		}
+		var n int
+		n, a.err = c.Store.SaveSplitCheck(ctx, isin, a.today, rows)
+		*count += n
+	})
+	if a.err != nil {
+		return fmt.Errorf("splits: %w", a.err)
 	}
-	return c.Store.SaveSplits(ctx, rows)
+	return nil
 }
 
-func (c Collector) download(ctx context.Context, f market.Feed, from, to time.Time, expected []time.Time, fresh map[string]bool) (int, error) {
+// Only new trading days can trigger a check. Replaying a large move in the
+// overlap must not spend credits every day. Never infer a ratio from prices.
+func largeMove(f market.Feed, rows []market.Price) bool {
+	if f.Last == nil || f.LastClose == "" {
+		return false
+	}
+	last := f.Last.Format(time.DateOnly)
+	previous, err := decimal.NewFromString(f.LastClose)
+	if err != nil {
+		return false
+	}
+	slices.SortFunc(rows, func(a, b market.Price) int { return strings.Compare(a.Date, b.Date) })
+	for _, row := range rows {
+		if row.Date < last {
+			continue
+		}
+		close, err := decimal.NewFromString(row.Close)
+		if err != nil {
+			continue
+		}
+		if row.Date > last && close.Sub(previous).Abs().Mul(decimal.NewFromInt(10)).GreaterThanOrEqual(previous.Mul(decimal.NewFromInt(3))) {
+			return true
+		}
+		previous = close
+	}
+	return false
+}
+
+func (c Collector) downloadHistory(ctx context.Context, f market.Feed, from, to time.Time, expected []time.Time) (int, error) {
 	rows, err := c.Provider.Prices(ctx, f.Symbol, from, to)
 	if err != nil {
 		return 0, err
 	}
-	if fresh != nil || len(expected) > 0 {
-		if fresh == nil {
-			fresh = make(map[string]bool, len(rows))
-		}
-		for _, row := range rows {
-			fresh[row.Date] = true
-		}
-		for _, day := range expected {
-			date := day.Format(time.DateOnly)
-			if !fresh[date] {
-				return 0, fmt.Errorf("incomplete price refresh: missing %s", date)
-			}
+	received := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		received[row.Date] = true
+	}
+	for _, day := range expected {
+		date := day.Format(time.DateOnly)
+		if !received[date] {
+			return 0, fmt.Errorf("incomplete price refresh: missing %s", date)
 		}
 	}
 	return c.Store.Save(ctx, f.ID, rows)

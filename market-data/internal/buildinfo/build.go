@@ -6,7 +6,7 @@ import "runtime"
 var Version = "dev"
 var Revision = "unknown"
 
-const API = "1.8.0"
+const API = "1.9.0"
 
 type Info struct {
 	Version  string `json:"version"`

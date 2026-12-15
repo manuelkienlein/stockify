@@ -210,3 +210,64 @@ func TestReconciledQuotaAndFXConflict(t *testing.T) {
 		}
 	}
 }
+
+type emptySplits struct{ calls int }
+
+func (s *emptySplits) Splits(context.Context, string, string, time.Time) ([]market.Split, error) {
+	s.calls++
+	return []market.Split{}, nil
+}
+
+func TestIndependentWeeklySplitSchedule(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	db.DefaultInterval = "MONTHLY"
+	db.SplitIntervalDays = 7
+	initialize(t, db, testInstruments()[:1])
+	provider := &fakeProvider{close: "93"}
+	splits := new(emptySplits)
+	app := jobs.Service{Store: db, Prices: collector.Collector{
+		Provider: provider, Splits: splits, Schedule: config.Schedule{Splits: true, SplitIntervalDays: 7, InitialDays: 365, Concurrency: 1},
+	}}
+	cron := market.Job{Origin: "cron", Request: market.SyncRequest{Dataset: "prices", Provider: "eodhd"}}
+	checkDue := func(prices, checks int64) {
+		t.Helper()
+		status, err := db.Status(ctx)
+		if err != nil || status.DueFeeds != prices || status.DueSplits != checks {
+			t.Fatalf("due prices %d, checks %d: %v", status.DueFeeds, status.DueSplits, err)
+		}
+	}
+	checkDue(1, 1)
+	for range 2 {
+		if err := app.Execute(ctx, cron); err != nil {
+			t.Fatal(err)
+		}
+		checkDue(0, 0)
+	}
+	if provider.calls != 1 || splits.calls != 1 {
+		t.Fatal(provider.calls, splits.calls)
+	}
+	var next time.Time
+	if err := db.QueryRowContext(ctx, "SELECT next_sync_at FROM price_feed WHERE provider='EODHD'").Scan(&next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE split_check SET checked_on=current_date-7"); err != nil {
+		t.Fatal(err)
+	}
+	checkDue(0, 1)
+	if err := app.Execute(ctx, cron); err != nil {
+		t.Fatal(err)
+	}
+	checkDue(0, 0)
+	if provider.calls != 1 || splits.calls != 2 {
+		t.Fatal(provider.calls, splits.calls)
+	}
+	var same bool
+	if err := db.QueryRowContext(ctx, "SELECT next_sync_at=$1 FROM price_feed WHERE provider='EODHD'", next).Scan(&same); err != nil || !same {
+		t.Fatal("split check rescheduled prices", err)
+	}
+	if err := db.InvalidateSplitCheck(ctx, testInstruments()[0].ISIN); err != nil {
+		t.Fatal(err)
+	}
+	checkDue(0, 1)
+}

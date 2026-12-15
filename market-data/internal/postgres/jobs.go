@@ -26,7 +26,7 @@ func (s *Store) WithScope(ctx context.Context, scope string, fn func() error) er
 func (s *Store) recoverScope(ctx context.Context, scope string) error {
 	_, err := s.ExecContext(ctx, `WITH interrupted AS (
         UPDATE sync_run SET status='failed',finished_at=now()
-        WHERE dataset=$1 AND status='running')
+        WHERE (dataset=$1 OR ($1='prices' AND dataset='splits')) AND status='running')
         UPDATE sync_job SET status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,finished_at=now(),error_code=CASE WHEN NOT cancel_requested THEN 'interrupted' END
         WHERE scope=$1 AND status='running'`, scope)
 	return err

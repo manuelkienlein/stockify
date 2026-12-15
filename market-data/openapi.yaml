@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Market Data
-  version: 1.8.0
+  version: 1.9.0
   description: |
     Local instrument and issuer profiles, annual and quarterly financial statements, end-of-day prices and ECB reference rates. All amounts and volumes are exact decimal strings.
 
@@ -1278,7 +1278,7 @@ components:
         rowsWritten: {type: integer}
     Status:
       type: object
-      required: [asOf, instruments, listings, activePriceFeeds, fxCurrencies, stalePriceFeeds, dbOpen, dbInUse, dbMax, eodhd, sync]
+      required: [asOf, instruments, listings, activePriceFeeds, fxCurrencies, stalePriceFeeds, duePriceFeeds, dueSplitChecks, dbOpen, dbInUse, dbMax, eodhd, sync]
       properties:
         asOf: {type: string, format: date-time}
         instruments: {type: integer, format: int64}
@@ -1289,6 +1289,8 @@ components:
         dbInUse: {type: integer}
         dbMax: {type: integer}
         stalePriceFeeds: {type: integer}
+        duePriceFeeds: {type: integer, description: Automatic EODHD feeds currently due}
+        dueSplitChecks: {type: integer, description: Securities due for a shared split check}
         latestPriceDate: {type: string, format: date}
         latestRateDate: {type: string, format: date}
         latestReportEnd: {type: string, format: date}
@@ -1311,7 +1313,7 @@ components:
           type: array
           items:
             type: object
-            required: [scope, queued, running, succeeded, failed, deferred, partial, cancelled, lastDurationSeconds]
+            required: [scope, queued, running, succeeded, failed, deferred, partial, cancelled, lastDurationSeconds, failedRuns]
             properties:
               scope: {type: string, enum: [prices, fx, sec, eodhd]}
               queued: {type: integer, format: int64}
@@ -1321,6 +1323,9 @@ components:
               partial: {type: integer}
               cancelled: {type: integer}
               lastDurationSeconds: {type: number}
+              failedRuns: {type: integer, description: Failed individual runs still retained}
+              lastSuccessfulRun: {type: string, format: date-time, description: Latest successful individual run still retained}
+              nextScheduledAt: {type: string, format: date-time, description: Next trigger on this instance if enabled}
               deferred: {type: integer, format: int64}
               lastSuccess: {type: string, format: date-time}
               lastFailure: {type: string, format: date-time}

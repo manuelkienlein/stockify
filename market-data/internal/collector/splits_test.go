@@ -13,36 +13,49 @@ import (
 
 type splitFixture struct {
 	PriceStore
-	mu                          sync.Mutex
-	feeds                       []market.Feed
-	splitCalls, saved, advances int
-	failHistory                 bool
-	partial                     bool
-	first, last, splitsThrough  time.Time
+	mu                                                     sync.Mutex
+	feeds                                                  []market.Feed
+	priceCalls, splitCalls, saved, advances, invalidations int
+	received                                               bool
+	splitErr                                               error
+	failHistory                                            bool
+	partial                                                bool
+	first, last, splitsThrough                             time.Time
 }
 
-func (s *splitFixture) Feeds(context.Context, string) ([]market.Feed, error)     { return s.feeds, nil }
-func (s *splitFixture) Plan(context.Context, int) error                          { return nil }
-func (s *splitFixture) Start(_ context.Context, id int64) (int64, error)         { return id, nil }
-func (s *splitFixture) Finish(context.Context, int64, int, error) error          { return nil }
+func (s *splitFixture) Feeds(context.Context, string) ([]market.Feed, error) { return s.feeds, nil }
+func (s *splitFixture) Plan(context.Context, int) error                      { return nil }
+func (s *splitFixture) Start(_ context.Context, id int64) (int64, error)     { return id, nil }
+func (s *splitFixture) FinishPrice(_ context.Context, _ int64, _ int, _ error, received bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.received = received
+	return nil
+}
 func (s *splitFixture) Save(context.Context, int64, []market.Price) (int, error) { return 1, nil }
 func (s *splitFixture) Splits(_ context.Context, symbol, isin string, through time.Time) ([]market.Split, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.splitCalls++
 	s.splitsThrough = through
+	if s.splitErr != nil {
+		return nil, s.splitErr
+	}
 	if symbol != "AAPL.US" || isin != "US0378331005" {
 		return nil, errors.New("unexpected split symbol")
 	}
 	return []market.Split{{ISIN: isin, ExDate: "2020-08-31", NewUnits: 4, OldUnits: 1, Source: "EODHD"}}, nil
 }
-func (s *splitFixture) SaveSplits(_ context.Context, rows []market.Split) (int, error) {
+func (s *splitFixture) SaveSplitCheck(_ context.Context, _ string, _ time.Time, rows []market.Split) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.saved += len(rows)
 	return len(rows), nil
 }
 func (s *splitFixture) Prices(_ context.Context, _ string, from, to time.Time) ([]market.Price, error) {
+	s.mu.Lock()
+	s.priceCalls++
+	s.mu.Unlock()
 	if s.failHistory && to.Equal(s.last) {
 		return nil, market.ErrDailyLimit
 	}
@@ -134,5 +147,84 @@ func TestIncompleteOverlapDoesNotClearSplitRefresh(t *testing.T) {
 	fresh := map[string]bool{s.last.Format(time.DateOnly): true}
 	if err := c.refreshHistory(t.Context(), s.feeds[0], today, fresh, &count); err != nil || count != 1 || s.advances != 1 {
 		t.Fatalf("expected one recovered day: changed=%d advances=%d error=%v", count, s.advances, err)
+	}
+}
+
+func (s *splitFixture) StartSplit(_ context.Context, id int64) (int64, error) { return id, nil }
+func (s *splitFixture) InvalidateSplitCheck(context.Context, string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.invalidations++
+	return nil
+}
+
+func TestSplitIntervalAndEarlyChecks(t *testing.T) {
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	yesterday := today.AddDate(0, 0, -1)
+	weekAgo := today.AddDate(0, 0, -7)
+	for _, tc := range []struct {
+		name         string
+		checked      *time.Time
+		close        string
+		calls, early int
+		splitErr     error
+	}{
+		{"initial", nil, "100", 1, 0, nil},
+		{"within interval", &yesterday, "100", 0, 0, nil},
+		{"weekly", &weekAgo, "100", 1, 0, nil},
+		{"large drop", &yesterday, "200", 1, 1, nil},
+		{"large rise", &yesterday, "50", 1, 1, nil},
+		{"retry early on quota", &yesterday, "200", 1, 1, market.ErrDailyLimit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &splitFixture{splitErr: tc.splitErr, feeds: []market.Feed{{ID: 1, Symbol: "AAPL.US", ISIN: "US0378331005", Last: &yesterday, LastClose: tc.close, SplitChecked: tc.checked}}}
+			c := Collector{Provider: s, Splits: s, Store: s, Schedule: config.Schedule{Concurrency: 1, Splits: true, SplitIntervalDays: 7}}
+			if err := c.Sync(t.Context(), Request{To: today}); !errors.Is(err, tc.splitErr) ||
+				!s.received || s.priceCalls != 1 || s.splitCalls != tc.calls ||
+				s.invalidations != tc.early || tc.splitErr != nil && s.saved != 0 {
+				t.Fatal(err, s)
+			}
+		})
+	}
+}
+
+func TestSplitOnlyNeverDownloadsPrices(t *testing.T) {
+	s := &splitFixture{feeds: []market.Feed{
+		{ID: 1, Symbol: "AAPL.US", ISIN: "US0378331005", SplitOnly: true},
+		{ID: 2, Symbol: "APC.F", ISIN: "US0378331005", SplitOnly: true},
+	}}
+	c := Collector{Provider: s, Splits: s, Store: s, Schedule: config.Schedule{Concurrency: 2, Splits: true, SplitIntervalDays: 7}}
+	if err := c.Sync(t.Context(), Request{}); err != nil || s.priceCalls != 0 || s.splitCalls != 1 || s.saved != 1 {
+		t.Fatal(err, s)
+	}
+}
+
+func TestLargeMoveOnlyForNewTradingDays(t *testing.T) {
+	last, _ := market.Date("2026-01-02")
+	f := market.Feed{Last: &last, LastClose: "100"}
+	for _, tc := range []struct {
+		rows []market.Price
+		want bool
+	}{
+		{[]market.Price{{Date: "2026-01-03", Close: "70"}}, true},
+		{[]market.Price{{Date: "2026-01-03", Close: "130"}}, true},
+		{[]market.Price{{Date: "2026-01-01", Close: "300"}, {Date: "2026-01-02", Close: "100"}, {Date: "2026-01-03", Close: "70.01"}}, false},
+		{[]market.Price{{Date: "2026-01-04", Close: "140"}, {Date: "2026-01-03", Close: "120"}}, false},
+		{[]market.Price{{Date: "2026-01-04", Close: "100"}, {Date: "2026-01-03", Close: "75"}}, true},
+	} {
+		if largeMove(f, tc.rows) != tc.want {
+			t.Fatal(tc.rows)
+		}
+	}
+}
+
+func TestQuotaBeforePriceLeavesAttemptUntouched(t *testing.T) {
+	last := time.Now().UTC().AddDate(0, 0, -1)
+	s := &splitFixture{splitErr: market.ErrDailyLimit, feeds: []market.Feed{
+		{ID: 1, Symbol: "AAPL.US", ISIN: "US0378331005", Last: &last},
+	}}
+	c := Collector{Provider: s, Splits: s, Store: s, Schedule: config.Schedule{Concurrency: 1, Splits: true, SplitIntervalDays: 7}}
+	if err := c.Sync(t.Context(), Request{}); !errors.Is(err, market.ErrDailyLimit) || s.received || s.priceCalls != 0 || s.saved != 0 {
+		t.Fatal(err, s)
 	}
 }

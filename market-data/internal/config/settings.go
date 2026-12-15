@@ -39,13 +39,14 @@ type FundamentalsSchedule struct {
 }
 
 type Schedule struct {
-	Splits          bool
-	Enabled         bool
-	Cron            string
-	InitialDays     int `yaml:"initial_history_days"`
-	Overlap         int `yaml:"overlap_days"`
-	Concurrency     int
-	DefaultInterval string `yaml:"default_interval"`
+	Splits            bool
+	SplitIntervalDays int `yaml:"split_interval_days"`
+	Enabled           bool
+	Cron              string
+	InitialDays       int `yaml:"initial_history_days"`
+	Overlap           int `yaml:"overlap_days"`
+	Concurrency       int
+	DefaultInterval   string `yaml:"default_interval"`
 }
 
 type FXSchedule struct {
@@ -90,6 +91,7 @@ func settings() *viper.Viper {
 
 	v.SetDefault("sync.prices.enabled", true)
 	v.SetDefault("sync.prices.splits", true)
+	v.SetDefault("sync.prices.split_interval_days", 7)
 	v.SetDefault("sync.prices.cron", "30 22 * * *")
 	v.SetDefault("sync.prices.initial_history_days", 365)
 	v.SetDefault("sync.prices.overlap_days", 14)

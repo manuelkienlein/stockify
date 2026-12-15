@@ -25,6 +25,23 @@
         }
       }
     },
+    "/api/v1/admin/market-data/status": {
+      "get": {
+        "operationId": "getMarketDataStatus",
+        "tags": ["Market data runs"],
+        "summary": "Read upstream budgets, due feeds and provider schedules without starting a sync",
+        "description": "Administrator access required.",
+        "security": [{"session": []}, {"accessToken": []}],
+        "responses": {
+          "200": {"description": "Current status", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MarketDataStatus"}}}},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "409": {"$ref": "#/components/responses/Problem409"},
+          "502": {"$ref": "#/components/responses/Problem502"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
     "/api/v1/admin/market-data/pull": {
       "get": {
         "operationId": "getMarketDataPull",
@@ -4001,6 +4018,47 @@
       },
       "PullState": {"type": "string", "enum": ["IDLE", "QUEUED", "RUNNING", "SUCCEEDED", "FAILED"]},
       "PullStage": {"type": "string", "enum": ["DOWNLOADING", "IMPORTING"]},
+      "MarketDataStatus": {
+        "type": "object",
+        "required": ["asOf", "activePriceFeeds", "duePriceFeeds", "dueSplitChecks", "stalePriceFeeds", "eodhd", "sync"],
+        "properties": {
+          "asOf": {"type": "string", "format": "date-time"},
+          "activePriceFeeds": {"type": "integer"},
+          "duePriceFeeds": {"type": "integer"},
+          "dueSplitChecks": {"type": "integer"},
+          "stalePriceFeeds": {"type": "integer"},
+          "eodhd": {"$ref": "#/components/schemas/MarketDataBudget"},
+          "sync": {"type": "array", "items": {"$ref": "#/components/schemas/MarketDataSchedule"}}
+        }
+      },
+      "MarketDataBudget": {
+        "type": "object",
+        "required": ["dailyLimit", "unitsUsedToday", "reserve", "remaining", "priceUnits", "fundamentalUnits", "blockedUntil"],
+        "properties": {
+          "dailyLimit": {"type": "integer"},
+          "unitsUsedToday": {"type": "integer"},
+          "reserve": {"type": "integer"},
+          "remaining": {"type": "integer"},
+          "priceUnits": {"type": "integer"},
+          "fundamentalUnits": {"type": "integer"},
+          "blockedUntil": {"type": ["string", "null"], "format": "date-time"}
+        }
+      },
+      "MarketDataSchedule": {
+        "type": "object",
+        "required": ["scope", "running", "queued", "failedRuns", "partial", "deferred", "lastSuccessfulRun", "lastFailure", "nextScheduledAt"],
+        "properties": {
+          "scope": {"type": "string", "enum": ["prices", "sec", "eodhd", "fx"]},
+          "running": {"type": "integer"},
+          "queued": {"type": "integer"},
+          "failedRuns": {"type": "integer"},
+          "partial": {"type": "integer"},
+          "deferred": {"type": "integer"},
+          "lastSuccessfulRun": {"type": ["string", "null"], "format": "date-time"},
+          "lastFailure": {"type": ["string", "null"], "format": "date-time"},
+          "nextScheduledAt": {"type": ["string", "null"], "format": "date-time"}
+        }
+      },
       "PullStatus": {
         "type": "object",
         "properties": {

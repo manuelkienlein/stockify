@@ -47,6 +47,7 @@ type Store interface {
 }
 
 type Options struct {
+	Next                               func(string) *time.Time
 	Check                              func(market.SyncRequest) error
 	Daily, Minute, Reserve, MaxExports int
 }

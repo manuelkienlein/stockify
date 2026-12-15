@@ -84,10 +84,14 @@ type Subscription struct {
 }
 
 type Feed struct {
-	ISIN   string
-	ID     int64
-	Symbol string
-	Last   *time.Time
+	LastAttempt  *time.Time
+	LastClose    string
+	SplitChecked *time.Time
+	SplitOnly    bool
+	ISIN         string
+	ID           int64
+	Symbol       string
+	Last         *time.Time
 }
 
 // Prices are decimal strings throughout the HTTP and file formats.

@@ -147,6 +147,11 @@ func (h handler) status(w http.ResponseWriter, r *http.Request) {
 	}
 	v.EODHD.Remaining = max(0, v.EODHD.Daily-v.EODHD.Reserve-v.EODHD.Used)
 	if r.URL.Path == "/api/v1/status" {
+		if h.options.Next != nil {
+			for i := range v.Sync {
+				v.Sync[i].Next = h.options.Next(v.Sync[i].Scope)
+			}
+		}
 		jsonResponse(w, v)
 		return
 	}
@@ -160,6 +165,7 @@ func (h handler) status(w http.ResponseWriter, r *http.Request) {
 	h.metrics.write(w)
 	build := buildinfo.Current()
 	fmt.Fprintf(w, "market_data_build_info{version=%q,revision=%q,go_version=%q,api_version=%q} 1\n", build.Version, build.Revision, build.Go, build.API)
+	fmt.Fprintf(w, "market_data_due_price_feeds %d\nmarket_data_due_split_checks %d\n", v.DueFeeds, v.DueSplits)
 	fmt.Fprintf(w, "market_data_stale_price_feeds %d\nmarket_data_db_connections_open %d\nmarket_data_db_connections_in_use %d\nmarket_data_db_connections_max %d\nmarket_data_active_exports %d\n", v.StaleFeeds, v.DBOpen, v.DBInUse, v.DBMax, len(h.exports))
 	fmt.Fprintf(w, "market_data_eodhd_units_remaining %d\nmarket_data_eodhd_units_reserved %d\nmarket_data_eodhd_price_units_today %d\nmarket_data_eodhd_fundamental_units_today %d\n", v.EODHD.Remaining, v.EODHD.Reserve, v.EODHD.PriceUnits, v.EODHD.FundamentalUnits)
 	for _, s := range v.Sync {

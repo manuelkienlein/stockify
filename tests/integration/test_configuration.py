@@ -88,6 +88,7 @@ class Configuration(unittest.TestCase):
         core = services["core"]["environment"]
         market = services["market-data"]["environment"]
         self.assertEqual(core["STOCKIFY_MARKET_DATA_API_KEY"], market["MARKET_DATA_API_KEY"])
+        self.assertEqual(core["STOCKIFY_MARKET_SYNC_CRON"], "0 30 23 * * ?")
         self.assertNotIn(market["MARKET_DATA_ADMIN_KEY"], core.values())
         self.assertEqual(market["PGPASSWORD"], SECRET)
         self.check()
@@ -101,7 +102,9 @@ class Configuration(unittest.TestCase):
                                              COMPOSE_PROFILES=None)),
                                  (MARKET, dict(POSTGRES_PASSWORD=SECRET))]:
             with self.subTest(folder=folder):
+                required["MARKET_DATA_SEC_CONTACT" if folder == ROOT else "SEC_CONTACT"] = "ops@example.org"
                 self.example(folder, **required, MARKET_DATA_API_KEY=SECRET + "-read",
+                             MARKET_DATA_SYNC_PRICES_SPLIT_INTERVAL_DAYS="8", MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED="true",
                              MARKET_DATA_SYNC_PRICES_ENABLED="false", MARKET_DATA_SYNC_FX_OVERLAP_DAYS="0",
                              MARKET_DATA_SYNC_PRICES_CRON='"0 6 * * *"', MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT="81",
                              MARKET_DATA_SYNC_PRICES_DEFAULT_INTERVAL="WEEKLY", MARKET_DATA_SERVER_MAX_EXPORTS="4",
@@ -109,6 +112,9 @@ class Configuration(unittest.TestCase):
                              MARKET_DATA_PROVIDERS_EODHD_RESERVE="5", MARKET_DATA_PROVIDERS_EODHD_CHECK_USAGE="true")
                 services = self.services()
                 market = services["market-data"]["environment"]
+                self.assertEqual(market["SEC_CONTACT"], "ops@example.org")
+                self.assertEqual(market["MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED"], "true")
+                self.assertEqual(market["MARKET_DATA_SYNC_PRICES_SPLIT_INTERVAL_DAYS"], "8")
                 self.assertEqual(market["MARKET_DATA_SYNC_PRICES_ENABLED"], "false")
                 self.assertEqual(market["MARKET_DATA_SYNC_FX_OVERLAP_DAYS"], "0")
                 self.assertEqual(market["MARKET_DATA_SYNC_PRICES_CRON"], "0 6 * * *")

@@ -288,6 +288,24 @@ class MarketDataClientTest {
     }
 
     @Test
+    void statusUsesReadEndpointAndRejectsMissingBudgetData() {
+        http.json("""
+            {"asOf":"2026-01-03T18:00:00Z","activePriceFeeds":60,"duePriceFeeds":40,"dueSplitChecks":2,"stalePriceFeeds":7,
+             "eodhd":{"dailyLimit":20,"unitsUsedToday":15,"remaining":4,"reserve":1,"priceUnits":15,"fundamentalUnits":0},
+             "sync":[{"scope":"prices","running":0,"queued":0,"failedRuns":1,"partial":2,"deferred":0,
+                      "lastSuccessfulRun":"2026-01-02T22:32:00Z","nextScheduledAt":"2026-01-03T22:30:00Z"}]}
+            """);
+        var result = client.status();
+        assertEquals(40, result.duePriceFeeds());
+        assertEquals(4, result.eodhd().remaining());
+        assertEquals(Instant.parse("2026-01-03T22:30:00Z"), result.sync().getFirst().nextScheduledAt());
+        assertNull(result.sync().getFirst().lastFailure());
+        assertEquals(List.of("/api/v1/status"), http.paths);
+        http.json("{\"asOf\":\"2026-01-03T18:00:00Z\"}");
+        assertThrows(ProviderError.class, client::status);
+    }
+
+    @Test
     void downloadUsesServiceTimeAndOnlyAdvancesFromCommittedWatermark(@TempDir Path temp) throws Exception {
         var through = Instant.parse("2026-01-03T18:00:00Z");
         for (var since : new Instant[]{null,through}) {

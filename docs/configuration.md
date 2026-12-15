@@ -70,10 +70,10 @@ Die Zeitpläne verwenden **sechs Felder mit Sekunden in UTC**. In der YAML-Datei
 
 | Variable | Standard | Ohne Verbindung | Mit Verbindung |
 | --- | --- | --- | --- |
-| `STOCKIFY_MARKET_SYNC_CRON` | `0 0 23 * * ?` | Tageskurse um 23 Uhr | Katalogabgleich um 23 Uhr |
+| `STOCKIFY_MARKET_SYNC_CRON` | `0 30 23 * * ?` | Tageskurse um 23:30 Uhr | Katalogabgleich um 23:30 Uhr |
 | `STOCKIFY_MARKET_SEC_REPORT_CRON` | `off` | Fällige SEC-Berichte | Weiterer Katalogabgleich |
 
-Für ausschließlich manuelle Starts in Core setze beide Werte auf `off`. Die Zeitpläne des Go-Dienstes laufen unabhängig. Die Vorlage lädt Kurse um 22:30 UTC, eine halbe Stunde vor dem regulären Abgleich in Core.
+Für ausschließlich manuelle Starts in Core setze beide Werte auf `off`. Die Zeitpläne des Go-Dienstes laufen unabhängig. Die Vorlage lädt Kurse um 22:30 UTC, eine Stunde vor dem regulären Abgleich in Core.
 
 Der erste Abgleich übernimmt die gesamte Historie, danach nur Änderungen seit dem letzten Erfolg mit einer Stunde Überlappung. Mit `STOCKIFY_MARKET_DATA_FULL_SYNC=true` führt jeder Termin einen Vollimport aus (Standard `false`). Einmalig geht das unter [Datenabrufe](usage.md#datenabrufe).
 
@@ -115,12 +115,15 @@ In beiden Compose-Varianten gilt für die überschreibbaren YAML-Einstellungen d
 | `providers.eodhd.reserve` | `MARKET_DATA_PROVIDERS_EODHD_RESERVE` | `0` |
 | `providers.eodhd.check_usage` | `MARKET_DATA_PROVIDERS_EODHD_CHECK_USAGE` | `false` |
 | `sync.prices.splits` | `MARKET_DATA_SYNC_PRICES_SPLITS` | `true` |
+| `sync.prices.split_interval_days` | `MARKET_DATA_SYNC_PRICES_SPLIT_INTERVAL_DAYS` | `7` |
 | `sync.prices.default_interval` | `MARKET_DATA_SYNC_PRICES_DEFAULT_INTERVAL` | `DAILY` |
 | `sync.prices.cron` | `MARKET_DATA_SYNC_PRICES_CRON` | `"15 21 * * 1-5"` |
 | `sync.fundamentals.providers` | `MARKET_DATA_SYNC_FUNDAMENTALS_PROVIDERS` | `sec` |
 | `sync.fx.timeout` | `MARKET_DATA_SYNC_FX_TIMEOUT` | `45s` |
 
-Das [Abrufintervall pro Kursquelle](../market-data/README.md#abrufintervall-pro-kursquelle) greift beim Anlegen einer Quelle ohne eigenes Intervall. Änderungen am Standard lassen vorhandene Zuordnungen unberührt. Für EODHD bleibt der [Kontingentabgleich](../market-data/README.md#eodhd-kontingent) optional. Die mitgelieferte Konfiguration nutzt EODHD für Kurse und [Splits](../market-data/README.md#aktiensplits-und-reverse-splits). Pro fälliger ISIN reserviert Market Data eine zusätzliche Einheit für den Splitabruf.
+Das [Abrufintervall pro Kursquelle](../market-data/README.md#abrufintervall-pro-kursquelle) greift beim Anlegen einer Quelle ohne eigenes Intervall. Änderungen am Standard lassen vorhandene Zuordnungen unberührt. Für EODHD bleibt der [Kontingentabgleich](../market-data/README.md#eodhd-kontingent) optional. Die mitgelieferte Konfiguration nutzt EODHD für Kurse und [Splits](../market-data/README.md#aktiensplits-und-reverse-splits). Eine Split-Prüfung verbraucht eine zusätzliche Einheit je ISIN. Sie erfolgt beim ersten Abruf, danach alle sieben Tage oder vorzeitig nach einem Kurssprung ab 30 %.
+
+Für wöchentliche SEC-Berichte setze `MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED=true`. Trage deine Kontaktadresse im Hauptverzeichnis als `MARKET_DATA_SEC_CONTACT` oder beim eigenständigen Start in `market-data/.env` als `SEC_CONTACT` ein. Die Vorlage verwendet ausschließlich SEC für Berichte und startet sonntags um 05:00 UTC. Dieser Abruf verbraucht keine EODHD-Einheiten.
 
 Ein Beispiel für die Rangfolge ist das EODHD-Zeitlimit. Mit `MARKET_DATA_PROVIDERS_EODHD_TIMEOUT=60s` gilt eine Minute. Ohne diese Variable gilt der Eintrag `30s` der mitgelieferten Datei. Fehlt auch der YAML-Eintrag, verwendet der Dienst `15s`.
 

@@ -28,7 +28,7 @@ Der Hostport ist mit `MARKET_DATA_PORT` einstellbar. Compose bindet die API loka
 
 ## Einmalige Initialisierung
 
-**Für den Wechsel auf diese Version brauchst du eine leere Market-Data-Datenbank.** [001_initial.sql](internal/postgres/migrations/001_initial.sql) legt das vollständige Schema als Version 1 an. Es gibt keinen Upgrade-Pfad von der früheren Migrationsreihe. Nach der ersten Einrichtung verwendest du die Datenbank bei jedem Neustart weiter.
+[001_initial.sql](internal/postgres/migrations/001_initial.sql) legt das Basisschema an. Nur beim Wechsel von der alten, vor Version 1 zusammengefassten Migrationsreihe benötigst du eine leere Market-Data-Datenbank. Eine bestehende Datenbank mit dem aktuellen Basisschema erhält die [zweite Migration](internal/postgres/migrations/002_split_checks.sql) beim nächsten Start von `serve` oder `sync` automatisch. Die Kurse bleiben erhalten. Die erste Split-Prüfung ist für jedes aktive Wertpapier einmalig fällig.
 
 Beim ersten `serve` oder `sync` importiert der Dienst die Startdaten aus dem Ordner `init/` neben der YAML-Datei in PostgreSQL. Die mitgelieferten Beispiele enthalten Apple, Amazon, Bitcoin und Ether sowie EUR, USD, GBP und CHF. Beide CSV-Dateien dürfen für einen leeren Start nur die Kopfzeile enthalten. EUR bleibt als Basis für EZB-Kurse vorhanden.
 
@@ -167,9 +167,11 @@ Pro Aufruf akzeptieren `import --dataset` und `POST /api/v1/imports/{dataset}` e
 
 ## Aktiensplits und Reverse Splits
 
-Mit `sync.prices.splits: true` fragt der Kursauftrag für jede fällige ISIN einmal die [Split-Historie von EODHD](https://eodhd.com/financial-apis/api-splits-dividends) bis heute ab. Auch ein historischer Kursabruf berücksichtigt so spätere Splits. Mehrere fällige Notierungen teilen sich die Anfrage. Der Dienst verwendet dazu das erste fällige Anbietersymbol. Krypto-Feeds lösen keinen Splitabruf aus. Für einen einzelnen Abruf genügt `market-data sync --symbol AAPL.US`.
+Mit `sync.prices.splits: true` lädt Market Data die [Split-Historie von EODHD](https://eodhd.com/financial-apis/api-splits-dividends) bis heute beim ersten Abruf und danach standardmäßig alle sieben Kalendertage. Das Intervall gilt je ISIN und beginnt mit der letzten erfolgreichen Prüfung, auch bei leerer Antwort. Mehrere Notierungen teilen sich die Anfrage. Bei monatlichen Kursen kann der tägliche Kurslauf die Splits separat prüfen, ohne Kurse abzurufen. Krypto-Feeds lösen keine Splitprüfung aus.
 
-Plane **eine zusätzliche API-Einheit pro ISIN und Lauf** ein. Bei 20 Einheiten reichen zehn einfache Kursabrufe mit je einer Splitabfrage für das Tagesbudget. Mit `MARKET_DATA_SYNC_PRICES_SPLITS=false` kannst du die Anbieterabfrage für Splits abschalten. Der CSV-Import bleibt verfügbar.
+Weicht ein neuer unbereinigter Schlusskurs um **mindestens 30 %** vom vorherigen Schlusskurs ab, prüft Market Data die Historie vorzeitig. Ein Kurssprung allein erzeugt keinen Split. Reicht das Kontingent für die Prüfung nicht aus, bleibt sie fällig. Bereits geprüfte Handelstage in der Überlappung lösen keine erneute Prüfung aus.
+
+Pro tatsächlich ausgeführter Splitanfrage fällt **eine zusätzliche API-Einheit** an. Mit `MARKET_DATA_SYNC_PRICES_SPLIT_INTERVAL_DAYS` kannst du das Intervall auf 1 bis 365 Tage setzen. Mit `MARKET_DATA_SYNC_PRICES_SPLITS=false` schaltest du die Anbieterabfrage für Splits ab. Der CSV-Import bleibt verfügbar.
 
 Beispiel für eine `splits.csv` mit einem Split und einem Reverse Split für ein fiktives Wertpapier. Ersetze die ISIN durch eine vorhandene und verwende die tatsächlichen Ex-Tage und Verhältnisse.
 
@@ -220,6 +222,7 @@ docker compose up -d --force-recreate --no-deps --wait market-data
 | --- | --- | --- |
 | `sync.prices` | täglich 22:30 UTC | Tageskurse der fälligen EODHD-Kursquellen |
 | `sync.prices.splits` | aktiviert | [Split-Historie](#aktiensplits-und-reverse-splits) im Kursauftrag |
+| `sync.prices.split_interval_days` | 7 | Abstand zwischen regulären Split-Prüfungen je ISIN |
 | `sync.fundamentals` | deaktiviert, Sonntag 05:00 UTC | Unternehmensprofile und Berichte für Aktien |
 | `sync.fx` | Montag bis Freitag 16:15 UTC | EZB-Referenzkurse für USD, GBP und CHF |
 | `initial_history_days` | 365 | Anfängliche Historie je neuer Reihe in Kalendertagen |
@@ -237,9 +240,13 @@ docker compose logs -f market-data
 
 `sync --symbol` begrenzt nur den Kursabruf. `sync --only fx` lässt die Instrumente in der Datenbank unverändert. `sync.prices.enabled: false` schaltet den automatischen Zeitplan ab, manuelle Abrufe bleiben bei aktiviertem EODHD möglich. `sync.fx.enabled` aktiviert die EZB-Datenquelle.
 
-EODHD-Kursanfragen umfassen bis zu 730 Kalendertage. Das Tageslimit gilt pro UTC-Tag, das Minutenlimit für die letzten 60 Sekunden. Wiederholungen zählen ebenfalls. Bei temporären Verbindungsfehlern gibt es bis zu drei EODHD-Versuche. Sperrzeiten bleiben über Neustarts erhalten. Bei knappen Kontingenten kommen länger nicht bearbeitete Reihen zuerst dran. Die EZB wird für die konfigurierten Währungen gemeinsam in Abschnitten von bis zu 366 Tagen abgefragt.
+EODHD-Kursanfragen umfassen bis zu 730 Kalendertage. Das Tageslimit gilt pro UTC-Tag, das Minutenlimit für die letzten 60 Sekunden. Wiederholungen zählen ebenfalls. Bei temporären Verbindungsfehlern gibt es bis zu drei EODHD-Versuche. Sperrzeiten bleiben über Neustarts erhalten. Die EZB wird für die konfigurierten Währungen gemeinsam in Abschnitten von bis zu 366 Tagen abgefragt.
 
 ### EODHD-Kontingent
+
+**Reihenfolge bei knappem Budget.** Der Kurslauf berücksichtigt die [Abrufintervalle](#abrufintervall-pro-kursquelle) der Quellen. Unter den fälligen Quellen kommen noch nie abgefragte Reihen ohne Kurse zuerst. Dann zählt der spätere Tag aus dem jüngsten Kurs und dem letzten Abrufversuch. Bei Gleichstand haben ältere oder fehlende Kurse Vorrang, danach der frühere Versuch und zuletzt die Quellen-ID. Damit blockieren auch Feiertage, leere Antworten und fehlerhafte Symbole die übrigen Quellen nicht. Eine Ablehnung vor dem Abruf wegen des Tageslimits erhält den Platz in der Warteschlange.
+
+Bei 60 täglich fälligen Aktien mit je einer Notierung und 20 Einheiten pro Tag dauert eine reine Kursrunde drei Tage. Fallen für alle 60 zusätzlich erstmalige Split-Prüfungen an, sind es bei jeweils einem Kurs- und Splitabruf 120 Einheiten, also sechs Tagesbudgets. Weitere Notierungen, Kryptowährungen, Wiederholungen und Nachlieferungen benötigen ebenfalls Einheiten.
 
 `providers.eodhd.daily_limit` begrenzt den Verbrauch in der jeweiligen Datenbank. Die Vorlage lässt das Limit bei 20 Einheiten. Passe es an dein tatsächliches Kontingent an. Mit `providers.eodhd.reserve` kannst du einen Teil freihalten. Beim Überschreiten von 80 % und 95 % des nutzbaren Budgets schreibt der Dienst eine Warnung. Bei HTTP 401 oder 403 startet der laufende Auftrag keine weiteren Instrumente. Bereits laufende Anfragen können noch enden.
 
@@ -427,6 +434,7 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/metrics"
 ```
 
 - `status` liefert die Kataloggröße, die jeweils jüngsten gespeicherten Daten (`latestPriceDate`, `latestRateDate`, `latestReportEnd`), das EODHD-Kontingent samt möglicher Sperrfrist und die Auftragsstatistik je Bereich. Datumsfelder fehlen bei leeren Reihen.
+- `duePriceFeeds` zählt fällige automatische Kursquellen, `dueSplitChecks` fällige ISINs. Je Bereich liefert `sync` den nächsten Start des aktiven Zeitplans (`nextScheduledAt`), den letzten erfolgreichen Einzelabruf (`lastSuccessfulRun`) und die Anzahl fehlgeschlagener Einzelabrufe (`failedRuns`) im gespeicherten Verlauf. Auch ein teilweise abgeschlossener Auftrag kann erfolgreiche Einzelabrufe enthalten.
 - Verwende für Prometheus `metrics_path: /api/v1/metrics` und den Leseschlüssel als Bearer-Token. `market_data_sync_jobs{scope="prices",status="failed"}` zählt alle gespeicherten fehlgeschlagenen Kursaufträge. `market_data_sync_last_success_seconds` und `market_data_sync_last_failure_seconds` liefern Unix-Zeitstempel pro Bereich, vor dem ersten solchen Abschluss jeweils `0`.
 - `market_data_eodhd_units_today` und `market_data_eodhd_daily_limit` beziehen sich auf das Tagesbudget in Einheiten. `market_data_eodhd_requests_last_minute` zählt HTTP-Anfragen der vergangenen 60 Sekunden. Eine aktive Sperrfrist steht in `market_data_eodhd_blocked_until_seconds`, sonst gilt `0`.
 

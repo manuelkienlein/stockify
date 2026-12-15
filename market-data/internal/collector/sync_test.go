@@ -65,7 +65,10 @@ func (*testPriceStore) Save(_ context.Context, _ int64, rows []market.Price) (in
 	return len(rows), nil
 }
 
-func (s *testPriceStore) Finish(context.Context, int64, int, error) error { s.completed++; return nil }
+func (s *testPriceStore) FinishPrice(context.Context, int64, int, error, bool) error {
+	s.completed++
+	return nil
+}
 
 func (s *testPriceStore) Prices(context.Context, string, time.Time, time.Time) ([]market.Price, error) {
 	s.calls++

@@ -10,18 +10,35 @@ import (
 	"stockify/market-data/internal/market"
 )
 
-func (s *Store) SaveSplits(ctx context.Context, rows []market.Split) (int, error) {
-	if len(rows) == 0 {
-		return 0, nil
-	}
+func (s *Store) InvalidateSplitCheck(ctx context.Context, isin string) error {
+	_, err := s.ExecContext(ctx, "DELETE FROM split_check WHERE instrument_id=(SELECT id FROM instrument WHERE isin=$1)", isin)
+	return err
+}
+
+// A failed check must leave the previous checkpoint due for retry.
+func (s *Store) SaveSplitCheck(ctx context.Context, isin string, day time.Time, rows []market.Split) (int, error) {
 	tx, err := s.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
+	for _, row := range rows {
+		if row.ISIN != isin {
+			return 0, market.ErrInvalid
+		}
+	}
 	n, err := saveSplits(ctx, tx, rows, "EODHD")
 	if err != nil {
 		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO split_check(instrument_id,checked_on)
+        SELECT id,$2 FROM instrument WHERE isin=$1 AND kind<>'CRYPTO'
+        ON CONFLICT(instrument_id) DO UPDATE SET checked_on=excluded.checked_on`, isin, day)
+	if err != nil {
+		return 0, err
+	}
+	if affected, err := res.RowsAffected(); err != nil || affected != 1 {
+		return 0, market.ErrInvalid
 	}
 	return n, tx.Commit()
 }

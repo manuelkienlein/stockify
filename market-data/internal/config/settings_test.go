@@ -18,6 +18,7 @@ func TestSettingsPrecedence(t *testing.T) {
 	t.Setenv("MARKET_DATA_SYNC_PRICES_ENABLED", "false")
 	t.Setenv("MARKET_DATA_SYNC_PRICES_OVERLAP_DAYS", "0")
 	t.Setenv("MARKET_DATA_SYNC_PRICES_SPLITS", "false")
+	t.Setenv("MARKET_DATA_SYNC_PRICES_SPLIT_INTERVAL_DAYS", "14")
 	t.Setenv("MARKET_DATA_SYNC_PRICES_CRON", "0 1 * * *")
 	t.Setenv("MARKET_DATA_SYNC_FUNDAMENTALS_PROVIDERS", "sec, eodhd")
 	c, err := readSettings(strings.NewReader(`
@@ -32,7 +33,7 @@ sync:
 	}
 	if c.Scheduler.Timezone != "Europe/Berlin" || c.Providers.EODHD.Daily != 123 || c.Providers.EODHD.Minute != 10 ||
 		c.Sync.FX.Timeout != 150*time.Second || c.Sync.Prices.Enabled || c.Sync.Prices.Splits || c.Sync.Prices.Overlap != 0 ||
-		c.Sync.Prices.Cron != "0 1 * * *" ||
+		c.Sync.Prices.SplitIntervalDays != 14 || c.Sync.Prices.Cron != "0 1 * * *" ||
 		!slices.Equal(c.Sync.Fundamentals.Providers, []string{"sec", "eodhd"}) {
 		t.Fatal("expected environment values to override YAML", c)
 	}
@@ -119,7 +120,7 @@ func TestEnvironmentOnly(t *testing.T) {
 
 func TestSchedulingDefaults(t *testing.T) {
 	c, err := decode(strings.NewReader("{}"))
-	if err != nil || c.Sync.Prices.DefaultInterval != "DAILY" || c.Retention.Runs != 90 || c.Retention.Jobs != 365 || c.Server.MaxExports != 2 {
+	if err != nil || c.Sync.Prices.SplitIntervalDays != 7 || c.Sync.Prices.DefaultInterval != "DAILY" || c.Retention.Runs != 90 || c.Retention.Jobs != 365 || c.Server.MaxExports != 2 {
 		t.Fatal(c, err)
 	}
 	t.Setenv("MARKET_DATA_SYNC_PRICES_DEFAULT_INTERVAL", "weekly")
@@ -128,7 +129,7 @@ func TestSchedulingDefaults(t *testing.T) {
 		t.Fatal(c, err)
 	}
 	t.Setenv("MARKET_DATA_SYNC_PRICES_DEFAULT_INTERVAL", "")
-	for _, s := range []string{"sync: {prices: {default_interval: BAD}}", "retention: {run_days: 0}", "retention: {job_days: 1}", "server: {max_exports: 0}", "providers: {eodhd: {reserve: 20}}"} {
+	for _, s := range []string{"sync: {prices: {split_interval_days: 0}}", "sync: {prices: {split_interval_days: 366}}", "sync: {prices: {default_interval: BAD}}", "retention: {run_days: 0}", "retention: {job_days: 1}", "server: {max_exports: 0}", "providers: {eodhd: {reserve: 20}}"} {
 		if _, err := decode(strings.NewReader(s)); err == nil {
 			t.Error(s)
 		}

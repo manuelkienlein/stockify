@@ -106,6 +106,9 @@ func run(ctx context.Context, args []string, env config.Environment) error {
 	}
 	defer db.Close()
 	db.DefaultInterval = c.Sync.Prices.DefaultInterval
+	if c.Sync.Prices.Splits && c.Providers.EODHD.Enabled {
+		db.SplitIntervalDays = c.Sync.Prices.SplitIntervalDays
+	}
 	db.ReserveUnits = c.Providers.EODHD.Reserve
 	if o.command == "import" || o.command == "export" {
 		if err := db.CheckSchema(initCtx); err != nil {
@@ -179,6 +182,7 @@ func serve(a jobs.Service, ctx context.Context, key, adminKey string, selected j
 		Addr: listener.Addr().String(),
 		Handler: api.New(a.Store, key, adminKey, api.Options{
 			Check:      a.Available,
+			Next:       timer.Next,
 			MaxExports: a.Config.Server.MaxExports,
 			Reserve:    a.Config.Providers.EODHD.Reserve,
 			Daily:      a.Config.Providers.EODHD.Daily,

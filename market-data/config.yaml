@@ -26,7 +26,8 @@ providers:
 # Cron fields are minute, hour, day of month, month and day of week.
 sync:
   prices:
-    splits: true # One additional EODHD call per due ISIN, shared across listings.
+    splits: true # Shared by all listings of a security. No split requests for crypto.
+    split_interval_days: 7 # Also check on first sync and after large price moves.
     enabled: true # Disabling the schedule still allows manual EODHD requests.
     cron: "30 22 * * *" # Daily at 22:30.
     initial_history_days: 365 # First download for each series.

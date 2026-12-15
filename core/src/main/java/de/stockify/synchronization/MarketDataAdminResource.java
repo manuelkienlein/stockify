@@ -27,9 +27,12 @@ public class MarketDataAdminResource {
     private final MarketDataBatch batches;
     private final SyncJobs jobs;
     private final MarketDataPull pull;
+    private final MarketDataClient client;
 
     @Inject
-    public MarketDataAdminResource(AccountContext account, MarketDataBatch batches, SyncJobs jobs, MarketDataPull pull) {
+    public MarketDataAdminResource(AccountContext account, MarketDataBatch batches, SyncJobs jobs, MarketDataPull pull,
+                                   MarketDataClient client) {
+        this.client = client;
         this.pull = pull;
         this.jobs = jobs;
         this.account = account;
@@ -40,6 +43,17 @@ public class MarketDataAdminResource {
     public MarketDataBatch.Overview overview() {
         account.requireAdmin();
         return batches.overview();
+    }
+
+    @GET @Path("/status")
+    public MarketDataStatus status() {
+        account.requireAdmin();
+        if (!client.enabled()) throw ApiProblem.conflict("Market Data ist nicht konfiguriert.");
+        try {
+            return client.status();
+        } catch (ProviderError error) {
+            throw ApiProblem.badGateway(error.getMessage());
+        }
     }
 
     @GET @Path("/pull")

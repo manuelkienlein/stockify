@@ -61,6 +61,9 @@ func (c Config) validate() error {
 		sources[p] = true
 	}
 	s := c.Sync.Prices
+	if s.SplitIntervalDays < 1 || s.SplitIntervalDays > 365 {
+		return errors.New("sync.prices.split_interval_days must be 1..365")
+	}
 	if _, err := cron.ParseStandard(s.Cron); err != nil || len(strings.Fields(s.Cron)) != 5 {
 		return errors.New("expected a five-field sync.prices.cron")
 	}

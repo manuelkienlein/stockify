@@ -241,6 +241,7 @@ class Development(StockifyChecks, unittest.TestCase):
         api.request("/sessions", method="POST", status=201,
                     body={"email": os.environ["STOCKIFY_SMOKE_EMAIL"], "password": os.environ["STOCKIFY_SMOKE_PASSWORD"]})
         self.assertIsNone(api.request("/admin/market-data")["marketData"])
+        api.request("/admin/market-data/status", status=409)
         api.request("/admin/market-data/pull", status=409)
         api.request("/admin/market-data/pull", method="POST", status=409)
         preview = api.request("/catalog/exchange/import/zip?preview=true", method="POST",
@@ -300,6 +301,11 @@ class Installation(StockifyChecks, unittest.TestCase):
                                   "-U", "stockify", "-d", database, "-c", query).strip()
 
         route = "/backend/api/v1/admin/market-data"
+
+        upstream = self.web.request(route + "/status")
+        self.assertIn("remaining", upstream["eodhd"])
+        self.assertIn("duePriceFeeds", upstream)
+        self.assertEqual({entry["scope"] for entry in upstream["sync"]}, {"prices", "sec", "fx", "eodhd"})
 
         def pull(expected="SUCCEEDED", *, full=False):
             path = route + "/pull"

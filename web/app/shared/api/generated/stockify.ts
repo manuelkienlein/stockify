@@ -483,6 +483,38 @@ export type MarketData = {
   symbol: string
 }
 
+export type MarketDataBudget = {
+  blockedUntil: string | null
+  dailyLimit: number
+  fundamentalUnits: number
+  priceUnits: number
+  remaining: number
+  reserve: number
+  unitsUsedToday: number
+}
+
+export type MarketDataSchedule = {
+  deferred: number
+  failedRuns: number
+  lastFailure: string | null
+  lastSuccessfulRun: string | null
+  nextScheduledAt: string | null
+  partial: number
+  queued: number
+  running: number
+  scope: "prices" | "sec" | "eodhd" | "fx"
+}
+
+export type MarketDataStatus = {
+  activePriceFeeds: number
+  asOf: string
+  duePriceFeeds: number
+  dueSplitChecks: number
+  eodhd: MarketDataBudget
+  stalePriceFeeds: number
+  sync: Array<MarketDataSchedule>
+}
+
 export type Mode = "PRICES" | "SEC_REPORTS" | "EODHD_REPORTS"
 
 export type Month = {
@@ -979,6 +1011,7 @@ export const operations = {
   listMarketDataRuns: { method: 'GET', path: '/api/v1/admin/market-data/runs' },
   createMarketDataRun: { method: 'POST', path: '/api/v1/admin/market-data/runs' },
   getMarketDataRun: { method: 'GET', path: '/api/v1/admin/market-data/runs/{runId}' },
+  getMarketDataStatus: { method: 'GET', path: '/api/v1/admin/market-data/status' },
   getOperationalMetrics: { method: 'GET', path: '/api/v1/admin/metrics' },
   listCorporateActions: { method: 'GET', path: '/api/v1/catalog/corporate-actions' },
   createCorporateAction: { method: 'POST', path: '/api/v1/catalog/corporate-actions' },
@@ -1100,6 +1133,7 @@ export interface ApiRequests {
   listMarketDataRuns: { path?: never; query?: { limit?: number }; body?: never }
   createMarketDataRun: { path?: never; query?: never; body: BatchRequest }
   getMarketDataRun: { path: { runId: UUID }; query?: never; body?: never }
+  getMarketDataStatus: { path?: never; query?: never; body?: never }
   getOperationalMetrics: { path?: never; query?: never; body?: never }
   listCorporateActions: { path?: never; query?: never; body?: never }
   createCorporateAction: { path?: never; query?: never; body: ActionInput }
@@ -1221,6 +1255,7 @@ export interface ApiResponses {
   listMarketDataRuns: Array<SyncJobSummary>
   createMarketDataRun: BatchRun
   getMarketDataRun: BatchRun
+  getMarketDataStatus: MarketDataStatus
   getOperationalMetrics: string
   listCorporateActions: Array<Action>
   createCorporateAction: Changes

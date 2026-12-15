@@ -46,7 +46,7 @@ func fields(q market.Quote) []string {
 	return []string{q.ISIN, symbol, q.Date, q.Currency, q.Close, q.Source, q.Exchange, q.Symbol, q.Open, q.High, q.Low, q.AdjustedClose, q.Volume, ""}
 }
 
-var ErrSize = errors.New("Stockify export exceeds size limit, narrow the date range or select an ISIN")
+var ErrSize = errors.New("export exceeds the Stockify size limit, narrow the date range or select an ISIN")
 
 type budget struct {
 	w         io.Writer

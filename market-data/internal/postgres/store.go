@@ -188,26 +188,23 @@ func (s *Store) Start(ctx context.Context, id int64) (int64, error) {
 
 func (s *Store) Finish(ctx context.Context, run int64, count int, cause error) error {
 	status := "ok"
-	var msg *string
 	if cause != nil {
 		status = "failed"
 		if limited(cause) {
 			status = "deferred"
 		}
-		desc := cause.Error()
-		msg = &desc
 	}
 	_, err := s.ExecContext(ctx, `WITH done AS (
-        UPDATE sync_run SET finished_at=now(),status=$2,rows_written=$3,error_message=$4 WHERE id=$1
+        UPDATE sync_run SET finished_at=now(),status=$2,rows_written=$3 WHERE id=$1
         RETURNING feed_id,started_at,status,dataset)
     UPDATE price_feed f SET last_attempt_at=d.started_at,
         last_success_at=CASE WHEN d.status='ok' THEN now() ELSE last_success_at END,
         consecutive_failures=CASE WHEN d.status='ok' THEN 0 ELSE consecutive_failures+1 END,
-        next_sync_at=CASE WHEN d.status<>'ok' OR $5::boolean THEN next_sync_at
+        next_sync_at=CASE WHEN d.status<>'ok' OR $4::boolean THEN next_sync_at
              WHEN sync_interval='DAILY' THEN CURRENT_DATE + interval '1 day'
              WHEN sync_interval='WEEKLY' THEN CURRENT_DATE + interval '7 days'
              WHEN sync_interval='MONTHLY' THEN CURRENT_DATE + interval '1 month' END
-    FROM done d WHERE f.id=d.feed_id AND d.dataset='prices' AND d.status<>'deferred'`, run, status, count, msg, s.historical)
+    FROM done d WHERE f.id=d.feed_id AND d.dataset='prices' AND d.status<>'deferred'`, run, status, count, s.historical)
 	return err
 }
 

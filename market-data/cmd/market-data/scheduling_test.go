@@ -144,6 +144,42 @@ func TestCancellationAndRetention(t *testing.T) {
 	}
 }
 
+func TestPrunePreservesJobTotalsAcrossBatches(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	initialize(t, db, testInstruments()[:1])
+	// One more run than a cleanup batch, with failures and partial writes.
+	if _, err := db.ExecContext(ctx, `WITH job AS (
+        INSERT INTO sync_job(scope, request, origin, status, planned, finished_at)
+        VALUES ('prices', '{"dataset":"prices","provider":"eodhd"}', 'cron', 'partial', 5001, now()-interval '100 days')
+        RETURNING id, finished_at
+    )
+    INSERT INTO sync_run(job_id, feed_id, status, rows_written, finished_at)
+    SELECT job.id, f.id, CASE WHEN n IN (1,5001) THEN 'failed' ELSE 'ok' END, 2, job.finished_at
+    FROM job CROSS JOIN price_feed f CROSS JOIN generate_series(1,5001) n`); err != nil {
+		t.Fatal(err)
+	}
+	for pass := range 3 {
+		if pass > 0 {
+			if err := db.Prune(ctx, 90, 365); err != nil {
+				t.Fatal(err)
+			}
+		}
+		jobs, err := db.Jobs(ctx, 0, "", 1, 0)
+		if err != nil || len(jobs) != 1 {
+			t.Fatal(jobs, err)
+		}
+		job := jobs[0]
+		if job.Runs != 5001 || job.Completed != 5001 || job.Failed != 2 || job.Rows != 10002 {
+			t.Fatalf("after %d cleanup passes: %+v", pass, job)
+		}
+	}
+	var remaining int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sync_run").Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatal(remaining, err)
+	}
+}
+
 func TestReconciledQuotaAndFXConflict(t *testing.T) {
 	ctx := t.Context()
 	db := isolated(t)

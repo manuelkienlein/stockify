@@ -55,11 +55,11 @@ func scanProfile(rows *sql.Rows, m *market.Metadata, fields ...any) error {
 
 func (s *Store) Instruments(ctx context.Context, filter market.CatalogFilter) ([]market.Instrument, error) {
 	rows, err := s.QueryContext(ctx, `
- SELECT i.id,coalesce(i.isin,''),coalesce(master.asset_code,''),coalesce(i.name,master.asset_code),i.kind,coalesce(fs.provider,''),coalesce(fs.provider_symbol,''),coalesce(fs.enabled,false),`+profileColumns+`
+ SELECT i.id,coalesce(i.isin,''),coalesce(i.asset_code,''),coalesce(i.name,i.asset_code),i.kind,coalesce(fs.provider,''),coalesce(fs.provider_symbol,''),coalesce(fs.enabled,false),`+profileColumns+`
  FROM (
-   SELECT d.* FROM instrument_details d JOIN instrument m ON m.id=d.id
-   WHERE ($1='' OR instrument_key(m.isin,m.asset_code)=$1) AND ($2::bigint=0 OR d.id=$2)
-   AND ($3='' OR strpos(lower(d.name),lower($3))>0 OR strpos(m.asset_code,upper($3))>0
+   SELECT d.* FROM instrument_details d
+   WHERE ($1='' OR instrument_key(d.isin,d.asset_code)=$1) AND ($2::bigint=0 OR d.id=$2)
+   AND ($3='' OR strpos(lower(d.name),lower($3))>0 OR strpos(d.asset_code,upper($3))>0
      OR EXISTS(SELECT FROM listing l LEFT JOIN price_feed p ON p.listing_id=l.id
        WHERE l.instrument_id=d.id AND (strpos(l.symbol,upper($3))>0 OR
         (p.provider='EODHD' AND strpos(p.provider_symbol,upper($3))>0))))
@@ -67,7 +67,7 @@ func (s *Store) Instruments(ctx context.Context, filter market.CatalogFilter) ([
    AND ($5::boolean IS NULL OR $5=EXISTS(SELECT FROM listing l JOIN price_feed f ON f.listing_id=l.id
         WHERE l.instrument_id=d.id AND f.provider='EODHD' AND f.enabled))
    ORDER BY d.id LIMIT nullif($6::bigint,0) OFFSET $7
- ) i JOIN instrument master ON master.id=i.id LEFT JOIN organization_details o ON o.id=i.organization_id
+ ) i LEFT JOIN organization_details o ON o.id=i.organization_id
  LEFT JOIN fundamentals_source fs ON fs.instrument_id=i.id ORDER BY i.id,fs.provider`, filter.Key, filter.ID, filter.Search, filter.Kind, filter.Enabled, filter.Limit, filter.Offset)
 	if err != nil {
 		return nil, err
@@ -94,18 +94,18 @@ func (s *Store) Instruments(ctx context.Context, filter market.CatalogFilter) ([
 
 func (s *Store) Listings(ctx context.Context, filter market.CatalogFilter) ([]market.Listing, error) {
 	rows, err := s.QueryContext(ctx, `
- SELECT l.id,i.id,coalesce(i.isin,''),coalesce(i.asset_code,''),l.symbol,l.exchange_mic,l.currency,coalesce(f.provider,''),CASE WHEN f.provider='MANUAL' THEN '' ELSE coalesce(f.provider_symbol,'') END,coalesce(f.enabled,false),
+ SELECT l.id,l.instrument_id,coalesce(l.isin,''),coalesce(l.asset_code,''),l.symbol,l.exchange_mic,l.currency,coalesce(f.provider,''),CASE WHEN f.provider='MANUAL' THEN '' ELSE coalesce(f.provider_symbol,'') END,coalesce(f.enabled,false),
  CASE WHEN f.provider='EODHD' THEN CASE WHEN f.enabled THEN f.sync_interval ELSE 'DISABLED' END ELSE '' END,
  f.last_attempt_at,f.last_success_at,f.next_sync_at,coalesce(f.consecutive_failures,0)
  FROM (
-    SELECT l.* FROM listing l JOIN instrument m ON m.id=l.instrument_id JOIN instrument_details d ON d.id=m.id
-    WHERE ($1='' OR instrument_key(m.isin,m.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2)
+    SELECT l.*,d.isin,d.asset_code FROM listing l JOIN instrument_details d ON d.id=l.instrument_id
+    WHERE ($1='' OR instrument_key(d.isin,d.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2)
       AND ($3='' OR strpos(lower(d.name),lower($3))>0 OR strpos(l.symbol,upper($3))>0 OR
         EXISTS(SELECT FROM price_feed p WHERE p.listing_id=l.id AND p.provider='EODHD' AND strpos(p.provider_symbol,upper($3))>0))
-      AND ($4='' OR m.kind=$4)
+      AND ($4='' OR d.kind=$4)
       AND ($5::boolean IS NULL OR $5=EXISTS(SELECT FROM price_feed p WHERE p.listing_id=l.id AND p.provider='EODHD' AND p.enabled))
     ORDER BY l.id LIMIT nullif($6::bigint,0) OFFSET $7
- ) l JOIN instrument i ON i.id=l.instrument_id LEFT JOIN price_feed f ON f.listing_id=l.id
+ ) l LEFT JOIN price_feed f ON f.listing_id=l.id
  ORDER BY l.id,f.enabled DESC,(f.provider='EODHD') DESC,f.id DESC`, filter.Key, filter.ID, filter.Search, filter.Kind, filter.Enabled, filter.Limit, filter.Offset)
 	if err != nil {
 		return nil, err
@@ -162,11 +162,9 @@ const revisedPrices = `(
 // listing exists. Never invent a trading currency or an external symbol.
 func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.Subscription) error) error {
 	rows, err := s.db.QueryContext(ctx, `
- SELECT DISTINCT ON (instrument_key(master.isin,master.asset_code)) coalesce(i.isin,''),i.name,i.kind,coalesce(master.asset_code,l.symbol,i.isin),coalesce(l.currency,report.currency),
+ SELECT DISTINCT ON (instrument_key(i.isin,i.asset_code)) coalesce(i.isin,''),i.name,i.kind,coalesce(i.asset_code,l.symbol,i.isin),coalesce(l.currency,report.currency),
  CASE WHEN f.enabled AND f.provider='EODHD' THEN f.provider_symbol ELSE '' END,`+profileColumns+`
  FROM instrument_details i LEFT JOIN organization_details o ON o.id=i.organization_id
- JOIN instrument master ON master.id=i.id
- LEFT JOIN organization issuer ON issuer.id=i.organization_id
  LEFT JOIN listing l ON l.instrument_id=i.id
  LEFT JOIN price_feed f ON f.listing_id=l.id
  LEFT JOIN LATERAL (
@@ -175,16 +173,16 @@ func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.
      ORDER BY period_end DESC,source,currency LIMIT 1
  ) report ON true
  JOIN currency c ON c.code=coalesce(l.currency,report.currency)
- WHERE ($1='' OR instrument_key(master.isin,master.asset_code)=$1) AND ($5::bigint=0 OR l.id=$5)
+ WHERE ($1='' OR instrument_key(i.isin,i.asset_code)=$1) AND ($5::bigint=0 OR l.id=$5)
  AND (($2='' AND $3=''
-         AND ($4::timestamptz IS NULL OR greatest(master.catalog_updated_at,issuer.catalog_updated_at,c.catalog_updated_at)>=$4
+         AND ($4::timestamptz IS NULL OR greatest(i.catalog_updated_at,o.catalog_updated_at,c.catalog_updated_at)>=$4
            OR EXISTS (SELECT FROM listing other JOIN currency oc ON oc.code=other.currency
                       WHERE other.instrument_id=i.id AND oc.catalog_updated_at>=$4)))
       OR EXISTS (SELECT FROM listing changed JOIN price_feed cf ON cf.listing_id=changed.id
                  JOIN daily_price p ON p.feed_id=cf.id WHERE changed.instrument_id=i.id AND `+priceWindow+`)
       OR EXISTS (SELECT FROM corporate_action a WHERE a.instrument_id=i.id AND `+splitWindow+`)
       OR EXISTS (SELECT FROM financial_report r WHERE r.instrument_id=i.id AND `+reportWindow+`))
- ORDER BY instrument_key(master.isin,master.asset_code),f.enabled DESC NULLS LAST,(f.provider='EODHD') DESC,l.id,f.id`, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.ListingID)
+ ORDER BY instrument_key(i.isin,i.asset_code),f.enabled DESC NULLS LAST,(f.provider='EODHD') DESC,l.id,f.id`, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.ListingID)
 	if err != nil {
 		return err
 	}

@@ -1,9 +1,8 @@
 -- +goose Up
 
--- Catalog and one-time initialization
+-- Keep the marker even if the operator empties the catalog after setup.
 CREATE TABLE catalog_initialization (
-    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-    initialized_at timestamptz NOT NULL DEFAULT now()
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton)
 );
 
 CREATE TABLE currency (
@@ -126,7 +125,6 @@ CREATE INDEX daily_price_date ON daily_price (trading_date);
 CREATE TABLE corporate_action (
     instrument_id bigint NOT NULL REFERENCES instrument,
     ex_date date NOT NULL CHECK (ex_date BETWEEN DATE '1900-01-01' AND DATE '2100-12-31'),
-    kind text NOT NULL DEFAULT 'SPLIT' CHECK (kind = 'SPLIT'),
     new_units integer NOT NULL CHECK (new_units > 0),
     old_units integer NOT NULL CHECK (old_units > 0 AND old_units <> new_units),
     source text NOT NULL CHECK (source IN ('MANUAL', 'EODHD')),
@@ -248,13 +246,15 @@ CREATE TABLE sync_job (
     error_code text,
     cancel_requested boolean NOT NULL DEFAULT false,
     planned integer NOT NULL DEFAULT 0,
-    archived_runs integer NOT NULL DEFAULT 0,
-    archived_failed integer NOT NULL DEFAULT 0,
-    archived_rows bigint NOT NULL DEFAULT 0
+    -- Totals from expired sync_run records, counted until the job expires.
+    pruned_runs integer NOT NULL DEFAULT 0,
+    pruned_failed_runs integer NOT NULL DEFAULT 0,
+    pruned_rows_written bigint NOT NULL DEFAULT 0
 );
 
 CREATE UNIQUE INDEX sync_job_active ON sync_job (scope) WHERE status IN ('queued', 'running');
-CREATE INDEX sync_job_history ON sync_job (scope, id DESC);
+CREATE INDEX sync_job_history ON sync_job (scope, finished_at DESC)
+    WHERE finished_at IS NOT NULL AND started_at IS NOT NULL;
 CREATE INDEX sync_job_queue ON sync_job (id) WHERE status = 'queued';
 CREATE INDEX sync_job_finished ON sync_job (finished_at) WHERE finished_at IS NOT NULL;
 
@@ -265,7 +265,6 @@ CREATE TABLE sync_run (
     finished_at timestamptz,
     status text NOT NULL CHECK (status IN ('running', 'ok', 'failed', 'deferred')),
     rows_written integer NOT NULL DEFAULT 0,
-    error_message text,
     dataset text NOT NULL DEFAULT 'prices',
     instrument_id bigint REFERENCES instrument,
     job_id bigint REFERENCES sync_job,
@@ -276,7 +275,7 @@ CREATE TABLE sync_run (
     )
 );
 
-CREATE INDEX sync_run_feed ON sync_run (feed_id, started_at DESC);
+CREATE INDEX sync_run_feed ON sync_run (feed_id) WHERE feed_id IS NOT NULL;
 CREATE INDEX sync_run_instrument ON sync_run (instrument_id, dataset, started_at DESC)
     WHERE instrument_id IS NOT NULL;
 CREATE INDEX sync_run_job ON sync_run (job_id, id);
@@ -284,8 +283,8 @@ CREATE INDEX sync_run_finished ON sync_run (finished_at) WHERE finished_at IS NO
 
 -- Manual values take precedence over provider defaults.
 CREATE VIEW instrument_details AS
-SELECT i.id, i.isin, i.kind, i.organization_id, i.description, i.benchmark, i.expense_ratio_pct,
-       i.distribution, i.replication,
+SELECT i.id, i.isin, i.asset_code, i.kind, i.organization_id, i.description, i.benchmark, i.expense_ratio_pct,
+       i.distribution, i.replication, i.catalog_updated_at,
        coalesce(nullif(i.name,''), e.profile->>'name', s.profile->>'name',
                 (SELECT symbol FROM listing WHERE instrument_id=i.id ORDER BY id LIMIT 1), i.isin) AS name,
        coalesce(i.country_code, e.profile->>'countryCode', s.profile->>'countryCode') AS country_code,
@@ -297,7 +296,7 @@ LEFT JOIN provider_profile s ON i.kind='STOCK' AND s.instrument_id=i.id AND s.pr
 -- Share issuer defaults across share classes. The last nonempty value wins,
 -- with EODHD taking precedence over SEC and manual fields over both.
 CREATE VIEW organization_details AS
-SELECT o.id, o.name, o.sec_cik,
+SELECT o.id, o.name, o.sec_cik, o.catalog_updated_at,
        coalesce(o.country_code, d.fields->>'countryCode') AS country_code,
        coalesce(o.industry_name, d.fields->>'industryName') AS industry_name,
        coalesce(o.description, d.fields->>'description') AS description,

@@ -40,7 +40,6 @@ func (s *Store) Targets(ctx context.Context, provider, symbol, isin string) ([]m
 	for rows.Next() {
 		var t market.Target
 		i := &t.Item
-		i.Kind, i.Provider = "STOCK", provider
 		if err := rows.Scan(&t.InstrumentID, &i.ISIN, &i.Organization.SECCIK, &i.ProviderSymbol); err != nil {
 			return nil, err
 		}

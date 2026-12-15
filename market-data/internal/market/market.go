@@ -219,5 +219,3 @@ type Rate struct {
 var currencyCode = regexp.MustCompile("^[A-Z]{3}$")
 
 func ValidCurrency(code string) bool { return currencyCode.MatchString(code) }
-
-func ValidForeignCurrency(code string) bool { return code != "EUR" && ValidCurrency(code) }

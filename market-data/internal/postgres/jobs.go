@@ -25,7 +25,7 @@ func (s *Store) WithScope(ctx context.Context, scope string, fn func() error) er
 // worker interrupted. Never replay a possibly billable request automatically.
 func (s *Store) recoverScope(ctx context.Context, scope string) error {
 	_, err := s.ExecContext(ctx, `WITH interrupted AS (
-        UPDATE sync_run SET status='failed',finished_at=now(),error_message='interrupted'
+        UPDATE sync_run SET status='failed',finished_at=now()
         WHERE dataset=$1 AND status='running')
         UPDATE sync_job SET status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,finished_at=now(),error_code=CASE WHEN NOT cancel_requested THEN 'interrupted' END
         WHERE scope=$1 AND status='running'`, scope)
@@ -159,8 +159,8 @@ func (s *Store) RunJob(ctx context.Context, j market.Job, run func(context.Conte
 
 func (s *Store) Jobs(ctx context.Context, id int64, status string, limit, offset int) ([]market.Job, error) {
 	rows, err := s.QueryContext(ctx, `SELECT j.id,j.request,j.origin,j.status,j.created_at,j.started_at,j.finished_at,
-        coalesce(j.error_code,''),stats.runs+j.archived_runs,stats.failed+j.archived_failed,stats.written+j.archived_rows,
-        j.planned,stats.completed+j.archived_runs,j.cancel_requested
+        coalesce(j.error_code,''),stats.runs+j.pruned_runs,stats.failed+j.pruned_failed_runs,
+        stats.written+j.pruned_rows_written,j.planned,stats.completed+j.pruned_runs,j.cancel_requested
         FROM (SELECT * FROM sync_job WHERE ($1::bigint=0 OR id=$1) AND ($2='' OR status=$2)
               ORDER BY id DESC LIMIT $3 OFFSET $4) j
         CROSS JOIN LATERAL (SELECT count(*) runs,count(finished_at) completed,count(*) FILTER(WHERE status='failed') failed,

@@ -84,8 +84,9 @@ func (s *Store) Prune(ctx context.Context, runDays, jobDays int) error {
      SELECT job_id,count(*) runs,count(*) FILTER(WHERE status='failed') failed,sum(rows_written) written
      FROM deleted GROUP BY job_id
    ), rolled AS (
-     UPDATE sync_job j SET archived_runs=j.archived_runs+t.runs, archived_failed=j.archived_failed+t.failed,
-       archived_rows=j.archived_rows+t.written FROM totals t WHERE j.id=t.job_id
+     UPDATE sync_job j SET pruned_runs=j.pruned_runs+t.runs,
+       pruned_failed_runs=j.pruned_failed_runs+t.failed, pruned_rows_written=j.pruned_rows_written+t.written
+     FROM totals t WHERE j.id=t.job_id
    ) SELECT count(*) FROM deleted`, runDays).Scan(&n)
 		if err != nil {
 			return err

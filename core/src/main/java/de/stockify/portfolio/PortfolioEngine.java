@@ -47,6 +47,7 @@ final class PortfolioEngine {
     private static final class Holding {
         private final Instrument instrument;
         private final ArrayDeque<Lot> lots = new ArrayDeque<>();
+        private final List<SplitAdjustment> splits = new ArrayList<>();
         private final Booked booked = new Booked();
         private BigDecimal quantity = ZERO;
         private BigDecimal tradeFees = ZERO;
@@ -87,6 +88,8 @@ final class PortfolioEngine {
         private int count;
 
         private void record(Entry entry, BigDecimal realizedProfit) {
+            // Computed catalog events have no journal id or cash movement.
+            if (entry.id() == null) return;
             count++;
             fees = fees.add(entry.fee());
             cash = cash.add(cashMovement(entry));
@@ -185,6 +188,12 @@ final class PortfolioEngine {
 
         private void split(Holding holding, Entry entry) {
             BigDecimal current = holding.quantity;
+            // An uncertain opening balance or a non-representable fractional
+            // entitlement needs the broker's actual quantity before valuation.
+            if (entry.quantity() == null) {
+                invalidateSplit(holding, entry);
+                return;
+            }
             BigDecimal after = current.add(entry.quantity());
             if (current.signum() <= 0 || after.signum() <= 0 || holding.basisUncertain) {
                 holding.quantity = after.min(current).max(ZERO);
@@ -205,6 +214,7 @@ final class PortfolioEngine {
                 adjusted.addLast(new Lot(lot.date(), quantity, lot.cost()));
                 remaining = remaining.subtract(quantity);
             }
+            holding.splits.add(new SplitAdjustment(entry.date(), current, after, entry.openingSplit(), entry.id()));
             holding.lots.clear();
             holding.lots.addAll(adjusted);
             holding.quantity = after;
@@ -367,7 +377,7 @@ final class PortfolioEngine {
                 .toList() : List.of();
         return new AssetResult(holding.instrument.id(), holding.quantity, booked.realized, unrealized, booked.dividends,
                 booked.interest, booked.taxPaid, booked.taxRefunded, otherFees, holding.tradeFees, holding.buyCosts,
-                holding.soldProceeds, profit, basisComplete, lots);
+                holding.soldProceeds, profit, basisComplete, lots, List.copyOf(holding.splits));
     }
 
     private static OpenLot openLot(Lot lot, Valuation valuation) {

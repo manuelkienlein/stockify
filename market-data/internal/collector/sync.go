@@ -13,14 +13,18 @@ import (
 )
 
 type Provider interface {
-	Prices(context.Context, string, time.Time, time.Time) ([]market.Price, []byte, error)
+	Prices(context.Context, string, time.Time, time.Time) ([]market.Price, error)
+}
+
+type SplitProvider interface {
+	Splits(context.Context, string, string, time.Time) ([]market.Split, error)
 }
 
 type Collector struct {
+	Splits   SplitProvider
 	Store    PriceStore
 	Provider Provider
 	Schedule config.Schedule
-	Raw      func(context.Context, string, []byte) error
 }
 
 type Request struct {
@@ -41,6 +45,15 @@ func (c Collector) Sync(ctx context.Context, req Request) error {
 	if err := c.Store.Plan(ctx, len(feeds)); err != nil {
 		return err
 	}
+	// Gate the refresh of other venues until the shared actions have committed.
+	actions := make(map[string]*splitRun)
+	if c.Schedule.Splits && c.Splits != nil {
+		for _, f := range feeds {
+			if f.ISIN != "" && actions[f.ISIN] == nil {
+				actions[f.ISIN] = &splitRun{symbol: f.Symbol}
+			}
+		}
+	}
 	var mu sync.Mutex
 	var failures []error
 	var wg sync.WaitGroup
@@ -56,7 +69,7 @@ func (c Collector) Sync(ctx context.Context, req Request) error {
 				feed := feeds[0]
 				feeds = feeds[1:]
 				mu.Unlock()
-				if err := c.run(ctx, feed, req); err != nil {
+				if err := c.run(ctx, feed, req, actions[feed.ISIN]); err != nil {
 					mu.Lock()
 					failures = append(failures, fmt.Errorf("%s: %w", feed.Symbol, err))
 					if errors.Is(err, market.ErrCredentials) || errors.Is(err, market.ErrDailyLimit) || errors.Is(err, market.ErrBlocked) {
@@ -86,7 +99,7 @@ func (c Collector) bounds(feed market.Feed, r Request) (time.Time, time.Time) {
 	return from, to
 }
 
-func (c Collector) run(ctx context.Context, f market.Feed, r Request) (cause error) {
+func (c Collector) run(ctx context.Context, f market.Feed, r Request, actions *splitRun) (cause error) {
 	from, to := c.bounds(f, r)
 	id, err := c.Store.Start(ctx, f.ID)
 	if err != nil {
@@ -99,26 +112,103 @@ func (c Collector) run(ctx context.Context, f market.Feed, r Request) (cause err
 		cause = errors.Join(cause, c.Store.Finish(finish, id, count, cause))
 		slog.Info("sync finished", "symbol", f.Symbol, "changed", count, "error", cause)
 	}()
+	start := from
 	for !from.After(to) {
 		end := from.AddDate(0, 0, 729)
 		if end.After(to) {
 			end = to
 		}
-		rows, raw, err := c.Provider.Prices(ctx, f.Symbol, from, end)
-		if err != nil {
-			return err
-		}
-		n, err := c.Store.Save(ctx, f.ID, rows)
-		if err != nil {
-			return err
-		}
+		n, err := c.download(ctx, f, from, end, nil)
 		count += n
-		if c.Raw != nil {
-			if err := c.Raw(ctx, f.Symbol, raw); err != nil {
-				return fmt.Errorf("%w: prices saved but raw archive failed: %w", market.ErrArchive, err)
-			}
+		if err != nil {
+			return err
 		}
 		from = end.AddDate(0, 0, 1)
 	}
-	return nil
+	if actions != nil {
+		actions.once.Do(func() {
+			var n int
+			// Even a backfill ending years ago needs all subsequent splits.
+			today := time.Now().UTC().Truncate(24 * time.Hour)
+			n, actions.err = c.syncSplits(ctx, actions.symbol, f.ISIN, today)
+			count += n
+		})
+		if actions.err != nil {
+			return fmt.Errorf("splits: %w", actions.err)
+		}
+	}
+	// Keep explicitly bounded runs in their window. A later regular run
+	// will pick up pending revisions outside it.
+	if f.ISIN == "" || !r.To.IsZero() {
+		return nil
+	}
+	return c.refreshHistory(ctx, f, start, &count)
+}
+
+// Work backwards from the last affected bar, excluding the fresh tail.
+// Checkpoint only after every previously known trading day has been returned.
+func (c Collector) refreshHistory(ctx context.Context, f market.Feed, before time.Time, count *int) error {
+	for {
+		days, err := c.Store.RefreshWindow(ctx, f.ID, before)
+		if err != nil {
+			return err
+		}
+		if len(days) == 0 {
+			return c.Store.AdvanceRefresh(ctx, f.ID, before, true)
+		}
+		end := days[0]
+		earliest := end.AddDate(0, 0, -729)
+		size := 1
+		for size < len(days) && !days[size].Before(earliest) {
+			size++
+		}
+		begin := days[size-1]
+		n, err := c.download(ctx, f, begin, end, days[:size])
+		*count += n
+		if err != nil {
+			return err
+		}
+		done := size == len(days)
+		if err := c.Store.AdvanceRefresh(ctx, f.ID, begin, done); err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+		before = begin
+	}
+}
+
+type splitRun struct {
+	once   sync.Once
+	symbol string
+	err    error
+}
+
+func (c Collector) syncSplits(ctx context.Context, symbol, isin string, to time.Time) (int, error) {
+	rows, err := c.Splits.Splits(ctx, symbol, isin, to)
+	if err != nil {
+		return 0, err
+	}
+	return c.Store.SaveSplits(ctx, rows)
+}
+
+func (c Collector) download(ctx context.Context, f market.Feed, from, to time.Time, expected []time.Time) (int, error) {
+	rows, err := c.Provider.Prices(ctx, f.Symbol, from, to)
+	if err != nil {
+		return 0, err
+	}
+	if len(expected) > 0 {
+		received := make(map[string]bool, len(rows))
+		for _, row := range rows {
+			received[row.Date] = true
+		}
+		for _, day := range expected {
+			date := day.Format(time.DateOnly)
+			if !received[date] {
+				return 0, fmt.Errorf("incomplete price refresh: missing %s", date)
+			}
+		}
+	}
+	return c.Store.Save(ctx, f.ID, rows)
 }

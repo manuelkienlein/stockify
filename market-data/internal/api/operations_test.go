@@ -17,7 +17,7 @@ type operationsStore struct {
 
 func (s *operationsStore) Import(_ context.Context, b market.Import, preview bool) (market.ImportResult, error) {
 	s.imports++
-	return market.ImportResult{Dataset: b.Dataset, Rows: len(b.Rates), Preview: preview}, nil
+	return market.ImportResult{Dataset: b.Dataset, Rows: len(b.Rates) + len(b.Splits), Preview: preview}, nil
 }
 
 func (s *operationsStore) Enqueue(_ context.Context, r market.SyncRequest) (market.Job, error) {
@@ -58,6 +58,8 @@ func TestOperations(t *testing.T) {
 		code                    int
 		contains                string
 	}{
+		{"POST", "imports/splits", "read", csv, 403, ""},
+		{"POST", "imports/splits?preview=true", "admin", "isin,ex_date,new_units,old_units\nUS0378331005,2020-08-31,4,1", 200, `"rows":1`},
 		{"POST", "imports/fx_rates", "read", csv, 403, ""},
 		{"POST", "imports/fx_rates?preview=true", "admin", csv, 200, `"preview":true`},
 		{"POST", "imports/fx_rates", "admin", csv, 200, `"rows":1`},
@@ -89,7 +91,7 @@ func TestOperations(t *testing.T) {
 		r := httptest.NewRequest(tc.method, "/api/v1/"+tc.path, strings.NewReader(tc.body))
 		r.Header.Set("Authorization", "Bearer "+tc.key)
 		r.Header.Set("Content-Type", "application/json")
-		if strings.HasPrefix(tc.body, "base_currency,") {
+		if strings.HasPrefix(tc.body, "base_currency,") || strings.HasPrefix(tc.body, "isin,") {
 			r.Header.Set("Content-Type", "text/csv; charset=utf-8")
 		}
 		w := httptest.NewRecorder()
@@ -101,7 +103,7 @@ func TestOperations(t *testing.T) {
 			t.Fatal(w.Header())
 		}
 	}
-	if db.imports != 2 {
+	if db.imports != 3 {
 		t.Fatal(db.imports)
 	}
 }

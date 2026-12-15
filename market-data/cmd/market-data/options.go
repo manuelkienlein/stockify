@@ -34,10 +34,10 @@ func parseArgs(args []string) (options, error) {
 	flags.StringVar(&o.configFile, "config", "config.yaml", "YAML configuration file")
 	var format, dataset, updatedSince string
 	switch o.command {
-	case "serve", "archive", "validate-config":
+	case "serve", "validate-config":
 	case "import":
 		flags.StringVar(&o.input, "input", "", "CSV file, or - for stdin")
-		flags.StringVar(&o.dataset, "dataset", "", "instruments, currencies, organizations, prices, reports or fx_rates (defaults to file name)")
+		flags.StringVar(&o.dataset, "dataset", "", "instruments, currencies, organizations, prices, splits, reports or fx_rates (defaults to file name)")
 		flags.BoolVar(&o.preview, "preview", false, "validate in a rolled-back transaction")
 	case "sync", "export":
 		flags.StringVar(&o.filter.From, "from", "", "first date (YYYY-MM-DD)")
@@ -52,12 +52,12 @@ func parseArgs(args []string) (options, error) {
 			flags.StringVar(&o.filter.AssetCode, "asset-code", "", "one native crypto asset, e.g. BTC")
 			flags.StringVar(&o.filter.BaseCurrency, "base-currency", "", "only this base currency for FX rates")
 			flags.StringVar(&o.filter.QuoteCurrency, "quote-currency", "", "only this quote currency for FX rates")
-			flags.StringVar(&dataset, "dataset", "", "all, prices, fx, reports, instruments or organizations (default: all for ZIP, prices for CSV)")
+			flags.StringVar(&dataset, "dataset", "", "all, prices, fx, splits, reports, instruments or organizations (default: all for ZIP, prices for CSV)")
 			flags.StringVar(&format, "format", "zip", "zip or csv")
 			flags.StringVar(&o.output, "output", "", "output filename")
 		}
 	default:
-		fmt.Fprintln(os.Stderr, "Usage: market-data [serve|sync|import|export|archive|validate-config] [flags]")
+		fmt.Fprintln(os.Stderr, "Usage: market-data [serve|sync|import|export|validate-config] [flags]")
 		if o.command == "--help" || o.command == "-h" {
 			return o, flag.ErrHelp
 		}
@@ -128,20 +128,20 @@ func parseArgs(args []string) (options, error) {
 			}
 		}
 		fxFilter := o.filter.QuoteCurrency != "" || o.filter.BaseCurrency != ""
-		if fxFilter && dataset != "fx" && dataset != "all" || o.filter.AssetCode != "" && (dataset == "reports" || dataset == "fx") {
+		if fxFilter && dataset != "fx" && dataset != "all" || o.filter.AssetCode != "" && (dataset == "splits" || dataset == "reports" || dataset == "fx") {
 			return o, errors.New("invalid filter for this dataset")
 		}
 		switch {
 		case dataset == "prices" && (format == "zip" || format == "csv"):
 			o.filename = "prices." + format
-		case (dataset == "reports" || dataset == "instruments" || dataset == "organizations") && format == "csv":
+		case (dataset == "splits" || dataset == "reports" || dataset == "instruments" || dataset == "organizations") && format == "csv":
 			o.filename = dataset + ".csv"
 		case dataset == "fx" && format == "csv" && o.filter.ISIN == "":
 			o.filename = "fx-rates.csv"
 		case dataset == "all" && format == "zip":
 			o.filename = "market-data.zip"
 		default:
-			return o, errors.New("choose prices (CSV/ZIP), fx, reports, instruments or organizations (CSV) or all (ZIP) with matching filters")
+			return o, errors.New("choose prices (CSV/ZIP), fx, splits, reports, instruments or organizations (CSV) or all (ZIP) with matching filters")
 		}
 		if o.output == "" {
 			o.output = o.filename

@@ -6,6 +6,7 @@ import { longDate } from '~/shared/utils/format'
 import type { Action, Rate } from '~/shared/api/generated/stockify'
 
 const apiBase = useApiBase()
+const { refreshBackend } = usePortfolio()
 const { items: assets, error: catalogIssue } = useAdminCatalogList()
 const { currencies, loadCurrencies } = useCurrencyCodes()
 const api = catalogClient(apiBase)
@@ -76,14 +77,14 @@ async function saveSplit() {
   const { changed } = await api('createCorporateAction', {
     body: { ...split, source: 'MANUAL' },
   })
-  toast.add({ title: changed ? 'Split zur Prüfung freigegeben' : 'Split bereits vorhanden' })
-  await readActions()
+  toast.add({ title: changed ? 'Split gespeichert' : 'Split bereits vorhanden' })
+  await Promise.all([readActions(), refreshBackend()])
 }
 function remove(action: Action) {
   if (!window.confirm(`Split für ${action.name} vom ${longDate(action.exDate)} entfernen?`)) return
   run(async () => {
     await api('deleteCorporateAction', { path: { id: action.id } })
-    await readActions()
+    await Promise.all([readActions(), refreshBackend()])
   })
 }
 async function saveRate() {
@@ -125,8 +126,8 @@ async function saveRate() {
       <section class="surface">
         <h2>Aktiensplit</h2>
         <p>
-          Gib das Verhältnis von neuen zu bisherigen Anteilen an. Jeder Depotinhaber kann den Split unter Transaktionen
-          prüfen und buchen.
+          Gib das Verhältnis von neuen zu bisherigen Anteilen an. Ab dem Ex-Tag berechnet Stockify Kurse und Bestände
+          automatisch neu. Eine vorhandene Brokerbuchung hat Vorrang.
         </p>
         <form @submit.prevent="run(saveSplit)">
           <UFormField class="wide" label="Wertpapier" required>

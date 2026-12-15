@@ -58,7 +58,11 @@ public final class PortfolioViews {
             BigDecimal soldProceeds,
             BigDecimal totalProfit,
             boolean basisComplete,
-            List<OpenLot> openLots) {}
+            List<OpenLot> openLots,
+            List<SplitAdjustment> splits) {}
+
+    public record SplitAdjustment(LocalDate date, BigDecimal beforeUnits, BigDecimal afterUnits,
+                                  boolean inCatalog, UUID transactionId) {}
 
     public record OpenLot(
             LocalDate date,

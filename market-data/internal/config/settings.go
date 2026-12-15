@@ -29,7 +29,6 @@ type Config struct {
 		Runs int `yaml:"run_days"`
 		Jobs int `yaml:"job_days"`
 	}
-	Archive Archive
 }
 
 type FundamentalsSchedule struct {
@@ -40,6 +39,7 @@ type FundamentalsSchedule struct {
 }
 
 type Schedule struct {
+	Splits          bool
 	Enabled         bool
 	Cron            string
 	InitialDays     int `yaml:"initial_history_days"`
@@ -63,12 +63,6 @@ type Provider struct {
 	Daily      int  `yaml:"daily_limit"`
 	Minute     int  `yaml:"requests_per_minute"`
 	Timeout    time.Duration
-}
-
-type Archive struct {
-	Enabled                                                 bool
-	Storage, Path, Bucket, Prefix, Region, Endpoint, Format string
-	Raw                                                     bool
 }
 
 // Register every leaf so Viper also finds environment overrides for omitted YAML
@@ -95,6 +89,7 @@ func settings() *viper.Viper {
 	v.SetDefault("providers.eodhd.timeout", 15*time.Second)
 
 	v.SetDefault("sync.prices.enabled", true)
+	v.SetDefault("sync.prices.splits", true)
 	v.SetDefault("sync.prices.cron", "30 22 * * *")
 	v.SetDefault("sync.prices.initial_history_days", 365)
 	v.SetDefault("sync.prices.overlap_days", 14)
@@ -110,16 +105,6 @@ func settings() *viper.Viper {
 	v.SetDefault("sync.fx.initial_history_days", 365)
 	v.SetDefault("sync.fx.overlap_days", 14)
 	v.SetDefault("sync.fx.timeout", 45*time.Second)
-
-	v.SetDefault("archive.enabled", false)
-	v.SetDefault("archive.storage", "filesystem")
-	v.SetDefault("archive.path", "archive")
-	v.SetDefault("archive.format", "csv.gz")
-	v.SetDefault("archive.raw", false)
-	v.SetDefault("archive.bucket", "")
-	v.SetDefault("archive.prefix", "")
-	v.SetDefault("archive.region", "")
-	v.SetDefault("archive.endpoint", "")
 	return v
 }
 

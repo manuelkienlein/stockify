@@ -137,6 +137,8 @@ func (h handler) registerRoutes(mux, api routeRegistrar) {
 	api.HandleFunc("DELETE /api/v1/currencies/{code}", h.currencies)
 	api.HandleFunc("GET /api/v1/listings/{id}/prices", h.marketData)
 	api.HandleFunc("GET /api/v1/listings/{id}/prices/latest", h.marketData)
+	api.HandleFunc("GET /api/v1/splits", h.marketData)
+	api.HandleFunc("GET /api/v1/exports/splits.csv", h.marketData)
 	api.HandleFunc("GET /api/v1/reports", h.marketData)
 	api.HandleFunc("GET /api/v1/exports/reports.csv", h.marketData)
 	api.HandleFunc("GET /api/v1/prices", h.marketData)
@@ -219,7 +221,7 @@ func filter(r *http.Request, file bool) (market.Filter, error) {
 	}
 	fx := strings.HasPrefix(path.Base(r.URL.Path), "fx-rates")
 	combined := path.Base(r.URL.Path) == "market-data.zip"
-	if q.Has("assetCode") && (!market.ValidAssetCode(q.Get("assetCode")) || q.Has("isin") || fx || strings.Contains(r.URL.Path, "/reports")) {
+	if q.Has("assetCode") && (!market.ValidAssetCode(q.Get("assetCode")) || q.Has("isin") || fx || strings.Contains(r.URL.Path, "/splits") || strings.Contains(r.URL.Path, "/reports")) {
 		return market.Filter{}, errors.New("invalid assetCode filter")
 	}
 	if !combined && (fx && q.Has("isin") || !fx && (q.Has("baseCurrency") || q.Has("quoteCurrency"))) {
@@ -274,6 +276,16 @@ func (h handler) marketData(w http.ResponseWriter, r *http.Request) {
 	}
 	if file {
 		h.download(w, r, f, path.Base(r.URL.Path))
+		return
+	}
+	if r.URL.Path == "/api/v1/splits" {
+		rows := []market.Split{}
+		err = h.store.Splits(r.Context(), f, func(row market.Split) error { rows = append(rows, row); return nil })
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		jsonResponse(w, rows)
 		return
 	}
 	if r.URL.Path == "/api/v1/reports" {

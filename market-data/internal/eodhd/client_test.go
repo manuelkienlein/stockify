@@ -59,7 +59,7 @@ func TestRequest(t *testing.T) {
 			}
 			return &http.Response{StatusCode: code, Header: http.Header{"Retry-After": {"120"}}, Body: io.NopCloser(strings.NewReader(`[{"date":"2026-01-02","close":12.3}]`))}, nil
 		})
-		rows, _, err := c.Prices(t.Context(), "AAPL.US", day, day)
+		rows, err := c.Prices(t.Context(), "AAPL.US", day, day)
 		if q.calls != 1 {
 			t.Errorf("%d reservations", q.calls)
 		}
@@ -86,7 +86,7 @@ func TestNetworkErrorRedactsURL(t *testing.T) {
 		cancel()
 		return nil, errors.New(r.URL.String())
 	})
-	_, _, err := c.Prices(ctx, "AAPL.US", time.Now(), time.Now())
+	_, err := c.Prices(ctx, "AAPL.US", time.Now(), time.Now())
 	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "secret-token") {
 		t.Fatal(err)
 	}
@@ -116,5 +116,33 @@ func TestUsageAndAuth(t *testing.T) {
 	status = 401
 	if err := client.Reconcile(t.Context(), &store); !errors.Is(err, market.ErrCredentials) {
 		t.Fatal(err)
+	}
+}
+
+func TestSplits(t *testing.T) {
+	day, _ := market.Date("2026-01-02")
+	const body = `[{"date":"2020-08-31","split":"4.000000/1.000000"},{"date":"2025-01-02","split":"0.25/1"},{"date":"2026-01-02","split":"1.50/1.00"}]`
+	q := new(allowance)
+	c := New("secret-token", config.Provider{Timeout: time.Second}, q)
+	c.http.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/api/splits/AAPL.US" || r.URL.Query().Get("to") != "2026-01-02" || r.URL.Query().Get("fmt") != "json" || r.URL.Query().Get("api_token") != "secret-token" {
+			t.Error("wrong split request")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	rows, err := c.Splits(t.Context(), "AAPL.US", "US0378331005", day)
+	if err != nil || q.calls != 1 || len(rows) != 3 {
+		t.Fatal(rows, err)
+	}
+	for i, want := range [][2]int32{{4, 1}, {1, 4}, {3, 2}} {
+		r := rows[i]
+		if r.ISIN != "US0378331005" || r.Source != "EODHD" || r.NewUnits != want[0] || r.OldUnits != want[1] {
+			t.Error(r)
+		}
+	}
+	for _, bad := range []string{"null", "{}", `[{"date":"2026-01-03","split":"2/1"}]`, `[{"date":"2026-01-02","split":"2/1"},{"date":"2026-01-02","split":"3/1"}]`} {
+		if _, err := parseSplits([]byte(bad), "US0378331005", day); err == nil {
+			t.Error("accepted", bad)
+		}
 	}
 }

@@ -82,3 +82,37 @@ test('catalog retains signed daily changes and distinguishes a flat day from a m
     }
   }
 })
+
+test('research adjusts candles and closes for splits only, including reverse splits', async (context) => {
+  const items = [
+    {
+      date: '2025-01-03',
+      source: 'EODHD.X.US',
+      currency: 'EUR',
+      open: '96',
+      high: '102',
+      low: '94',
+      close: '100',
+      splitAdjustedClose: '50',
+      adjustedClose: '43',
+      volume: '123',
+    },
+    { date: '2025-01-06', source: 'EODHD.X.US', currency: 'EUR', close: '25', splitAdjustedClose: '50' },
+    { date: '2025-01-07', source: 'MANUAL', currency: 'EUR', close: '50', splitAdjustedClose: '50' },
+  ]
+  const runtime = globalThis as typeof globalThis & { $fetch: unknown }
+  const old = runtime.$fetch
+  runtime.$fetch = { create: () => async () => ({ items, total: items.length }) } as unknown as typeof $fetch
+  context.after(() => {
+    runtime.$fetch = old
+  })
+  const result = await fetchMarketQuotes('', 'fixture', new AbortController().signal)
+  assert.deepEqual(
+    result?.points.map((row) => [row.open, row.high, row.low, row.close, row.volume, row.splitFactor]),
+    [
+      [48, 51, 47, 50, 123, 0.5],
+      [50, 50, 50, 50, 0, 2],
+      [50, 50, 50, 50, 0, 1],
+    ],
+  )
+})

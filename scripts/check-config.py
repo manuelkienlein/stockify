@@ -74,7 +74,7 @@ def check(services):
         key = market.get("MARKET_DATA_API_KEY", "").strip()
         print("Market Data ·", "Lese- und Schreibzugriff" if admin else "nur Lesezugriff")
         # Report only the names of active overrides. Viper handles parsing and validation.
-        prefixes = ("MARKET_DATA_PROVIDERS_", "MARKET_DATA_SYNC_", "MARKET_DATA_ARCHIVE_",
+        prefixes = ("MARKET_DATA_PROVIDERS_", "MARKET_DATA_SYNC_",
                     "MARKET_DATA_SCHEDULER_", "MARKET_DATA_SERVER_", "MARKET_DATA_RETENTION_")
         overrides = sorted(name for name, value in market.items() if value and name.startswith(prefixes))
         if overrides:

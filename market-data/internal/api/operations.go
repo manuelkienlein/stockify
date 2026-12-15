@@ -177,7 +177,7 @@ func (h handler) status(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "market_data_stale_price_feeds %d\nmarket_data_db_connections_open %d\nmarket_data_db_connections_in_use %d\nmarket_data_db_connections_max %d\nmarket_data_active_exports %d\n", v.StaleFeeds, v.DBOpen, v.DBInUse, v.DBMax, len(h.exports))
 	fmt.Fprintf(w, "market_data_eodhd_units_remaining %d\nmarket_data_eodhd_units_reserved %d\nmarket_data_eodhd_price_units_today %d\nmarket_data_eodhd_fundamental_units_today %d\n", v.EODHD.Remaining, v.EODHD.Reserve, v.EODHD.PriceUnits, v.EODHD.FundamentalUnits)
 	for _, s := range v.Sync {
-		fmt.Fprintf(w, "market_data_sync_last_duration_seconds{scope=%q} %g\nmarket_data_archive_failures{scope=%q} %d\n", s.Scope, s.Duration, s.Scope, s.ArchiveFailures)
+		fmt.Fprintf(w, "market_data_sync_last_duration_seconds{scope=%q} %g\n", s.Scope, s.Duration)
 		for _, value := range []struct {
 			name string
 			n    int64

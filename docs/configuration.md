@@ -6,7 +6,7 @@ Für Stockify genügt **eine `.env` im Hauptverzeichnis**. Kopiere bei der Erste
 | --- | --- |
 | [Ports und Images](#startart-und-ports), [Zeitpläne in Core](#zeitpläne-in-core) oder [Verbindung zu Market Data](#market-data) | [`.env` im Hauptverzeichnis](../.env.example) |
 | [Zugänge für Market Data](#zugänge-und-dateien-des-go-dienstes) beim eigenständigen Start aus `market-data/` | [`market-data/.env`](../market-data/.env.example) |
-| Anbieter, Zeitpläne, Limits oder Archiv des Go-Dienstes in beiden Startarten | [`market-data/config.yaml`](../market-data/config.yaml) oder [gezielte ENV-Überschreibungen](#einstellungen-in-market-data-überschreiben) |
+| Anbieter, Zeitpläne und Limits des Go-Dienstes in beiden Startarten | [`market-data/config.yaml`](../market-data/config.yaml) oder [gezielte ENV-Überschreibungen](#einstellungen-in-market-data-überschreiben) |
 | Instrumente und Währungen für die erste Initialisierung | [`market-data/init/`](../market-data/init/) |
 | Bestehende Stammdaten, Notierungen und Feeds | [Instrumentenkatalog in Core](usage.md#gemeinsamer-instrumentenkatalog) oder [Market-Data-API](../market-data/README.md#stammdaten-per-api-verwalten) |
 
@@ -92,9 +92,6 @@ Verwende nur die Spalte für deine Startart. Der [eigenständige Stack](../marke
 | `MARKET_DATA_EODHD_API_TOKEN` | `EODHD_API_TOKEN` | Im Profil standardmäßig `demo`. Eigenständig setzt die Vorlage `demo` für Apple und Amazon. |
 | `MARKET_DATA_SEC_CONTACT` | `SEC_CONTACT` | Kontakt-E-Mail für SEC EDGAR |
 | `MARKET_DATA_LOG_LEVEL` | `LOG_LEVEL` | Protokollstufe, z. B. `debug`, `info` (Standard), `warn` oder `error` |
-| `MARKET_DATA_AWS_ACCESS_KEY_ID` | `AWS_ACCESS_KEY_ID` | Optionaler Zugang zum [S3-Archiv](../market-data/README.md#optionales-archiv) |
-| `MARKET_DATA_AWS_SECRET_ACCESS_KEY` | `AWS_SECRET_ACCESS_KEY` | Zugehöriger geheimer Schlüssel |
-| `MARKET_DATA_AWS_SESSION_TOKEN` | `AWS_SESSION_TOKEN` | Zusätzlicher Token bei temporären Zugangsdaten |
 
 ### Einstellungen in Market Data überschreiben
 
@@ -106,7 +103,7 @@ Für jede Einstellung verwendet Viper den ersten verfügbaren Wert in dieser Rei
 
 Ein leerer ENV-Wert lässt die YAML-Einstellung bestehen. `false` und `0` überschreiben sie ausdrücklich. Ungültige Werte führen zu einer Fehlermeldung. Die Datei muss vorhanden sein und genau ein YAML-Dokument mit bekannten Feldern enthalten. Datenbankzugang, API-Schlüssel, Anbietertoken und SEC-Kontakt gehören ausschließlich in die Umgebung.
 
-In beiden Compose-Varianten gilt für die 26 überschreibbaren YAML-Einstellungen dasselbe Schema. Setze vor den großgeschriebenen Pfad `MARKET_DATA_` und ersetze Punkte durch Unterstriche. Die vollständige Liste steht in beiden `.env.example`-Dateien.
+In beiden Compose-Varianten gilt für die überschreibbaren YAML-Einstellungen dasselbe Schema. Setze vor den großgeschriebenen Pfad `MARKET_DATA_` und ersetze Punkte durch Unterstriche. Die vollständige Liste steht in beiden `.env.example`-Dateien.
 
 | YAML-Pfad | Variable | Beispiel |
 | --- | --- | --- |
@@ -117,26 +114,17 @@ In beiden Compose-Varianten gilt für die 26 überschreibbaren YAML-Einstellunge
 | `providers.eodhd.daily_limit` | `MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT` | `20` |
 | `providers.eodhd.reserve` | `MARKET_DATA_PROVIDERS_EODHD_RESERVE` | `0` |
 | `providers.eodhd.check_usage` | `MARKET_DATA_PROVIDERS_EODHD_CHECK_USAGE` | `false` |
+| `sync.prices.splits` | `MARKET_DATA_SYNC_PRICES_SPLITS` | `true` |
 | `sync.prices.default_interval` | `MARKET_DATA_SYNC_PRICES_DEFAULT_INTERVAL` | `DAILY` |
 | `sync.prices.cron` | `MARKET_DATA_SYNC_PRICES_CRON` | `"15 21 * * 1-5"` |
 | `sync.fundamentals.providers` | `MARKET_DATA_SYNC_FUNDAMENTALS_PROVIDERS` | `sec` |
 | `sync.fx.timeout` | `MARKET_DATA_SYNC_FX_TIMEOUT` | `45s` |
-| `archive.enabled` | `MARKET_DATA_ARCHIVE_ENABLED` | `true` |
 
-Das [Abrufintervall pro Kursquelle](../market-data/README.md#abrufintervall-pro-kursquelle) greift beim Anlegen einer Quelle ohne eigenes Intervall. Änderungen am Standard lassen vorhandene Zuordnungen unberührt. Für EODHD bleibt der [Kontingentabgleich](../market-data/README.md#eodhd-kontingent) optional. Die mitgelieferte Konfiguration erlaubt EODHD nur für Kursdaten.
+Das [Abrufintervall pro Kursquelle](../market-data/README.md#abrufintervall-pro-kursquelle) greift beim Anlegen einer Quelle ohne eigenes Intervall. Änderungen am Standard lassen vorhandene Zuordnungen unberührt. Für EODHD bleibt der [Kontingentabgleich](../market-data/README.md#eodhd-kontingent) optional. Die mitgelieferte Konfiguration nutzt EODHD für Kurse und [Splits](../market-data/README.md#aktiensplits-und-reverse-splits). Pro fälliger ISIN reserviert Market Data eine zusätzliche Einheit für den Splitabruf.
 
 Ein Beispiel für die Rangfolge ist das EODHD-Zeitlimit. Mit `MARKET_DATA_PROVIDERS_EODHD_TIMEOUT=60s` gilt eine Minute. Ohne diese Variable gilt der Eintrag `30s` der mitgelieferten Datei. Fehlt auch der YAML-Eintrag, verwendet der Dienst `15s`.
 
-Compose lässt den internen Port `8080`, den Archivpfad `/data/archive` und das Archivformat `csv.gz` in der YAML-Datei. Ändere den veröffentlichten Port über `MARKET_DATA_PORT`. Beim direkten Aufruf des Go-Programms kannst du auch `MARKET_DATA_SERVER_PORT`, `MARKET_DATA_ARCHIVE_PATH` und `MARKET_DATA_ARCHIVE_FORMAT` setzen.
-
-### Archivziel wählen
-
-Das Archiv ist standardmäßig ausgeschaltet. Beide Startarten verwenden dieselben Einstellungen für das Ziel.
-
-- [Lokal im Docker-Volume](../market-data/README.md#lokal-im-docker-volume) genügt mit der mitgelieferten YAML-Datei `MARKET_DATA_ARCHIVE_ENABLED=true`. Der Pfad im Container ist `/data/archive`.
-- [Für S3](../market-data/README.md#in-einem-s3-bucket) setze zusätzlich `MARKET_DATA_ARCHIVE_STORAGE=s3`, `MARKET_DATA_ARCHIVE_BUCKET` und `MARKET_DATA_ARCHIVE_REGION`. Der Präfix ist optional. Zugangsdaten und Beispiele für beide Startarten stehen in der Anleitung.
-
-[Änderungen übernehmen und das Archiv prüfen](../market-data/README.md#übernehmen-und-prüfen)
+Compose verwendet im Container den Port `8080`. Ändere den veröffentlichten Port über `MARKET_DATA_PORT`. Beim direkten Aufruf des Go-Programms kannst du den internen Port über `MARKET_DATA_SERVER_PORT` setzen.
 
 ### Nur CSV und API
 
@@ -163,7 +151,7 @@ Diese Einstellungen gelten nur ohne Verbindung zu Market Data. Die zugehörigen 
 | Variable | Standard | Verwendung |
 | --- | --- | --- |
 | `STOCKIFY_MARKET_EODHD_API_TOKEN` | leer | EODHD für Kurse und je nach Tarif auch Unternehmensberichte |
-| `STOCKIFY_MARKET_EODHD_DAILY_CALLS` | `20` | Credits pro UTC-Tag, 1 für Tageskurse und 10 für Berichte |
+| `STOCKIFY_MARKET_EODHD_DAILY_CALLS` | `20` | Credits pro UTC-Tag, 1 für Tageskurse, zusätzlich 1 für Splits bei Wertpapieren und 10 für Berichte |
 | `STOCKIFY_MARKET_EODHD_REQUESTS_PER_MINUTE` | `20` | 1 bis 1.000 HTTP-Anfragen pro Core-Prozess im gleitenden 60-Sekunden-Fenster |
 | `STOCKIFY_MARKET_SEC_CONTACT` | leer | Kontakt-E-Mail für SEC EDGAR |
 

@@ -137,7 +137,7 @@ class MarketDataChecks:
         self.assertTrue(data == cli_zip, "CLI and HTTP ZIP archives differ")
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             self.assertIsNone(archive.testzip())
-            for name in ("currencies", "instruments", "organizations", "prices", "reports", "fx_rates"):
+            for name in ("currencies", "instruments", "organizations", "prices", "splits", "reports", "fx_rates"):
                 self.assertIn(f"stockify-data/{name}.csv", archive.namelist())
             instruments = csv.DictReader(io.StringIO(archive.read("stockify-data/instruments.csv").decode()))
             self.assertEqual(instruments.fieldnames, [
@@ -325,11 +325,14 @@ class Installation(StockifyChecks, unittest.TestCase):
         self.addCleanup(sql, "marketdata", """
             DELETE FROM daily_price WHERE trading_date IN ('2025-01-02','2025-01-03',CURRENT_DATE-1)
                 AND feed_id IN (SELECT id FROM price_feed WHERE provider_symbol='AMZN.US');
+            DELETE FROM corporate_action WHERE instrument_id IN (SELECT id FROM instrument WHERE isin='US0231351067');
             DELETE FROM exchange_rate WHERE rate_date='2025-01-03';
             DELETE FROM financial_report WHERE source='SEC.0001018724'""")
         sql("marketdata", """
             INSERT INTO daily_price(feed_id,trading_date,close)
                 SELECT id,'2025-01-03',150 FROM price_feed WHERE provider_symbol='AMZN.US';
+            INSERT INTO corporate_action(instrument_id,ex_date,new_units,old_units,source)
+                SELECT id,'2025-01-06',2,1,'EODHD' FROM instrument WHERE isin='US0231351067';
             INSERT INTO exchange_rate(base_currency,quote_currency,rate_date,source,rate)
                 VALUES ('EUR','USD','2025-01-03','ECB',1.25);
             INSERT INTO financial_report(instrument_id,source,fiscal_year,fiscal_period,currency,period_end,revenue)
@@ -352,6 +355,14 @@ class Installation(StockifyChecks, unittest.TestCase):
         self.assertEqual(sql("stockify", "SELECT trim_scale(rate) FROM fx_rate WHERE rate_date='2025-01-03' AND base_currency_id=resolve_currency('EUR') AND quote_currency_id=resolve_currency('USD')"), b"1.25")
         self.assertEqual(sql("stockify", "SELECT count(*) FROM company_figures WHERE revenue=1000"), b"1")
         instrument = sql("stockify", "SELECT id FROM instrument WHERE isin='US0231351067'").decode()
+        ratios = """SELECT a.new_units,a.old_units,a.recorded_by IS NULL FROM corporate_action a
+                    JOIN instrument i ON i.id=a.instrument_id WHERE i.isin='US0231351067' ORDER BY a.ex_date"""
+        self.assertEqual(sql("stockify", ratios), b"2|1|t")
+        chart = f"/backend/api/v1/instruments/{instrument}/prices?from=2025-01-03&to=2025-01-03"
+        self.assertEqual(self.web.request(chart)["items"][0]["splitAdjustedClose"], "75")
+        # A targeted read must pick up a second event even outside its price overlap.
+        sql("marketdata", """INSERT INTO corporate_action(instrument_id,ex_date,new_units,old_units,source)
+                              SELECT id,'2025-01-07',1,5,'MANUAL' FROM instrument WHERE isin='US0231351067'""")
         # A targeted read can reuse an imported series without a direct provider account.
         sql("marketdata", """INSERT INTO daily_price(feed_id,trading_date,close)
                              SELECT id,CURRENT_DATE-1,165 FROM price_feed WHERE provider_symbol='AMZN.US'""")
@@ -368,8 +379,11 @@ class Installation(StockifyChecks, unittest.TestCase):
                         WHERE instrument_id='tr-btc' GROUP BY source,currency ORDER BY source"""
         expected_btc = b"EODHD.BTC-EUR.CC|EUR|1|1\nEODHD.BTC-USD.CC|USD|2|1"
         self.assertEqual(sql("stockify", btc_series), expected_btc)
-        single(instrument, "PRICES", "SAVED", 1)
+        single(instrument, "PRICES", "SAVED", 2)
         single(instrument, "PRICES", "SAVED", 0)
+        self.assertEqual(sql("stockify", ratios), b"2|1|t\n1|5|t")
+        self.assertEqual(self.web.request(chart)["items"][0]["splitAdjustedClose"], "375")
+        self.assertEqual(sql("stockify", "SELECT count(*) FROM ledger_entry WHERE type='SPLIT'"), b"0")
         single(instrument, "EODHD_REPORTS", "NO_DATA", 0)
         self.assertEqual(self.read("/sync-jobs"), [])
         self.assertEqual(self.web.request(route + "/pull")["watermark"], first["watermark"])

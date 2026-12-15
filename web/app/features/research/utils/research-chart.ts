@@ -149,6 +149,7 @@ export function priceChartOptions(input: ChartInput): EChartsOption {
     })
   }
 
+  const factors = new Map(prices.map((quote) => [quote.date, quote.splitFactor ?? 1]))
   for (const type of ['buy', 'sell'] as const) {
     const items = input.trades.filter((trade) => trade.type === type)
     if (!items.length) continue
@@ -159,7 +160,10 @@ export function priceChartOptions(input: ChartInput): EChartsOption {
       symbol: 'diamond',
       symbolSize: 10,
       itemStyle: { color: type === 'buy' ? '#6548ec' : '#dd8a43', borderColor: 'white', borderWidth: 1.5 },
-      data: items.map((trade) => [trade.date, trade.price ?? (trade.quantity ? trade.amount / trade.quantity : null)]),
+      data: items.map((trade) => {
+        const price = trade.price ?? (trade.quantity ? trade.amount / trade.quantity : null)
+        return [trade.date, price === null ? null : price * (factors.get(trade.date) ?? 1)]
+      }),
       tooltip: { valueFormatter: currencyFormatter },
       z: 5,
     })

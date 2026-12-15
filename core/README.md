@@ -92,7 +92,7 @@ Die [Flyway-Migrationen](src/main/resources/db/migration/) definieren das Datenm
 | `organization`, `organization_identifier` | Interne ID, öffentliche UUID und eindeutige externe Kennungen wie SEC-CIK. Die Sicht `organization_profile` ergänzt die CIK zum Profil. |
 | `exchange`, `market_listing` | Handelsplatz, lokales Symbol und Handelswährung. Bei Anbieterkürzeln wie US bleibt der MIC bis zur fachlichen Zuordnung offen. |
 | `data_provider`, `data_source` | Anbieter und optionaler externer Schlüssel einer Reihe. `source_catalog` liefert das bisherige API-Format, etwa `EODHD.EX.XETRA`. |
-| `corporate_action` | Ein Splitverhältnis pro Instrument und Ex-Tag. Die aktive Journalbuchung je Depot referenziert auch Instrument und Datum. |
+| `corporate_action` | Ein Splitverhältnis pro Instrument und Ex-Tag. Core berücksichtigt den Split automatisch. Eine Brokerbuchung am selben Tag hat Vorrang. |
 | `fx_rate`, `fx_conversion` | Währungspaare und stichtagsbezogene Umrechnung in die Depotwährung. |
 | `report_period`, `report_series` | Eigentümer, Geschäftsjahr, Periode, Enddatum und gegebenenfalls Beginn. Eine Reihe ergänzt Quelle, Währung und bei Aktienwerten die Anteilsklasse. |
 | `report_revision`, `company_figures`, `share_figures` | Fortlaufende Fassungen, Veröffentlichungs- und Erfassungszeit, Herkunft, Bearbeiter bei manuellen Änderungen sowie verfügbare Belege. Die Beträge bleiben exakte Dezimalwerte. |
@@ -106,18 +106,22 @@ Die Sicht `reported_fundamentals` liefert die aktuellen Werte je Aktie. `financi
 
 ### Splits und Wechselkurse ab V19
 
-**Kapitalmaßnahmen.** Ein Admin legt mit `{"instrumentId":"acme","exDate":"2025-01-07","newUnits":2,"oldUnits":1,"source":"MANUAL"}` einen Split an. Die API vergleicht Verhältnisse als Brüche. Für einen Reverse Split steht die kleinere Zahl in `newUnits`. Der Ex-Tag bezieht sich auf den Bestand vor allen Geschäften dieses Tages. Das Depot bestätigt `{"expectedUnits":"4"}` für den konkreten Vorschlag. Die Buchung ändert die Stückzahl um vier und erhält den Einstand der Kauflose. Wiederholte Anfragen liefern dieselbe aktive Buchung.
+**Kapitalmaßnahmen.** Core übernimmt Splits beim direkten Kursabruf oder aus Market Data. Ein Admin kann fehlende Ereignisse mit `{"instrumentId":"acme","exDate":"2025-01-07","newUnits":2,"oldUnits":1,"source":"MANUAL"}` ergänzen. Für einen Reverse Split steht die kleinere Zahl in `newUnits`. Die API vergleicht Verhältnisse als Brüche.
+
+Ab V44 berechnet `portfolio_splits` für jedes Depot die Stückzahländerungen chronologisch aus dem Vorbestand. Depot, FIFO, Verlauf und Jahresberichte verwenden diese Änderungen zu Tagesbeginn. Die ursprünglichen Buchungen und der gesamte Einstand bleiben erhalten. Eine aktive Splitbuchung für dasselbe Instrument am Ex-Tag ersetzt das berechnete Ereignis. Eine Stornierung aktiviert die Berechnung wieder. Ein unbekannter Vorbestand oder eine nicht mit 18 Nachkommastellen darstellbare Stückzahl macht die Bewertung unvollständig, bis die tatsächliche Brokerbuchung vorliegt.
+
+Der Buchungsendpunkt bleibt für vorhandene Clients verfügbar. Er prüft `expectedUnits` und liefert bei Wiederholung dieselbe aktive Buchung. Die folgenden Status beschreiben die Möglichkeit zur expliziten Buchung.
 
 | Status | Bedeutung |
 | --- | --- |
-| `AVAILABLE` | Berechenbar und zur Bestätigung freigegeben |
+| `AVAILABLE` | Automatisch berücksichtigt, optional explizit buchbar |
 | `UPCOMING` | Der Ex-Tag liegt in der Zukunft |
-| `WAITING` | Zuerst eine frühere Maßnahme desselben Instruments klären |
+| `WAITING` | Automatisch berücksichtigt, explizite Buchung erst nach der vorigen Maßnahme möglich |
 | `REVIEW` | Verlauf oder Stückzahl manuell prüfen, etwa bei nicht exakt darstellbaren Bruchstücken |
 | `BOOKED` | Bereits durch eine Journalbuchung am Ex-Tag erfasst |
 | `APPLIED` | Im Depot mit der Katalogmaßnahme verknüpft |
 
-Ändert eine Korrektur den Vorbestand, müssen betroffene Katalogsplits zuerst in umgekehrter Zeitfolge storniert werden. Nach der Korrektur lassen sie sich chronologisch neu buchen. Beim Brokerimport zählt eine deckungsgleiche Splitbuchung für Instrument und Ex-Tag als Duplikat. Abweichende Stückzahlen führen zu einem Konflikt.
+Ändert eine Korrektur den Vorbestand, müssen betroffene explizit gebuchte Katalogsplits zuerst in umgekehrter Zeitfolge storniert werden. Nach der Korrektur lassen sie sich chronologisch neu buchen. Bei explizit gebuchten Katalogsplits zählt eine deckungsgleiche Brokerbuchung für Instrument und Ex-Tag als Duplikat. Abweichende Stückzahlen führen zu einem Konflikt.
 
 **Depotwahl.** Ein Depot hat eine feste `baseCurrency`. V39 übernimmt für bisherige Depots EUR und erhält die Abrechnungen. Im Web wählt ein Nutzer über `GET` und `PUT /users/me/portfolio` das aktive eigene Depot und optional eine zusätzliche Anzeigewährung für den aktuellen Gesamtwert. Jahresberichte und historische Reihen bleiben in Depotwährung.
 
@@ -165,7 +169,7 @@ WHERE fallback.id <> parent.id;
 
 Ein historisches TTM-KGV wird mit tatsächlichem Bewertungsdatum und Quelle in `instrument_valuation` gespeichert. Der bestehende EODHD-Abruf importiert Jahreszahlen. Die Berichts-API liefert zusätzlich das rückblickende Jahres-KGV aus positivem Jahres-EPS und dem letzten gleichwährenden Schlusskurs innerhalb einer Woche vor oder am Periodenende.
 
-Die SQL-Funktion vergleicht die Beobachtungen an zwei exakten Stichtagen. Der letzte Parameter wählt gehandelte Schlusskurse (`false`) oder anbieterbereinigte Schlusskurse (`true`). Beide Beobachtungen müssen aus demselben Feed stammen. Bei mehreren vollständigen Reihen gilt dieselbe Priorität wie bei der Tagesbewertung. Altkurse ohne Bereinigungswert bleiben bei bereinigten Vergleichen außen vor.
+Die SQL-Funktion vergleicht die Beobachtungen an zwei exakten Stichtagen. Der letzte Parameter wählt splitbereinigte Schlusskurse (`false`) oder anbieterbereinigte Schlusskurse einschließlich Dividenden (`true`). Beide Beobachtungen müssen aus demselben Feed stammen. Bei mehreren vollständigen Reihen gilt dieselbe Priorität wie bei der Tagesbewertung. Altkurse ohne Bereinigungswert bleiben bei bereinigten Vergleichen außen vor.
 
 ```sql
 SELECT i.name, c.currency, c.pe_before, c.pe_after, c.close_before, c.close_after
@@ -193,21 +197,22 @@ SEC-Berichte können den Buchwert je Aktie aus Eigenkapital und ausstehenden Sta
 
 ## Abruf über Market Data
 
-Ohne `STOCKIFY_MARKET_DATA_URL` und `STOCKIFY_MARKET_DATA_API_KEY` bleiben die direkten Anbieter aktiv. Mit [beiden Werten](../docs/installation.md#core-mit-market-data-verbinden) liest Core die gespeicherten Kurse und Berichte einschließlich Vorschau über die REST-API. Bei Wertpapieren verwendet Core die ISIN, bei nativen Coins ohne ISIN das Kürzel in `assetCode`. Auch bei Ausfällen bleiben Direktaufrufe und das lokale EODHD-Kontingent deaktiviert.
+Ohne `STOCKIFY_MARKET_DATA_URL` und `STOCKIFY_MARKET_DATA_API_KEY` bleiben die direkten Anbieter aktiv. Mit [beiden Werten](../docs/installation.md#core-mit-market-data-verbinden) liest Core die gespeicherten Kurse, Splits und Berichte einschließlich Vorschau über die REST-API. Bei Wertpapieren verwendet Core die ISIN, bei nativen Coins ohne ISIN das Kürzel in `assetCode`. Auch bei Ausfällen bleiben Direktaufrufe und das lokale EODHD-Kontingent deaktiviert.
 
 Admins starten über `POST /api/v1/admin/market-data/pull` einen Katalogabgleich (202). Mit `?full=true` liest Core die gesamte verfügbare Historie erneut. Bei deaktivierter Anbindung oder laufendem Abgleich antwortet Core mit 409. `GET /api/v1/admin/market-data/pull` liefert den aktuellen Schritt, den letzten erfolgreichen Datenstand, die Zahl der Änderungen, mögliche Fehler und den nächsten geplanten Start. Die Übersicht unter `GET /api/v1/admin/market-data` enthält dieselben Angaben im Feld `marketData`. Im Direktbetrieb ist dieses Feld leer.
 
-Jeder konfigurierte Zeitplan startet denselben Abgleich. Der erste Lauf pro Dienstadresse importiert den gesamten Katalog mit Kursen, Berichten und Wechselkursen. Folgeläufe verwenden standardmäßig `updatedSince` mit einer Stunde Überlappung. Mit `STOCKIFY_MARKET_DATA_FULL_SYNC=true` importiert jeder geplante Lauf die vollständige Historie. Core schreibt den Datenstand zusammen mit dem Import in einer Transaktion. Bei einem Abbruch kann ein Worker den Auftrag nach Ablauf der Reservierung wieder aufnehmen.
+Jeder konfigurierte Zeitplan startet denselben Abgleich. Der erste Lauf pro Dienstadresse importiert den gesamten Katalog mit Kursen, Splits, Berichten und Wechselkursen. Folgeläufe verwenden standardmäßig `updatedSince` mit einer Stunde Überlappung. Mit `STOCKIFY_MARKET_DATA_FULL_SYNC=true` importiert jeder geplante Lauf die vollständige Historie. Core schreibt den Datenstand zusammen mit dem Import in einer Transaktion. Bei einem Abbruch kann ein Worker den Auftrag nach Ablauf der Reservierung wieder aufnehmen.
 
 Für einen gezielten Kursabruf sendest du `{"mode":"PRICES","instrumentIds":["<Instrument-ID>"]}` an `POST /api/v1/admin/market-data/runs`. Mit `SEC_REPORTS` oder `EODHD_REPORTS` rufst du Berichte ab. Für die Kursauswahl gelten folgende Regeln.
 
+- Bei Wertpapieren übernimmt Core Splits der Quellen `EODHD` und `MANUAL` von `/api/v1/splits` für die ISIN, einschließlich älterer Ex-Tage außerhalb des Kursfensters. Kurse und Splits werden gemeinsam gespeichert. Ein Widerspruch zu einem vorhandenen Split stoppt die Übernahme. Der Einzelabruf zählt neue Ereignisse in `splitsUpserted`. Der Sammelabruf berücksichtigt diese bei `saved`. Es entstehen keine Depotbuchungen.
 - Bei Wertpapieren mit lokaler EODHD-Zuordnung gilt die konfigurierte Reihe. Ohne Zuordnung muss im Abrufzeitraum genau eine Anbieterreihe zur ISIN passen.
 - Bei nativen Coins berücksichtigt der Einzelabruf standardmäßig 365 Tage. Die lokale Zuordnung hat Vorrang, wenn Market Data dazu Kurse liefert. Andernfalls kann Core genau eine andere EODHD-Reihe desselben Coins übernehmen. So ergänzt etwa `BTC-USD.CC` eine vorhandene `BTC-EUR.CC`-Historie. Jede Reihe behält ihre eigene Währung, Quelle und Kursdaten. Die bevorzugte Reihe für die Depotbewertung bleibt unverändert.
 - Bei mehreren passenden Reihen fordert Core zum Katalogabgleich auf. Der Einzelabruf kombiniert keine Kurse verschiedener Notierungen.
 
 Der gemeinsame Katalogzeitstempel bleibt bei Einzelabrufen unverändert. `NO_DATA` steht für fehlende Anbieterwerte, `SAVED` mit `saved: 0` für bereits vorhandene Daten ohne Änderungen.
 
-Der automatische Import übernimmt keine Löschungen und überspringt Messwerte und Berichte der Quelle `MANUAL`. Dafür bleibt der [manuelle ZIP-Import](../market-data/README.md#manueller-import-in-stockify) verfügbar. Neuere Anbieterstände korrigieren nur versionierte Kurse und Wechselkurse. Eigene Berichtskorrekturen bleiben erhalten.
+Der automatische Import übernimmt keine Löschungen und überspringt Kurse, Wechselkurse und Berichte der Quelle `MANUAL`. Dafür bleibt der [manuelle ZIP-Import](../market-data/README.md#manueller-import-in-stockify) verfügbar. Neuere Anbieterstände korrigieren nur versionierte Kurse und Wechselkurse. Eigene Berichtskorrekturen bleiben erhalten.
 
 ## Datenabrufe im Admin-Bereich
 
@@ -217,7 +222,7 @@ Pro Datenbank ist ein Sammelabruf gleichzeitig möglich. Ein weiterer manueller 
 
 Ein Worker prüft alle drei Sekunden, ob Arbeit ansteht. PostgreSQL reserviert jeweils das nächste offene Instrument für 150 Sekunden. Während des HTTP-Aufrufs bleibt keine Datenbanktransaktion offen. Nach einem Neustart läuft der Auftrag nach Ablauf der Reservierung weiter. Abgeschlossene Instrumente werden übersprungen. Eine inzwischen geänderte oder fehlende Zuordnung ergibt einen Fehler für das betroffene Instrument. Nach drei unterbrochenen Versuchen für dasselbe Instrument stoppt der Lauf.
 
-Ein Absturz zwischen Anbieteraufruf und gespeichertem Ergebnis kann einen erneuten Abruf und weitere Kosten auslösen. Die Speicherung verwendet die bestehenden Regeln zum Aktualisieren von Kursen und Berichten. Eine reguläre Wartezeit am Minutenlimit speichert auch den Fortschritt zwischen Kursen und Berichten.
+Ein Absturz zwischen Anbieteraufruf und gespeichertem Ergebnis kann einen erneuten Abruf und weitere Kosten auslösen. Die Speicherung verwendet die bestehenden Regeln zum Aktualisieren von Kursen und Berichten. Eine reguläre Wartezeit am Minutenlimit speichert auch den Fortschritt zwischen Kursen, Splits und Berichten.
 
 Ein EODHD-Symbol genügt für den manuellen Kursabruf. Der Zeitplan wird in den Instrument-Stammdaten separat aktiviert. Für SEC EDGAR verwendet der Sammelabruf zuerst die CIK der Gesellschaft. Fehlt sie, kann Stockify eine eindeutige SEC-Quelle aus gespeicherten Berichten verwenden. Bei widersprüchlichen Quellen ist die CIK in den Stammdaten erforderlich. Ohne bisherige SEC-Berichte kann Stockify die CIK bei einer US-ISIN über den Ticker suchen.
 
@@ -235,7 +240,7 @@ Der Sammelabruf wartet am lokalen Minutenlimit und setzt seine Arbeit fort. Am T
 
 Für den Direktbetrieb hinterlege [Anbieterzugänge](../docs/configuration.md#direkte-anbieter-in-core) und [Zeitpläne](../docs/configuration.md#zeitpläne-in-core) in der `.env` im Hauptverzeichnis oder in der Laufzeitumgebung von Core. Symbole, Handelswährungen, SEC-CIK und aktive Feeds pflegst du im Instrumentenkatalog. Übertrage noch benötigte Zuordnungen aus einer früheren `STOCKIFY_MARKET_SYNC_MAPPINGS` einmalig dorthin. Schon angelegte Feeds bleiben erhalten.
 
-Depotbuchungen bleiben in PostgreSQL. EODHD erhält die konfigurierten Anbietersymbole und Datumsbereiche zur Abfrage von Tageskursen und Finanzberichten.
+Beim Kursabruf für Wertpapiere lädt Core die [Split-Historie](https://eodhd.com/financial-apis/api-splits-dividends) bis heute über das konfigurierte Symbol. Das gilt auch bei eingeschränktem Kurszeitraum oder fehlendem Depotbestand. Jeder Abruf benötigt eine Einheit für Kurse und eine weitere für Splits. Bei Krypto entfällt die Splitabfrage. Scheitert der zweite Schritt, bleiben gespeicherte Kurse erhalten und der Status meldet den Fehler für `SPLITS`. Depotbuchungen bleiben in PostgreSQL.
 
 Verwende die tatsächliche Handelswährung der Anbieterreihe. Für Pence ist `GBX` möglich. Der Abgleich speichert die gehandelten Kurse im Original. Fremdwährungskurse erscheinen in Research. Für Depotwerte rechnet Stockify mit dem zum Handelstag verfügbaren Wechselkurs um. Wechselkurse werden manuell oder über die API gepflegt.
 

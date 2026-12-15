@@ -84,6 +84,7 @@ type Subscription struct {
 }
 
 type Feed struct {
+	ISIN   string
 	ID     int64
 	Symbol string
 	Last   *time.Time
@@ -124,27 +125,29 @@ func (p Price) ValidRange() bool {
 }
 
 type Quote struct {
-	AssetCode string `json:"assetCode,omitempty"`
-	ListingID int64  `json:"listingId"`
-	ISIN      string `json:"isin"`
-	Symbol    string `json:"symbol"`
-	Exchange  string `json:"exchange"`
-	Currency  string `json:"currency"`
-	Source    string `json:"source"`
+	SplitAdjustedClose string `json:"splitAdjustedClose,omitempty"`
+	AssetCode          string `json:"assetCode,omitempty"`
+	ListingID          int64  `json:"listingId"`
+	ISIN               string `json:"isin"`
+	Symbol             string `json:"symbol"`
+	Exchange           string `json:"exchange"`
+	Currency           string `json:"currency"`
+	Source             string `json:"source"`
 	Price
 	Updated time.Time `json:"updatedAt"`
 }
 
 type Filter struct {
 	AssetCode, BaseCurrency string
-	Source                  string
 	QuoteCurrency           string
 	ISIN                    string
-	ListingID, FeedID       int64
+	ListingID               int64
 	From, To                string
 	UpdatedSince            *time.Time
 	Limit, Offset           int
 	Latest                  bool
+	CatalogOnly             bool // Combined ZIP files must be self-contained.
+	RawOnly                 bool // The CSV contract exports actions separately from traded prices.
 }
 
 var isinFormat = regexp.MustCompile("^[A-Z]{2}[A-Z0-9]{9}[0-9]$")

@@ -50,15 +50,14 @@ const maxSize = 8 << 20
 var errInvalid = errors.New("invalid EODHD price data")
 
 // Never log the request or an error containing its URL. The query contains credentials.
-func (c *Client) Prices(ctx context.Context, symbol string, from, to time.Time) ([]market.Price, []byte, error) {
+func (c *Client) Prices(ctx context.Context, symbol string, from, to time.Time) ([]market.Price, error) {
 	q := url.Values{"api_token": {c.token}, "fmt": {"json"}, "period": {"d"}, "order": {"a"}, "from": {from.Format(time.DateOnly)}, "to": {to.Format(time.DateOnly)}}
 	endpoint := "https://eodhd.com/api/eod/" + url.PathEscape(symbol) + "?" + q.Encode()
 	b, err := c.get(ctx, endpoint, 1, maxSize)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	rows, err := parse(b, from, to)
-	return rows, b, err
+	return parse(b, from, to)
 }
 
 func (c *Client) get(ctx context.Context, endpoint string, cost int, size int64) ([]byte, error) {

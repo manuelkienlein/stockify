@@ -4,7 +4,6 @@ package config
 import (
 	"errors"
 	"io"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -78,30 +77,6 @@ func (c Config) validate() error {
 	p := c.Providers.EODHD
 	if p.Timeout <= 0 || p.Timeout > 5*time.Minute || p.Reserve < 0 || p.Reserve >= p.Daily || p.Daily > 2147483647 || p.Daily < 1 || p.Minute < 1 || p.Minute > 1000 {
 		return errors.New("invalid EODHD timeout or limits")
-	}
-	a := c.Archive
-	if a.Enabled {
-		if a.Format != "csv.gz" {
-			return errors.New("archive.format must be csv.gz")
-		}
-		switch a.Storage {
-		case "filesystem":
-			if strings.TrimSpace(a.Path) == "" {
-				return errors.New("missing archive.path")
-			}
-		case "s3":
-			if a.Bucket == "" || a.Region == "" || strings.Contains(a.Prefix, "..") {
-				return errors.New("invalid S3 bucket, region or prefix")
-			}
-			if a.Endpoint != "" {
-				u, err := url.Parse(a.Endpoint)
-				if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
-					return errors.New("invalid S3 endpoint")
-				}
-			}
-		default:
-			return errors.New("unknown archive.storage")
-		}
 	}
 	return nil
 }

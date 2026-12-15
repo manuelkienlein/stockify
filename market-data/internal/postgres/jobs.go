@@ -92,8 +92,6 @@ func outcome(err error) (string, string) {
 	switch {
 	case err == nil:
 		return "ok", ""
-	case errors.Is(err, market.ErrArchive):
-		return "failed", "archive_failed"
 	case errors.Is(err, market.ErrCredentials):
 		return "failed", "provider_auth"
 	case limited(err):
@@ -149,8 +147,8 @@ func (s *Store) RunJob(ctx context.Context, j market.Job, run func(context.Conte
                AND EXISTS(SELECT FROM sync_run WHERE job_id=$1 AND (status='ok' OR rows_written>0))
              THEN 'partial' ELSE $2 END,
              error_code=CASE WHEN cancel_requested THEN NULL ELSE nullif($3,'') END,
-             archive_failed=$4,finished_at=clock_timestamp()
-            WHERE id=$1 AND status='running' RETURNING status,coalesce(error_code,'')`, j.ID, status, code, errors.Is(cause, market.ErrArchive)).Scan(&status, &code)
+             finished_at=clock_timestamp()
+            WHERE id=$1 AND status='running' RETURNING status,coalesce(error_code,'')`, j.ID, status, code).Scan(&status, &code)
 		if status == "cancelled" {
 			cause = market.ErrCancelled
 		}
@@ -162,7 +160,7 @@ func (s *Store) RunJob(ctx context.Context, j market.Job, run func(context.Conte
 func (s *Store) Jobs(ctx context.Context, id int64, status string, limit, offset int) ([]market.Job, error) {
 	rows, err := s.QueryContext(ctx, `SELECT j.id,j.request,j.origin,j.status,j.created_at,j.started_at,j.finished_at,
         coalesce(j.error_code,''),stats.runs+j.archived_runs,stats.failed+j.archived_failed,stats.written+j.archived_rows,
-        j.planned,stats.completed+j.archived_runs,j.cancel_requested,j.archive_failed
+        j.planned,stats.completed+j.archived_runs,j.cancel_requested
         FROM (SELECT * FROM sync_job WHERE ($1::bigint=0 OR id=$1) AND ($2='' OR status=$2)
               ORDER BY id DESC LIMIT $3 OFFSET $4) j
         CROSS JOIN LATERAL (SELECT count(*) runs,count(finished_at) completed,count(*) FILTER(WHERE status='failed') failed,
@@ -176,7 +174,7 @@ func (s *Store) Jobs(ctx context.Context, id int64, status string, limit, offset
 	for rows.Next() {
 		var j market.Job
 		var data []byte
-		if err := rows.Scan(&j.ID, &data, &j.Origin, &j.Status, &j.Created, &j.Started, &j.Finished, &j.Error, &j.Runs, &j.Failed, &j.Rows, &j.Planned, &j.Completed, &j.CancelRequested, &j.ArchiveFailed); err != nil {
+		if err := rows.Scan(&j.ID, &data, &j.Origin, &j.Status, &j.Created, &j.Started, &j.Finished, &j.Error, &j.Runs, &j.Failed, &j.Rows, &j.Planned, &j.Completed, &j.CancelRequested); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(data, &j.Request); err != nil {

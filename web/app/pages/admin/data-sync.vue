@@ -9,7 +9,7 @@ import { longDate, money } from '~/shared/utils/format'
 import type { Mode, MarketData as Instrument, BatchRun as Run, Overview } from '~/shared/api/generated/stockify'
 
 const modeLabel: Record<Mode, string> = {
-  PRICES: 'Tageskurse · EODHD',
+  PRICES: 'Tageskurse und Splits · EODHD',
   SEC_REPORTS: 'Jahres- und Quartalsberichte · SEC EDGAR',
   EODHD_REPORTS: 'Jahresberichte · EODHD',
 }
@@ -23,6 +23,7 @@ const typeLabel: Record<string, string> = {
 }
 const dateTime = new Intl.DateTimeFormat('de-DE', { dateStyle: 'short', timeStyle: 'short' })
 const api = catalogClient(useApiBase())
+const { refreshBackend } = usePortfolio()
 const controller = new AbortController()
 const overview = shallowRef<Overview>()
 const run = shallowRef<Run | null>(null)
@@ -85,7 +86,13 @@ const cost = computed(() =>
     ? 0
     : ((mode.value === 'PRICES' ? quota.value?.pricesCost : quota.value?.fundamentalsCost) ?? 0),
 )
-const estimate = computed(() => cost.value * order.value.length)
+const securities = computed(() => new Set(items.value.filter((row) => row.kind !== 'CRYPTO').map((row) => row.id)))
+function creditCost(ids: string[]) {
+  // For securities the direct provider charges one more request for split history.
+  const splits = !remote.value && mode.value === 'PRICES' ? ids.filter((id) => securities.value.has(id)).length : 0
+  return cost.value * ids.length + splits
+}
+const estimate = computed(() => creditCost(order.value))
 const insufficient = computed(() => cost.value > 0 && cost.value > (quota.value?.callsRemaining ?? 0))
 const outcomes = computed(() => new Map(run.value?.outcomes.map((outcome) => [outcome.instrumentId, outcome])))
 const rowResults = computed(() => (run.value?.mode === mode.value ? outcomes.value : undefined))
@@ -101,6 +108,7 @@ watch(remote, (current, previous) => {
   }
   if (!['QUEUED', 'RUNNING'].includes(previous.state)) return
   if (current.state === 'SUCCEEDED' || current.state === 'FAILED') {
+    if (current.state === 'SUCCEEDED') void refreshBackend()
     toast.add({ title: catalogProgress(current), color: current.state === 'FAILED' ? 'error' : 'success' })
     full.value = current.state === 'FAILED' && current.full
   }
@@ -108,6 +116,7 @@ watch(remote, (current, previous) => {
 
 watch(run, (current, previous) => {
   if (previous?.state !== 'RUNNING' || !current || current.id !== previous.id || current.state === 'RUNNING') return
+  if (current.mode === 'PRICES') void refreshBackend()
   const counts = syncProgress(current)
   const failed = current.state === 'STOPPED' || counts.failed > 0
   toast.add({
@@ -210,7 +219,7 @@ function calls(n: number) {
 async function start(ids: string[], origin: 'row' | 'selection' | 'filtered') {
   if (busy.value || insufficient.value || !configured.value || !ids.length) return
   const hidden = ids.filter((id) => !scope.value.visibleIds.has(id)).length
-  const total = ids.length * cost.value
+  const total = creditCost(ids)
   const available = quota.value?.callsRemaining ?? 0
   if (hidden || total > available) {
     const parts = [`${ids.length} ${ids.length === 1 ? 'Instrument' : 'Instrumente'} abrufen?`]
@@ -296,7 +305,7 @@ onBeforeUnmount(() => {
           <div>
             <h2>Gesamter Katalog</h2>
             <p class="text-muted">
-              Stammdaten, Kurse, Wechselkurse und Berichte aus Market Data. Manuelle Werte bleiben erhalten.
+              Stammdaten, Kurse, Splits, Wechselkurse und Berichte aus Market Data. Manuelle Werte bleiben erhalten.
             </p>
           </div>
           <div class="catalog-action">
@@ -451,8 +460,7 @@ onBeforeUnmount(() => {
               Das Tageskontingent reicht für keinen weiteren Abruf dieser Art.
             </p>
             <p v-else-if="cost && quota && estimate > quota.callsRemaining" class="text-muted">
-              Das Kontingent reicht für höchstens {{ Math.floor(quota.callsRemaining / cost) }} von
-              {{ order.length }} Instrumenten. Der Abruf stoppt am Limit.
+              Das Kontingent reicht für einen Teil der Auswahl. Der Abruf stoppt am Limit.
             </p>
             <p v-else-if="mode === 'SEC_REPORTS'" class="text-muted">
               Stockify verwendet die bisherige SEC-CIK oder sucht beim US-Ticker nach der CIK.
@@ -477,7 +485,7 @@ onBeforeUnmount(() => {
               @click="start(visibleOrder, 'filtered')"
             >
               Nur {{ visibleSelected }} im Filter abrufen{{
-                cost ? ' · ' + calls(cost * visibleSelected) : ''
+                cost ? ' · ' + calls(creditCost(visibleOrder)) : ''
               }}</UButton
             >
             <UButton

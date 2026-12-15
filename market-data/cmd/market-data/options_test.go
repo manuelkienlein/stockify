@@ -27,6 +27,7 @@ func TestCommandSelection(t *testing.T) {
 		{[]string{"sync", "--symbol", "AAPL.US"}, jobs.Selection{Prices: true}, ""},
 		{[]string{"export"}, jobs.Selection{}, "market-data.zip"},
 		{[]string{"export", "--dataset", "prices"}, jobs.Selection{}, "prices.zip"},
+		{[]string{"export", "--format", "csv", "--dataset", "splits"}, jobs.Selection{}, "splits.csv"},
 		{[]string{"export", "--format", "csv", "--dataset", "fx"}, jobs.Selection{}, "fx-rates.csv"},
 	} {
 		o, err := parseArgs(test.args)

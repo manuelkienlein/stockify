@@ -3,8 +3,10 @@ package de.stockify.synchronization;
 import de.stockify.catalog.CatalogService.Profile;
 import de.stockify.catalog.FeedMapping;
 import de.stockify.catalog.FeedRepository;
+import de.stockify.marketdata.MarketEventsService.ActionInput;
 import de.stockify.marketdata.MarketModels.PriceInput;
 import de.stockify.marketdata.PriceRepository;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -33,6 +35,10 @@ class ProviderTest {
         var provider = new PriceProvider() {
             @Override public ProviderId source() { return ProviderId.EODHD; }
             @Override public boolean enabled() { return true; }
+            @Override public List<ActionInput> splits(String id, FeedMapping mapping, LocalDate through) {
+                assertEquals("TEST.US", mapping.symbol());
+                return List.of();
+            }
             @Override public List<PriceInput> prices(FeedMapping mapping, LocalDate from, LocalDate to) {
                 assertEquals(new FeedMapping("TEST.US", "USD", false), mapping);
                 assertEquals(to.minusDays(364), from);
@@ -53,8 +59,55 @@ class ProviderTest {
                 assertEquals(MarketSync.State.NO_DATA, run.state());
             }
         };
-        var sync = new MarketSync(null, prices, provider, null, null, status, MarketDataClientTest.direct());
+        var sync = new MarketSync(null, prices, provider, null, null, status, MarketDataClientTest.direct(), null);
         assertEquals(MarketSync.State.NO_DATA, sync.runPrices(instrument, false, null).state());
+    }
+
+    @Test
+    void directSyncFindsSplitsOutsideThePriceWindowWithoutTradesOrNewQuotes() {
+        var stock = new FeedRepository.MarketData("test", "Test", "TEST", null, STOCK, "TEST.US",
+                "USD", false, null, null, null, null, null, false, null);
+        var action = new ActionInput("test", LocalDate.of(2010, 5, 6), BigDecimal.TWO, BigDecimal.ONE, "EODHD");
+        var provider = new PriceProvider() {
+            int calls;
+            @Override public ProviderId source() { return ProviderId.EODHD; }
+            @Override public boolean enabled() { return true; }
+            @Override public List<PriceInput> prices(FeedMapping mapping, LocalDate from, LocalDate to) {
+                assertTrue(from.isAfter(action.exDate()));
+                calls++;
+                return List.of();
+            }
+            @Override public List<ActionInput> splits(String id, FeedMapping mapping, LocalDate through) {
+                assertEquals("test", id);
+                assertEquals("TEST.US", mapping.symbol());
+                assertEquals("EODHD.TEST.US", mapping.source());
+                return List.of(action);
+            }
+        };
+        var prices = new PriceRepository(null) {
+            @Override public LocalDate latestPriceDate(String id, String source, String currency, LocalDate through) {
+                return through.minusDays(1);
+            }
+        };
+        var status = new InstrumentSyncStatus(null) {
+            @Override UUID start(String id, MarketSync.Range range, Instant started) { return UUID.randomUUID(); }
+            @Override void finish(String id, UUID key, MarketSync.Run run) {}
+        };
+        var importer = new MarketDataImport(null, null, null, null) {
+            @Override int commitSplits(List<ActionInput> actions) {
+                assertEquals(List.of(action), actions);
+                return 1;
+            }
+        };
+        var sync = new MarketSync(null, prices, provider, null, null, status, MarketDataClientTest.direct(), importer);
+        var run = sync.runPrices(stock, false, null);
+        assertEquals(MarketSync.State.SUCCESS, run.state());
+        assertEquals(1, run.splitsUpserted());
+        assertEquals(0, run.pricesUpserted());
+        var resumed = sync.runPrices(stock, false, new MarketSync.Checkpoint(4, null));
+        assertEquals(1, provider.calls);
+        assertEquals(4, resumed.pricesUpserted());
+        assertEquals(1, resumed.splitsUpserted());
     }
 
     private record Reports(ProviderId source) implements ReportProvider {

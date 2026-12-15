@@ -11,7 +11,6 @@ import jakarta.inject.Inject;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.util.OptionalInt;
 import org.jboss.logging.Logger;
 
 import static de.stockify.marketdata.MarketModels.InstrumentKind;
@@ -27,6 +26,7 @@ public class MarketSync {
 
     private final PriceProvider provider;
     private final MarketDataClient remote;
+    private final MarketDataImport importer;
     private final InstrumentRepository market;
     private final FeedRepository feeds;
     private final PriceRepository prices;
@@ -35,7 +35,8 @@ public class MarketSync {
 
     @Inject
     MarketSync(FeedRepository feeds, PriceRepository prices, PriceProvider provider, InstrumentRepository market,
-               FundamentalsImport fundamentals, InstrumentSyncStatus status, MarketDataClient remote) {
+               FundamentalsImport fundamentals, InstrumentSyncStatus status, MarketDataClient remote, MarketDataImport importer) {
+        this.importer = importer;
         this.remote = remote;
         this.status = status;
         this.provider = provider;
@@ -66,14 +67,17 @@ public class MarketSync {
         if (!pricesEnabled()) throw ApiProblem.conflict("Für den Kursabruf fehlt der EODHD-API-Token.");
     }
 
-    Run runPrices(FeedRepository.MarketData instrument, boolean scheduled, Integer pricesCheckpoint) {
+    // A null split count means the price request succeeded but the split request is still due.
+    record Checkpoint(int prices, Integer splits) {}
+
+    Run runPrices(FeedRepository.MarketData instrument, boolean scheduled, Checkpoint checkpoint) {
         requirePrices();
         String id = instrument.id();
         var key = MarketDataClient.Key.forInstrument(instrument.kind(), instrument.isin(), instrument.symbol());
         if (remote.enabled() && !scheduled && instrument.providerSymbol() == null) {
             LocalDate today = LocalDate.now(ZoneOffset.UTC);
             return fetchAndSave(id, null, range(new Request(null, null, false), null, today),
-                    false, today, key, pricesCheckpoint);
+                    false, today, key, false, checkpoint);
         }
         var mapping = scheduled ? mapping(id)
                 : FeedMapping.of(instrument.providerSymbol(), instrument.providerCurrency(), false);
@@ -81,33 +85,44 @@ public class MarketSync {
             throw ApiProblem.conflict("Die Anbieterzuordnung wurde seit dem Start geändert.");
         }
         boolean reportsDue = mapping.fundamentals() && feeds.reportsDue(id, mapping.source());
-        return run(id, new Request(null, null, reportsDue), mapping, instrument.kind(), key, pricesCheckpoint);
+        return run(id, new Request(null, null, reportsDue), mapping, instrument.kind(), key, checkpoint);
     }
 
-    private Run run(String id, Request request, FeedMapping mapping, InstrumentKind kind, MarketDataClient.Key key, Integer pricesCheckpoint) {
+    private Run run(String id, Request request, FeedMapping mapping, InstrumentKind kind, MarketDataClient.Key key, Checkpoint checkpoint) {
         boolean includeFundamentals = request.includeFundamentals(mapping, kind);
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         // A local BTC/EUR quote says nothing about the coverage of BTC/USD in Market Data.
         boolean remoteCoin = remote.enabled() && key.assetCode() != null;
         LocalDate lastPrice = !remoteCoin && request.from() == null && request.to() == null
                 ? prices.latestPriceDate(id, mapping.source(), mapping.currency(), today) : null;
-        return fetchAndSave(id, mapping, range(request, lastPrice, today), includeFundamentals, today, key, pricesCheckpoint);
+        return fetchAndSave(id, mapping, range(request, lastPrice, today), includeFundamentals, today, key, kind != InstrumentKind.CRYPTO, checkpoint);
     }
 
     private Run fetchAndSave(String id, FeedMapping mapping, Range range, boolean includeFundamentals,
-                             LocalDate today, MarketDataClient.Key key, Integer pricesCheckpoint) {
+                             LocalDate today, MarketDataClient.Key key, boolean security, Checkpoint checkpoint) {
         Instant startedAt = Instant.now();
         var execution = status.start(id, range, startedAt);
-        int prices = pricesCheckpoint == null ? 0 : pricesCheckpoint;
-        boolean received = prices > 0;
+        int prices = checkpoint == null ? 0 : checkpoint.prices();
+        boolean splitsDue = checkpoint == null || checkpoint.splits() == null;
+        int splits = splitsDue ? 0 : checkpoint.splits();
+        boolean received = prices > 0 || splits > 0;
         int periods = 0;
         Failure failure = null;
         String stage = "PRICES";
         try {
-            if (pricesCheckpoint == null) {
+            if (checkpoint == null) {
                 var result = fetchPrices(id, key, mapping, range);
-                received = result.isPresent();
-                prices = result.orElse(0);
+                received = result.received();
+                prices = result.prices();
+                splits = result.splits();
+            }
+            if (security && !remote.enabled() && splitsDue) {
+                stage = "SPLITS";
+                var actions = provider.splits(id, mapping, today);
+                if (!actions.isEmpty()) {
+                    splits = importer.commitSplits(actions);
+                    received = true;
+                }
             }
             if (includeFundamentals) {
                 stage = "FUNDAMENTALS";
@@ -121,26 +136,27 @@ public class MarketSync {
             LOG.errorf(exception, "Could not store %s during market sync for instrument %s", stage, id);
             failure = new Failure(stage, "STORAGE_ERROR", "Could not store market data.");
         }
-        int upserted = prices + periods;
+        int upserted = prices + periods + splits;
         State state = failure == null
                 ? (received || periods > 0 ? State.SUCCESS : State.NO_DATA)
                 : (upserted == 0 ? State.FAILED : State.PARTIAL);
-        var result = new Run(state, range.from(), range.to(), startedAt, Instant.now(), prices, periods, failure);
+        var result = new Run(state, range.from(), range.to(), startedAt, Instant.now(), prices, periods, splits, failure);
         status.finish(id, execution, result);
         return result;
     }
 
-    // Empty means no quotes. A count of zero means the revisions were already present.
-    private OptionalInt fetchPrices(String id, MarketDataClient.Key key, FeedMapping mapping, Range range) {
+    record SeriesResult(boolean received, int prices, int splits) {}
+
+    private SeriesResult fetchPrices(String id, MarketDataClient.Key key, FeedMapping mapping, Range range) {
         if (remote.enabled()) {
             var data = MarketDataReader.prices(remote, key, mapping, range.from(), range.to());
-            if (data.isEmpty()) return OptionalInt.empty();
-            var quotes = data.get();
-            return OptionalInt.of(prices.importRevisions(id, quotes.batch(), quotes.revisions()).upserted());
+            var actions = MarketDataReader.splits(remote, key, id);
+            return importer.commitSeries(id, data, actions);
         }
         var rows = provider.prices(mapping, range.from(), range.to());
-        if (rows.isEmpty()) return OptionalInt.empty();
-        return OptionalInt.of(prices.upsertPrices(id, new PriceBatchInput(mapping.source(), mapping.currency(), rows)).upserted());
+        if (rows.isEmpty()) return new SeriesResult(false, 0, 0);
+        var result = prices.upsertPrices(id, new PriceBatchInput(mapping.source(), mapping.currency(), rows));
+        return new SeriesResult(true, result.upserted(), 0);
     }
 
     private FeedMapping mapping(String id) {
@@ -190,6 +206,7 @@ public class MarketSync {
             Instant finishedAt,
             int pricesUpserted,
             int fundamentalsUpserted,
+            int splitsUpserted,
             Failure failure) {}
 
     public record Status(String instrumentId, String symbol, String source, String quoteCurrency,

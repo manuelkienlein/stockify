@@ -37,14 +37,16 @@ public class PriceRepository {
         String sql = """
                 WITH filtered AS (
                     SELECT instrument_id, quote_date, source, currency, open_price, high_price, low_price, close_price,
-                           volume, recorded_at, feed_id
+                           volume, recorded_at, feed_id, adjusted_close
                     FROM %s
                     WHERE instrument_id = ? AND quote_date BETWEEN coalesce(?, '-infinity'::date) AND coalesce(?, 'infinity'::date)
                       AND source = coalesce(?, source) AND currency = coalesce(?, currency)
                 ), filtered_page AS (
                     SELECT * FROM filtered ORDER BY quote_date, source, currency, feed_id LIMIT ? OFFSET ?
                 )
-                SELECT filtered_page.*, totals.total
+                SELECT filtered_page.*, totals.total,
+                       split_adjusted_price(filtered_page.instrument_id, filtered_page.quote_date,
+                                            filtered_page.close_price) AS split_adjusted_close
                 FROM (SELECT count(*) AS total FROM filtered) totals LEFT JOIN filtered_page ON true
                 ORDER BY filtered_page.quote_date, filtered_page.source, filtered_page.currency, filtered_page.feed_id
                 """.formatted(preferred ? "preferred_instrument_price" : "instrument_price");
@@ -147,6 +149,7 @@ public class PriceRepository {
                 result.getString("source"), result.getString("currency"),
                 decimalText(result.getBigDecimal("open_price")), decimalText(result.getBigDecimal("high_price")),
                 decimalText(result.getBigDecimal("low_price")), decimalText(result.getBigDecimal("close_price")),
+                decimalText(result.getBigDecimal("split_adjusted_close")), decimalText(result.getBigDecimal("adjusted_close")),
                 decimalText(result.getBigDecimal("volume")), recordedAt == null ? null : recordedAt.toInstant()
         );
     }

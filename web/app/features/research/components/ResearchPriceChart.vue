@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { withBrokerSplits } from '~/features/research/utils/splits'
 import { longDate, percent, tone } from '~/shared/utils/format'
 import { formatPercentagePoints, relativeReturn, selectPeriod, type Period } from '~/features/research/utils/research'
 import { fetchMarketQuotes, type MarketQuotes } from '~/features/research/api/research-backend'
@@ -17,7 +18,7 @@ const props = defineProps<{
 }>()
 const period = defineModel<Period>('period', { required: true })
 const { asset, assetTransactions, marketQuotes, quoteCurrency } = toRefs(props)
-const { catalogAssets: assets, apiBase } = usePortfolio()
+const { catalogAssets: assets, apiBase, serverSummary } = usePortfolio()
 const marketInstrument = computed(() => asset.value.id)
 const allQuotes = computed(() => marketQuotes.value?.points ?? [])
 const quoteMoney = (value: number, decimals = 2) => money(value, decimals, quoteCurrency.value)
@@ -60,14 +61,20 @@ const comparisonOptions = computed(() =>
 const comparisonAsset = computed(() =>
   assets.value.find((item) => item.id === comparisonId.value && item.id !== marketInstrument.value),
 )
-const comparisonQuotes = shallowRef<MarketQuotes | null>(null)
+const comparisonData = shallowRef<MarketQuotes | null>(null)
+const comparisonQuotes = computed(() =>
+  withBrokerSplits(
+    comparisonData.value,
+    serverSummary.value?.assetResults.find((item) => item.instrumentId === comparisonAsset.value?.id)?.splits,
+  ),
+)
 const comparisonStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 
 watch(marketInstrument, () => {
   comparisonId.value = undefined
 })
 watch(comparisonAsset, async (instrument, _, onCleanup) => {
-  comparisonQuotes.value = null
+  comparisonData.value = null
   comparisonStatus.value = instrument ? 'loading' : 'idle'
   if (!instrument || import.meta.server) return
 
@@ -83,7 +90,7 @@ watch(comparisonAsset, async (instrument, _, onCleanup) => {
       instrument.priceCurrency || baseCurrency.value,
     )
     if (controller.signal.aborted) return
-    comparisonQuotes.value = result
+    comparisonData.value = result
     comparisonStatus.value = 'ready'
   } catch {
     if (!controller.signal.aborted) comparisonStatus.value = 'error'
@@ -102,6 +109,11 @@ const displayedQuotes = computed(() => {
 })
 const comparisonByDate = computed(() => new Map(comparisonQuotes.value?.points.map((point) => [point.date, point])))
 const tableOpen = ref(false)
+const splitAdjusted = computed(() =>
+  [displayedQuotes.value, ...(comparisonVisible.value ? [comparisonQuotes.value?.points ?? []] : [])].some((series) =>
+    series.some((point) => (point.splitFactor ?? 1) !== 1),
+  ),
+)
 const canShowCandles = computed(() => quotes.value.some((quote) => quote.hasOhlc))
 const canShowVolume = computed(() => displayedQuotes.value.some((quote) => quote.hasVolume))
 const canShowHoldings = computed(() =>
@@ -237,6 +249,12 @@ const chartOptions = computed(() =>
         <p v-if="latestMarketQuote">
           {{ longDate(latestMarketQuote.date) }}<template v-if="quoteTime"> · {{ quoteTime }} Uhr</template> ·
           {{ latestMarketQuote.source === 'MANUAL' ? 'Manuell' : latestMarketQuote.source }}
+          <span
+            v-if="splitAdjusted"
+            title="Kurse, Bestände und Handelsmarkierungen berücksichtigen Splits. Dividenden sind nicht eingerechnet."
+          >
+            · Splitbereinigt</span
+          >
         </p>
         <p v-else-if="asset.priceDate">{{ longDate(asset.priceDate) }}</p>
       </div>

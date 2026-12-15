@@ -19,7 +19,7 @@ func TestConfiguration(t *testing.T) {
 		"scheduler: {timezone: bad/zone}",
 		"sync: {prices: {cron: '* *'}}",
 		"sync: {prices: {concurrency: 0}}",
-		"archive: {enabled: true, storage: s3}",
+		"archive: {enabled: false}",
 		"sync: {fx: {currencies: [USD]}}", "instruments: []",
 	} {
 		if _, err := decode(strings.NewReader(bad)); err == nil {

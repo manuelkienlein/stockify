@@ -3,6 +3,7 @@ package de.stockify.synchronization;
 import com.fasterxml.jackson.databind.JsonNode;
 import de.stockify.catalog.CatalogService.Profile;
 import de.stockify.catalog.FeedMapping;
+import de.stockify.marketdata.MarketEventsService.ActionInput;
 import de.stockify.marketdata.MarketValidation;
 import de.stockify.marketdata.SecIdentifier;
 import de.stockify.shared.ApiProblem;
@@ -11,6 +12,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -70,6 +72,30 @@ final class MarketDataReader {
             MarketValidation.priceBatch(batch);
             return Optional.of(new Quotes(batch, Map.copyOf(revisions)));
         } catch (ApiProblem | java.time.DateTimeException | IllegalArgumentException e) {
+            throw MarketDataClient.invalid();
+        }
+    }
+
+    // Fetch the complete, small event list even for a short price window.
+    // Older splits may have been published after the last price update.
+    static List<ActionInput> splits(MarketDataClient client, MarketDataClient.Key key, String id) {
+        if (key.assetCode() != null) return List.of();
+        var actions = new ArrayList<ActionInput>();
+        var dates = new HashSet<LocalDate>();
+        try {
+            client.rows("splits", key, "", row -> {
+                String source = row.path("source").asText();
+                var date = LocalDate.parse(row.path("exDate").asText());
+                var newer = row.path("newUnits");
+                var older = row.path("oldUnits");
+                if (!(source.equals("EODHD") || source.equals("MANUAL")) || !dates.add(date) || date.getYear() < 1900 || date.getYear() > 2100
+                        || !newer.isIntegralNumber() || !newer.canConvertToInt() || newer.intValue() <= 0
+                        || !older.isIntegralNumber() || !older.canConvertToInt() || older.intValue() <= 0
+                        || newer.intValue() == older.intValue()) throw MarketDataClient.invalid();
+                actions.add(new ActionInput(id, date, newer.decimalValue(), older.decimalValue(), source));
+            });
+            return List.copyOf(actions);
+        } catch (java.time.DateTimeException e) {
             throw MarketDataClient.invalid();
         }
     }

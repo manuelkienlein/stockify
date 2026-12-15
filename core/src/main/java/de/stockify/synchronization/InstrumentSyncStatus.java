@@ -30,7 +30,7 @@ class InstrumentSyncStatus {
                 VALUES (?, ?, 'RUNNING', ?, ?, ?)
                 ON CONFLICT (instrument_id) DO UPDATE SET execution_id = excluded.execution_id, state = 'RUNNING',
                     from_date = excluded.from_date, to_date = excluded.to_date, started_at = excluded.started_at,
-                    finished_at = NULL, prices_upserted = 0, fundamentals_upserted = 0,
+                    finished_at = NULL, prices_upserted = 0, fundamentals_upserted = 0, splits_upserted = 0,
                     failure_stage = NULL, failure_code = NULL, failure_message = NULL
                 WHERE instrument_sync_status.state <> 'RUNNING'
                    OR instrument_sync_status.started_at < now() - interval '2 minutes'
@@ -47,9 +47,9 @@ class InstrumentSyncStatus {
         try (var connection = db.getConnection()) {
             Jdbc.update(connection, """
                 UPDATE instrument_sync_status SET state = ?, finished_at = ?, prices_upserted = ?, fundamentals_upserted = ?,
-                    failure_stage = ?, failure_code = ?, failure_message = ?
+                    splits_upserted = ?, failure_stage = ?, failure_code = ?, failure_message = ?
                 WHERE instrument_id = ? AND execution_id = ? AND state = 'RUNNING'
-                """, run.state().name(), Timestamp.from(run.finishedAt()), run.pricesUpserted(), run.fundamentalsUpserted(),
+                """, run.state().name(), Timestamp.from(run.finishedAt()), run.pricesUpserted(), run.fundamentalsUpserted(), run.splitsUpserted(),
                 error == null ? null : error.dataset(), error == null ? null : error.code(),
                 error == null ? null : error.message(), id, execution);
         } catch (SQLException e) {
@@ -65,7 +65,7 @@ class InstrumentSyncStatus {
             return new Run(State.valueOf(row.getString("state")), row.getObject("from_date", LocalDate.class),
                 row.getObject("to_date", LocalDate.class), row.getTimestamp("started_at").toInstant(),
                 finished == null ? null : finished.toInstant(), row.getInt("prices_upserted"),
-                row.getInt("fundamentals_upserted"), failure);
+                row.getInt("fundamentals_upserted"), row.getInt("splits_upserted"), failure);
         }, id);
         return results.isEmpty() ? null : results.getFirst();
     }

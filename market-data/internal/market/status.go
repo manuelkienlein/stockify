@@ -34,16 +34,15 @@ type Quota struct {
 }
 
 type SyncStatus struct {
-	Cancelled       int64      `json:"cancelled"`
-	Partial         int64      `json:"partial"`
-	ArchiveFailures int64      `json:"archiveFailures"`
-	Duration        float64    `json:"lastDurationSeconds"`
-	Scope           string     `json:"scope"`
-	Queued          int64      `json:"queued"`
-	Running         int64      `json:"running"`
-	Succeeded       int64      `json:"succeeded"`
-	Failed          int64      `json:"failed"`
-	Deferred        int64      `json:"deferred"`
-	LastSuccess     *time.Time `json:"lastSuccess,omitempty"`
-	LastFailure     *time.Time `json:"lastFailure,omitempty"`
+	Cancelled   int64      `json:"cancelled"`
+	Partial     int64      `json:"partial"`
+	Duration    float64    `json:"lastDurationSeconds"`
+	Scope       string     `json:"scope"`
+	Queued      int64      `json:"queued"`
+	Running     int64      `json:"running"`
+	Succeeded   int64      `json:"succeeded"`
+	Failed      int64      `json:"failed"`
+	Deferred    int64      `json:"deferred"`
+	LastSuccess *time.Time `json:"lastSuccess,omitempty"`
+	LastFailure *time.Time `json:"lastFailure,omitempty"`
 }

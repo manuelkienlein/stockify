@@ -37,7 +37,7 @@ Unter **Einstellungen → Admin → Benutzer** können Admins Konten anlegen, E-
 
 Quarkus liefert Depotwerte, Positionen, FIFO-Ergebnisse und Kauflose aus PostgreSQL. Fehlende Anfangsbestände werden bei der Bewertung und im Steuerbereich kenntlich gemacht. Research zeigt gespeicherte Kursreihen in ihrer Währung sowie historische Unternehmenskennzahlen. Die Depotbewertung verwendet direkte oder umgerechnete Kurse in der Depotwährung und weist Quelle und Stichtag je Position aus.
 
-In Research und der Watchlist vergleicht **Zum Vorkurs** den angezeigten Schlusskurs mit dem vorherigen verfügbaren Schlusskurs derselben Währung. Das Kursdatum steht direkt unter dem Preis. Ein Strich bedeutet, dass der Vergleichskurs fehlt oder ein Aktiensplit zwischen den Kursdaten liegt.
+In Research und der Watchlist vergleicht **Zum Vorkurs** den angezeigten Schlusskurs mit dem vorherigen verfügbaren Schlusskurs derselben Währung. Das Kursdatum steht direkt unter dem Preis. Stockify rechnet beide Kurse auf dieselbe Stückelung um. Ein Strich bedeutet, dass der Vergleichskurs fehlt.
 
 Unter **Jahresberichte** öffnet ein Klick auf die Jahreszahl den Bericht auf einer eigenen Seite. Den Link (z. B. `/analytics/annual-reports/2025`) kannst du als Lesezeichen speichern. Im Bericht kannst du das Jahr wechseln, den Bericht drucken oder über **Zum Jahresvergleich** zurückkehren.
 
@@ -53,9 +53,13 @@ Quarkus ordnet Käufe und Verkäufe nach FIFO zu. Handelsgebühren sind in Ansch
 
 ## Aktiensplits und Reverse Splits
 
-Unter **Einstellungen → Admin → Splits & Wechselkurse** erfasst ein Admin das Wertpapier, den Ex-Tag und das Verhältnis. Bei zwei neuen Anteilen für einen bisherigen verdoppelt sich die Stückzahl. Bei einem neuen Anteil für zwei bisherige halbiert sie sich.
+Stockify berücksichtigt bekannte Splits ab dem Ex-Tag automatisch. Bei einem Split von 2 für 1 werden aus 10 Aktien zu 100 € rechnerisch 20 Aktien zu 50 €. Depotwert und gesamte Anschaffungskosten bleiben durch den Split unverändert. Research zeigt frühere Kurse und Bestände in heutigen Stückzahlen. Die Transaktionsliste und der CSV-Export behalten die tatsächlich gebuchten Beträge und Stückzahlen.
 
-Unter **Transaktionen** siehst du den Bestand vor und nach dem Split. Prüfe den Vorschlag und wähle **Split buchen**. Die Buchung gilt zu Tagesbeginn und erhält die gesamten Anschaffungskosten. Wenn dein Broker den Split bereits für diesen Tag gemeldet hat, entfällt der Vorschlag. Bei unklaren Beständen oder Bruchstücken verwende den tatsächlichen Brokerimport. Muss eine ältere Buchung korrigiert werden, storniere zuerst die betroffenen Katalogsplits vom jüngsten zum ältesten. Buche sie danach in zeitlicher Reihenfolge neu.
+- **Ohne Market Data** lädt Core beim Kursabruf für Wertpapiere auch die verfügbare Split-Historie von EODHD. Eine Aktie muss dafür in keinem Depot liegen. Für regelmäßige Aktualisierungen aktiviere den Zeitplan für das Wertpapier.
+- **Mit Market Data** übernehmen der Katalogabgleich und der Einzelabruf die dort gespeicherten Splits. Das umfasst auch in Market Data manuell eingetragene Ereignisse.
+- **Mit Trade-Republic-CSV** gilt die gebuchte Stückzahländerung im jeweiligen Depot. Bei gleichem Wertpapier und Ex-Tag ersetzt sie die automatische Berechnung, auch wenn sie erst später eintrifft. Ist der Split nur im Brokerexport enthalten, verwendet Research das aus dem Depotbestand ermittelte Verhältnis nur für dieses Depot.
+
+Unter **Transaktionen** siehst du die automatisch berücksichtigten Splits. Bei fehlendem Vorbestand oder nicht exakt darstellbaren Bruchstücken prüfe den Hinweis und importiere die tatsächliche Stückzahländerung des Brokers. Weicht das Buchungsdatum vom Ex-Tag ab, prüfe beide Daten vor dem Import. Unter **Einstellungen → Admin → Splits & Wechselkurse** kannst du fehlende Katalogsplits ergänzen.
 
 ## Depots und Währungen
 
@@ -95,7 +99,7 @@ Unter **Einstellungen → Admin → Datenabrufe** siehst du die zuletzt gespeich
 
 Bei [angebundener Market-Data-API](installation.md#core-mit-market-data-verbinden) beziehen alle folgenden Aktionen ausschließlich bereits gespeicherte Anbieterdaten. Wenn Werte fehlen, kannst du neue Anbieterabfragen [in Market Data](../market-data/README.md#synchronisierungen-starten-und-prüfen) starten.
 
-- **Mit Market Data synchronisieren** übernimmt Stammdaten, Kurse, Wechselkurse und Berichte des gesamten Katalogs. Der erste Lauf liest die volle Historie ein. Später kannst du **Gesamte Historie erneut einlesen** wählen, um auch ältere Lücken zu schließen. Andernfalls übernimmt Core die Änderungen seit dem letzten erfolgreichen Abgleich. Manuelle Korrekturen bleiben erhalten. Die Seite zeigt den Fortschritt und den nächsten [geplanten Abgleich](configuration.md#zeitpläne-in-core) in deiner lokalen Zeitzone.
+- **Mit Market Data synchronisieren** übernimmt Stammdaten, Kurse, Splits, Wechselkurse und Berichte des gesamten Katalogs. Der erste Lauf liest die volle Historie ein. Später kannst du **Gesamte Historie erneut einlesen** wählen, um auch ältere Lücken zu schließen. Andernfalls übernimmt Core die Änderungen seit dem letzten erfolgreichen Abgleich. Manuelle Korrekturen bleiben erhalten. Die Seite zeigt den Fortschritt und den nächsten [geplanten Abgleich](configuration.md#zeitpläne-in-core) in deiner lokalen Zeitzone.
 - **Abrufen** in einer Zeile übernimmt ausschließlich die ausgewählte Datenart für dieses Instrument. Andere gesetzte Häkchen spielen dabei keine Rolle. Bei Wertpapieren ohne lokale EODHD-Zuordnung muss die ISIN im Abrufzeitraum eine eindeutige Kursreihe liefern. Bei Coins sucht Stockify nach dem Kürzel. Ist etwa nur BTC in USD verfügbar, ergänzt der Abruf die USD-Reihe und behält bisherige EUR-Kurse und die bevorzugte Notierung bei. Bei mehreren möglichen Reihen hilft der Katalogabgleich.
 - **Auswahl abrufen** verarbeitet die markierten Instrumente. Liegen einzelne davon außerhalb des Filters, kannst du nur die sichtbare Auswahl abrufen. Der Fortschrittsbalken zählt die bearbeiteten Instrumente.
 
@@ -147,7 +151,7 @@ Die ISIN im Beispiel ist fiktiv. Ohne ISIN kannst du die Spalte `symbol` verwend
 
 1. Wähle **Marktdaten importieren** und lade eine CSV oder ein ZIP hoch. Stockify erkennt einzelne CSVs anhand ihrer Spalten.
 2. **Datei prüfen** zeigt je Datenart neue, aktualisierte und übersprungene Zeilen. Zu den Aktualisierungen gehören ergänzte Stammdaten und neuere Versionen bereits importierter EODHD- oder EZB-Kurse. Manuelle Kurse und frühere Importe ohne Versionsangabe bleiben erhalten.
-3. Bestätige den Import in der Vorschau. Die Schaltfläche zeigt die Anzahl der neuen und aktualisierten Zeilen. Bei unbekannten Instrumenten, mehrdeutigen Symbolen oder widersprüchlichen Splitverhältnissen wird die gesamte Lieferung zurückgewiesen. Splits lösen keine Depotbuchung aus.
+3. Bestätige den Import in der Vorschau. Die Schaltfläche zeigt die Anzahl der neuen und aktualisierten Zeilen. Bei unbekannten Instrumenten, mehrdeutigen Symbolen oder widersprüchlichen Splitverhältnissen wird die gesamte Lieferung zurückgewiesen. Splits wirken automatisch auf Depotberechnungen und erzeugen keine zusätzliche Journalbuchung.
 
 ### Kurse und Unternehmensdaten weitergeben
 

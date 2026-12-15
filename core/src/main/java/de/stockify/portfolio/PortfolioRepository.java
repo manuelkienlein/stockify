@@ -24,13 +24,9 @@ import static de.stockify.portfolio.PortfolioViews.Valuation;
 @ApplicationScoped
 class PortfolioRepository {
     private static final String ENTRIES = """
-            SELECT l.id, l.sequence, l.booking_date, l.booked_at, l.type, l.amount, l.fee,
-                   l.quantity, l.unit_price, l.source, l.corporate_action_id IS NOT NULL AS opening_split,
-                   i.id AS instrument_id, i.symbol, i.name, i.kind
-              FROM ledger_entry l
-              LEFT JOIN instrument i ON i.id = l.instrument_id
-             WHERE l.portfolio_id = ? AND l.booking_date <= ? AND l.voided_at IS NULL
-             ORDER BY l.booking_date, l.corporate_action_id IS NULL, l.booked_at NULLS LAST, l.sequence
+            SELECT e.*, i.symbol, i.name, i.kind
+            FROM portfolio_events(?,?) e LEFT JOIN instrument i ON i.id=e.instrument_id
+            ORDER BY e.booking_date, e.opening_split DESC, e.booked_at NULLS LAST, e.sequence
             """;
 
     private static final String PRICES = "SELECT * FROM portfolio_prices(?,?,?)";

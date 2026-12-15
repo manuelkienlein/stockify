@@ -26,6 +26,7 @@ type schema struct{ required, optional string }
 
 var formats = map[string]schema{
 	"organizations": {"organization_name", "sec_cik country_code industry_name description website"},
+	"splits":        {"isin ex_date new_units old_units", "source"},
 	"prices":        {"quote_date currency close_price", "isin asset_code venue listing_symbol symbol open_price high_price low_price adjusted_close volume source"},
 	"fx_rates":      {"base_currency quote_currency rate_date rate", "source"},
 	"reports":       {"isin fiscal_year fiscal_period period_end currency", "period_start published_on source revenue operating_income net_income total_assets free_cash_flow eps"},
@@ -54,7 +55,7 @@ func Read(dataset string, src io.Reader) (market.Import, error) {
 	}
 	spec, ok := formats[dataset]
 	if !ok {
-		return b, errors.New("expected instruments, organizations, currencies, prices, fx_rates or reports")
+		return b, errors.New("expected instruments, organizations, currencies, prices, splits, fx_rates or reports")
 	}
 	r := csv.NewReader(in)
 	header, err := r.Read()
@@ -123,6 +124,14 @@ func (r record) add(b *market.Import) (string, error) {
 		}
 		b.Organizations = append(b.Organizations, o)
 		return o.Name, nil
+	}
+	if b.Dataset == "splits" {
+		split, err := market.NewSplit(r["isin"], r["ex_date"], r["new_units"], r["old_units"], "MANUAL")
+		if err != nil {
+			return "", err
+		}
+		b.Splits = append(b.Splits, split)
+		return split.ISIN + "/" + split.ExDate, nil
 	}
 	code := r["currency"]
 	if b.Dataset == "fx_rates" {

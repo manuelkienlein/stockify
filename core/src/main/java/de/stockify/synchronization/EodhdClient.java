@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import de.stockify.catalog.CatalogService.Profile;
 import de.stockify.catalog.FeedMapping;
+import de.stockify.marketdata.MarketEventsService.ActionInput;
 import de.stockify.marketdata.MarketValidation;
 import de.stockify.shared.ApiProblem;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -77,6 +78,35 @@ class EodhdClient implements PriceProvider, ReportProvider {
         JsonNode data = request("/api/eod/" + mapping.symbol(),
                 "&period=d&order=a&from=" + from + "&to=" + to, EodhdQuota.PRICES_COST);
         return parsePrices(data, mapping.source(), mapping.currency(), from, to);
+    }
+
+    @Override
+    public List<ActionInput> splits(String id, FeedMapping mapping, LocalDate through) {
+        // A late split affects older prices even when the price request only covers recent days.
+        return parseSplits(request("/api/splits/" + mapping.symbol(), "&to=" + through, EodhdQuota.SPLITS_COST), id, through);
+    }
+
+    static List<ActionInput> parseSplits(JsonNode data, String id, LocalDate through) {
+        if (data == null || !data.isArray() || data.size() > 10000) throw invalidData();
+        var dates = new HashSet<LocalDate>();
+        var actions = new ArrayList<ActionInput>();
+        for (var row : data) {
+            var day = date(row.path("date").asText());
+            var ratio = row.path("split").asText();
+            if (day.getYear() < 1900 || day.getYear() > 2100 || day.isAfter(through) || !dates.add(day)
+                    || !ratio.matches("[0-9]{1,20}([.][0-9]{1,18})?/[0-9]{1,20}([.][0-9]{1,18})?")) throw invalidData();
+            var parts = ratio.split("/");
+            // Match Market Data's exact reduction, e.g. 1.5 / 1 becomes 3 / 2.
+            var newer = new BigDecimal(parts[0]).setScale(18).unscaledValue();
+            var older = new BigDecimal(parts[1]).setScale(18).unscaledValue();
+            if (newer.signum() == 0 || older.signum() == 0 || newer.equals(older)) throw invalidData();
+            var gcd = newer.gcd(older);
+            newer = newer.divide(gcd);
+            older = older.divide(gcd);
+            if (newer.bitLength() > 31 || older.bitLength() > 31) throw invalidData();
+            actions.add(new ActionInput(id, day, new BigDecimal(newer), new BigDecimal(older), "EODHD"));
+        }
+        return actions;
     }
 
     @Override

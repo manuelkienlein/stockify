@@ -3252,7 +3252,8 @@
           "soldProceeds": {"$ref": "#/components/schemas/Decimal"},
           "totalProfit": {"anyOf": [{"$ref": "#/components/schemas/Decimal"}, {"type": "null"}]},
           "basisComplete": {"type": "boolean"},
-          "openLots": {"type": "array", "items": {"$ref": "#/components/schemas/OpenLot"}}
+          "openLots": {"type": "array", "items": {"$ref": "#/components/schemas/OpenLot"}},
+          "splits": {"type": "array", "items": {"$ref": "#/components/schemas/SplitAdjustment"}}
         },
         "required": [
           "instrumentId",
@@ -3269,7 +3270,8 @@
           "soldProceeds",
           "totalProfit",
           "basisComplete",
-          "openLots"
+          "openLots",
+          "splits"
         ]
       },
       "BatchRequest": {
@@ -3838,7 +3840,7 @@
           "quoteCurrency": {"type": ["string", "null"]},
           "quoteSource": {"type": ["string", "null"]},
           "dailyChangePct": {
-            "description": "Percent change from the previous available close in the same currency. Null if unavailable or a split intervened.",
+            "description": "Split-adjusted percent change from the previous available close in the same currency. Null if unavailable.",
             "anyOf": [{"$ref": "#/components/schemas/Decimal"}, {"type": "null"}]
           }
         },
@@ -4173,11 +4175,13 @@
           "open": {"type": ["string", "null"]},
           "high": {"type": ["string", "null"]},
           "low": {"type": ["string", "null"]},
-          "close": {"type": "string"},
+          "close": {"type": "string", "description": "Unadjusted close as traded."},
+          "splitAdjustedClose": {"type": "string", "description": "Close adjusted for subsequent splits effective through today, excluding dividends."},
+          "adjustedClose": {"type": ["string", "null"], "description": "Provider-adjusted close, including dividends for EODHD."},
           "volume": {"type": ["string", "null"]},
           "recordedAt": {"anyOf": [{"$ref": "#/components/schemas/Instant"}, {"type": "null"}]}
         },
-        "required": ["instrumentId", "date", "source", "currency", "open", "high", "low", "close", "volume", "recordedAt"]
+        "required": ["instrumentId", "date", "source", "currency", "open", "high", "low", "close", "splitAdjustedClose", "adjustedClose", "volume", "recordedAt"]
       },
       "PriceBatchInput": {
         "type": "object",
@@ -4355,10 +4359,11 @@
           "startedAt": {"$ref": "#/components/schemas/Instant"},
           "finishedAt": {"anyOf": [{"$ref": "#/components/schemas/Instant"}, {"type": "null"}]},
           "pricesUpserted": {"type": "integer", "format": "int32"},
+          "splitsUpserted": {"type": "integer", "format": "int32"},
           "fundamentalsUpserted": {"type": "integer", "format": "int32"},
           "failure": {"anyOf": [{"$ref": "#/components/schemas/Failure"}, {"type": "null"}]}
         },
-        "required": ["state", "from", "to", "startedAt", "finishedAt", "pricesUpserted", "fundamentalsUpserted", "failure"]
+        "required": ["state", "from", "to", "startedAt", "finishedAt", "pricesUpserted", "fundamentalsUpserted", "splitsUpserted", "failure"]
       },
       "Sector": {
         "type": "object",
@@ -4414,6 +4419,17 @@
         ]
       },
       "Source": {"type": "string", "enum": ["MANUAL", "TRADE_REPUBLIC", "CSV"]},
+      "SplitAdjustment": {
+        "type": "object",
+        "properties": {
+          "date": {"$ref": "#/components/schemas/LocalDate"},
+          "beforeUnits": {"$ref": "#/components/schemas/Decimal"},
+          "afterUnits": {"$ref": "#/components/schemas/Decimal"},
+          "inCatalog": {"type": "boolean"},
+          "transactionId": {"anyOf": [{"$ref": "#/components/schemas/UUID"}, {"type": "null"}]}
+        },
+        "required": ["date", "beforeUnits", "afterUnits", "inCatalog", "transactionId"]
+      },
       "Split": {
         "type": "object",
         "properties": {

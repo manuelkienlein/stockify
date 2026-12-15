@@ -11,6 +11,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 @ApplicationScoped
 class EodhdQuota {
+    static final int SPLITS_COST = 1;
     static final int PRICES_COST = 1;
     static final int FUNDAMENTALS_COST = 10;
     private static final String PROVIDER = "EODHD";

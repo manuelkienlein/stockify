@@ -24,7 +24,7 @@ Unter **Transaktionen → CSV importieren** kannst du den Brokerexport prüfen u
 
 Die [Konfiguration](docs/configuration.md) zeigt, welche Datei für welchen Dienst gilt. Für den gemeinsamen Stack genügt die `.env` im Hauptverzeichnis. Auch das optionale Profil liest seine Zugänge dort. Die Datei `market-data/.env` gilt ausschließlich für den eigenständigen Start aus diesem Unterordner.
 
-Für [Zeitpläne, Limits und Archiv](docs/configuration.md#einstellungen-in-market-data-überschreiben) haben gesetzte Umgebungsvariablen in Market Data Vorrang vor der YAML-Datei. Mit `python3 scripts/check-config.py` kannst du die [aktiven Einstellungen prüfen](docs/configuration.md#prüfen-und-übernehmen), ohne Container zu starten oder Schlüssel anzuzeigen.
+Für [Zeitpläne und Limits](docs/configuration.md#einstellungen-in-market-data-überschreiben) haben gesetzte Umgebungsvariablen in Market Data Vorrang vor der YAML-Datei. Mit `python3 scripts/check-config.py` kannst du die [aktiven Einstellungen prüfen](docs/configuration.md#prüfen-und-übernehmen), ohne Container zu starten oder Schlüssel anzuzeigen.
 
 ## Orientierung
 

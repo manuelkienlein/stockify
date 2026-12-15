@@ -21,6 +21,29 @@ class EodhdClientTest {
     private static final LocalDate NOW = LocalDate.of(2026, 12, 9);
 
     @Test
+    void splitHistoryIncludesOlderReverseAndFractionalSplitsAndRejectsBadDatesAndRatios() throws IOException {
+        var entries = EodhdClient.parseSplits(json("""
+                [{"date":"2014-04-14","split":"1.000000/10.000000"},
+                 {"date":"2026-12-09","split":"1.500000/1.000000"}]
+                """), "test", NOW);
+        assertEquals(2, entries.size());
+        assertEquals("test", entries.getFirst().instrumentId());
+        assertEquals("EODHD", entries.getFirst().source());
+        assertEquals(BigDecimal.ONE, entries.getFirst().newUnits());
+        assertEquals(BigDecimal.TEN, entries.getFirst().oldUnits());
+        assertEquals(BigDecimal.valueOf(3), entries.getLast().newUnits());
+        assertEquals(BigDecimal.TWO, entries.getLast().oldUnits());
+        var row = """
+                {"date":"2026-12-09","split":"2/1"}
+                """;
+        for (String invalid : new String[]{row + "," + row, row.replace("09", "10"), row.replace("2/1", "1/0"),
+                row.replace("2/1", "1/1"), row.replace("2/1", "0.01/2147483648"), row.replace("2/1", "2e9/1"),
+                row.replace("2/1", "1:2"), row.replace("2/1", "1/2/3")}) {
+            assertThrows(ProviderError.class, () -> EodhdClient.parseSplits(json("[" + invalid + "]"), "test", NOW));
+        }
+    }
+
+    @Test
     void priceImportUsesExactAsTradedQuotes() throws IOException {
         var quotes = EodhdClient.parsePrices(json("""
                 [{"date":"2026-12-08","open":123.123456789012345678,"high":125.1,

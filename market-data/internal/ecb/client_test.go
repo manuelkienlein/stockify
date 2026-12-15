@@ -49,8 +49,8 @@ func TestECBRequest(t *testing.T) {
 			}
 			return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(header + usd))}, nil
 		})
-		rows, raw, err := c.Rates(t.Context(), []string{"USD", "GBP"}, day, day)
-		if (code == 503) != (err != nil) || code == 200 && (len(rows) != 1 || string(raw) != header+usd) || code == 204 && len(rows) != 0 {
+		rows, err := c.Rates(t.Context(), []string{"USD", "GBP"}, day, day)
+		if (code == 503) != (err != nil) || code == 200 && (len(rows) != 1 || rows[0].Rate != "1.25") || code == 204 && len(rows) != 0 {
 			t.Fatal(code, rows, err)
 		}
 	}

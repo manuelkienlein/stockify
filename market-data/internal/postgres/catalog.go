@@ -96,44 +96,37 @@ func (s *Store) SaveInstrument(ctx context.Context, id int64, i market.Instrumen
 	return id, err
 }
 
-func (s *Store) SaveListing(ctx context.Context, id int64, l market.ListingInput) (int64, error) {
+// A listing consists entirely of its identity. Moving it would relabel past prices.
+func (s *Store) CreateListing(ctx context.Context, l market.ListingInput) (int64, error) {
+	var id int64
 	err := s.edit(ctx, func(tx *sql.Tx) error {
-		if id == 0 {
-			if err := tx.QueryRowContext(ctx, `INSERT INTO listing(instrument_id,symbol,exchange_mic,currency)
-                VALUES($1,$2,$3,$4) RETURNING id`, l.InstrumentID, l.Symbol, l.Exchange, l.Currency).Scan(&id); err != nil {
-				return err
-			}
-		} else {
-			var same bool
-			if err := tx.QueryRowContext(ctx, `SELECT (instrument_id,symbol,exchange_mic,currency)=($2,$3,$4,$5)
-                FROM listing WHERE id=$1`, id, l.InstrumentID, l.Symbol, l.Exchange, l.Currency).Scan(&same); err != nil {
-				return err
-			}
-			if !same {
-				return fmt.Errorf("%w: create a new listing for a different instrument, symbol, exchange or currency", market.ErrConflict)
-			}
-		}
-		return nil
+		return tx.QueryRowContext(ctx, `INSERT INTO listing(instrument_id,symbol,exchange_mic,currency)
+            VALUES($1,$2,$3,$4) RETURNING id`, l.InstrumentID, l.Symbol, l.Exchange, l.Currency).Scan(&id)
 	}, "prices", "sec", "eodhd")
 	return id, err
 }
 
-func (s *Store) SavePriceSource(ctx context.Context, listingID int64, provider string, source market.SourceInput) error {
-	return s.edit(ctx, func(tx *sql.Tx) error {
+// Check existence under the same scope lock as the write for accurate PUT responses.
+func (s *Store) SavePriceSource(ctx context.Context, listingID int64, provider string, source market.SourceInput) (bool, error) {
+	var created bool
+	err := s.edit(ctx, func(tx *sql.Tx) error {
 		var asset, currency string
-		if err := tx.QueryRowContext(ctx, `SELECT coalesce(i.asset_code,''),l.currency FROM listing l
-            JOIN instrument i ON i.id=l.instrument_id WHERE l.id=$1`, listingID).Scan(&asset, &currency); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT coalesce(i.asset_code,''),l.currency,
+            NOT EXISTS (SELECT FROM price_feed WHERE provider=upper($2) AND provider_symbol=$3)
+            FROM listing l JOIN instrument i ON i.id=l.instrument_id WHERE l.id=$1`,
+			listingID, provider, source.ProviderSymbol).Scan(&asset, &currency, &created); err != nil {
 			return err
 		}
 		if !source.ValidPrice(provider, asset, currency) {
 			return market.ErrInvalid
 		}
-		return s.setPriceSource(ctx, tx, listingID, provider, source)
+		return s.setPriceSource(ctx, tx, listingID, provider, source, created)
 	}, "prices", "sec", "eodhd")
+	return created && err == nil, err
 }
 
 // A new symbol starts a separate series. Never move a historical feed.
-func (s *Store) setPriceSource(ctx context.Context, tx *sql.Tx, id int64, provider string, source market.SourceInput) error {
+func (s *Store) setPriceSource(ctx context.Context, tx *sql.Tx, id int64, provider string, source market.SourceInput, created bool) error {
 	// A new feed inherits the configured interval. Omitted values on an
 	// existing feed must not re-enable it or reset its schedule on a retry.
 	var enabled *bool
@@ -145,11 +138,10 @@ func (s *Store) setPriceSource(ctx context.Context, tx *sql.Tx, id int64, provid
 		interval = s.DefaultInterval
 	}
 	// Replaying a disabled historical mapping must not switch off the current one.
-	if interval != "DISABLED" {
+	if interval != "DISABLED" && (created || source.Interval != "") {
 		if _, err := tx.ExecContext(ctx, `UPDATE price_feed SET enabled=false,next_sync_at=NULL
-            WHERE listing_id=$1 AND provider=upper($2) AND provider_symbol<>$3 AND enabled
-              AND ($4 OR NOT EXISTS (SELECT FROM price_feed WHERE provider=upper($2) AND provider_symbol=$3))`,
-			id, provider, source.ProviderSymbol, source.Interval != ""); err != nil {
+            WHERE listing_id=$1 AND provider=upper($2) AND provider_symbol<>$3 AND enabled`,
+			id, provider, source.ProviderSymbol); err != nil {
 			return err
 		}
 	}
@@ -174,13 +166,16 @@ func (s *Store) setPriceSource(ctx context.Context, tx *sql.Tx, id int64, provid
 	return nil
 }
 
-func (s *Store) SaveFundamentalsSource(ctx context.Context, instrumentID int64, provider string, source market.SourceInput) error {
+func (s *Store) SaveFundamentalsSource(ctx context.Context, instrumentID int64, provider string, source market.SourceInput) (bool, error) {
 	if !source.Valid(provider) || source.Interval != "" {
-		return market.ErrInvalid
+		return false, market.ErrInvalid
 	}
-	return s.edit(ctx, func(tx *sql.Tx) error {
+	var created bool
+	err := s.edit(ctx, func(tx *sql.Tx) error {
 		var kind string
-		if err := tx.QueryRowContext(ctx, "SELECT kind FROM instrument WHERE id=$1", instrumentID).Scan(&kind); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT kind, NOT EXISTS (
+            SELECT FROM fundamentals_source WHERE instrument_id=$1 AND provider=upper($2)
+        ) FROM instrument WHERE id=$1`, instrumentID, provider).Scan(&kind, &created); err != nil {
 			return err
 		}
 		if kind != "STOCK" {
@@ -191,6 +186,22 @@ func (s *Store) SaveFundamentalsSource(ctx context.Context, instrumentID int64, 
             ON CONFLICT(instrument_id,provider) DO UPDATE SET provider_symbol=excluded.provider_symbol, enabled=excluded.enabled`,
 			instrumentID, provider, source.ProviderSymbol, source.Enabled)
 		return err
+	}, "eodhd")
+	return created && err == nil, err
+}
+
+// Foreign keys protect observations and sync runs. Retire a used feed with DISABLED.
+func (s *Store) DeletePriceSource(ctx context.Context, id int64, provider, symbol string) error {
+	return s.edit(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `DELETE FROM price_feed WHERE listing_id=$1 AND provider=upper($2)
+            AND provider_symbol=$3 AND provider='EODHD' RETURNING id`, id, provider, symbol).Scan(&id)
+	}, "prices", "sec", "eodhd")
+}
+
+func (s *Store) DeleteFundamentalsSource(ctx context.Context, id int64, provider string) error {
+	return s.edit(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `DELETE FROM fundamentals_source WHERE instrument_id=$1
+            AND provider=upper($2) RETURNING instrument_id`, id, provider).Scan(&id)
 	}, "eodhd")
 }
 

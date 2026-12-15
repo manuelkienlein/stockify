@@ -200,7 +200,7 @@ func TestIndependentSources(t *testing.T) {
 		t.Fatal(catalog, err)
 	}
 	source := market.SourceInput{ProviderSymbol: "AMZN.US", Enabled: new(true)}
-	if err := db.SaveFundamentalsSource(ctx, id, "eodhd", source); err != nil {
+	if _, err := db.SaveFundamentalsSource(ctx, id, "eodhd", source); err != nil {
 		t.Fatal(err)
 	}
 	if targets, err := db.Targets(ctx, "eodhd", "", ""); err != nil || len(targets) != 1 || targets[0].Item.ProviderSymbol != "AMZN.US" {
@@ -209,16 +209,16 @@ func TestIndependentSources(t *testing.T) {
 	if feeds, err := db.Feeds(ctx, ""); err != nil || len(feeds) != 0 {
 		t.Fatal(feeds, err)
 	}
-	listing, err := db.SaveListing(ctx, 0, market.ListingInput{InstrumentID: id, Symbol: "AMZN", Exchange: "XNAS", Currency: "USD"})
+	listing, err := db.CreateListing(ctx, market.ListingInput{InstrumentID: id, Symbol: "AMZN", Exchange: "XNAS", Currency: "USD"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	source.Enabled = new(false)
-	if err := db.SaveFundamentalsSource(ctx, id, "eodhd", source); err != nil {
+	if _, err := db.SaveFundamentalsSource(ctx, id, "eodhd", source); err != nil {
 		t.Fatal(err)
 	}
 	price := market.SourceInput{ProviderSymbol: "AMZN.US", Interval: "DAILY"}
-	if err := db.SavePriceSource(ctx, listing, "eodhd", price); err != nil {
+	if _, err := db.SavePriceSource(ctx, listing, "eodhd", price); err != nil {
 		t.Fatal(err)
 	}
 	if targets, err := db.Targets(ctx, "eodhd", "", ""); err != nil || len(targets) != 0 {
@@ -228,7 +228,7 @@ func TestIndependentSources(t *testing.T) {
 		t.Fatal(feeds, err)
 	}
 	price.Interval = "DISABLED"
-	if err := db.SavePriceSource(ctx, listing, "eodhd", price); err != nil {
+	if _, err := db.SavePriceSource(ctx, listing, "eodhd", price); err != nil {
 		t.Fatal(err)
 	}
 	if targets, err := db.Targets(ctx, "sec", "", stock.ISIN); err != nil || len(targets) != 1 || targets[0].Item.ProviderSymbol != "" {

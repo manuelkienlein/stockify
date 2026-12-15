@@ -27,7 +27,7 @@ func (s *catalogStub) SaveInstrument(_ context.Context, id int64, i market.Instr
 	return 17, nil
 }
 
-func (s *catalogStub) SaveListing(_ context.Context, id int64, l market.ListingInput) (int64, error) {
+func (s *catalogStub) CreateListing(_ context.Context, l market.ListingInput) (int64, error) {
 	s.listing = l
 	return 18, nil
 }
@@ -37,20 +37,22 @@ func (s *catalogStub) SaveOrganization(_ context.Context, id int64, o market.Org
 	return 19, nil
 }
 
-func (s *catalogStub) SavePriceSource(_ context.Context, id int64, provider string, source market.SourceInput) error {
+func (s *catalogStub) SavePriceSource(_ context.Context, id int64, provider string, source market.SourceInput) (bool, error) {
 	if id != 18 || provider != "eodhd" {
-		return market.ErrNotFound
+		return false, market.ErrNotFound
 	}
+	created := s.priceSource.ProviderSymbol == ""
 	s.priceSource = source
-	return nil
+	return created, nil
 }
 
-func (s *catalogStub) SaveFundamentalsSource(_ context.Context, id int64, provider string, source market.SourceInput) error {
+func (s *catalogStub) SaveFundamentalsSource(_ context.Context, id int64, provider string, source market.SourceInput) (bool, error) {
 	if id != 17 || provider != "eodhd" {
-		return market.ErrNotFound
+		return false, market.ErrNotFound
 	}
+	created := s.fundamentalsSource.ProviderSymbol == ""
 	s.fundamentalsSource = source
-	return nil
+	return created, nil
 }
 
 func (s *catalogStub) SaveCurrency(_ context.Context, create bool, c market.Currency) error {
@@ -86,11 +88,16 @@ func TestCatalogWrites(t *testing.T) {
 		{"PUT", "currencies/GBP", "read", "{}", 403, ""},
 		{"POST", "instruments", "admin", instrument, 201, "instruments/17"},
 		{"POST", "listings", "admin", `{"instrumentId":17,"symbol":"AAPL","exchange":"XNAS","currency":"USD"}`, 201, "listings/18"},
-		{"PUT", "listings/18/feeds/eodhd", "read", `{"providerSymbol":"AAPL.US"}`, 403, ""},
-		{"PUT", "listings/18/feeds/eodhd", "admin", `{"providerSymbol":"AAPL.US"}`, 204, ""},
+		{"PUT", "listings/18/feeds/eodhd/AAPL.US", "read", `{"providerSymbol":"AAPL.US"}`, 403, ""},
+		{"PUT", "listings/18/feeds/eodhd/AAPL.US", "admin", `{"interval":"DAILY"}`, 201, "listings/18/feeds/eodhd/AAPL.US"},
+		{"PUT", "listings/18/feeds/eodhd/AAPL.US", "admin", `{"interval":"DAILY"}`, 204, ""},
+		{"PUT", "listings/18/feeds/eodhd/AAPL.US", "admin", `{}`, 400, ""},
+		{"PUT", "listings/18/feeds/eodhd/bad", "admin", `{"interval":"DAILY"}`, 400, ""},
+		{"PUT", "listings/18/feeds/eodhd/AAPL.US", "admin", `{"interval":"DAILY","providerSymbol":"OTHER.US"}`, 400, ""},
+		{"PUT", "instruments/17/fundamentals/eodhd", "admin", `{"providerSymbol":"APC.XETRA","enabled":false}`, 201, "instruments/17/fundamentals/eodhd"},
 		{"PUT", "instruments/17/fundamentals/eodhd", "admin", `{"providerSymbol":"APC.XETRA","enabled":false}`, 204, ""},
-		{"PUT", "listings/18/feeds/eodhd", "admin", `{"providerSymbol":"AAPL.US","interval":"DISABLED","enabled":true}`, 400, ""},
-		{"PUT", "listings/18/feeds/other", "admin", `{"providerSymbol":"AAPL.US"}`, 400, ""},
+		{"PUT", "listings/18/feeds/eodhd/AAPL.US", "admin", `{"providerSymbol":"AAPL.US","interval":"DISABLED","enabled":true}`, 400, ""},
+		{"PUT", "listings/18/feeds/other/AAPL.US", "admin", `{"providerSymbol":"AAPL.US"}`, 400, ""},
 		{"PUT", "instruments/17/fundamentals/eodhd", "admin", `{"providerSymbol":"../x"}`, 400, ""},
 		{"POST", "listings", "admin", listing, 201, "listings/18"},
 		{"POST", "organizations", "admin", `{"name":"Apple","secCik":"320193"}`, 201, "organizations/19"},
@@ -105,7 +112,7 @@ func TestCatalogWrites(t *testing.T) {
 		{"POST", "instruments", "admin", `{"isin":"US0378331005","name":"Apple","typo":1}`, 400, ""},
 		{"PUT", "organizations/19", "admin", `{"name":"Apple","secCik":"0"}`, 400, ""},
 		{"POST", "listings", "admin", strings.Replace(listing, "}", ",\"providerSymbol\":\"AAPL.US\"}", 1), 400, ""},
-		{"PUT", "listings/0", "admin", listing, 400, ""},
+		{"PUT", "listings/18", "admin", listing, 405, ""},
 		{"POST", "currencies", "admin", `{"code":"EUR","fxEnabled":true}`, 400, ""},
 		{"PUT", "currencies/GBP", "admin", "null", 400, ""},
 		{"PUT", "currencies/GBP", "admin", `{"code":"USD"}`, 409, ""},

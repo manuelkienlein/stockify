@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -120,7 +123,7 @@ func TestCatalogFilterAndErrors(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer key")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
-		if w.Code < 400 || w.Header().Get("Content-Type") != "application/json" || !strings.Contains(w.Body.String(), `"message":`) {
+		if w.Code < 400 || w.Header().Get("Content-Type") != problemMediaType || !strings.Contains(w.Body.String(), `"detail":`) {
 			t.Fatal(suffix, w.Code, w.Body)
 		}
 	}
@@ -169,5 +172,105 @@ func TestHTTPMetrics(t *testing.T) {
 	}
 	if strings.Contains(metrics, "private") {
 		t.Fatal("unexpected request data in metrics")
+	}
+}
+
+func TestProblemDetails(t *testing.T) {
+	h := New(new(catalogStub), "read", "admin", Options{})
+	for _, tc := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{"GET", "/api/v1/unknown", "", 404},
+		{"PUT", "/api/v1/listings/18", "{}", 405},
+		{"GET", "/api/v1/version?extra=1", "", 400},
+		{"GET", "/api/v1/prices?isin=", "", 400},
+		{"GET", "/api/v1/reports?from=2025-01-02&from=2025-01-03", "", 400},
+		{"GET", "/api/v1/exports/organizations.csv?assetCode=BTC", "", 400},
+		{"POST", "/api/v1/organizations", `{"name":"` + strings.Repeat("x", 1<<20) + `"}`, 413},
+		{"POST", "/api/v1/organizations", `{"name":"Apple"}` + strings.Repeat(" ", 1<<20), 413},
+	} {
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		r.Header.Set("Authorization", "Bearer admin")
+		r.Header.Set("Content-Type", "application/json")
+		if tc.want == 413 {
+			r.ContentLength = -1
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var problem struct {
+			Status                    int
+			Type, Title, Detail, Code string
+		}
+		if w.Code != tc.want || w.Header().Get("Content-Type") != "application/problem+json" || json.Unmarshal(w.Body.Bytes(), &problem) != nil || problem.Status != tc.want || problem.Title != http.StatusText(tc.want) || problem.Type != "about:blank" || problem.Detail == "" || problem.Code == "" {
+			t.Errorf("%s %s: %d %v %s", tc.method, tc.path, w.Code, w.Header(), w.Body)
+		}
+		if tc.want == 405 {
+			allow := w.Header().Get("Allow")
+			if !strings.Contains(allow, "GET") || !strings.Contains(allow, "DELETE") || strings.Contains(allow, "PUT") {
+				t.Errorf("unexpected Allow %q", allow)
+			}
+		}
+	}
+}
+
+type pagedStore struct{ sample }
+
+func (pagedStore) Instruments(_ context.Context, f market.CatalogFilter) ([]market.Instrument, error) {
+	if f.Limit != 2 || f.Search != "Apple & Co" {
+		return nil, errors.New("bad pagination or search")
+	}
+	if f.Offset == 0 {
+		return []market.Instrument{{ID: 1}, {ID: 2}}, nil
+	}
+	return []market.Instrument{{ID: 2}}, nil
+}
+
+func (pagedStore) Jobs(_ context.Context, _ int64, status string, limit, offset int) ([]market.Job, error) {
+	if limit != 2 || status != "queued" {
+		return nil, errors.New("bad pagination or status")
+	}
+	if offset == 0 {
+		return []market.Job{{ID: 2}, {ID: 1}}, nil
+	}
+	return []market.Job{{ID: 1}}, nil
+}
+
+func (pagedStore) Quotes(_ context.Context, f market.Filter, visit func(market.Quote) error) error {
+	if f.Limit != 2 || f.AssetCode != "BTC" {
+		return errors.New("bad pagination or asset")
+	}
+	if f.Offset == 0 {
+		if err := visit(market.Quote{ListingID: 1}); err != nil {
+			return err
+		}
+	}
+	return visit(market.Quote{ListingID: 2})
+}
+
+func TestNextPageLink(t *testing.T) {
+	h := New(pagedStore{}, "read", "admin", Options{})
+	for _, resource := range []string{"instruments?q=Apple+%26+Co", "sync-jobs?status=queued", "prices?assetCode=BTC"} {
+		target := "/api/v1/" + resource + "&limit=1"
+		for page := 0; page < 2; page++ {
+			r := httptest.NewRequest("GET", target, nil)
+			r.Header.Set("Authorization", "Bearer read")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			var rows []json.RawMessage
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &rows) != nil || len(rows) != 1 {
+				t.Fatalf("%s: %d %s", target, w.Code, w.Body)
+			}
+			link := w.Header().Get("Link")
+			if page == 0 {
+				next, ok := strings.CutSuffix(link, `>; rel="next"`)
+				if !ok || !strings.HasPrefix(next, "</api/v1/") || !strings.Contains(next, "offset=1") {
+					t.Fatalf("invalid next link %q", link)
+				}
+				target = next[1:]
+			} else if link != "" {
+				t.Fatalf("unexpected link on final page: %q", link)
+			}
+		}
 	}
 }

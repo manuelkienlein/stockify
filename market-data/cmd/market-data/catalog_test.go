@@ -157,14 +157,14 @@ func TestCatalogChangesAffectNextSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	listing := market.ListingInput{InstrumentID: id, Symbol: "AMZN", Exchange: "XNAS", Currency: "USD"}
-	lid, err := db.SaveListing(ctx, 0, listing)
+	lid, err := db.CreateListing(ctx, listing)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := db.DeleteOrganization(ctx, org); !errors.Is(err, market.ErrConflict) {
 		t.Fatal(err)
 	}
-	if err := db.SavePriceSource(ctx, lid, "eodhd", market.SourceInput{ProviderSymbol: "AMZN.US"}); err != nil {
+	if _, err := db.SavePriceSource(ctx, lid, "eodhd", market.SourceInput{ProviderSymbol: "AMZN.US"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.DeleteCurrency(ctx, "USD"); !errors.Is(err, market.ErrConflict) {
@@ -184,7 +184,7 @@ func TestCatalogChangesAffectNextSync(t *testing.T) {
 	if err := prices.Sync(ctx, collector.Request{Symbol: "AMZN.US"}); err != nil || provider.calls != 1 {
 		t.Fatal(err)
 	}
-	if err := db.SavePriceSource(ctx, lid, "eodhd", market.SourceInput{ProviderSymbol: "AMZN.US", Interval: "DISABLED"}); err != nil {
+	if _, err := db.SavePriceSource(ctx, lid, "eodhd", market.SourceInput{ProviderSymbol: "AMZN.US", Interval: "DISABLED"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := prices.Sync(ctx, collector.Request{}); err != nil || provider.calls != 1 {
@@ -246,7 +246,7 @@ func TestCatalogDeltaWithoutPrices(t *testing.T) {
 	if err != nil || len(listings) != 1 {
 		t.Fatal(listings, err)
 	}
-	if err := db.SavePriceSource(ctx, listings[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "NEW.US", Interval: "DAILY"}); err != nil {
+	if _, err := db.SavePriceSource(ctx, listings[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "NEW.US", Interval: "DAILY"}); err != nil {
 		t.Fatal(err)
 	}
 	check(1)
@@ -261,7 +261,7 @@ func TestCryptoFeedAndPriceIntegrity(t *testing.T) {
 		t.Fatal(listings, err)
 	}
 	for _, symbol := range []string{"BTC-EUR.CC", "ETH-USD.CC", "BTC.US"} {
-		err := db.SavePriceSource(ctx, listings[0].ID, "eodhd", market.SourceInput{ProviderSymbol: symbol})
+		_, err := db.SavePriceSource(ctx, listings[0].ID, "eodhd", market.SourceInput{ProviderSymbol: symbol})
 		if !errors.Is(err, market.ErrInvalid) {
 			t.Fatal(symbol, err)
 		}

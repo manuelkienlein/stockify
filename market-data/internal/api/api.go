@@ -6,11 +6,9 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"strconv"
@@ -36,13 +34,15 @@ type Store interface {
 	Listings(context.Context, market.CatalogFilter) ([]market.Listing, error)
 	SaveOrganization(context.Context, int64, market.Organization) (int64, error)
 	SaveInstrument(context.Context, int64, market.InstrumentInput) (int64, error)
-	SaveListing(context.Context, int64, market.ListingInput) (int64, error)
-	SavePriceSource(context.Context, int64, string, market.SourceInput) error
-	SaveFundamentalsSource(context.Context, int64, string, market.SourceInput) error
+	CreateListing(context.Context, market.ListingInput) (int64, error)
+	SavePriceSource(context.Context, int64, string, market.SourceInput) (bool, error)
+	SaveFundamentalsSource(context.Context, int64, string, market.SourceInput) (bool, error)
 	SaveCurrency(context.Context, bool, market.Currency) error
 	DeleteOrganization(context.Context, int64) error
 	DeleteInstrument(context.Context, int64) error
 	DeleteListing(context.Context, int64) error
+	DeletePriceSource(context.Context, int64, string, string) error
+	DeleteFundamentalsSource(context.Context, int64, string) error
 	DeleteCurrency(context.Context, string) error
 }
 
@@ -112,7 +112,13 @@ func (h handler) registerRoutes(mux, api routeRegistrar) {
 		jsonResponse(w, map[string]string{"status": "ready"})
 	})
 	api.HandleFunc("POST /api/v1/imports/{dataset}", h.importCSV)
-	api.HandleFunc("GET /api/v1/version", func(w http.ResponseWriter, r *http.Request) { jsonResponse(w, buildinfo.Current()) })
+	api.HandleFunc("GET /api/v1/version", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" {
+			problem(w, "unexpected query", http.StatusBadRequest)
+			return
+		}
+		jsonResponse(w, buildinfo.Current())
+	})
 	api.HandleFunc("POST /api/v1/sync-jobs/{id}/cancel", h.cancel)
 	api.HandleFunc("POST /api/v1/sync-jobs", h.enqueue)
 	api.HandleFunc("GET /api/v1/sync-jobs", h.jobs)
@@ -125,11 +131,15 @@ func (h handler) registerRoutes(mux, api routeRegistrar) {
 		api.HandleFunc("GET "+base, h.catalog)
 		api.HandleFunc("GET "+base+"/{id}", h.catalog)
 		api.HandleFunc("POST "+base, h.writeCatalog)
-		api.HandleFunc("PUT "+base+"/{id}", h.writeCatalog)
+		if resource != "listings" {
+			api.HandleFunc("PUT "+base+"/{id}", h.writeCatalog)
+		}
 		api.HandleFunc("DELETE "+base+"/{id}", h.writeCatalog)
 	}
-	api.HandleFunc("PUT /api/v1/listings/{id}/feeds/{provider}", h.writeSource)
-	api.HandleFunc("PUT /api/v1/instruments/{id}/fundamentals/{provider}", h.writeSource)
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		api.HandleFunc(method+" /api/v1/listings/{id}/feeds/{provider}/{symbol}", h.source)
+		api.HandleFunc(method+" /api/v1/instruments/{id}/fundamentals/{provider}", h.source)
+	}
 	api.HandleFunc("GET /api/v1/currencies", h.currencies)
 	api.HandleFunc("GET /api/v1/currencies/{code}", h.currencies)
 	api.HandleFunc("POST /api/v1/currencies", h.currencies)
@@ -164,11 +174,12 @@ func fail(w http.ResponseWriter, err error) {
 }
 
 func identifier(r *http.Request) (int64, error) {
-	if r.PathValue("id") == "" {
+	raw := r.PathValue("id")
+	if raw == "" {
 		return 0, nil
 	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id < 1 {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id < 1 || raw[0] == '+' {
 		return 0, errors.New("invalid id")
 	}
 	return id, nil
@@ -180,21 +191,22 @@ func (h handler) catalog(w http.ResponseWriter, r *http.Request) {
 		problem(w, err.Error(), 400)
 		return
 	}
-	id := f.ID
+	p := pagination{f.Limit, f.Offset}
+	f.Limit++
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/api/v1/listings"):
 		items, err := h.store.Listings(r.Context(), f)
-		catalogResponse(w, r, items, id != 0, err)
+		respond(w, r, items, f.ID != 0, err, p)
 	case strings.HasPrefix(r.URL.Path, "/api/v1/organizations"):
 		items, err := h.store.Organizations(r.Context(), f)
-		catalogResponse(w, r, items, id != 0, err)
+		respond(w, r, items, f.ID != 0, err, p)
 	default:
 		items, err := h.store.Instruments(r.Context(), f)
-		catalogResponse(w, r, items, id != 0, err)
+		respond(w, r, items, f.ID != 0, err, p)
 	}
 }
 
-func catalogResponse[T any](w http.ResponseWriter, r *http.Request, items []T, single bool, err error) {
+func respond[T any](w http.ResponseWriter, r *http.Request, items []T, single bool, err error, p pagination) {
 	if err != nil {
 		fail(w, err)
 		return
@@ -207,13 +219,13 @@ func catalogResponse[T any](w http.ResponseWriter, r *http.Request, items []T, s
 		jsonResponse(w, items[0])
 		return
 	}
-	jsonResponse(w, items)
+	listResponse(w, r, items, p)
 }
 
 func filter(r *http.Request, file bool) (market.Filter, error) {
-	q, err := url.ParseQuery(r.URL.RawQuery)
+	q, err := parseQuery(r)
 	if err != nil {
-		return market.Filter{}, errors.New("malformed query")
+		return market.Filter{}, err
 	}
 	id, err := identifier(r)
 	if err != nil {
@@ -221,8 +233,12 @@ func filter(r *http.Request, file bool) (market.Filter, error) {
 	}
 	fx := strings.HasPrefix(path.Base(r.URL.Path), "fx-rates")
 	combined := path.Base(r.URL.Path) == "market-data.zip"
-	if q.Has("assetCode") && (!market.ValidAssetCode(q.Get("assetCode")) || q.Has("isin") || fx || strings.Contains(r.URL.Path, "/splits") || strings.Contains(r.URL.Path, "/reports")) {
-		return market.Filter{}, errors.New("invalid assetCode filter")
+	if q.Has("assetCode") {
+		switch path.Base(r.URL.Path) {
+		case "prices", "prices.csv", "prices.zip", "latest", "instruments.csv", "market-data.zip":
+		default:
+			return market.Filter{}, errors.New("invalid assetCode filter")
+		}
 	}
 	if !combined && (fx && q.Has("isin") || !fx && (q.Has("baseCurrency") || q.Has("quoteCurrency"))) {
 		return market.Filter{}, errors.New("invalid filter for this dataset")
@@ -236,24 +252,13 @@ func filter(r *http.Request, file bool) (market.Filter, error) {
 		f.UpdatedSince = &since
 	}
 	if !file && !f.Latest {
-		f.Limit = 1000
-		if q.Has("limit") {
-			f.Limit, err = strconv.Atoi(q.Get("limit"))
-			if err != nil || f.Limit < 1 || f.Limit > 10000 {
-				return f, errors.New("limit must be 1..10000")
-			}
+		p, err := parsePage(q, 1000, 10000)
+		if err != nil {
+			return f, err
 		}
-		if q.Has("offset") {
-			f.Offset, err = strconv.Atoi(q.Get("offset"))
-			if err != nil || f.Offset < 0 {
-				return f, errors.New("invalid offset")
-			}
-		}
+		f.Limit, f.Offset = p.limit, p.offset
 	}
-	for name, values := range q {
-		if len(values) != 1 {
-			return f, fmt.Errorf("duplicate query parameter %s", name)
-		}
+	for name := range q {
 		switch name {
 		case "isin", "assetCode", "baseCurrency", "quoteCurrency", "from", "to", "updatedSince":
 		case "limit", "offset":
@@ -278,51 +283,37 @@ func (h handler) marketData(w http.ResponseWriter, r *http.Request) {
 		h.download(w, r, f, path.Base(r.URL.Path))
 		return
 	}
-	if r.URL.Path == "/api/v1/splits" {
-		rows := []market.Split{}
-		err = h.store.Splits(r.Context(), f, func(row market.Split) error { rows = append(rows, row); return nil })
-		if err != nil {
-			fail(w, err)
-			return
+	switch r.URL.Path {
+	case "/api/v1/splits":
+		series(w, r, f, h.store.Splits)
+	case "/api/v1/reports":
+		series(w, r, f, h.store.Reports)
+	case "/api/v1/fx-rates":
+		series(w, r, f, h.store.Rates)
+	default:
+		var rows []market.Quote
+		p := pagination{f.Limit, f.Offset}
+		f.Limit++
+		err := h.store.Quotes(r.Context(), f, func(row market.Quote) error { rows = append(rows, row); return nil })
+		// Only empty pages need an extra lookup to distinguish a missing parent.
+		if err == nil && len(rows) == 0 && f.ListingID != 0 && !f.Latest {
+			var listings []market.Listing
+			listings, err = h.store.Listings(r.Context(), market.CatalogFilter{ID: f.ListingID, Limit: 1})
+			if err == nil && len(listings) == 0 {
+				problem(w, "listing not found", http.StatusNotFound)
+				return
+			}
 		}
-		jsonResponse(w, rows)
-		return
+		respond(w, r, rows, f.Latest, err, p)
 	}
-	if r.URL.Path == "/api/v1/reports" {
-		rows := []market.Report{}
-		err = h.store.Reports(r.Context(), f, func(row market.Report) error { rows = append(rows, row); return nil })
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		jsonResponse(w, rows)
-		return
-	}
-	if r.URL.Path == "/api/v1/fx-rates" {
-		rows := []market.Rate{}
-		err = h.store.Rates(r.Context(), f, func(row market.Rate) error { rows = append(rows, row); return nil })
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		jsonResponse(w, rows)
-		return
-	}
-	rows := []market.Quote{}
-	err = h.store.Quotes(r.Context(), f, func(row market.Quote) error { rows = append(rows, row); return nil })
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	if f.Latest {
-		if len(rows) == 0 {
-			problem(w, "not found", 404)
-			return
-		}
-		jsonResponse(w, rows[0])
-		return
-	}
-	jsonResponse(w, rows)
+}
+
+func series[T any](w http.ResponseWriter, r *http.Request, f market.Filter, read func(context.Context, market.Filter, func(T) error) error) {
+	p := pagination{f.Limit, f.Offset}
+	f.Limit++
+	var rows []T
+	err := read(r.Context(), f, func(row T) error { rows = append(rows, row); return nil })
+	respond(w, r, rows, false, err, p)
 }
 
 // Stage to disk so failed exports cannot be mistaken for successful downloads.

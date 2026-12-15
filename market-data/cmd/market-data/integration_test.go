@@ -104,7 +104,7 @@ func TestPriceSyncCorrections(t *testing.T) {
 		t.Fatal(err, listings)
 	}
 	// A symbol assigned to a different listing cannot be moved.
-	if err := db.SavePriceSource(ctx, listings[1].ID, "eodhd", market.SourceInput{ProviderSymbol: listings[0].Feeds[0].ProviderSymbol}); !errors.Is(err, market.ErrConflict) {
+	if _, err := db.SavePriceSource(ctx, listings[1].ID, "eodhd", market.SourceInput{ProviderSymbol: listings[0].Feeds[0].ProviderSymbol}); !errors.Is(err, market.ErrConflict) {
 		t.Fatal("provider symbol moved between listings", err)
 	}
 	if targets, err := db.Targets(ctx, "eodhd", "", ""); err != nil || len(targets) != 0 {
@@ -139,7 +139,7 @@ func TestPriceSyncCorrections(t *testing.T) {
 				t.Fatal("deleted used listing", err)
 			}
 		}
-		if err := db.SavePriceSource(ctx, l.ID, "eodhd", market.SourceInput{ProviderSymbol: l.Feeds[0].ProviderSymbol, Interval: "DISABLED"}); err != nil {
+		if _, err := db.SavePriceSource(ctx, l.ID, "eodhd", market.SourceInput{ProviderSymbol: l.Feeds[0].ProviderSymbol, Interval: "DISABLED"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -369,11 +369,11 @@ func TestStoredProfiles(t *testing.T) {
 	if err != nil || len(list) != 1 {
 		t.Fatal(list, err)
 	}
-	if err := db.SavePriceSource(ctx, list[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "NEW.US"}); err != nil {
+	if _, err := db.SavePriceSource(ctx, list[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "NEW.US"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, interval := range []string{"DISABLED", ""} {
-		if err := db.SavePriceSource(ctx, list[0].ID, "eodhd", market.SourceInput{ProviderSymbol: a.ProviderSymbol, Interval: interval}); err != nil {
+		if _, err := db.SavePriceSource(ctx, list[0].ID, "eodhd", market.SourceInput{ProviderSymbol: a.ProviderSymbol, Interval: interval}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -75,7 +75,7 @@ class Client:
             payload = response.read()
             if response.status != status:
                 raise AssertionError(f"{method} {path}: expected {status}, got {response.status} {payload[:250]!r}")
-            if payload and response.headers.get_content_type() == "application/json":
+            if payload and response.headers.get_content_type() in ("application/json", "application/problem+json"):
                 return json.loads(payload)
             return payload
 
@@ -446,8 +446,15 @@ class Installation(StockifyChecks, unittest.TestCase):
         listing = self.admin("POST", "/listings", venue, 201)["id"]
         self.addCleanup(self.admin, "DELETE", f"/listings/{listing}")
         self.assertEqual(self.read(f"/listings/{listing}")["feeds"], [])
-        self.admin("PUT", f"/listings/{listing}/feeds/eodhd", {"providerSymbol": "TST.TO"})
-        self.admin("PUT", f"/instruments/{instrument}/fundamentals/eodhd", {"providerSymbol": "TST.TO", "enabled": False})
+        feed = f"/listings/{listing}/feeds/eodhd/TST.TO"
+        fundamentals = f"/instruments/{instrument}/fundamentals/eodhd"
+        self.admin("PUT", f"/listings/{listing}", venue, 405)
+        self.assertEqual(self.read(f"/listings/{listing}/prices"), [])
+        self.admin("PUT", feed, {"interval": "DAILY"}, 201)
+        self.admin("PUT", feed, {"interval": "WEEKLY"})
+        self.assertEqual(self.read(feed)["interval"], "WEEKLY")
+        self.admin("PUT", fundamentals, {"providerSymbol": "TST.TO", "enabled": False}, 201)
+        self.assertFalse(self.read(fundamentals)["enabled"])
         self.assertFalse(self.read(f"/instruments/{instrument}")["fundamentals"][0]["enabled"])
         self.admin("DELETE", "/currencies/CHF")
         self.addCleanup(self.admin, "POST", "/currencies", {"code": "CHF", "name": "Schweizer Franken", "fxEnabled": True}, 201)
@@ -455,6 +462,11 @@ class Installation(StockifyChecks, unittest.TestCase):
         result = self.read(f"/listings/{listing}")
         self.assertEqual(result["isin"], stock["isin"])
         self.assertTrue(result["feeds"][0]["enabled"])
+        for source in (feed, fundamentals):
+            self.admin("DELETE", source)
+            self.read(source, status=404)
+        self.assertEqual(self.read(f"/listings/{listing}")["feeds"], [])
+        self.assertEqual(self.read(f"/instruments/{instrument}")["fundamentals"], [])
         self.assertEqual(self.read("/currencies/CAD"), {"code": "CAD", "name": "Canadian dollar", "fxEnabled": False})
         self.read("/currencies/CHF", status=404)
 

@@ -1,18 +1,28 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"time"
 )
 
-// All errors, including those from ServeMux and ServeContent, use one shape.
+const problemMediaType = "application/problem+json"
+
+// Keep router, download and domain errors in the same Problem Details format.
 func problem(w http.ResponseWriter, message string, status int) {
-	w.Header().Set("Content-Type", "application/json")
+	title := http.StatusText(status)
+	w.Header().Set("Content-Type", problemMediaType)
 	w.WriteHeader(status)
-	jsonResponse(w, map[string]any{"status": status, "code": strings.ToLower(strings.ReplaceAll(http.StatusText(status), " ", "_")), "message": message})
+	if err := json.NewEncoder(w).Encode(map[string]any{
+		"type": "about:blank", "title": title, "status": status, "detail": message,
+		"code": strings.ToLower(strings.ReplaceAll(title, " ", "_")),
+	}); err != nil {
+		slog.Warn("write problem details", "error", err)
+	}
 }
 
 type observedWriter struct {
@@ -28,7 +38,7 @@ func (w *observedWriter) WriteHeader(status int) {
 		return
 	}
 	w.status = status
-	if status >= 400 && w.Header().Get("Content-Type") != "application/json" {
+	if status >= 400 && w.Header().Get("Content-Type") != problemMediaType {
 		w.Header().Del("Content-Length")
 		w.suppress = true
 		problem(w.ResponseWriter, http.StatusText(status), status)

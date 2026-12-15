@@ -275,7 +275,7 @@ func TestScopedJobsAndRecovery(t *testing.T) {
 		if err := db.SaveCurrency(ctx, true, market.Currency{Code: "JPY"}); err != nil {
 			t.Fatal("disjoint CRUD blocked", err)
 		}
-		if _, err := db.SaveListing(ctx, 0, market.ListingInput{}); !errors.Is(err, market.ErrBusy) {
+		if _, err := db.CreateListing(ctx, market.ListingInput{}); !errors.Is(err, market.ErrBusy) {
 			t.Fatal("conflicting write", err)
 		}
 		if _, err := db.Import(ctx, market.Import{Dataset: "prices"}, true); !errors.Is(err, market.ErrBusy) {
@@ -381,4 +381,77 @@ func TestPersistentAPIWorker(t *testing.T) {
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
+}
+
+func TestSourceResources(t *testing.T) {
+	db := isolated(t)
+	initialize(t, db, testInstruments()[:1])
+	h := api.New(db, "read", "admin", api.Options{})
+	call := func(method, path, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, "/api/v1/"+path, strings.NewReader(body))
+		key := "admin"
+		if method == "GET" {
+			key = "read"
+		}
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, w.Code, want, w.Body)
+		}
+		if want == 201 && w.Header().Get("Location") != req.URL.Path {
+			t.Fatalf("invalid location: %s", w.Header().Get("Location"))
+		}
+		if (want == 201 || want == 204) && w.Body.Len() != 0 {
+			t.Fatal("unexpected response body", w.Body)
+		}
+		return w
+	}
+	listings, err := db.Listings(t.Context(), market.CatalogFilter{})
+	if err != nil || len(listings) != 1 {
+		t.Fatal(listings, err)
+	}
+	listing := "listings/" + strconv.FormatInt(listings[0].ID, 10)
+	primary := listing + "/feeds/eodhd/AAPL.US"
+	alternate := listing + "/feeds/eodhd/OTHER.US"
+	fundamentals := "instruments/" + strconv.FormatInt(listings[0].InstrumentID, 10) + "/fundamentals/eodhd"
+	call("GET", "listings/999999/prices", "", 404)
+	if w := call("GET", listing+"/prices", "", 200); strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Fatal(w.Body)
+	}
+	call("GET", listing+"/prices/latest", "", 404)
+	call("GET", alternate, "", 404)
+	call("PUT", alternate, `{"interval":"WEEKLY"}`, 201)
+	call("PUT", alternate, `{"interval":"WEEKLY"}`, 204)
+	for path, want := range map[string]string{primary: "DISABLED", alternate: "WEEKLY"} {
+		var mapping market.ProviderMapping
+		if err := json.Unmarshal(call("GET", path, "", 200).Body.Bytes(), &mapping); err != nil || mapping.Interval != want {
+			t.Fatal(mapping, err)
+		}
+	}
+	call("DELETE", primary, "", 204)
+	call("DELETE", primary, "", 404)
+	feeds, err := db.Feeds(t.Context(), "OTHER.US")
+	if err != nil || len(feeds) != 1 {
+		t.Fatal(feeds, err)
+	}
+	if _, err := db.Save(t.Context(), feeds[0].ID, []market.Price{{Date: "2025-01-03", Close: "125"}}); err != nil {
+		t.Fatal(err)
+	}
+	call("DELETE", alternate, "", 409)
+	call("PUT", alternate, `{"interval":"DISABLED"}`, 204)
+	if w := call("GET", listing+"/prices/latest", "", 200); !strings.Contains(w.Body.String(), `"close":"125"`) {
+		t.Fatal(w.Body)
+	}
+	call("GET", fundamentals, "", 404)
+	call("PUT", fundamentals, `{"providerSymbol":"AAPL.US"}`, 201)
+	call("PUT", fundamentals, `{"providerSymbol":"AAPL.US","enabled":false}`, 204)
+	if w := call("GET", fundamentals, "", 200); !strings.Contains(w.Body.String(), `"enabled":false`) {
+		t.Fatal(w.Body)
+	}
+	call("DELETE", fundamentals, "", 204)
+	call("GET", fundamentals, "", 404)
+	call("GET", alternate, "", 200)
 }

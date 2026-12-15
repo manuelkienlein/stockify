@@ -20,13 +20,20 @@ type contractStore struct{ sample }
 
 func (contractStore) PingContext(context.Context) error { return nil }
 
-func (contractStore) Instruments(context.Context, market.CatalogFilter) ([]market.Instrument, error) {
+func (contractStore) Instruments(_ context.Context, f market.CatalogFilter) ([]market.Instrument, error) {
+	if f.ID == 17 {
+		return []market.Instrument{{ID: 17, Name: "Apple", Kind: "STOCK", ISIN: "US0378331005", Fundamentals: []market.ProviderMapping{{Provider: "EODHD", ProviderSymbol: "AAPL.US", Enabled: true}}}}, nil
+	}
 	return []market.Instrument{{ID: 1, Name: "Bitcoin", Kind: "CRYPTO", AssetCode: "BTC", Fundamentals: []market.ProviderMapping{}}}, nil
 }
 
 func (contractStore) Listings(context.Context, market.CatalogFilter) ([]market.Listing, error) {
 	return []market.Listing{{ID: 1, InstrumentID: 1, Symbol: "BTC", Exchange: "XOFF", Currency: "USD", Feeds: []market.ProviderMapping{{Provider: "EODHD", ProviderSymbol: "BTC-USD.CC", Interval: "WEEKLY", Enabled: true}}}}, nil
 }
+
+func (contractStore) DeletePriceSource(context.Context, int64, string, string) error { return nil }
+
+func (contractStore) DeleteFundamentalsSource(context.Context, int64, string) error { return nil }
 
 func (contractStore) DeleteInstrument(context.Context, int64) error { return nil }
 
@@ -60,7 +67,7 @@ func TestOpenAPIResponses(t *testing.T) {
 		"Organization":          `{"name":"Apple"}`,
 		"Listing":               `{"instrumentId":1,"symbol":"AAPL","currency":"USD","exchange":"XNAS"}`,
 		"Currency":              `{"code":"USD"}`,
-		"setPriceSource":        `{"providerSymbol":"AAPL.US","interval":"WEEKLY"}`,
+		"setPriceSource":        `{"interval":"WEEKLY"}`,
 		"setFundamentalsSource": `{"providerSymbol":"AAPL.US"}`,
 		"enqueueSync":           `{"dataset":"prices"}`,
 		"importCSV":             "base_currency,quote_currency,rate_date,rate\nUSD,EUR,2025-01-02,0.95",
@@ -72,13 +79,13 @@ func TestOpenAPIResponses(t *testing.T) {
 				if op.OperationID == "setPriceSource" {
 					id = "18"
 				}
-				if op.OperationID == "setFundamentalsSource" {
+				if strings.HasSuffix(op.OperationID, "FundamentalsSource") {
 					id = "17"
 				}
 				if strings.Contains(path, "sync-jobs") {
 					id = "5"
 				}
-				target := strings.NewReplacer("{id}", id, "{provider}", "eodhd", "{code}", "USD", "{dataset}", "fx_rates").Replace(path)
+				target := strings.NewReplacer("{id}", id, "{provider}", "eodhd", "{symbol}", "BTC-USD.CC", "{code}", "USD", "{dataset}", "fx_rates").Replace(path)
 				var store Store = contractStore{}
 				if method == "POST" || method == "PUT" {
 					store = new(catalogStub)
@@ -92,6 +99,25 @@ func TestOpenAPIResponses(t *testing.T) {
 				}
 				api := New(store, "read", "admin", Options{Check: func(market.SyncRequest) error { return nil }})
 				body := bodies[strings.TrimPrefix(strings.TrimPrefix(op.OperationID, "create"), "replace")]
+				if op.RequestBody != nil {
+					if media := op.RequestBody.Value.Content["application/json"]; media != nil {
+						var input any
+						if err := json.Unmarshal([]byte(body), &input); err != nil {
+							t.Fatal(err)
+						}
+						if err := media.Schema.Value.VisitJSON(input); err != nil {
+							t.Fatalf("request schema: %v", err)
+						}
+						if op.Responses.Status(413) == nil {
+							t.Error("missing JSON size limit response")
+						}
+					}
+				}
+				for _, param := range op.Parameters {
+					if param.Value.Name == "limit" && op.Responses.Status(200).Value.Headers["Link"] == nil {
+						t.Error("paginated response must document Link")
+					}
+				}
 				check := func(auth string, expected int) {
 					t.Helper()
 					r := httptest.NewRequest(method, target, strings.NewReader(body))
@@ -112,6 +138,9 @@ func TestOpenAPIResponses(t *testing.T) {
 						t.Fatalf("undocumented HTTP %d", w.Code)
 					}
 					for name := range res.Value.Headers {
+						if name == "Link" {
+							continue
+						}
 						if w.Header().Get(name) == "" {
 							t.Errorf("missing header %s", name)
 						}
@@ -128,7 +157,7 @@ func TestOpenAPIResponses(t *testing.T) {
 						t.Fatalf("undocumented media type %q", media)
 					}
 					var value any = w.Body.String()
-					if media == "application/json" {
+					if media == "application/json" || media == problemMediaType {
 						if err := json.Unmarshal(w.Body.Bytes(), &value); err != nil {
 							t.Fatal(err)
 						}
@@ -145,7 +174,12 @@ func TestOpenAPIResponses(t *testing.T) {
 						check("read", 403)
 					}
 				}
-				check("admin", 0)
+				if method == "PUT" && strings.HasSuffix(op.OperationID, "Source") {
+					check("admin", 201)
+					check("admin", 204)
+				} else {
+					check("admin", 0)
+				}
 			})
 		}
 	}

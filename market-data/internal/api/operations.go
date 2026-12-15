@@ -74,60 +74,46 @@ func (h handler) enqueue(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, j)
 }
 
-func page(r *http.Request, filter bool) (status string, limit, offset int, ok bool) {
-	values, err := url.ParseQuery(r.URL.RawQuery)
+func jobPage(r *http.Request, filter bool) (pagination, string, error) {
+	q, err := parseQuery(r)
 	if err != nil {
-		return
+		return pagination{}, "", err
 	}
-	limit = 50
-	for name, v := range values {
-		if len(v) != 1 {
-			return
-		}
+	for name := range q {
 		switch name {
-		case "limit":
-			limit, err = strconv.Atoi(v[0])
-			if err != nil || limit < 1 || limit > 200 {
-				return
-			}
-		case "offset":
-			offset, err = strconv.Atoi(v[0])
-			if err != nil || offset < 0 {
-				return
-			}
+		case "limit", "offset":
 		case "status":
 			if !filter {
-				return
+				return pagination{}, "", errors.New("unexpected status filter")
 			}
-			switch v[0] {
+			switch q.Get("status") {
 			case "queued", "running", "ok", "failed", "partial", "cancelled", "deferred":
-				status = v[0]
 			default:
-				return
+				return pagination{}, "", errors.New("invalid job status")
 			}
 		default:
-			return
+			return pagination{}, "", errors.New("unknown query parameter")
 		}
 	}
-	ok = true
-	return
+	p, err := parsePage(q, 50, 200)
+	return p, q.Get("status"), err
 }
 
 func (h handler) jobs(w http.ResponseWriter, r *http.Request) {
 	id, err := identifier(r)
-	status, limit, offset, ok := page(r, true)
-	if err != nil || !ok || (id != 0 && r.URL.RawQuery != "") {
+	p, status, pageErr := jobPage(r, true)
+	if err != nil || pageErr != nil || (id != 0 && r.URL.RawQuery != "") {
 		problem(w, "invalid job filter or id", 400)
 		return
 	}
-	jobs, err := h.store.Jobs(r.Context(), id, status, limit, offset)
-	catalogResponse(w, r, jobs, id != 0, err)
+	jobs, err := h.store.Jobs(r.Context(), id, status, p.limit+1, p.offset)
+	respond(w, r, jobs, id != 0, err, p)
 }
 
 func (h handler) runs(w http.ResponseWriter, r *http.Request) {
 	id, err := identifier(r)
-	_, limit, offset, ok := page(r, false)
-	if err != nil || !ok {
+	p, _, pageErr := jobPage(r, false)
+	if err != nil || pageErr != nil {
 		problem(w, "invalid pagination or job id", 400)
 		return
 	}
@@ -140,8 +126,8 @@ func (h handler) runs(w http.ResponseWriter, r *http.Request) {
 		problem(w, "not found", 404)
 		return
 	}
-	runs, err := h.store.Runs(r.Context(), id, limit, offset)
-	catalogResponse(w, r, runs, false, err)
+	runs, err := h.store.Runs(r.Context(), id, p.limit+1, p.offset)
+	respond(w, r, runs, false, err, p)
 }
 
 func (h handler) status(w http.ResponseWriter, r *http.Request) {

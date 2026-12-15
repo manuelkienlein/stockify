@@ -44,11 +44,11 @@ func TestPriceIntervalsAndCatalogPages(t *testing.T) {
 	if err := app.Sync(ctx, jobs.Selection{Prices: true}, collector.Request{Symbol: "AMZN.US"}); err != nil || provider.calls != 2 {
 		t.Fatal(provider.calls, err)
 	}
-	if err := db.SavePriceSource(ctx, matches[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "AAPL.US", Interval: "DISABLED"}); err != nil {
+	if _, err := db.SavePriceSource(ctx, matches[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "AAPL.US", Interval: "DISABLED"}); err != nil {
 		t.Fatal(err)
 	}
 	// A replay without explicit flags must preserve the disabled state.
-	if err := db.SavePriceSource(ctx, matches[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "AAPL.US"}); err != nil {
+	if _, err := db.SavePriceSource(ctx, matches[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "AAPL.US"}); err != nil {
 		t.Fatal(err)
 	}
 	off := false

@@ -63,7 +63,7 @@ Prüfe die Vorschau aus dem Stockify-Projektverzeichnis und starte anschließend
 docker compose -f compose.yaml -f compose.dev.yaml --profile market-data exec -T market-data market-data import --dataset instruments --input - --preview < coins.csv
 ```
 
-Der Import lässt vorhandene Aktivierungen unverändert. Eine deaktivierte Zuordnung kannst du mit `PUT /api/v1/listings/{id}/feeds/eodhd` und `{"providerSymbol":"BTC-USD.CC","interval":"DAILY"}` aktivieren. Verwende für Ether `ETH-USD.CC`. Mit `GET /api/v1/prices?assetCode=BTC` kannst du die gespeicherten Werte prüfen.
+Der Import lässt vorhandene Aktivierungen unverändert. Eine deaktivierte Zuordnung kannst du mit `PUT /api/v1/listings/{id}/feeds/eodhd/BTC-USD.CC` und `{"interval":"DAILY"}` aktivieren. Verwende für Ether `ETH-USD.CC`. Mit `GET /api/v1/prices?assetCode=BTC` kannst du die gespeicherten Werte prüfen.
 
 In Stockify übernimmt **Katalog abgleichen** die Instrumente und verfügbare Anbieterkurse. Der Einzelabruf im verbundenen Core liest gespeicherte Anbieterdaten aus Market Data und startet keinen Anbieterauftrag. Für manuell importierte Werte verwende den [ZIP-Import mit Vorschau](#manueller-import-in-stockify). Automatische Abgleiche überspringen die Quelle `MANUAL`.
 
@@ -83,7 +83,7 @@ Die CSV verwendet UTF-8 und Kommas. Setze Namen mit Komma in doppelte Anführung
 
 ### Abrufintervall pro Kursquelle
 
-Die optionale CSV-Spalte `price_interval` gilt für die Initialisierung und den Import von Instrumenten. Über die API heißt das Feld `interval`. Ohne Angabe verwendet eine neue Zuordnung standardmäßig `DAILY`. Ein erneuter Import lässt die gespeicherte Zuordnung unverändert.
+Die optionale CSV-Spalte `price_interval` gilt für die Initialisierung und den Import von Instrumenten. Ohne Angabe verwendet der CSV-Import bei neuen Zuordnungen `sync.prices.default_interval` (Standard `DAILY`). Ein erneuter Import lässt die gespeicherte Zuordnung unverändert.
 
 | Wert | Abruf |
 | --- | --- |
@@ -95,7 +95,7 @@ Die optionale CSV-Spalte `price_interval` gilt für die Initialisierung und den 
 
 Der Zeitplan startet den Kurslauf. Er prüft für jede Quelle, ob sie fällig ist. Ein manueller Sammellauf über CLI oder API überspringt die Fälligkeitsprüfung und berücksichtigt alle aktiven Quellen außer `MANUAL`. Ein historischer Abruf mit `to` verschiebt die nächste Fälligkeit nicht. Bei einem Fehler bleibt die Quelle für einen erneuten Versuch fällig.
 
-Mit `PUT /api/v1/listings/{id}/feeds/eodhd` und `{"providerSymbol":"BTC-USD.CC","interval":"WEEKLY"}` änderst du das Intervall einer Quelle. Ohne `interval` bleibt der bestehende Zeitplan erhalten. Mit `DISABLED` pausierst du die Quelle, mit `MANUAL` beschränkst du sie auf manuelle Abrufe. Bei Kryptowährungen müssen Asset und Währung im EODHD-Paar zur Notierung passen. Für BTC in USD ist das `BTC-USD.CC`.
+Mit `PUT /api/v1/listings/{id}/feeds/eodhd/BTC-USD.CC` und `{"interval":"WEEKLY"}` änderst du das Intervall einer Quelle. Beim Ersetzen über die API ist `interval` erforderlich. Mit `DISABLED` pausierst du die Quelle, mit `MANUAL` beschränkst du sie auf manuelle Abrufe. Bei Kryptowährungen müssen Asset und Währung im EODHD-Paar zur Notierung passen. Für BTC in USD ist das `BTC-USD.CC`.
 
 ### Optionale Stammdaten
 
@@ -363,9 +363,11 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/exports/market-d
 
 Die Kataloglisten `instruments`, `listings` und `organizations` liefern standardmäßig 1.000 Einträge. Verwende `limit` (1 bis 10.000) und `offset` (ab 0), um alle Seiten zu lesen. Anbieterzuordnungen eines Eintrags bleiben zusammen. `q` sucht ohne Beachtung der Großschreibung nach Namen und bei Instrumenten und Notierungen auch nach Symbolen. `kind` filtert nach Typ, `enabled` nach aktiver EODHD-Kursquelle. Beispiel für eine Suche ist `GET /api/v1/listings?q=btc&kind=CRYPTO&enabled=true&limit=20`.
 
-Die API liefert Fehler als JSON mit `status`, `code` und `message`. Beim Export begrenzt `server.max_exports` die parallelen HTTP-Downloads pro Prozess auf standardmäßig zwei. Bei `429` die in `Retry-After` angegebene Anzahl Sekunden warten und erneut anfragen.
+Enthält eine gefilterte Liste weitere Treffer, verweist der HTTP-Header `Link` mit `rel="next"` auf die nächste Seite. Die relative URL enthält weiterhin die Filter und die Seitengröße. Die Antwort selbst ist ein JSON-Array. Eine leere Seite liefert `200` mit `[]`. Bei einem unbekannten Elternobjekt, etwa `/listings/999999/prices`, erhältst du `404`. Auch `/prices/latest` liefert `404`, wenn kein passender Kurs existiert.
 
-Kurs- und Berichtsabfragen sowie Exporte akzeptieren inklusive Datumsgrenzen `from` und `to` im Format YYYY-MM-DD. `updatedSince` filtert inklusive nach dem Änderungszeitpunkt in RFC 3339. Für Berichte beziehen sich Datumsgrenzen auf das Periodenende. Die Listen der Tageskurse, Wechselkurse und Berichte liefern standardmäßig 1.000, maximal 10.000 Zeilen je Anfrage. Für die nächste Seite `offset` erhöhen. Bei parallelen Änderungen können sich Seitengrenzen verschieben.
+Fehlerantworten verwenden `application/problem+json` mit `type`, `title`, `status`, `detail` und `code`. Werte für die Programmlogik den HTTP-Status und den maschinenlesbaren Code aus. `detail` beschreibt das Problem. Für JSON-Anfragen gilt eine Grenze von 1 MiB, für CSV-Importe 16 MiB. Bei Überschreitung erhältst du `413`. Beim Export begrenzt `server.max_exports` die parallelen HTTP-Downloads pro Prozess auf standardmäßig zwei. Bei `429` die in `Retry-After` angegebene Anzahl Sekunden warten und erneut anfragen.
+
+Kurs- und Berichtsabfragen sowie Exporte akzeptieren inklusive Datumsgrenzen `from` und `to` im Format YYYY-MM-DD. `updatedSince` filtert inklusive nach dem Änderungszeitpunkt in RFC 3339. Für Berichte beziehen sich Datumsgrenzen auf das Periodenende. Die Listen der Tageskurse, Wechselkurse und Berichte liefern standardmäßig 1.000, maximal 10.000 Zeilen je Anfrage. Für die nächste Seite kannst du dem Link folgen oder `offset` erhöhen. Bei parallelen Änderungen können sich Seitengrenzen verschieben.
 
 Dezimalwerte werden als Strings ohne Gleitkommarundung übertragen. Die Ausgabe unterscheidet fehlendes Volumen von null gehandelten Stücken. ZIP und CSV werden vor dem Download temporär erzeugt. Das Limit beträgt 512 MiB pro Download und 4 GiB entpackt. Bei HTTP 422 den Zeitraum verkleinern.
 
@@ -442,14 +444,14 @@ Setze für Schreibzugriffe `MARKET_DATA_ADMIN_KEY` in der jeweiligen `.env` und 
 | `/instruments` | `/instruments/{id}` | Wertpapier mit ISIN und Name anlegen, optional mit `organizationId` verknüpfen |
 | `/listings` | `/listings/{id}` | Instrument über `instrumentId` mit Handelsplatz, Symbol und vorhandener Währung verbinden |
 
-`POST` auf die Sammlung liefert `201` mit `Location` und der erzeugten ID bzw. dem Währungscode. `GET` liest Sammlung oder Eintrag. `PUT` ersetzt die Eingabefelder eines Eintrags vollständig. Ausgelassene optionale Felder werden geleert oder erhalten ihren Standardwert. `DELETE` entfernt ungenutzte Einträge. Beide Änderungen liefern `204`.
+`POST` auf die Sammlung liefert `201` mit `Location` und der erzeugten ID bzw. dem Währungscode. `GET` liest Sammlung oder Eintrag. Bei Instrumenten, Unternehmen und Währungen ersetzt `PUT` alle Eingabefelder. Ausgelassene optionale Felder werden geleert oder erhalten ihren Standardwert. Notierungen sind unveränderlich. Erstelle bei einer Änderung eine neue Notierung. `DELETE` entfernt ungenutzte Einträge. Erfolgreiches Ersetzen und Löschen liefern `204`.
 
-Kursquellen und Fundamentaldaten lassen sich getrennt über zwei Admin-Endpunkte mit `PUT` verwalten. Beide erwarten `providerSymbol`. Kursquellen verwenden optional `interval`, Fundamentaldaten optional `enabled` (Standard `true`). Derzeit ist `eodhd` als Anbieter verfügbar. Die SEC-Kennung wird am Unternehmen gepflegt.
+Kursquellen und Zuordnungen für Fundamentaldaten besitzen jeweils eine eigene URL. `GET` liest die Zuordnung. `PUT` legt sie an (`201` mit `Location`) oder ersetzt ihre Konfiguration (`204`). `DELETE` entfernt die Zuordnung (`204`). Eine fehlende Zuordnung ergibt `404`. Die SEC-Kennung wird weiterhin am Unternehmen gepflegt.
 
-| Pfad unter `/api/v1` | Wirkung |
-| --- | --- |
-| `/listings/{id}/feeds/eodhd` | Kursquelle einer Notierung setzen. `GET /listings/{id}` zeigt sie in `feeds`. |
-| `/instruments/{id}/fundamentals/eodhd` | Eigenes Symbol für Fundamentaldaten einer Aktie setzen. `GET /instruments/{id}` zeigt die Zuordnung in `fundamentals`. |
+| Pfad unter `/api/v1` | Angaben für `PUT` | Verhalten bei `DELETE` |
+| --- | --- | --- |
+| `/listings/{id}/feeds/eodhd/{symbol}` | `interval` ist erforderlich. Das Symbol in der URL identifiziert auch deaktivierte Quellen. | Bei vorhandenen Kursen oder Abrufprotokollen schützt `409` die Historie. Pausiere die Quelle mit `DISABLED`. |
+| `/instruments/{id}/fundamentals/eodhd` | `providerSymbol` ist erforderlich, `enabled` ist optional (Standard `true`). | Bereits gespeicherte Berichte und Unternehmensprofile bleiben erhalten. |
 
 Dieses Beispiel benötigt `jq`. Die neue Aktie ist nach dem ersten Aufruf im Katalog sichtbar. Ihre aktive Notierung wird beim nächsten Kursabruf und beim vollständigen Stockify-Export berücksichtigt. Für zusätzliche Symbole kann ein eigener EODHD-Schlüssel erforderlich sein.
 
@@ -460,7 +462,9 @@ id=$(curl -fsS -H "$admin" --json '{"isin":"US5949181045","name":"Microsoft","ki
   "$api/instruments" | jq -er '.id')
 listing=$(curl -fsS -H "$admin" --json "{\"instrumentId\":$id,\"symbol\":\"MSFT\",\"exchange\":\"XNAS\",\"currency\":\"USD\"}" \
   "$api/listings" | jq -er '.id')
-curl -fsS -H "$admin" -X PUT --json '{"providerSymbol":"MSFT.US"}' "$api/listings/$listing/feeds/eodhd"
+feed="$api/listings/$listing/feeds/eodhd/MSFT.US"
+curl -fsS -H "$admin" -X PUT --json '{"interval":"DAILY"}' "$feed"
+curl -fsS -H "$admin" "$feed"
 curl -fsS -H "$admin" -X PUT --json '{"providerSymbol":"MSFT.US","enabled":false}' "$api/instruments/$id/fundamentals/eodhd"
 curl -fsS -H "$admin" --json '{"code":"CAD","name":"Kanadischer Dollar","fxEnabled":true}' "$api/currencies"
 curl -fsS -H "$admin" -X PUT --json '{"name":"Kanadischer Dollar","fxEnabled":false}' "$api/currencies/CAD"

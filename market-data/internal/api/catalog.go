@@ -17,13 +17,23 @@ func decodeBody[T any](w http.ResponseWriter, r *http.Request, v *T) bool {
 		problem(w, "expected application/json", http.StatusUnsupportedMediaType)
 		return false
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	const maxJSON = 1 << 20
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSON))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&v); err != nil || v == nil || dec.Decode(new(any)) != io.EOF {
-		problem(w, "expected one JSON object with valid fields", http.StatusBadRequest)
-		return false
+	err := dec.Decode(&v)
+	if err == nil && v != nil {
+		err = dec.Decode(new(any))
+		if err == io.EOF {
+			return true
+		}
 	}
-	return true
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) || r.ContentLength > maxJSON {
+		problem(w, "JSON body exceeds 1 MiB", http.StatusRequestEntityTooLarge)
+	} else {
+		problem(w, "expected one JSON object with valid fields", http.StatusBadRequest)
+	}
+	return false
 }
 
 func writeResult(w http.ResponseWriter, r *http.Request, id int64, code string, err error) {
@@ -106,34 +116,99 @@ func (h handler) writeCatalog(w http.ResponseWriter, r *http.Request) {
 			problem(w, "expected instrumentId, symbol, exchange and currency", http.StatusBadRequest)
 			return
 		}
-		id, err = h.store.SaveListing(ctx, id, l)
+		id, err = h.store.CreateListing(ctx, l)
 	}
 	writeResult(w, r, id, "", err)
 }
 
-func (h handler) writeSource(w http.ResponseWriter, r *http.Request) {
+func (h handler) source(w http.ResponseWriter, r *http.Request) {
 	id, err := identifier(r)
-	if err != nil || r.URL.RawQuery != "" {
+	provider, symbol := r.PathValue("provider"), r.PathValue("symbol")
+	source := market.SourceInput{ProviderSymbol: symbol}
+	if err != nil || r.URL.RawQuery != "" || provider != "eodhd" || (symbol != "" && !source.Valid(provider)) {
 		problem(w, "invalid source path or query", http.StatusBadRequest)
 		return
 	}
-	var source market.SourceInput
-	if !decodeBody(w, r, &source) {
+	ctx := r.Context()
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		h.readSource(w, r, id, provider, symbol)
 		return
-	}
-	provider := r.PathValue("provider")
-	price := strings.HasPrefix(r.URL.Path, "/api/v1/listings/")
-	if !source.Valid(provider) || (price && source.Enabled != nil) || (!price && source.Interval != "") ||
-		(source.Interval != "" && !market.ValidInterval(source.Interval)) {
-		problem(w, "expected provider eodhd and a valid providerSymbol", http.StatusBadRequest)
-		return
-	}
-	if price {
-		err = h.store.SavePriceSource(r.Context(), id, provider, source)
-	} else {
-		err = h.store.SaveFundamentalsSource(r.Context(), id, provider, source)
+	case http.MethodDelete:
+		if symbol != "" {
+			err = h.store.DeletePriceSource(ctx, id, provider, symbol)
+		} else {
+			err = h.store.DeleteFundamentalsSource(ctx, id, provider)
+		}
+	case http.MethodPut:
+		var created bool
+		if symbol != "" {
+			var input struct {
+				Interval string `json:"interval"`
+			}
+			if !decodeBody(w, r, &input) {
+				return
+			}
+			if !market.ValidInterval(input.Interval) {
+				problem(w, "expected a valid interval", http.StatusBadRequest)
+				return
+			}
+			source.Interval = input.Interval
+			created, err = h.store.SavePriceSource(ctx, id, provider, source)
+		} else {
+			var input struct {
+				ProviderSymbol string `json:"providerSymbol"`
+				Enabled        *bool  `json:"enabled"`
+			}
+			if !decodeBody(w, r, &input) {
+				return
+			}
+			source.ProviderSymbol, source.Enabled = input.ProviderSymbol, input.Enabled
+			if !source.Valid(provider) {
+				problem(w, "expected a valid providerSymbol", http.StatusBadRequest)
+				return
+			}
+			created, err = h.store.SaveFundamentalsSource(ctx, id, provider, source)
+		}
+		if err == nil && created {
+			w.Header().Set("Location", r.URL.EscapedPath())
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
 	}
 	writeResult(w, r, id, "", err)
+}
+
+// Reuse the same projection as the parent resource, including disabled feeds.
+func (h handler) readSource(w http.ResponseWriter, r *http.Request, id int64, provider, symbol string) {
+	ctx := r.Context()
+	f := market.CatalogFilter{ID: id, Limit: 1}
+	var err error
+	var mappings []market.ProviderMapping
+	if symbol != "" {
+		var listings []market.Listing
+		listings, err = h.store.Listings(ctx, f)
+		if len(listings) > 0 {
+			mappings = listings[0].Feeds
+		}
+	} else {
+		var instruments []market.Instrument
+		instruments, err = h.store.Instruments(ctx, f)
+		if len(instruments) > 0 {
+			mappings = instruments[0].Fundamentals
+		}
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	for _, mapping := range mappings {
+		if strings.EqualFold(provider, mapping.Provider) && (symbol == "" || symbol == mapping.ProviderSymbol) {
+			jsonResponse(w, mapping)
+			return
+		}
+	}
+	problem(w, "source not found", http.StatusNotFound)
 }
 
 func (h handler) currencies(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +220,7 @@ func (h handler) currencies(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
 		items, err := h.store.Currencies(r.Context(), code)
-		catalogResponse(w, r, items, code != "", err)
+		respond(w, r, items, code != "", err, pagination{})
 	case http.MethodDelete:
 		writeResult(w, r, 0, code, h.store.DeleteCurrency(r.Context(), code))
 	default:

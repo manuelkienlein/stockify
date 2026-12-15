@@ -45,6 +45,14 @@ jobs:
           cache: maven
           cache-dependency-path: core/pom.xml
       - run: mvn -B -ntp -Pquality -f core/pom.xml verify
+      - name: Save verified Core package
+        uses: actions/upload-artifact@v4
+        with:
+          name: stockify-core-app
+          path: core/target/quarkus-app/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   market-data:
     runs-on: ubuntu-latest
@@ -86,7 +94,7 @@ jobs:
           govulncheck ./...
       - name: Run unit, OpenAPI and PostgreSQL integration tests
         env:
-          TEST_DATABASE_URL: postgres://postgres:local-test-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/marketdata_test?sslmode=disable
+          TEST_DATABASE_URL: postgres://postgres:local-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/marketdata_test?sslmode=disable
         run: go test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile="$RUNNER_TEMP/market-data.cover" ./...
       - name: Summarize coverage
         run: go tool cover -func="$RUNNER_TEMP/market-data.cover"
@@ -127,7 +135,16 @@ jobs:
           echo "STOCKIFY_DB_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
           echo "STOCKIFY_SMOKE_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
           echo "MARKET_DATA_API_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
-      - run: docker compose up --build --wait --wait-timeout 180
+      - name: Retrieve verified Core package
+        uses: actions/download-artifact@v4
+        with:
+          name: stockify-core-app
+          path: core/target/quarkus-app
+      - name: Build images and start the integration stack
+        run: |
+          docker build --target prebuilt -f core/Dockerfile -t stockify-core:dev core/target
+          docker compose --profile market-data build web market-data
+          docker compose up --no-build --wait --wait-timeout 180
       - run: curl -fsS http://127.0.0.1:8080/q/health/ready
       - name: Test catalog migrations and worker recovery
         env:
@@ -145,7 +162,7 @@ jobs:
           sh scripts/restore-check.sh "$RUNNER_TEMP/stockify-ci.dump" stockify_restore_ci
       - name: Enable Market Data with the shared development login
         run: |
-          docker compose --profile market-data up --build --wait --wait-timeout 180 market-data
+          docker compose --profile market-data up --no-build --wait --wait-timeout 180 market-data
           python3 tests/integration/test_deployment.py -v Development
       - run: docker compose --profile market-data logs
         if: failure()

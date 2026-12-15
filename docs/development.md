@@ -64,7 +64,9 @@ Die Befehle laufen im Hauptverzeichnis. Für die Webprüfungen zuerst `npm --pre
 | Market Data als eigenständiger Dienst mit PostgreSQL 17, CLI und HTTP-API | `python3 tests/integration/test_deployment.py -v Standalone` |
 | Generierten API-Client prüfen | `npm --prefix web run api:check` |
 
-Die GitHub-Prüfungen bauen zusätzlich den Compose-Stack und testen unter anderem die Verbindung von der Weboberfläche zur API, den Katalogaustausch und die Wiederherstellung einer Datenbanksicherung. [CI-Workflow](../.github/workflows/ci.yml)
+Der [CI-Workflow](../.github/workflows/ci.yml) übergibt das mit `mvn verify` gebaute Verzeichnis `core/target/quarkus-app` als Artefakt an den Integrationsjob. Dieser baut das Core-Image über das Docker-Ziel `prebuilt` ohne weiteren Zugriff auf Maven Central. Der lokale Compose-Build kompiliert Core weiterhin aus dem Quellcode. Beide Wege verwenden dieselbe Java-Laufzeit.
+
+Die Integrationstests prüfen unter anderem die Verbindung von der Weboberfläche zur API, den Katalogaustausch und die Wiederherstellung einer Datenbanksicherung.
 
 ESLint und Prettier sind Entwicklungsabhängigkeiten von Web. Die optional integrierte ESLint-Prüfung von Vite ist deaktiviert. Die Versionsvorgabe für `vite-plugin-checker` in [package.json](../web/package.json) lässt den eigenständigen ESLint-Lauf mit dem Vue- und TypeScript-Parser zu.
 

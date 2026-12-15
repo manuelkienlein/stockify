@@ -33,6 +33,7 @@ services:
       MARKET_DATA_PROVIDERS_EODHD_TIMEOUT:
 
       MARKET_DATA_SYNC_PRICES_ENABLED:
+      MARKET_DATA_SYNC_PRICES_SPLITS:
       MARKET_DATA_SYNC_PRICES_CRON:
       MARKET_DATA_SYNC_PRICES_INITIAL_HISTORY_DAYS:
       MARKET_DATA_SYNC_PRICES_OVERLAP_DAYS:
@@ -49,19 +50,6 @@ services:
       MARKET_DATA_SYNC_FX_INITIAL_HISTORY_DAYS:
       MARKET_DATA_SYNC_FX_OVERLAP_DAYS:
       MARKET_DATA_SYNC_FX_TIMEOUT:
-
-      MARKET_DATA_ARCHIVE_ENABLED:
-      MARKET_DATA_ARCHIVE_RAW:
-      MARKET_DATA_ARCHIVE_STORAGE:
-      MARKET_DATA_ARCHIVE_REGION:
-      MARKET_DATA_ARCHIVE_BUCKET:
-      MARKET_DATA_ARCHIVE_PREFIX:
-      MARKET_DATA_ARCHIVE_ENDPOINT:
-
-      # Optional S3 credentials
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
-      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
     volumes:
       - type: bind
         source: ${MARKET_DATA_CONFIG_FILE:-./config.yaml}
@@ -75,7 +63,6 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - archive:/data/archive
     ports:
       - "127.0.0.1:${MARKET_DATA_PORT:-8081}:8080"
     healthcheck:
@@ -100,4 +87,3 @@ services:
       retries: 15
 volumes:
   database:
-  archive:

@@ -32,7 +32,7 @@ class SyncJobs {
     }
 
     record Claim(UUID runId, UUID lease, Mode mode, boolean scheduled, String instrumentId, String mappingHash,
-                 int interruptions, Integer pricesCheckpoint) {}
+                 int interruptions, MarketSync.Checkpoint checkpoint) {}
 
     record Summary(UUID id, Mode mode, State state, boolean scheduled, Instant startedAt, Instant finishedAt,
                    int total, int completed, int failed) {}
@@ -102,7 +102,7 @@ class SyncJobs {
             UUID lease = UUID.randomUUID();
             // Read the pending item only after acquiring the run lock, so it sees the last completed item.
             try (var next = Jdbc.query(connection, """
-                    SELECT instrument_id, mapping_hash, interruptions, prices_checkpoint FROM market_sync_item
+                    SELECT instrument_id, mapping_hash, interruptions, prices_checkpoint, splits_checkpoint FROM market_sync_item
                     WHERE run_id = ? AND state IS NULL ORDER BY position LIMIT 1
                     """, id); var item = next.executeQuery()) {
                 if (!item.next()) throw new IllegalStateException("Active sync job has no pending item.");
@@ -118,8 +118,10 @@ class SyncJobs {
                     UPDATE market_sync_run SET lease_id = ?, lease_until = now() + interval '150 seconds',
                         waiting_until = NULL WHERE id = ?
                     """, lease, id);
+                var saved = item.getObject("prices_checkpoint", Integer.class);
+                var checkpoint = saved == null ? null : new MarketSync.Checkpoint(saved, item.getObject("splits_checkpoint", Integer.class));
                 return new Claim(id, lease, Mode.valueOf(row.getString("mode")), row.getBoolean("scheduled"),
-                        instrument, item.getString("mapping_hash"), interruptions, item.getObject("prices_checkpoint", Integer.class));
+                        instrument, item.getString("mapping_hash"), interruptions, checkpoint);
             }
         } catch (SQLException e) {
             throw new IllegalStateException("Cannot claim sync job.", e);
@@ -127,16 +129,16 @@ class SyncJobs {
     }
 
     @Transactional
-    void defer(Claim claim, Instant retryAt, Integer pricesCheckpoint) {
+    void defer(Claim claim, Instant retryAt, MarketSync.Checkpoint checkpoint) {
         try (var connection = db.getConnection(); var release = Jdbc.query(connection, """
                 UPDATE market_sync_run SET lease_id = NULL, lease_until = NULL, waiting_until = ?
                 WHERE id = ? AND lease_id = ?
                 """, Timestamp.from(retryAt), claim.runId(), claim.lease())) {
-            if (release.executeUpdate() == 1 && pricesCheckpoint != null) {
+            if (release.executeUpdate() == 1 && checkpoint != null) {
                 Jdbc.update(connection, """
-                    UPDATE market_sync_item SET prices_checkpoint = ?
+                    UPDATE market_sync_item SET prices_checkpoint = ?, splits_checkpoint = ?
                     WHERE run_id = ? AND instrument_id = ?
-                    """, pricesCheckpoint, claim.runId(), claim.instrumentId());
+                    """, checkpoint.prices(), checkpoint.splits(), claim.runId(), claim.instrumentId());
             }
         } catch (SQLException e) {
             throw new IllegalStateException("Cannot schedule sync retry.", e);

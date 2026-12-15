@@ -84,6 +84,10 @@ func TestReadAPI(t *testing.T) {
 	}{
 		{"/health/live", "", 200},
 		{"/api/v1/prices", "bad", 401},
+		{"/api/v1/splits", "", 401},
+		{"/api/v1/splits?isin=US0378331005&limit=1&offset=0&from=2018-01-01", "test", 200},
+		{"/api/v1/splits?assetCode=BTC", "test", 400},
+		{"/api/v1/exports/splits.csv?offset=1", "test", 400},
 		{"/api/v1/reports", "", 401},
 		{"/api/v1/exports/reports.csv", "", 401},
 		{"/api/v1/reports?isin=US0378331005&limit=2", "test", 200},
@@ -155,6 +159,13 @@ func TestStockifyZIP(t *testing.T) {
 	}
 }
 
+func (sample) Splits(_ context.Context, f market.Filter, visit func(market.Split) error) error {
+	if f.AssetCode != "" || f.ISIN != "" && f.ISIN != "US0378331005" {
+		return nil
+	}
+	return visit(market.Split{ISIN: "US0378331005", ExDate: "2020-08-31", NewUnits: 4, OldUnits: 1, Source: "EODHD", Updated: updated})
+}
+
 func (sample) Reports(_ context.Context, f market.Filter, visit func(market.Report) error) error {
 	if f.ISIN != "" && f.ISIN != "US0378331005" {
 		return nil
@@ -217,6 +228,8 @@ func (coins) Quotes(_ context.Context, _ market.Filter, visit func(market.Quote)
 func (coins) Rates(_ context.Context, _ market.Filter, visit func(market.Rate) error) error {
 	return visit(market.Rate{Date: "2025-01-02", Base: "GBP", Quote: "USD", Rate: "1.234567890123456789", Source: "MANUAL"})
 }
+
+func (coins) Splits(context.Context, market.Filter, func(market.Split) error) error { return nil }
 
 func (coins) Reports(context.Context, market.Filter, func(market.Report) error) error { return nil }
 
@@ -287,7 +300,7 @@ func TestFXEndpoints(t *testing.T) {
 	}
 	zipBytes := get("exports/market-data.zip").Body.Bytes()
 	z, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
-	if err != nil || len(z.File) != 7 {
+	if err != nil || len(z.File) != 8 {
 		t.Fatal(err)
 	}
 	instruments, err := z.Open("stockify-data/instruments.csv")
@@ -301,6 +314,7 @@ func TestFXEndpoints(t *testing.T) {
 		t.Fatal(string(contents), err)
 	}
 	for file, want := range map[string]string{
+		"splits.csv":        "isin,ex_date,new_units,old_units,source\nUS0378331005,2020-08-31,4,1,EODHD\n",
 		"reports.csv":       "isin,fiscal_year,fiscal_period,period_start,period_end,published_on,currency,source,revenue,operating_income,net_income,total_assets,free_cash_flow,eps\nUS0378331005,2025,FY,,2025-09-27,,CAD,SEC.0000320193,,,-123.4,,,\n",
 		"organizations.csv": "organization_name,sec_cik,country_code,industry_name,description\nApple Inc.,0000320193,US,,\n",
 		"currencies.csv":    "currency_code,currency_name,symbol\nCAD,CAD,\nUSD,US dollar,\n",
@@ -316,7 +330,7 @@ func TestFXEndpoints(t *testing.T) {
 		if err != nil || string(contents) != want {
 			t.Fatal(file, string(contents), err)
 		}
-		if (file == "reports.csv" || file == "organizations.csv") && get("exports/"+file).Body.String() != want {
+		if (file == "splits.csv" || file == "reports.csv" || file == "organizations.csv") && get("exports/"+file).Body.String() != want {
 			t.Fatal("standalone issuer export differs from ZIP")
 		}
 	}

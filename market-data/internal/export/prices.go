@@ -17,6 +17,7 @@ import (
 )
 
 type Source interface {
+	Splits(context.Context, market.Filter, func(market.Split) error) error
 	Currencies(context.Context, string) ([]market.Currency, error)
 	Reports(context.Context, market.Filter, func(market.Report) error) error
 	Catalog(context.Context, market.Filter, func(market.Subscription) error) error
@@ -61,8 +62,7 @@ func (b *budget) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// Write uses the requested public filename to select datasets. CSV files are
-// also used for individual archive partitions.
+// Write uses the requested public filename to select datasets.
 func Write(ctx context.Context, w io.Writer, db Source, f market.Filter, filename string) error {
 	if snapshot, ok := db.(snapshotSource); ok && filename == "market-data.zip" {
 		return snapshot.Snapshot(ctx, func(src Source) error { return write(ctx, w, src, f, filename) })
@@ -74,6 +74,8 @@ func write(ctx context.Context, w io.Writer, db Source, f market.Filter, filenam
 	out := &budget{w, 512 << 20}
 	expanded := &budget{out, 4 << 30}
 	switch filename {
+	case "splits.csv":
+		return writeSplits(ctx, expanded, db, f)
 	case "reports.csv":
 		return writeReports(ctx, expanded, db, f, nil)
 	case "prices.csv":
@@ -107,6 +109,16 @@ func write(ctx context.Context, w io.Writer, db Source, f market.Filter, filenam
 				return err
 			}
 			if err := zipReports(ctx, archive, expanded, db, f, refs); err != nil {
+				return err
+			}
+			splits, err := archive.Create("stockify-data/splits.csv")
+			if err != nil {
+				return err
+			}
+			expanded.w = splits
+			splitFilter := f
+			splitFilter.CatalogOnly = true
+			if err := writeSplits(ctx, expanded, db, splitFilter); err != nil {
 				return err
 			}
 			rates, err := archive.Create("stockify-data/fx_rates.csv")
@@ -159,6 +171,7 @@ func writePrices(ctx context.Context, expanded *budget, archive *zip.Writer, db 
 	if err := start(); err != nil {
 		return err
 	}
+	f.RawOnly = true
 	err := db.Quotes(ctx, f, func(q market.Quote) error {
 		if refs != nil && q.Exchange != "" {
 			refs.venues[q.Exchange] = true

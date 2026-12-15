@@ -117,3 +117,22 @@ func TestRejectDuplicateOrReversePairs(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitImport(t *testing.T) {
+	const header = "isin,ex_date,new_units,old_units,source\n"
+	const good = "US0378331005,2020-08-31,1,10,MANUAL\n"
+	b, err := Read("splits", strings.NewReader(header+good))
+	if err != nil || len(b.Splits) != 1 || b.Splits[0].NewUnits != 1 || b.Splits[0].OldUnits != 10 || b.Splits[0].Source != "MANUAL" {
+		t.Fatal(b, err)
+	}
+	for _, bad := range []string{good + good, "BAD,2020-08-31,1,2,", "US0378331005,2020-08-32,1,2,", "US0378331005,2020-08-31,1,2,EODHD"} {
+		if _, err := Read("splits", strings.NewReader(header+bad)); err == nil {
+			t.Error("accepted", bad)
+		}
+	}
+	for _, ratio := range []string{"0,1", "1,0", "2,2.0", "2147483648,1", "-1,2", "1.2e3,1", "1/2,1", "1,NaN"} {
+		if _, err := Read("splits", strings.NewReader(header+"US0378331005,2020-08-31,"+ratio+",")); err == nil {
+			t.Error("accepted", ratio)
+		}
+	}
+}

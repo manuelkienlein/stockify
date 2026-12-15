@@ -107,6 +107,9 @@ func TestManualImportIntegration(t *testing.T) {
 	if result := load("fx_rates", "base_currency,quote_currency,rate_date,rate\n", false); result.Rows != 0 || result.Changes != 0 {
 		t.Fatal("empty file changed the database", result)
 	}
+	if result := load("splits", "isin,ex_date,new_units,old_units\n", false); result.Rows != 0 || result.Changes != 0 {
+		t.Fatal("empty split import", result)
+	}
 	if result := load("instruments", asset, true); result.Changes == 0 {
 		t.Fatal(result)
 	}
@@ -118,6 +121,7 @@ func TestManualImportIntegration(t *testing.T) {
 		{"organizations", "organization_name,sec_cik\nIssuer,1018724"},
 		{"currencies", "code,name,fx_enabled\nJPY,Yen,false"},
 		{"prices", price},
+		{"splits", "isin,ex_date,new_units,old_units\nUS0231351067,2025-01-03,1,5"},
 		{"reports", "isin,fiscal_year,fiscal_period,period_end,currency,revenue,eps\nUS0231351067,2025,FY,2025-12-31,CAD,125,-1"},
 		{"fx_rates", "base_currency,quote_currency,rate_date,rate\nJPY,EUR,2025-01-03,0.812345678901234567"},
 	} {
@@ -147,7 +151,7 @@ func TestManualImportIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for part, want := range map[string]string{"prices": "11.5,MANUAL,XNAS,EX,,,,,0,,\n", "reports": "CAD,MANUAL,125", "fx_rates": "0.812345678901234567,MANUAL,\n"} {
+	for part, want := range map[string]string{"splits": "US0231351067,2025-01-03,1,5,MANUAL\n", "prices": "11.5,MANUAL,XNAS,EX,,,,,0,,\n", "reports": "CAD,MANUAL,125", "fx_rates": "0.812345678901234567,MANUAL,\n"} {
 		f, err := z.Open("stockify-data/" + part + ".csv")
 		if err != nil {
 			t.Fatal(err)

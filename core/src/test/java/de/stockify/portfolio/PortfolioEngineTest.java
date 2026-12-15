@@ -18,6 +18,37 @@ class PortfolioEngineTest {
     private static final Instrument ACME = new Instrument("acme", "ACME", "Acme Corp.", "STOCK");
 
     @Test
+    void virtualSplitsKeepMarketValueAndFifoBasisWithoutCreatingTransactions() {
+        var day = LocalDate.of(2026, 1, 6);
+        var buy = entry(1, "2026-01-05", BUY, "1000", "0", "10", "100");
+        var automatic = new Entry(null, 0, day, null, SPLIT, BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.TEN, null, "EODHD", ACME, true);
+        var sale = entry(2, "2026-01-06", SELL, "600", "0", "12", "50");
+        var reverse = new Entry(null, 0, day.plusDays(1), null, SPLIT, BigDecimal.ZERO, BigDecimal.ZERO,
+                new BigDecimal("-4"), null, "EODHD", ACME, true);
+        var events = List.of(buy, sale, automatic, reverse);
+        var summary = summarize("example", "EUR", day.plusDays(1), events, Map.of());
+        assertDecimal("4", summary.positions().getFirst().quantity());
+        assertDecimal("400", summary.positions().getFirst().marketValue());
+        assertDecimal("400", summary.positions().getFirst().costBasis());
+        assertDecimal("0", summary.realizedProfit());
+        var splits = summary.assetResults().getFirst().splits();
+        assertEquals(2, splits.size());
+        assertTrue(splits.getFirst().inCatalog());
+        assertNull(splits.getFirst().transactionId());
+        assertDecimal("20", splits.getFirst().afterUnits());
+        assertDecimal("8", splits.getLast().beforeUnits());
+        assertEquals(2, report("example", "EUR", 2026, day.plusDays(1), events).totals().transactionCount());
+        var history = PortfolioHistory.calculate(day.minusDays(1), day.plusDays(1), events,
+                List.of(quote("2026-01-05", "100"), quote("2026-01-06", "50")));
+        assertDecimal("1000", history.points().getFirst().marketValue());
+        assertDecimal("400", history.points().getLast().marketValue());
+        var review = new Entry(null, 0, day, null, SPLIT, BigDecimal.ZERO, BigDecimal.ZERO,
+                null, null, "EODHD", ACME, true);
+        assertFalse(summarize("example", "EUR", day, List.of(buy, review), Map.of()).valuationComplete());
+    }
+
+    @Test
     void applies_fifo_and_keeps_split_basis_while_separating_cash_income_and_fees() {
         var entries = List.of(
                 entry(1, "2025-11-02", DEPOSIT, "1000", "0", null, null),

@@ -13,9 +13,7 @@ FROM alpine:3.23
 RUN apk upgrade --no-cache \
     && apk add --no-cache ca-certificates \
     && addgroup -S market \
-    && adduser -S -G market -u 10001 market \
-    && mkdir -p /data/archive \
-    && chown market:market /data/archive
+    && adduser -S -G market -u 10001 market
 WORKDIR /app
 COPY --from=build /market-data /usr/local/bin/market-data
 COPY config.yaml ./

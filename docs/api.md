@@ -176,7 +176,11 @@ stockify_request --json "$profile" "$api/catalog/instruments" | jq .
 
 Bereits verwendete Stammdaten lassen sich erst löschen, wenn keine geschützten Verknüpfungen mehr bestehen. Stockify antwortet bei Konflikten mit `409`. Die Standardwährung EUR und die eingebauten Anbieter MANUAL, SEC und EODHD bleiben erhalten.
 
-Die kompakte Marktsicht unter `/instruments` enthält Kurs- und Bewertungsdaten. `dailyChangePct` misst die prozentuale Änderung zum vorherigen verfügbaren Schlusskurs in derselben Währung. Fehlt der Vergleichskurs oder liegt ein Split dazwischen, ist der Wert `null`. Für vollständige Profile nutze `/catalog/instruments`. Beide Sichten beziehen sich auf dieselbe Instrumenten-ID. `GET /catalog/references` liefert die Auswahllisten der Weboberfläche einschließlich historischer Ländernamen ohne Code. Die Sammlung `/catalog/countries` enthält nur Länder mit Code.
+Die kompakte Marktsicht unter `/instruments` enthält Kurs- und Bewertungsdaten. `dailyChangePct` misst die prozentuale Änderung zum vorherigen verfügbaren Schlusskurs in derselben Währung. Die Marktsicht zeigt `close` in heutiger Stückelung und rechnet Splits aus dem Tagesvergleich heraus. Fehlt der Vergleichskurs, ist der Wert `null`. Für vollständige Profile nutze `/catalog/instruments`. Beide Sichten beziehen sich auf dieselbe Instrumenten-ID. `GET /catalog/references` liefert die Auswahllisten der Weboberfläche einschließlich historischer Ländernamen ohne Code. Die Sammlung `/catalog/countries` enthält nur Länder mit Code.
+
+`GET /instruments/{instrumentId}/prices` liefert je Handelstag `close` für den gehandelten Schlusskurs, `splitAdjustedClose` für den auf die heutige Stückelung umgerechneten Kurs und `adjustedClose` für den optionalen Anbieterwert einschließlich Dividenden bei EODHD. Die Splitbereinigung berücksichtigt nur bereits wirksame Splits nach dem Kurstag, unabhängig vom abgefragten Datumsbereich. Im Ergebnis eines Instrumentenabrufs zählt `splitsUpserted` neu übernommene Katalogsplits.
+
+Die Depotzusammenfassung liefert je Instrument `assetResults[].splits` mit Datum, Vorbestand und Endbestand des Splitvorgangs. Bei einem rein berechneten Split ist `transactionId` gleich `null`. Nur bei `inCatalog=false` fehlt der Broker-Split noch in der gemeinsamen Kursbereinigung. Die Stichtagsbewertung verwendet die am Stichtag gültigen Stückzahlen und Kurse.
 
 ## Unternehmensberichte schreiben
 

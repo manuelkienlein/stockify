@@ -7,6 +7,7 @@ import type { Organization, References } from '~/shared/api/generated/stockify'
 
 const props = defineProps<{ id?: string }>()
 const apiBase = useApiBase()
+const { refreshBackend } = usePortfolio()
 const api = catalogClient(apiBase)
 const profile = ref(blankProfile())
 const route = useRoute()
@@ -116,9 +117,11 @@ async function submit(kind: 'profile' | 'sync') {
   try {
     if (kind === 'sync') {
       const result = await api('createInstrumentSyncRun', { path: { id: profile.value.instrument.id }, body: {} })
-      saved.value = result.pricesUpserted + ' Kursbeobachtungen übernommen.'
+      const splits = result.splitsUpserted
+      saved.value = `${result.pricesUpserted} Kurse übernommen.`
+      if (splits) saved.value += ` ${splits} ${splits === 1 ? 'Split' : 'Splits'} im Katalog ergänzt.`
       issue.value = result.failure?.message || ''
-      await priceFeeds.value?.refresh()
+      await Promise.all([priceFeeds.value?.refresh(), refreshBackend()])
       return
     }
     if (kind === 'profile') {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tradesInCurrentUnits, withBrokerSplits } from '~/features/research/utils/splits'
 import { pagePaths } from '~/shared/utils/page-paths'
 import { numberFormat, percent, tone, longDate } from '~/shared/utils/format'
 import { selectPeriod, type Period } from '~/features/research/utils/research'
@@ -7,7 +8,15 @@ import { fetchMarketQuotes, type MarketQuotes } from '~/features/research/api/re
 const { baseCurrency, money } = usePortfolioCurrency()
 
 const route = useRoute()
-const { catalogAssets: assets, positions, watchlist, toggleWatchlist, apiBase } = usePortfolio()
+const {
+  catalogAssets: assets,
+  positions,
+  watchlist,
+  toggleWatchlist,
+  apiBase,
+  serverSummary,
+  backendRevision,
+} = usePortfolio()
 const asset = computed(() => assets.value.find((item) => item.id === route.params.id))
 const marketInstrument = computed(() => asset.value?.id)
 const position = computed(() => positions.value.find((item) => item.asset.id === asset.value?.id))
@@ -15,13 +24,17 @@ const isWatched = computed(() => Boolean(asset.value && watchlist.value.includes
 useSeoMeta({ title: () => `${asset.value?.name ?? 'Wertpapier'} | Stockify` })
 
 const period = ref<Period>('6M')
-const marketQuotes = shallowRef<MarketQuotes | null>(null)
+const rawQuotes = shallowRef<MarketQuotes | null>(null)
+const splits = computed(
+  () => serverSummary.value?.assetResults.find((item) => item.instrumentId === marketInstrument.value)?.splits,
+)
+const marketQuotes = computed(() => withBrokerSplits(rawQuotes.value, splits.value))
 const marketStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 
 watch(
-  [marketInstrument, () => asset.value?.valuationSource],
+  [marketInstrument, () => asset.value?.valuationSource, backendRevision],
   async ([id, valuationSource], _, onCleanup) => {
-    marketQuotes.value = null
+    rawQuotes.value = null
     marketStatus.value = id ? 'loading' : 'idle'
     if (!id || import.meta.server) return
 
@@ -37,7 +50,7 @@ watch(
         asset.value?.priceCurrency || baseCurrency.value,
       )
       if (controller.signal.aborted) return
-      marketQuotes.value = result
+      rawQuotes.value = result
       marketStatus.value = 'ready'
     } catch {
       if (!controller.signal.aborted) marketStatus.value = 'error'
@@ -54,6 +67,7 @@ const {
   status: ledgerStatus,
   reload: reloadLedger,
 } = useLedgerEntries(() => (marketInstrument.value ? { instrumentId: marketInstrument.value } : undefined))
+const chartTrades = computed(() => tradesInCurrentUnits(assetTransactions.value, splits.value))
 const annualQuotes = computed(() => selectPeriod(allQuotes.value, '1Y'))
 const annualLow = computed(() => annualQuotes.value.reduce((low, quote) => Math.min(low, quote.low), Infinity))
 const annualHigh = computed(() => annualQuotes.value.reduce((high, quote) => Math.max(high, quote.high), -Infinity))
@@ -102,7 +116,7 @@ const quoteMoney = (value: number, decimals = 2) => money(value, decimals, quote
       <ResearchPriceChart
         v-model:period="period"
         :asset="asset"
-        :asset-transactions="assetTransactions"
+        :asset-transactions="chartTrades"
         :market-quotes="marketQuotes"
         :market-status="marketStatus"
         :quote-currency="quoteCurrency"
@@ -194,6 +208,7 @@ const quoteMoney = (value: number, decimals = 2) => money(value, decimals, quote
     <ResearchAssetInsights
       v-else
       :transactions="assetTransactions"
+      :chart-trades="chartTrades"
       :asset="asset"
       :period="period"
       :quotes="allQuotes"

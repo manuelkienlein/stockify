@@ -3,7 +3,6 @@ package collector
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -12,14 +11,13 @@ import (
 )
 
 type RateProvider interface {
-	Rates(context.Context, []string, time.Time, time.Time) ([]market.Rate, []byte, error)
+	Rates(context.Context, []string, time.Time, time.Time) ([]market.Rate, error)
 }
 
 type FX struct {
 	Store    RateStore
 	Provider RateProvider
 	Schedule config.FXSchedule
-	Raw      func(context.Context, []byte) error
 }
 
 // Request the earliest missing window once for all currencies. Adding a new
@@ -83,7 +81,7 @@ func (c FX) Sync(ctx context.Context, req Request) (cause error) {
 		if end.After(to) {
 			end = to
 		}
-		rates, raw, err := c.Provider.Rates(ctx, codes, from, end)
+		rates, err := c.Provider.Rates(ctx, codes, from, end)
 		if err != nil {
 			return err
 		}
@@ -92,11 +90,6 @@ func (c FX) Sync(ctx context.Context, req Request) (cause error) {
 			return err
 		}
 		changed += n
-		if c.Raw != nil && len(raw) > 0 {
-			if err := c.Raw(ctx, raw); err != nil {
-				return fmt.Errorf("%w: FX rates saved but raw archive failed: %w", market.ErrArchive, err)
-			}
-		}
 		from = end.AddDate(0, 0, 1)
 	}
 	return nil

@@ -59,12 +59,12 @@ func saveRates(ctx context.Context, s executor, rates []market.Rate) (int, error
 func (s reader) Rates(ctx context.Context, f market.Filter, visit func(market.Rate) error) error {
 	rows, err := s.db.QueryContext(ctx, `
  SELECT base_currency,quote_currency,to_char(rate_date,'YYYY-MM-DD'),source,rate::text,updated_at
- FROM exchange_rate WHERE ($8='' OR base_currency=$8) AND ($1='' OR quote_currency=$1)
+ FROM exchange_rate WHERE ($7='' OR base_currency=$7) AND ($1='' OR quote_currency=$1)
  AND rate_date>=coalesce(nullif($2,'')::date,'-infinity'::date)
  AND rate_date<=coalesce(nullif($3,'')::date,'infinity'::date)
  AND ($4::timestamptz IS NULL OR updated_at >= $4)
- AND ($7='' OR source=$7) ORDER BY base_currency,quote_currency,rate_date,source LIMIT nullif($5::bigint,0) OFFSET $6`,
-		f.QuoteCurrency, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset, f.Source, f.BaseCurrency)
+ ORDER BY base_currency,quote_currency,rate_date,source LIMIT nullif($5::bigint,0) OFFSET $6`,
+		f.QuoteCurrency, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset, f.BaseCurrency)
 	if err != nil {
 		return err
 	}
@@ -79,22 +79,4 @@ func (s reader) Rates(ctx context.Context, f market.Filter, visit func(market.Ra
 		}
 	}
 	return rows.Err()
-}
-
-func (s *Store) RateYears(ctx context.Context, since *time.Time, source string) ([]int, error) {
-	rows, err := s.QueryContext(ctx, `SELECT DISTINCT extract(year FROM rate_date)::int FROM exchange_rate
- WHERE ($1::timestamptz IS NULL OR updated_at >= $1) AND source=$2 ORDER BY 1`, since, source)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var years []int
-	for rows.Next() {
-		var year int
-		if err := rows.Scan(&year); err != nil {
-			return nil, err
-		}
-		years = append(years, year)
-	}
-	return years, rows.Err()
 }

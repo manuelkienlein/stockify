@@ -19,13 +19,14 @@ providers:
     enabled: true
     reserve: 0 # Credits to keep unused, below daily_limit.
     check_usage: false # Reconcile with EODHD /user before a price job.
-    daily_limit: 20 # Credits per UTC day, shared by prices and fundamentals.
+    daily_limit: 20 # Credits per UTC day, shared by prices, splits and fundamentals.
     requests_per_minute: 20 # 1 to 1000 requests in a rolling 60-second window.
     timeout: 30s
 
 # Cron fields are minute, hour, day of month, month and day of week.
 sync:
   prices:
+    splits: true # One additional EODHD call per due ISIN, shared across listings.
     enabled: true # Disabling the schedule still allows manual EODHD requests.
     cron: "30 22 * * *" # Daily at 22:30.
     initial_history_days: 365 # First download for each series.
@@ -45,20 +46,3 @@ sync:
     initial_history_days: 365
     overlap_days: 14
     timeout: 45s
-
-# Archive one compressed CSV per price or exchange rate series and year.
-# For local storage, set enabled to true. Compose mounts a persistent volume.
-# For S3, set enabled to true and storage to s3, then fill in the
-# bucket and region below. Keep all credentials in the environment.
-archive:
-  enabled: false
-  storage: filesystem
-  path: /data/archive # Used only by the filesystem backend.
-  format: csv.gz
-  raw: false # Also store the original provider responses when enabled.
-
-  # S3 only. Use an existing bucket and its region.
-  # bucket: my-market-data
-  # region: eu-central-1
-  # prefix: stockify # Optional folder inside the bucket.
-  # endpoint: https://s3.example.com # Omit for AWS S3.

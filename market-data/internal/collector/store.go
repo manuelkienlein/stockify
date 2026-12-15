@@ -17,6 +17,9 @@ type PriceStore interface {
 	Feeds(context.Context, string) ([]market.Feed, error)
 	Start(context.Context, int64) (int64, error)
 	Save(context.Context, int64, []market.Price) (int, error)
+	SaveSplits(context.Context, []market.Split) (int, error)
+	RefreshWindow(context.Context, int64, time.Time) ([]time.Time, error)
+	AdvanceRefresh(context.Context, int64, time.Time, bool) error
 }
 
 type RateStore interface {

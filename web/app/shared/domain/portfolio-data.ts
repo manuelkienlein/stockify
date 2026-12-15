@@ -76,6 +76,7 @@ export interface Position {
 }
 
 export interface PricePoint {
+  splitFactor?: number
   date: string
   source?: string
   recordedAt?: string

@@ -428,6 +428,28 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/splits:
+    get:
+      operationId: listSplits
+      description: One ratio per ISIN and ex-date, ordered by ISIN then ex-date. Dates select ex-dates.
+      parameters:
+        - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        default: {$ref: '#/components/responses/Failure'}
+        '200':
+          description: Stock splits and reverse splits
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Split'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
   /api/v1/reports:
     get:
       operationId: listReports
@@ -543,6 +565,25 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {$ref: '#/components/responses/ExportTooLarge'}
         '429': {$ref: '#/components/responses/BusyExport'}
+  /api/v1/exports/splits.csv:
+    get:
+      operationId: downloadSplitsCSV
+      parameters:
+        - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+      responses:
+        default: {$ref: '#/components/responses/Failure'}
+        '200':
+          description: Stockify splits CSV filtered by ex-date
+          content:
+            text/csv:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/ExportTooLarge'}
+        '429': {$ref: '#/components/responses/BusyExport'}
   /api/v1/exports/reports.csv:
     get:
       operationId: downloadReportsCSV
@@ -574,7 +615,7 @@ paths:
       responses:
         default: {$ref: '#/components/responses/Failure'}
         '200':
-          description: Stockify instruments CSV with active EODHD symbol and currency when available. Date filters select profiles through matching prices or reports.
+          description: Stockify instruments CSV with active EODHD symbol and currency when available. Date filters select profiles through matching prices, splits or reports.
           content:
             text/csv:
               schema: {type: string, format: binary}
@@ -593,7 +634,7 @@ paths:
       responses:
         default: {$ref: '#/components/responses/Failure'}
         '200':
-          description: Stockify organizations CSV. Date filters select profiles through matching prices or reports.
+          description: Stockify organizations CSV. Date filters select profiles through matching prices, splits or reports.
           content:
             text/csv:
               schema: {type: string, format: binary}
@@ -631,7 +672,7 @@ paths:
       responses:
         default: {$ref: '#/components/responses/Failure'}
         '200':
-          description: Stockify ZIP containing currencies.csv, instruments.csv, prices.csv, reports.csv and fx_rates.csv under stockify-data/. Prices and FX include source_updated_at for corrections. Includes organizations.csv for referenced issuers and exchanges.csv for venues with exported prices. One instrument per ISIN or native crypto asset code, including listings without a price source and stocks with only reports. Dates select prices by trading date and reports by period end. ISIN filters instruments, prices and reports. Currency filters FX only.
+          description: Stockify ZIP containing currencies.csv, instruments.csv, prices.csv, splits.csv, reports.csv and fx_rates.csv under stockify-data/. Prices and FX include source_updated_at for corrections. Includes organizations.csv for referenced issuers and exchanges.csv for venues with exported prices. One instrument per ISIN or native crypto asset code, including listings without a price source and stocks with only reports. Dates select prices by trading date, splits by ex-date and reports by period end. ISIN filters instruments, prices, splits and reports. Currency filters FX only.
           content:
             application/zip:
               schema: {type: string, format: binary}
@@ -668,7 +709,7 @@ paths:
         - name: dataset
           in: path
           required: true
-          schema: {type: string, enum: [currencies, organizations, instruments, prices, reports, fx_rates]}
+          schema: {type: string, enum: [currencies, organizations, instruments, prices, splits, reports, fx_rates]}
         - name: preview
           in: query
           schema: {type: boolean, default: false}
@@ -1036,7 +1077,7 @@ components:
       enum: [queued, running, ok, failed, partial, cancelled, deferred]
     Job:
       type: object
-      required: [id, request, origin, status, createdAt, plannedRuns, completedRuns, cancelRequested, archiveFailed, runs, failedRuns, rowsWritten]
+      required: [id, request, origin, status, createdAt, plannedRuns, completedRuns, cancelRequested, runs, failedRuns, rowsWritten]
       properties:
         id: {type: integer, format: int64}
         request: {$ref: '#/components/schemas/SyncRequest'}
@@ -1045,11 +1086,10 @@ components:
         createdAt: {type: string, format: date-time}
         startedAt: {type: string, format: date-time}
         finishedAt: {type: string, format: date-time}
-        error: {type: string, enum: [provider_limit, interrupted, timeout, unavailable_source, sync_failed, provider_auth, archive_failed]}
+        error: {type: string, enum: [provider_limit, interrupted, timeout, unavailable_source, sync_failed, provider_auth]}
         plannedRuns: {type: integer}
         completedRuns: {type: integer}
         cancelRequested: {type: boolean}
-        archiveFailed: {type: boolean}
         runs: {type: integer}
         failedRuns: {type: integer}
         rowsWritten: {type: integer, format: int64}
@@ -1099,7 +1139,7 @@ components:
           type: array
           items:
             type: object
-            required: [scope, queued, running, succeeded, failed, deferred, partial, cancelled, lastDurationSeconds, archiveFailures]
+            required: [scope, queued, running, succeeded, failed, deferred, partial, cancelled, lastDurationSeconds]
             properties:
               scope: {type: string, enum: [prices, fx, sec, eodhd]}
               queued: {type: integer, format: int64}
@@ -1108,7 +1148,6 @@ components:
               failed: {type: integer, format: int64}
               partial: {type: integer}
               cancelled: {type: integer}
-              archiveFailures: {type: integer}
               lastDurationSeconds: {type: number}
               deferred: {type: integer, format: int64}
               lastSuccess: {type: string, format: date-time}
@@ -1283,8 +1322,19 @@ components:
         high: {type: string}
         low: {type: string}
         close: {type: string}
+        splitAdjustedClose: {type: string, description: Close adjusted only for subsequent splits effective through today}
         adjustedClose: {type: string}
         volume: {type: string}
+        updatedAt: {type: string, format: date-time}
+    Split:
+      type: object
+      required: [isin, exDate, newUnits, oldUnits, source, updatedAt]
+      properties:
+        isin: {type: string}
+        exDate: {type: string, format: date}
+        newUnits: {type: integer, format: int32, minimum: 1}
+        oldUnits: {type: integer, format: int32, minimum: 1}
+        source: {type: string, enum: [MANUAL, EODHD]}
         updatedAt: {type: string, format: date-time}
     Rate:
       type: object

@@ -138,7 +138,7 @@ class MarketDataBatch {
             var result = process(claim, companies);
             if (Thread.currentThread().isInterrupted()) return;
             if (result.retryAt() != null) {
-                jobs.defer(claim, result.retryAt(), result.pricesCheckpoint());
+                jobs.defer(claim, result.retryAt(), result.checkpoint());
                 return;
             }
             if (!jobs.complete(claim, result.outcome(), result.stop())) return;
@@ -157,20 +157,24 @@ class MarketDataBatch {
         }
         try {
             if (mode == Mode.PRICES) {
-                var result = sync.runPrices(instrument, claim.scheduled(), claim.pricesCheckpoint());
+                var result = sync.runPrices(instrument, claim.scheduled(), claim.checkpoint());
                 var failure = result.failure();
                 if (failure != null) {
                     var error = providerFailure(id, failure.code(), failure.message());
-                    if (failure.dataset().equals("FUNDAMENTALS")) {
-                        if (error.retryAt() != null) return new Result(null, false, error.retryAt(), result.pricesUpserted());
-                        // A missing report subscription must not prevent the remaining price downloads.
-                        var partial = new Outcome(id, ItemState.FAILED, result.pricesUpserted(), error.outcome().message());
+                    if (failure.dataset().equals("FUNDAMENTALS") || failure.dataset().equals("SPLITS")) {
+                        if (error.retryAt() != null) {
+                            var checkpoint = new MarketSync.Checkpoint(result.pricesUpserted(),
+                                    failure.dataset().equals("SPLITS") ? null : result.splitsUpserted());
+                            return new Result(null, false, error.retryAt(), checkpoint);
+                        }
+                        // A missing subscription must not prevent the remaining price downloads.
+                        var partial = new Outcome(id, ItemState.FAILED, result.pricesUpserted() + result.splitsUpserted(), error.outcome().message());
                         return new Result(partial, error.stop() && !failure.code().equals("ACCESS_DENIED"), null);
                     }
                     return error;
                 }
                 return completed(id, result.state() == MarketSync.State.SUCCESS,
-                        result.pricesUpserted() + result.fundamentalsUpserted());
+                        result.pricesUpserted() + result.fundamentalsUpserted() + result.splitsUpserted());
             }
             var provider = mode == Mode.SEC_REPORTS ? ProviderId.SEC : ProviderId.EODHD;
             var reports = fundamentals.importReports(instrument, provider, companies);
@@ -235,7 +239,7 @@ class MarketDataBatch {
             Instant waitingUntil,
             List<Outcome> outcomes,
             String stopReason) {}
-    private record Result(Outcome outcome, boolean stop, Instant retryAt, Integer pricesCheckpoint) {
+    private record Result(Outcome outcome, boolean stop, Instant retryAt, MarketSync.Checkpoint checkpoint) {
         Result(Outcome outcome, boolean stop, Instant retryAt) {
             this(outcome, stop, retryAt, null);
         }

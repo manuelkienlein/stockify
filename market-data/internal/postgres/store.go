@@ -120,9 +120,9 @@ func (s *Store) lock(ctx context.Context, key int64, fn func() error) error {
 
 func (s *Store) Feeds(ctx context.Context, symbol string) ([]market.Feed, error) {
 	rows, err := s.QueryContext(ctx, `
- SELECT f.id,f.provider_symbol,
+ SELECT f.id,f.provider_symbol,CASE WHEN i.kind<>'CRYPTO' THEN coalesce(i.isin,'') ELSE '' END,
    (SELECT max(p.trading_date) FROM daily_price p WHERE p.feed_id=f.id)
- FROM price_feed f WHERE f.provider='EODHD' AND f.enabled AND
+ FROM price_feed f JOIN listing l ON l.id=f.listing_id JOIN instrument i ON i.id=l.instrument_id WHERE f.provider='EODHD' AND f.enabled AND
  (($1<>'' AND provider_symbol=$1) OR ($1='' AND f.sync_interval<>'MANUAL'
     AND (NOT $2::boolean OR f.next_sync_at IS NULL OR f.next_sync_at<=now())))
  ORDER BY f.last_attempt_at NULLS FIRST, f.id`, symbol, s.scheduled)
@@ -133,7 +133,7 @@ func (s *Store) Feeds(ctx context.Context, symbol string) ([]market.Feed, error)
 	var feeds []market.Feed
 	for rows.Next() {
 		var f market.Feed
-		if err := rows.Scan(&f.ID, &f.Symbol, &f.Last); err != nil {
+		if err := rows.Scan(&f.ID, &f.Symbol, &f.ISIN, &f.Last); err != nil {
 			return nil, err
 		}
 		feeds = append(feeds, f)
@@ -190,9 +190,21 @@ func savePrices(ctx context.Context, s executor, feedID int64, prices []market.P
 		return 0, err
 	}
 	res, err := s.ExecContext(ctx, `
+ WITH incoming AS (
+   SELECT * FROM jsonb_to_recordset($2::jsonb) AS q(date date,open numeric,high numeric,low numeric,close numeric,"adjustedClose" numeric,volume numeric)
+ ), revised AS (
+   -- An adjustment in the overlap (e.g. a dividend) can change the entire prefix.
+   INSERT INTO price_refresh(feed_id,effective_date,through_date)
+   SELECT $1::bigint,current_date,(SELECT min(date) FROM incoming)-1
+   WHERE EXISTS (SELECT FROM price_feed f JOIN listing l ON l.id=f.listing_id JOIN instrument i ON i.id=l.instrument_id
+                 WHERE f.id=$1 AND f.provider='EODHD' AND i.kind<>'CRYPTO')
+     AND EXISTS (SELECT FROM incoming q JOIN daily_price old ON old.feed_id=$1 AND old.trading_date=q.date
+                 WHERE old.adjusted_close IS NOT NULL AND q."adjustedClose" IS NOT NULL
+                   AND old.adjusted_close<>q."adjustedClose")
+   ON CONFLICT(feed_id,effective_date) DO UPDATE SET through_date=greatest(price_refresh.through_date,excluded.through_date)
+ )
  INSERT INTO daily_price AS p(feed_id,trading_date,open,high,low,close,adjusted_close,volume)
- SELECT $1,date,open,high,low,close,"adjustedClose",volume
- FROM jsonb_to_recordset($2::jsonb) AS q(date date,open numeric,high numeric,low numeric,close numeric,"adjustedClose" numeric,volume numeric)
+ SELECT $1,date,open,high,low,close,"adjustedClose",volume FROM incoming
  ON CONFLICT(feed_id,trading_date) DO UPDATE SET
  open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,
  adjusted_close=excluded.adjusted_close,volume=excluded.volume,updated_at=now()

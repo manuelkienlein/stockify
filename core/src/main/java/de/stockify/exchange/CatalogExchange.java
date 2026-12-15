@@ -123,8 +123,14 @@ public class CatalogExchange {
         var allowed = EnumSet.copyOf(required);
         allowed.add(CatalogExchangeData.ORGANIZATIONS);
         allowed.add(CatalogExchangeData.EXCHANGES);
+        allowed.add(CatalogExchangeData.SPLITS);
         if (!parts.containsAll(required) || !allowed.containsAll(parts)) {
             throw ApiProblem.badRequest("Unerwartete Tabellen im Market-Data-Archiv.");
+        }
+        if (parts.contains(CatalogExchangeData.SPLITS)) {
+            CatalogExchangeMerge.reject(st, """
+                    SELECT 1 FROM exchange_splits WHERE source IS NULL OR source NOT IN ('EODHD','MANUAL') OR isin IS NULL
+                    """, "Ungültige Splitquelle oder fehlende ISIN im Market-Data-Archiv.");
         }
         st.executeUpdate("DELETE FROM exchange_prices WHERE source='MANUAL'");
         st.executeUpdate("DELETE FROM exchange_fx_rates WHERE source='MANUAL'");

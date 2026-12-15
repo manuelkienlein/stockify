@@ -47,6 +47,7 @@ func TestFXHistoryForNewCurrency(t *testing.T) {
 }
 
 type testPriceStore struct {
+	PriceStore
 	feeds                     []market.Feed
 	planned, completed, calls int
 	providerErr               error
@@ -66,9 +67,9 @@ func (*testPriceStore) Save(_ context.Context, _ int64, rows []market.Price) (in
 
 func (s *testPriceStore) Finish(context.Context, int64, int, error) error { s.completed++; return nil }
 
-func (s *testPriceStore) Prices(context.Context, string, time.Time, time.Time) ([]market.Price, []byte, error) {
+func (s *testPriceStore) Prices(context.Context, string, time.Time, time.Time) ([]market.Price, error) {
 	s.calls++
-	return nil, nil, s.providerErr
+	return nil, s.providerErr
 }
 
 func TestPriceRunProgress(t *testing.T) {

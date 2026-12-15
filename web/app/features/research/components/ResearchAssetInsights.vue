@@ -9,6 +9,7 @@ const { money } = usePortfolioCurrency()
 
 const props = defineProps<{
   transactions: Transaction[]
+  chartTrades: Transaction[]
   asset: Asset
   period: Period
   quotes: PricePoint[]
@@ -106,7 +107,7 @@ function signedMoney(value: number | null) {
         <div class="investment-grid">
           <ResearchAssetHoldings
             :asset="asset"
-            :trades="assetActivity"
+            :trades="chartTrades"
             :quotes="quotes"
             :period="period"
             :ledger-date="ledgerDate"

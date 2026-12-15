@@ -7,6 +7,7 @@ type Import struct {
 	Organizations []Organization
 	Currencies    []Currency
 	Prices        []Quote
+	Splits        []Split
 	Rates         []Rate
 	Reports       []Report
 }

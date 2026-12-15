@@ -69,18 +69,25 @@ export async function fetchMarketQuotes(
   return {
     source: selectedSources.map((source) => (source === 'MANUAL' ? 'Manuell' : source)).join(' · '),
     currency,
-    points: selected.map((row) => ({
-      date: row.date,
-      source: row.source,
-      recordedAt: row.recordedAt ?? undefined,
-      hasOhlc: row.open != null && row.high != null && row.low != null,
-      hasVolume: row.volume != null,
-      open: Number(row.open ?? row.close),
-      high: Number(row.high ?? row.close),
-      low: Number(row.low ?? row.close),
-      close: Number(row.close),
-      volume: Number(row.volume ?? 0),
-    })),
+    points: selected.map((row) => {
+      // Only splits change the share unit. The provider's adjustedClose also
+      // reinvests dividends and would change the meaning of this price chart.
+      const close = Number(row.splitAdjustedClose ?? row.close)
+      const splitFactor = close / Number(row.close)
+      return {
+        date: row.date,
+        source: row.source,
+        recordedAt: row.recordedAt ?? undefined,
+        hasOhlc: row.open != null && row.high != null && row.low != null,
+        hasVolume: row.volume != null,
+        splitFactor,
+        open: row.open == null ? close : Number(row.open) * splitFactor,
+        high: row.high == null ? close : Number(row.high) * splitFactor,
+        low: row.low == null ? close : Number(row.low) * splitFactor,
+        close,
+        volume: Number(row.volume ?? 0),
+      }
+    }),
   }
 }
 

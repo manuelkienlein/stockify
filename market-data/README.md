@@ -1,10 +1,10 @@
 # Market Data
 
-Der eigenständige Go-Dienst speichert Kurse, Unternehmensprofile und Finanzberichte in einer eigenen PostgreSQL-Datenbank. Du kannst [eigene CSV-Dateien importieren](#csv-import-in-market-data) oder Daten von EODHD, SEC EDGAR und der EZB abrufen. Über die REST-API kannst du den Katalog verwalten, [Abrufe starten und überwachen](#synchronisierungen-starten-und-prüfen) und Daten lesen. Für den [Import in Stockify](#manueller-import-in-stockify) gibt es einen gemeinsamen ZIP-Export. Der Dienst benötigt weder eine Stockify-Installation noch Zugriff auf deren Datenbank.
+Der eigenständige Go-Dienst speichert Kurse, [Aktiensplits](#aktiensplits-und-reverse-splits), Unternehmensprofile und Finanzberichte in einer eigenen PostgreSQL-Datenbank. Du kannst [eigene CSV-Dateien importieren](#csv-import-in-market-data) oder Daten von EODHD, SEC EDGAR und der EZB abrufen. Über die REST-API kannst du den Katalog verwalten, [Abrufe starten und überwachen](#synchronisierungen-starten-und-prüfen) und Daten lesen. Für den [Import in Stockify](#manueller-import-in-stockify) gibt es einen gemeinsamen ZIP-Export. Der Dienst benötigt weder eine Stockify-Installation noch Zugriff auf deren Datenbank.
 
 ## Betrieb mit Stockify
 
-Das [Compose-Profil `market-data`](../docs/installation.md#market-data-aktivieren) startet den Dienst aus dem Stockify-Hauptverzeichnis. Es verwendet den vorhandenen PostgreSQL-Container mit der eigenen Datenbank `marketdata`. In der [Entwicklung](../docs/development.md#lokaler-stack) gilt derselbe Login wie für Core (`stockify`). Beim Self-Hosting gilt die separate Rolle `marketdata`. Zugangsdaten und Dateipfade stehen in der [Stockify-Konfiguration](../docs/configuration.md#market-data). Das optionale lokale Archiv liegt im Volume `market_data_archive`. Die [Anbindung von Core](../docs/installation.md#core-mit-market-data-verbinden) ist optional. Core benötigt dafür nur Lesezugriff.
+Das [Compose-Profil `market-data`](../docs/installation.md#market-data-aktivieren) startet den Dienst aus dem Stockify-Hauptverzeichnis. Es verwendet den vorhandenen PostgreSQL-Container mit der eigenen Datenbank `marketdata`. In der [Entwicklung](../docs/development.md#lokaler-stack) gilt derselbe Login wie für Core (`stockify`). Beim Self-Hosting gilt die separate Rolle `marketdata`. Zugangsdaten und Dateipfade stehen in der [Stockify-Konfiguration](../docs/configuration.md#market-data). Die [Anbindung von Core](../docs/installation.md#core-mit-market-data-verbinden) ist optional. Core benötigt dafür nur Lesezugriff.
 
 ## Eigenständiger Betrieb
 
@@ -24,7 +24,7 @@ docker compose exec market-data market-data sync
 
 Der letzte Befehl startet die konfigurierten Abrufe sofort. Überspringe ihn beim [reinen CSV-Betrieb](../docs/configuration.md#nur-csv-und-api). Ohne ihn wartet der Dienst auf die geplanten Termine. Für den alleinigen Betrieb mit der EZB setze `providers.eodhd.enabled` auf `false`. Der EZB-Abruf braucht keinen Anbieterschlüssel.
 
-Der Hostport ist mit `MARKET_DATA_PORT` einstellbar. Compose bindet die API lokal an 127.0.0.1. Der Container erwartet `server.port: 8080`. Mit `MARKET_DATA_CONFIG_FILE` kannst du anstelle von `./config.yaml` eine andere Konfigurationsdatei einbinden. PostgreSQL hat keinen veröffentlichten Port. Die Volumes `database` und `archive` bleiben bei `docker compose down` erhalten.
+Der Hostport ist mit `MARKET_DATA_PORT` einstellbar. Compose bindet die API lokal an 127.0.0.1. Der Container erwartet `server.port: 8080`. Mit `MARKET_DATA_CONFIG_FILE` kannst du anstelle von `./config.yaml` eine andere Konfigurationsdatei einbinden. PostgreSQL hat keinen veröffentlichten Port. Das Volume `database` bleibt bei `docker compose down` erhalten.
 
 ## Einmalige Initialisierung
 
@@ -35,7 +35,9 @@ Beim ersten `serve` oder `sync` importiert der Dienst die Startdaten aus dem Ord
 
 Der Dienst speichert den erfolgreichen Import zusammen mit den Daten in einer Transaktion. Bei einem Fehler kannst du die Datei korrigieren und den Start wiederholen. Danach liest der Dienst für alle Abrufe die Datenbank. Änderungen an den CSV-Dateien wirken sich nur auf neue Installationen aus. Auch nach dem Löschen des letzten Instruments bleibt der Katalog leer.
 
-**Umstieg auf explizite Währungspaare.** Aktualisiere Core und Market Data mit demselben Monorepo-Tag, während der automatische Abgleich pausiert. Die Migration 013 übernimmt manuelle Altwerte exakt und markiert alle EZB-Kurse für den nächsten Abgleich und Archivlauf. Bei doppelten aktiven Quellen oder widersprüchlichen Paaren stoppt das Upgrade. Prüfe die gemeldeten Schlüssel und entscheide vor dem erneuten Start, welche Reihe gültig ist. Aktualisiere eigene CSV-Vorlagen und API-Clients vor dem Import.
+**Upgrade auf Migration 015.** Entferne den Abschnitt `archive:` aus eigenen YAML-Dateien, bevor du den Dienst aktualisierst. Market Data akzeptiert nur bekannte Felder. Die Migration entfernt die Archiv-Checkpoints und das Fehlerkennzeichen der Archivierung. Vorhandene Dateien und S3-Objekte bleiben erhalten. Die Job-API liefert bei früheren Archivfehlern `sync_failed`. Die Felder `archiveFailed` und `archiveFailures` sowie die Metrik `market_data_archive_failures` entfallen.
+
+**Umstieg auf explizite Währungspaare.** Aktualisiere Core und Market Data mit demselben Monorepo-Tag, während der automatische Abgleich pausiert. Die Migration 013 übernimmt manuelle Altwerte exakt und markiert alle EZB-Kurse für den nächsten Abgleich. Bei doppelten aktiven Quellen oder widersprüchlichen Paaren stoppt das Upgrade. Prüfe die gemeldeten Schlüssel und entscheide vor dem erneuten Start, welche Reihe gültig ist. Aktualisiere eigene CSV-Vorlagen und API-Clients vor dem Import.
 
 **Beim Update** bleiben vorhandene Instrumente, Notierungen, Aktivierungen und Kursreihen erhalten. Sobald Instrumente vorhanden sind, überspringt der Dienst die Beispielinstrumente. Er übernimmt die Währungsliste beim ersten Start der neuen Version. Übertrage dafür eigene Werte aus `sync.fx.currencies` vor dem Update in `init/currencies.csv`. Entferne `sync.fx.currencies`, `instruments` und `instruments_file` aus eigenen YAML-Dateien. Ersetze den bisherigen Dateipfad `MARKET_DATA_INSTRUMENTS_FILE` durch den Ordner `MARKET_DATA_INIT_DIR`. Bereits gespeicherte Profilwerte behalten Vorrang vor Anbieterdaten.
 
@@ -157,6 +159,7 @@ Pro Aufruf akzeptieren `import --dataset` und `POST /api/v1/imports/{dataset}` e
 | `organizations` | `organization_name` | Optional `sec_cik,country_code,industry_name,description,website`. Der Name ordnet das Unternehmen zu. |
 | `instruments` | `isin` | Wie [instruments.csv](init/instruments.csv). Für eine Notierung ergänze `symbol,exchange,currency` gemeinsam. Details unter [Instrumente in der Startdatei](#instrumente-in-der-startdatei). |
 | `prices` | `quote_date,currency,close_price` und `isin` oder `asset_code` | Genau eine vorhandene Notierung muss passen. Ergänze bei Bedarf `venue` und `listing_symbol` (ersatzweise `symbol`). Optional sind `volume`, `adjusted_close` sowie gemeinsam `open_price,high_price,low_price`. |
+| `splits` | `isin,ex_date,new_units,old_units` | Vorhandenes Wertpapier. Neue Anteile pro bisherige Anteile, optional `source=MANUAL`. [Beispiel und Regeln](#aktiensplits-und-reverse-splits) |
 | `reports` | `isin,fiscal_year,fiscal_period,period_end,currency` | Vorhandene Aktie, `FY` oder `Q1` bis `Q4` und mindestens eine Kennzahl aus `revenue,operating_income,net_income,total_assets,free_cash_flow,eps`. Optional `period_start,published_on`. |
 | `fx_rates` | `base_currency,quote_currency,rate_date,rate` | Positiver Betrag in Zielwährung je Basiseinheit, etwa `CHF,USD,2025-01-03,1.10`. Fehlende Währungen legt der Import an. |
 
@@ -165,6 +168,37 @@ Pro Aufruf akzeptieren `import --dataset` und `POST /api/v1/imports/{dataset}` e
 - Verwende bei einer Korrektur dieselbe Richtung. Für dieselbe Quelle und denselben Tag ist nur eine Richtung je Währungspaar zulässig.
 - Für Kurse, Wechselkurse und Berichte muss die optionale Spalte `source` leer sein oder `MANUAL` enthalten. Anbieterwerte bleiben separat erhalten. Korrekturen ersetzen den ganzen manuellen Datensatz für dieselbe Notierung und denselben Tag, dieselbe Währung und denselben Tag oder dieselbe Aktie, Geschäftsjahr, Periode und Berichtswährung. Gib bei einer Korrektur alle weiterhin gewünschten Kennzahlen erneut an.
 - Die API meldet fehlerhafte CSV-Daten mit `400`, Zuordnungs- und Sperrkonflikte mit `409`, zu große Dateien mit `413` und einen falschen Medientyp mit `415`. Der [Stockify-Export](#manueller-import-in-stockify) hat zum Teil andere Spalten. Lade hier jeweils eine Eingabedatei im oben beschriebenen Format hoch.
+
+## Aktiensplits und Reverse Splits
+
+Mit `sync.prices.splits: true` fragt der Kursauftrag für jede fällige ISIN einmal die [Split-Historie von EODHD](https://eodhd.com/financial-apis/api-splits-dividends) bis heute ab. Auch ein historischer Kursabruf berücksichtigt so spätere Splits. Mehrere fällige Notierungen teilen sich die Anfrage. Der Dienst verwendet dazu das erste fällige Anbietersymbol. Krypto-Feeds lösen keinen Splitabruf aus. Für einen einzelnen Abruf genügt `market-data sync --symbol AAPL.US`.
+
+Plane **eine zusätzliche API-Einheit pro ISIN und Lauf** ein. Bei 20 Einheiten reichen zehn einfache Kursabrufe mit je einer Splitabfrage für das Tagesbudget. Mit `MARKET_DATA_SYNC_PRICES_SPLITS=false` kannst du die Anbieterabfrage für Splits abschalten. Der CSV-Import bleibt verfügbar.
+
+Beispiel für eine `splits.csv` mit einem Split und einem Reverse Split für ein fiktives Wertpapier. Ersetze die ISIN durch eine vorhandene und verwende die tatsächlichen Ex-Tage und Verhältnisse.
+
+```csv
+isin,ex_date,new_units,old_units
+DE0000000001,2024-06-03,10,1
+DE0000000001,2025-03-10,1,5
+```
+
+```sh
+docker compose exec -T market-data market-data import --dataset splits --input - --preview < splits.csv
+docker compose exec -T market-data market-data import --dataset splits --input - < splits.csv
+```
+
+Eine Datei darf pro ISIN und Ex-Tag nur eine Zeile enthalten. Market Data kürzt Verhältnisse exakt. Ein erneuter Import desselben Verhältnisses ändert nichts. Ein widersprüchliches Verhältnis stoppt die gesamte Datei. Alle Notierungen verwenden denselben Split.
+
+| Kursfeld in der API | Verwendung |
+| --- | --- |
+| `close` | Unbereinigter Schlusskurs für den jeweiligen Handelstag und die Depotbewertung |
+| `splitAdjustedClose` | Schlusskurs multipliziert mit den Verhältnissen alt/neu aller nachfolgenden Splits bis heute. Der Kurs am Ex-Tag selbst berücksichtigt den betreffenden Split bereits. |
+| `adjustedClose` | Optionaler Anbieterwert, bei EODHD für Splits und Dividenden bereinigt |
+
+Die CSV-Dateien behalten die ursprünglichen Kurse. Übernimm `splits.csv` zusammen mit den Kursen, um die Bereinigung in Core zu berechnen. Der automatische Abgleich übernimmt EODHD-Splits und manuell in Market Data erfasste Splits. Core [berechnet die Bestände](../docs/usage.md#aktiensplits-und-reverse-splits) automatisch und berücksichtigt vorhandene Brokerbuchungen genau einmal.
+
+Neue Splits und Änderungen bereits gespeicherter bereinigter Kurse im Überlappungszeitraum lösen einen erneuten Abruf älterer EODHD-Kurse aus. Jede Notierung holt die betroffenen Daten bei ihrem nächsten regulären Lauf in Schritten von bis zu 730 Tagen nach. Bereits geladene Zeiträume des aktuellen Laufs werden ausgespart. Ein Auftrag mit explizitem `--to` verschiebt die Nachlieferung auf den nächsten regulären Lauf. Zusätzliche Anfragen zählen zum Kontingent. Der Dienst speichert den Fortschritt je Kursquelle. Fehlen in einer Nachlieferung bereits bekannte Handelstage, bleibt der Abschnitt zum erneuten Abruf vorgemerkt. Bis zum Abschluss können ältere Anbieterwerte noch den vorherigen Stand zeigen.
 
 ## Zeitplanung
 
@@ -187,6 +221,7 @@ docker compose up -d --force-recreate --no-deps --wait market-data
 | Abschnitt | Standard in der Vorlage | Bedeutung |
 | --- | --- | --- |
 | `sync.prices` | täglich 22:30 UTC | Tageskurse der fälligen EODHD-Kursquellen |
+| `sync.prices.splits` | aktiviert | [Split-Historie](#aktiensplits-und-reverse-splits) im Kursauftrag |
 | `sync.fundamentals` | deaktiviert, Sonntag 05:00 UTC | Unternehmensprofile und Berichte für Aktien |
 | `sync.fx` | Montag bis Freitag 16:15 UTC | EZB-Referenzkurse für USD, GBP und CHF |
 | `initial_history_days` | 365 | Anfängliche Historie je neuer Reihe in Kalendertagen |
@@ -204,7 +239,7 @@ docker compose logs -f market-data
 
 `sync --symbol` begrenzt nur den Kursabruf. `sync --only fx` lässt die Instrumente in der Datenbank unverändert. `sync.prices.enabled: false` schaltet den automatischen Zeitplan ab, manuelle Abrufe bleiben bei aktiviertem EODHD möglich. `sync.fx.enabled` aktiviert die EZB-Datenquelle.
 
-EODHD-Anfragen umfassen bis zu 730 Kalendertage. Das Tageslimit gilt pro UTC-Tag, das Minutenlimit für die letzten 60 Sekunden. Wiederholungen zählen ebenfalls. Bei temporären Verbindungsfehlern gibt es bis zu drei EODHD-Versuche. Sperrzeiten bleiben über Neustarts erhalten. Bei knappen Kontingenten kommen länger nicht bearbeitete Reihen zuerst dran. Die EZB wird für die konfigurierten Währungen gemeinsam in Abschnitten von bis zu 366 Tagen abgefragt.
+EODHD-Kursanfragen umfassen bis zu 730 Kalendertage. Das Tageslimit gilt pro UTC-Tag, das Minutenlimit für die letzten 60 Sekunden. Wiederholungen zählen ebenfalls. Bei temporären Verbindungsfehlern gibt es bis zu drei EODHD-Versuche. Sperrzeiten bleiben über Neustarts erhalten. Bei knappen Kontingenten kommen länger nicht bearbeitete Reihen zuerst dran. Die EZB wird für die konfigurierten Währungen gemeinsam in Abschnitten von bis zu 366 Tagen abgefragt.
 
 ### EODHD-Kontingent
 
@@ -224,7 +259,7 @@ docker compose exec market-data market-data sync --only fundamentals --provider 
 docker compose exec market-data market-data export --dataset reports --format csv --output /tmp/reports.csv
 ```
 
-In der Standardkonfiguration verwendet der Dienst EODHD ausschließlich für Kurse. Für einen späteren Abruf von EODHD-Fundamentaldaten musst du `eodhd` ausdrücklich in `sync.fundamentals.providers` eintragen. Das gilt auch für `--provider eodhd` und einzelne API-Aufträge. Das erfordert einen Schlüssel mit Zugriff auf die [Fundamentaldaten](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds). Profil und Berichte werden gemeinsam geladen. Pro Versuch reserviert der Dienst **zehn Einheiten** vom selben [Tagesbudget](https://course.eodhd.com/lessons/api-what-a-call-costs) wie für Tageskurse. Eine Kursanfrage kostet eine Einheit. Das Minutenlimit zählt HTTP-Anfragen. Bei der Standardgrenze von 20 Einheiten können zwei Fundamentaldatenabrufe bereits das Tagesbudget ausschöpfen. Lege den Zeitplan passend zum Kursabruf und deinem Tarif fest.
+In der Standardkonfiguration verwendet der Dienst EODHD für Kurse und Splits. Für einen späteren Abruf von EODHD-Fundamentaldaten musst du `eodhd` ausdrücklich in `sync.fundamentals.providers` eintragen. Das gilt auch für `--provider eodhd` und einzelne API-Aufträge. Das erfordert einen Schlüssel mit Zugriff auf die [Fundamentaldaten](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds). Profil und Berichte werden gemeinsam geladen. Pro Versuch reserviert der Dienst **zehn Einheiten** vom selben [Tagesbudget](https://course.eodhd.com/lessons/api-what-a-call-costs) wie für Tageskurse. Eine Kursanfrage kostet eine Einheit. Das Minutenlimit zählt HTTP-Anfragen. Bei der Standardgrenze von 20 Einheiten können zwei Fundamentaldatenabrufe bereits das Tagesbudget ausschöpfen. Lege den Zeitplan passend zum Kursabruf und deinem Tarif fest.
 
 Für regelmäßige Abrufe mit den mitgelieferten Einstellungen genügt `MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED=true` in der jeweiligen `.env`. Alternativ kannst du den folgenden Abschnitt in deiner YAML-Datei setzen. Das Beispiel lädt sonntags die letzten fünf Jahre aus der SEC.
 
@@ -243,7 +278,7 @@ sync:
 - Die SEC liefert unter anderem den Namen und die Branche. EODHD kann auch Beschreibung, Website, Sektor und Land ergänzen. Bei mehreren Quellen haben manuelle Werte für dasselbe Feld Vorrang vor EODHD und SEC. Widersprüchliche Identitäten führen zu einem Fehler. Prüfe bei fehlender Zuordnung die ISIN, das Anbietersymbol und die CIK.
 - Die Berichte enthalten je nach Quelle Umsatz, operatives Ergebnis, Nettoergebnis, Bilanzsumme, freien Cashflow und Gewinn je Aktie. Gespeichert werden strukturierte Kennzahlen. Quellen, Berichtswährungen und Perioden bleiben getrennt. Fehlende Werte bleiben leer.
 - Die SEC-Auswertung berücksichtigt 10-K, 20-F, 40-F und 10-Q einschließlich Änderungen. Sie ordnet die Werte dem jeweiligen Einreichungsdatum und Periodenende zu. Aus kumulierten Zahlen werden nur vergleichbare additive Quartalswerte abgeleitet. EODHD-Quartale werden anhand des Geschäftsjahresendes bestimmt. Bei unklarer Zuordnung entfällt das Quartal.
-- Jeder erfolgreiche Abruf speichert Profil und Berichte gemeinsam. Wiederholungen aktualisieren geänderte Kennzahlen. Unveränderte Berichte behalten ihren Änderungszeitpunkt. Der optionale Archivordner umfasst weiterhin nur Wertpapier- und Wechselkurse.
+- Jeder erfolgreiche Abruf speichert Profil und Berichte gemeinsam. Wiederholungen aktualisieren geänderte Kennzahlen. Unveränderte Berichte behalten ihren Änderungszeitpunkt.
 
 ## Manueller Import in Stockify
 
@@ -261,14 +296,15 @@ In Stockify unter **Einstellungen → Admin → Import & Export** das ZIP auswä
 | `organizations.csv` | Ein Eintrag je zugehörigem Unternehmen, sofern vorhanden. |
 | `exchanges.csv` | Die Handelsplätze der exportierten Kurse, sofern vorhanden. |
 | `prices.csv` | Tageskurse mit Handelsplatz und Anbieterschlüssel, z. B. `XNAS` und `EODHD.AMZN.US`. Große Dateien werden in nummerierte Teile aufgeteilt. |
+| `splits.csv` | Splits und Reverse Splits mit ISIN, Ex-Tag, Verhältnis und Quelle |
 | `reports.csv` | Jahres- und Quartalsberichte je ISIN, Quelle und Währung. Vor dem ersten Abruf enthält die Datei nur die Kopfzeile. |
 | `fx_rates.csv` | Wechselkurse mit Basis- und Zielwährung |
 
-Alle Dateien des kombinierten ZIPs stammen aus demselben Datenbankstand. Eine Notierung ohne Kursquelle erscheint mit leerem `eodhd_symbol`. Bei Aktien ohne Notierung verwendet der Export die ISIN als Symbol und die Währung des jüngsten Berichts. Ohne Notierung und ohne Bericht fehlt die für Core erforderliche Währung. Solche Instrumente bleiben im lokalen Katalog. Bei mehreren Notierungen hat eine aktive EODHD-Quelle Vorrang, bei Gleichstand die zuerst gespeicherte Notierung. Auch wenn nur eine andere Notierung im Zeitfenster neue Kurse hat, bleiben Symbol und Währung im Katalog gleich. Auch Kurse deaktivierter Notierungen behalten ihre Stammdaten. Ein vollständiger Export enthält auch Instrumente mit Notierung ohne bisherige Kurse, selbst wenn ihre Kursquelle deaktiviert ist. Nur aktive EODHD-Zuordnungen liefern ein Anbietersymbol. Stockify kann bereits ohne Kursdaten den EODHD-Anschluss für manuelle Abrufe anlegen. Die erste Kurszeile ergänzt den Handelsplatz (MIC). Vorhandene Anschlüsse bleiben bestehen. Der Import aktiviert keinen automatischen Abruf in Stockify.
+Alle Dateien des kombinierten ZIPs stammen aus demselben Datenbankstand. Eine Notierung ohne Kursquelle erscheint mit leerem `eodhd_symbol`. Bei Aktien ohne Notierung verwendet der Export die ISIN als Symbol und die Währung des jüngsten Berichts. Ohne Notierung und ohne Bericht fehlt die für Core erforderliche Währung. Solche Instrumente und ihre Splits bleiben außerhalb des kombinierten ZIPs. Die einzelnen Splitdateien enthalten weiterhin alle ausgewählten Ereignisse. Bei mehreren Notierungen hat eine aktive EODHD-Quelle Vorrang, bei Gleichstand die zuerst gespeicherte Notierung. Auch wenn nur eine andere Notierung im Zeitfenster neue Kurse hat, bleiben Symbol und Währung im Katalog gleich. Auch Kurse deaktivierter Notierungen behalten ihre Stammdaten. Ein vollständiger Export enthält auch Instrumente mit Notierung ohne bisherige Kurse, selbst wenn ihre Kursquelle deaktiviert ist. Nur aktive EODHD-Zuordnungen liefern ein Anbietersymbol. Stockify kann bereits ohne Kursdaten den EODHD-Anschluss für manuelle Abrufe anlegen. Die erste Kurszeile ergänzt den Handelsplatz (MIC). Vorhandene Anschlüsse bleiben bestehen. Der Import aktiviert keinen automatischen Abruf in Stockify.
 
-Mit `--updated-since 2026-01-01T00:00:00Z` bzw. `updatedSince` in der API enthält das ZIP auch geänderte Instrumente, Notierungen und Unternehmensprofile ohne neue Kurse oder Berichte. Unveränderte Anbieterprofile lösen keinen erneuten Export aus. Mit `from` oder `to` liefert der Export nur Stammdaten zu den ausgewählten Kursen und Berichten. Löschungen werden nicht übertragen. Der separate Export `prices.zip` setzt bereits vorhandene Instrumente voraus.
+Mit `--updated-since 2026-01-01T00:00:00Z` bzw. `updatedSince` in der API enthält das ZIP auch geänderte Instrumente, Notierungen und Unternehmensprofile ohne neue Kurse oder Berichte. Unveränderte Anbieterprofile lösen keinen erneuten Export aus. Mit `from` oder `to` liefert der Export nur Stammdaten zu den ausgewählten Kursen, Splits und Berichten. Löschungen werden nicht übertragen. Der separate Export `prices.zip` setzt bereits vorhandene Instrumente voraus.
 
-**Kursrichtung.** `rate` bezeichnet Einheiten der Zielwährung je Einheit der Basiswährung. Datenbank, REST, CSV, ZIP und Archiv behalten die eingegebene Richtung und den Dezimalwert bei. Für 1,25 USD je EUR liefert die API `{"baseCurrency":"EUR","quoteCurrency":"USD","rate":"1.25"}` sowie Datum, Quelle und Änderungszeitpunkt. Die CSV-Spalten heißen `base_currency,quote_currency,rate_date,rate,source`.
+**Kursrichtung.** `rate` bezeichnet Einheiten der Zielwährung je Einheit der Basiswährung. Datenbank, REST, CSV und ZIP behalten die eingegebene Richtung und den Dezimalwert bei. Für 1,25 USD je EUR liefert die API `{"baseCurrency":"EUR","quoteCurrency":"USD","rate":"1.25"}` sowie Datum, Quelle und Änderungszeitpunkt. Die CSV-Spalten heißen `base_currency,quote_currency,rate_date,rate,source`.
 
 Manuelle Wertpapier- und Wechselkurse haben im kombinierten ZIP ein leeres `source_updated_at`. Korrekturen an diesen Werten werden in Stockify daher bei einem erneuten Import nicht automatisch übernommen.
 
@@ -276,15 +312,16 @@ Manuelle Wertpapier- und Wechselkurse haben im kombinierten ZIP ein leeres `sour
 
 | CLI-Optionen für `export` | Ausgabe |
 | --- | --- |
-| Ohne Optionen | `market-data.zip` mit Stammdaten, Berichten, Tageskursen und Wechselkursen |
+| Ohne Optionen | `market-data.zip` mit Stammdaten, Berichten, Splits, Tageskursen und Wechselkursen |
 | `--dataset instruments --format csv` | `stockify-instruments.csv` |
 | `--dataset organizations --format csv` | `stockify-organizations.csv` |
+| `--dataset splits --format csv` | `splits.csv` |
 | `--dataset reports --format csv` | `reports.csv` |
 | `--dataset prices` | `prices.zip` nur mit Wertpapierkursen |
 | `--format csv` | `prices.csv` |
 | `--dataset fx --format csv` | `fx-rates.csv` |
 
-`--from` und `--to` grenzen den Zeitraum inklusive beider Tage ein. Beim kombinierten Export wirkt `--isin` auf Instrumente, Unternehmen, Berichte und Wertpapierkurse oder alternativ `--asset-code BTC` auf das gewählte Krypto-Instrument. `--base-currency` und `--quote-currency` filtern nur die Wechselkurse. Bei Docker über `--output` einen beschreibbaren Pfad wie `/tmp/market-data.zip` angeben. Die CLI schützt die YAML-Datei und beide Startdateien vor Überschreiben. Der Stockify-Export und die Instrumentenliste für Market Data haben unterschiedliche Spalten.
+`--from` und `--to` grenzen den Zeitraum inklusive beider Tage ein. Beim kombinierten Export wirkt `--isin` auf Instrumente, Unternehmen, Berichte, Splits und Wertpapierkurse oder alternativ `--asset-code BTC` auf das gewählte Krypto-Instrument. `--base-currency` und `--quote-currency` filtern nur die Wechselkurse. Bei Docker über `--output` einen beschreibbaren Pfad wie `/tmp/market-data.zip` angeben. Die CLI schützt die YAML-Datei und beide Startdateien vor Überschreiben. Der Stockify-Export und die Instrumentenliste für Market Data haben unterschiedliche Spalten.
 
 ## REST-API
 
@@ -315,6 +352,8 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/exports/market-d
 | `/api/v1/listings`, `/api/v1/listings/{id}` | Notierungen mit Handelsplatz, Währung und `feeds` mit Anbieter, Symbol und Aktivierungsstatus |
 | `/api/v1/listings/{id}/prices` | Tageskurse einer Notierung |
 | `/api/v1/listings/{id}/prices/latest` | Jüngster passender Tageskurs. Am selben Tag hat `MANUAL` Vorrang. |
+| `/api/v1/splits` | Splitverhältnisse nach ISIN und Ex-Tag. Filter über `isin`, `from`, `to`, `updatedSince`, `limit` und `offset` |
+| `/api/v1/exports/splits.csv` | Splits im Stockify-Format, ohne Seiteneinteilung |
 | `/api/v1/reports` | Finanzkennzahlen, jüngstes Periodenende zuerst, optional nach ISIN gefiltert |
 | `/api/v1/exports/reports.csv` | Berichte im Stockify-Format |
 | `/api/v1/prices` | Tageskurse aller passenden Notierungen |
@@ -367,13 +406,13 @@ Die Historie enthält Aufträge von API, CLI und Zeitplan (`origin` ist `api`, `
 | `deferred` | Ein Anbieterlimit wurde erreicht. Prüfe das Kontingent vor einem neuen Abruf. |
 | `failed` | Der Auftrag ist gescheitert. Prüfe `error`, die Einzelabrufe und die Dienstprotokolle. Bereits gespeicherte Teilergebnisse bleiben erhalten. |
 
-`plannedRuns` und `completedRuns` zeigen den Fortschritt. Bei `plannedRuns: 0` steht der Umfang noch nicht fest oder es gibt keine fälligen Abrufe. `archiveFailed` meldet Archivfehler gesondert. Ein Teilabschluss oder Abbruch kann weniger abgeschlossene als geplante Abrufe haben.
+`plannedRuns` und `completedRuns` zeigen den Fortschritt. Bei `plannedRuns: 0` steht der Umfang noch nicht fest oder es gibt keine fälligen Abrufe. Ein Teilabschluss oder Abbruch kann weniger abgeschlossene als geplante Abrufe haben.
 
 Mit dem Admin-Schlüssel fordert `POST /api/v1/sync-jobs/{id}/cancel` ohne Request-Body den Abbruch an. Nach `202` siehst du den Fortschritt unter dem Pfad aus `Location`. Wartende Aufträge enden sofort. Der ausführende Prozess prüft `cancelRequested` etwa einmal pro Sekunde. Für bereits beendete Aufträge liefert die API `409`.
 
-Täglich um 03:17 Uhr in der konfigurierten Zeitzone räumt `serve` die Historie auf. Nach `retention.run_days` (90 Tage) bleiben die Summen abgeschlossener Aufträge erhalten, die Einzelabrufe entfallen. Nach `retention.job_days` (365 Tage) entfallen auch die Aufträge. Kurse, Wechselkurse und Berichte bleiben erhalten.
+Täglich um 03:17 Uhr in der konfigurierten Zeitzone räumt `serve` die Historie auf. Nach `retention.run_days` (90 Tage) bleiben die Summen abgeschlossener Aufträge erhalten, die Einzelabrufe entfallen. Nach `retention.job_days` (365 Tage) entfallen auch die Aufträge. Kurse, Splits, Wechselkurse und Berichte bleiben erhalten.
 
-**Parallele Abrufe.** PostgreSQL trennt vier Bereiche. Tageskurse (`prices`), Wechselkurse (`fx`), SEC-Berichte (`sec`) und EODHD-Berichte (`eodhd`) können gleichzeitig laufen. Beide EODHD-Bereiche teilen sich das Kontingent. Pro Bereich gibt es höchstens einen wartenden oder laufenden Auftrag, auch bei verschiedenen Symbolen und mehreren Dienstinstanzen. Ein konkurrierender Auftrag per API erhält `409`. Ein laufender Abruf sperrt nur die betroffenen Katalogänderungen und CSV-Importe. So kannst du während eines Kursabrufs weiterhin Währungen bearbeiten.
+**Parallele Abrufe.** PostgreSQL trennt vier Bereiche. Tageskurse und Splits (`prices`), Wechselkurse (`fx`), SEC-Berichte (`sec`) und EODHD-Berichte (`eodhd`) können gleichzeitig laufen. Beide EODHD-Bereiche teilen sich das Kontingent. Pro Bereich gibt es höchstens einen wartenden oder laufenden Auftrag, auch bei verschiedenen Symbolen und mehreren Dienstinstanzen. Ein konkurrierender Auftrag per API erhält `409`. Ein laufender Abruf sperrt nur die betroffenen Katalogänderungen und CSV-Importe. So kannst du während eines Kursabrufs weiterhin Währungen bearbeiten.
 
 **Nach einem Abbruch.** Beim nächsten Start von `serve` oder `sync` prüft der Dienst die Sperren. Verwaiste laufende Aufträge erhalten `failed` mit `error: interrupted` oder bei bereits angefordertem Abbruch `cancelled`. Weder unterbrochene noch zurückgestellte Aufträge werden automatisch wiederholt. Ein neuer geplanter oder manueller Abruf hat eine eigene ID.
 
@@ -392,7 +431,7 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/metrics"
 - `market_data_eodhd_units_today` und `market_data_eodhd_daily_limit` beziehen sich auf das Tagesbudget in Einheiten. `market_data_eodhd_requests_last_minute` zählt HTTP-Anfragen der vergangenen 60 Sekunden. Eine aktive Sperrfrist steht in `market_data_eodhd_blocked_until_seconds`, sonst gilt `0`.
 
 - `stalePriceFeeds` und `market_data_stale_price_feeds` zählen aktive, automatisch abrufbare Quellen ohne Kurs innerhalb der letzten 4, 11 oder 35 Tage für `DAILY`, `WEEKLY` bzw. `MONTHLY`. Unter `listings` findest du pro EODHD-Quelle die verfügbaren Zeitpunkte `lastAttemptAt`, `lastSuccessAt` und `nextSyncAt` sowie bei Fehlern `consecutiveFailures`.
-- Die Metriken umfassen außerdem HTTP-Anzahlen je Statusklasse, ein Histogramm der HTTP-Laufzeiten (`market_data_http_request_duration_seconds`), Datenbankverbindungen, aktive Exporte, Auftragsdauer, Archivfehler und Build-Informationen. `eodhd.remaining` berücksichtigt die Reserve. `priceUnits` und `fundamentalUnits` zählen die lokal reservierten Einheiten pro Datensatz.
+- Die Metriken umfassen außerdem HTTP-Anzahlen je Statusklasse, ein Histogramm der HTTP-Laufzeiten (`market_data_http_request_duration_seconds`), Datenbankverbindungen, aktive Exporte, Auftragsdauer und Build-Informationen. `eodhd.remaining` berücksichtigt die Reserve. `priceUnits` und `fundamentalUnits` zählen die lokal reservierten Einheiten pro Datensatz.
 
 ### Stammdaten per API verwalten
 
@@ -431,57 +470,6 @@ curl -fsS -H "$admin" -X PUT --json '{"name":"Kanadischer Dollar","fxEnabled":fa
 
 ISIN, Krypto-Kürzel, Instrumententyp und Währungscode sind unveränderlich. Für einen anderen Handelsplatz, ein anderes Instrument, Symbol oder eine andere Handelswährung erstelle eine neue Notierung. Konfiguriere die Kursquelle separat über den Feed-Endpunkt. Pro Notierung und Anbieter ist höchstens eine Quelle aktiv. Manuelle Kurse können daneben bestehen. Der Dienst behält alte Kursreihen bei. Ein Anbietersymbol bleibt an seine Notierung gebunden. Bei Abhängigkeiten, Dubletten oder einer Sperre des betroffenen Bereichs liefert die API `409`. Für EODHD-Notierungen mit Historie verwende `interval: DISABLED`, für Währungen mit Historie `fxEnabled: false`. EUR bleibt die Basiswährung der EZB-Reihen.
 
-## Optionales Archiv
-
-Das Archiv ist standardmäßig ausgeschaltet. Es speichert Kurse und Wechselkurse als komprimierte CSV-Dateien, jeweils eine pro Reihe und Kalenderjahr. Wähle **ein Ziel** und übernimm den passenden Block in die `.env` deiner Startart. Die mitgelieferte [config.yaml](config.yaml) kann unverändert bleiben.
-
-### Lokal im Docker-Volume
-
-```dotenv
-MARKET_DATA_ARCHIVE_ENABLED=true
-MARKET_DATA_ARCHIVE_STORAGE=filesystem
-```
-
-Mit der mitgelieferten YAML-Datei genügt die erste Zeile. Die zweite legt das lokale Ziel ausdrücklich fest, etwa beim Wechsel von S3 zurück auf den Rechner.
-
-Im Container liegen die Dateien unter `/data/archive`, etwa `/data/archive/prices/EODHD.AAPL.US/2025.csv.gz`. Docker verwaltet das Volume im Stockify-Profil unter `market_data_archive` und beim eigenständigen Start unter `archive`. Für einen direkt sichtbaren Hostordner ersetze den Archiv-Mount im Stockify-Profil durch `./private/market-data-archive:/data/archive` oder beim eigenständigen Start durch `./archive:/data/archive`. Gib dem Containerbenutzer mit UID 10001 Schreibzugriff.
-
-### In einem S3-Bucket
-
-```dotenv
-MARKET_DATA_ARCHIVE_ENABLED=true
-MARKET_DATA_ARCHIVE_STORAGE=s3
-MARKET_DATA_ARCHIVE_BUCKET=my-market-data
-MARKET_DATA_ARCHIVE_REGION=eu-central-1
-MARKET_DATA_ARCHIVE_PREFIX=stockify
-```
-
-Trage den Namen eines vorhandenen Buckets und seine Region ein. Der optionale Präfix ergibt z. B. `s3://my-market-data/stockify/prices/EODHD.AAPL.US/2025.csv.gz`. Für AWS S3 lasse `MARKET_DATA_ARCHIVE_ENDPOINT` aus. Bei einem S3-kompatiblen Dienst setze die vom Anbieter vorgegebene Adresse, etwa `MARKET_DATA_ARCHIVE_ENDPOINT=https://s3.example.com`. Ein eigener Endpunkt aktiviert die Pfadadressierung.
-
-Das AWS-SDK benötigt Schreibzugriff auf das Ziel. Wenn der Container keine passenden Zugangsdaten über eine Rolle erhält, setze die Schlüssel in der jeweiligen `.env`.
-
-| Zugang | Stockify-Profil im Hauptverzeichnis | Eigenständig in `market-data/` |
-| --- | --- | --- |
-| Access Key ID | `MARKET_DATA_AWS_ACCESS_KEY_ID` | `AWS_ACCESS_KEY_ID` |
-| Secret Access Key | `MARKET_DATA_AWS_SECRET_ACCESS_KEY` | `AWS_SECRET_ACCESS_KEY` |
-| Nur bei temporären Schlüsseln | `MARKET_DATA_AWS_SESSION_TOKEN` | `AWS_SESSION_TOKEN` |
-
-### Übernehmen und prüfen
-
-Verwende dieselben Compose-Dateien und Profile wie beim Start. Bei bereits laufender Datenbank prüfen die folgenden Befehle die Konfiguration, übernehmen die Änderungen und schreiben einmalig die ganze Kurshistorie ins gewählte Ziel. Der letzte Befehl schreibt auch bei S3 echte Dateien und kann vorhandene Jahresdateien ersetzen.
-
-```sh
-docker compose run --rm --no-deps market-data validate-config
-docker compose up -d --no-deps --force-recreate --wait market-data
-docker compose exec market-data market-data archive
-```
-
-`validate-config` prüft die Einstellungen und Startdateien. Ob die Schreibrechte für das gewählte Ziel ausreichen, zeigt sich beim Archivieren. Lokal kannst du die Dateien mit `docker compose exec market-data ls -R /data/archive` anzeigen. Bei S3 prüfe den Bucket unter dem gewählten Präfix.
-
-Beim ersten Lauf schreibt Market Data die bisherige Historie. Automatische Folgeläufe aktualisieren nur geänderte Jahre. Scheitert ein Upload, versucht der nächste Lauf es erneut. Nach einem manuellen CSV-Import starte den Archivbefehl selbst oder warte auf den nächsten Abruf des jeweiligen Bereichs. Manuelle Kurse liegen unter `prices/MANUAL.<Notierungs-ID>/`, manuelle Wechselkurse unter `fx/MANUAL/` und EZB-Kurse unter `fx/ECB/`.
-
-Mit `MARKET_DATA_ARCHIVE_RAW=true` speicherst du bei künftigen Abrufen zusätzlich die validierten Anbieterantworten als `.json.gz` für EODHD und `.csv.gz` für die EZB. Die Originalantworten lassen sich aus normalisierten Kursen nicht wiederherstellen. Das Archiv ersetzt kein Datenbank-Backup.
-
 ## Entwicklung und Tests
 
 Go 1.26.12 oder neuer und eine eigene PostgreSQL-Datenbank mit direkter Verbindung verwenden. Das Binary liest die Prozessumgebung. Die lokale `.env` wird von Docker Compose geladen. Beim direkten Aufruf `DATABASE_URL` (PostgreSQL-URL oder pgx-Verbindungsparameter) und benötigte Schlüssel in der Shell setzen. Für die API gilt `MARKET_DATA_API_KEY`, für Anbieter gelten `EODHD_API_TOKEN` und `SEC_CONTACT`. Für ein getrenntes PostgreSQL-Passwort verwende `PGPASSWORD`.
@@ -492,7 +480,7 @@ go build -o market-data ./cmd/market-data
 ./market-data serve
 ```
 
-Der Standardpfad ist `config.yaml` im aktuellen Verzeichnis. Mit `--config` kannst du eine andere Datei wählen. Die Konfigurationsprüfung benötigt keine Datenbank und keine Anbieteraufrufe. `serve` und `sync` initialisieren die Datenbank mit den eingebetteten Migrationen. `import`, `export` und `archive` setzen eine initialisierte Datenbank voraus. `sync_job` speichert Aufträge, `sync_run` die einzelnen Abrufe und deren Ergebnisse.
+Der Standardpfad ist `config.yaml` im aktuellen Verzeichnis. Mit `--config` kannst du eine andere Datei wählen. Die Konfigurationsprüfung benötigt keine Datenbank und keine Anbieteraufrufe. `serve` und `sync` initialisieren die Datenbank mit den eingebetteten Migrationen. `import` und `export` setzen eine initialisierte Datenbank voraus. `sync_job` speichert Aufträge, `sync_run` die einzelnen Abrufe und deren Ergebnisse.
 
 Alle folgenden Befehle laufen im Verzeichnis `market-data/`. Die Go-Tests prüfen die HTTP-Routen, Zugriffsrechte und Antwortschemas aller Operationen gegen [OpenAPI](openapi.yaml). Die CI prüft außerdem mit `govulncheck` den Go-Code und mit Trivy das getestete Image. Core, Web und Market Data werden gemeinsam über einen Tag der Form `vX.Y.Z` veröffentlicht. Die API-Vertragsversion ist davon unabhängig. Ohne `TEST_DATABASE_URL` überspringen sie die PostgreSQL-Tests.
 

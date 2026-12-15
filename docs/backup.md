@@ -25,7 +25,7 @@ mkdir -p backups
 docker compose exec -T db pg_dump -U stockify -d marketdata -Fc > "backups/marketdata-$(date +%Y%m%d_%H%M%S).dump"
 ```
 
-Sichere auch die verwendeten Konfigurationsdateien, die Zugangsdaten und bei aktiviertem Archiv das Volume `market_data_archive` oder die S3-Objekte. Die Wiederherstellungsprobe für Core setzt dessen Tabellenschema voraus. Prüfe den Market-Data-Dump separat in einer leeren Testdatenbank. Eigentümer neuer Datenbanken ist beim Self-Hosting `marketdata` und in der Entwicklung `stockify`.
+Sichere auch die verwendeten Konfigurationsdateien und die Zugangsdaten. Die Wiederherstellungsprobe für Core setzt dessen Tabellenschema voraus. Prüfe den Market-Data-Dump separat in einer leeren Testdatenbank. Eigentümer neuer Datenbanken ist beim Self-Hosting `marketdata` und in der Entwicklung `stockify`.
 
 ## Eine Wiederherstellung übernehmen
 

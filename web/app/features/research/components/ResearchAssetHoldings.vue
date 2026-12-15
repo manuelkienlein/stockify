@@ -128,10 +128,10 @@ function displayChange(value: number) {
       <div>
         <h2>{{ showPrice ? 'Bestand und Kurs' : 'Bestandsverlauf' }}</h2>
         <p v-if="showPrice">
-          Gebuchte Stückzahl und Kurs in {{ quoteCurrency
+          Stückzahl in heutiger Stückelung und Kurs in {{ quoteCurrency
           }}<template v-if="marketSource"> · {{ marketSource }}</template>
         </p>
-        <p v-else>Stückzahl nach Käufen, Verkäufen und Splits</p>
+        <p v-else>Historische Bestände in heutiger Stückelung</p>
       </div>
     </header>
 

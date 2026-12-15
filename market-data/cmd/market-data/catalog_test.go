@@ -114,9 +114,9 @@ func TestExistingCatalogUpgrade(t *testing.T) {
 
 type currencyRecorder struct{ requests [][]string }
 
-func (p *currencyRecorder) Rates(_ context.Context, codes []string, _, _ time.Time) ([]market.Rate, []byte, error) {
+func (p *currencyRecorder) Rates(_ context.Context, codes []string, _, _ time.Time) ([]market.Rate, error) {
 	p.requests = append(p.requests, codes)
-	return nil, nil, nil
+	return nil, nil
 }
 
 func TestCatalogChangesAffectNextSync(t *testing.T) {

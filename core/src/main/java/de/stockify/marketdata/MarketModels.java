@@ -66,6 +66,8 @@ public final class MarketModels {
             String high,
             String low,
             String close,
+            String splitAdjustedClose,
+            String adjustedClose,
             String volume,
             @JsonFormat(shape = JsonFormat.Shape.STRING) Instant recordedAt) {
     }

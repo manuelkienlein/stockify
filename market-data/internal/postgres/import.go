@@ -20,7 +20,7 @@ func (s *Store) Import(ctx context.Context, b market.Import, preview bool) (mark
 		scopes = []string{"sec", "eodhd"}
 	case "currencies", "fx_rates":
 		scopes = []string{"fx"}
-	case "prices":
+	case "prices", "splits":
 		scopes = []string{"prices"}
 	case "reports":
 		scopes = []string{"sec", "eodhd"}
@@ -78,6 +78,9 @@ func (s *Store) Import(ctx context.Context, b market.Import, preview bool) (mark
 			if count > market.MaxFXCurrencies {
 				return fmt.Errorf("%w: too many active currencies", market.ErrConflict)
 			}
+		case "splits":
+			out.Rows = len(b.Splits)
+			out.Changes, err = saveSplits(ctx, tx, b.Splits, "MANUAL")
 		case "prices":
 			out.Rows = len(b.Prices)
 			out.Changes, err = importPrices(ctx, tx, b.Prices)
@@ -169,7 +172,7 @@ func importPrices(ctx context.Context, tx *sql.Tx, quotes []market.Quote) (int, 
 	total := 0
 	for listing, prices := range groups {
 		var feed int64
-		// The local key is only used internally for archive partitioning.
+		// Use the listing ID as the stable key for its manual feed.
 		err := tx.QueryRowContext(ctx, `INSERT INTO price_feed(listing_id,provider,provider_symbol)
             VALUES($1,'MANUAL',$1::bigint::text)
             ON CONFLICT(provider,provider_symbol) DO UPDATE SET enabled=true

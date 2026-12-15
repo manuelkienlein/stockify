@@ -38,7 +38,6 @@ func (s *Store) Status(ctx context.Context) (market.Status, error) {
         count(*) FILTER (WHERE status='failed'),count(*) FILTER (WHERE status='deferred'),
         max(finished_at) FILTER(WHERE status='ok'),max(finished_at) FILTER(WHERE status IN ('failed','partial')),
         count(*) FILTER(WHERE status='cancelled'),count(*) FILTER(WHERE status='partial'),
-        count(*) FILTER(WHERE archive_failed),
         coalesce((SELECT extract(epoch FROM finished_at-started_at) FROM sync_job j
            WHERE j.scope=s.scope AND j.finished_at IS NOT NULL AND j.started_at IS NOT NULL
            ORDER BY finished_at DESC LIMIT 1),0)
@@ -50,7 +49,7 @@ func (s *Store) Status(ctx context.Context) (market.Status, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var x market.SyncStatus
-		if err := rows.Scan(&x.Scope, &x.Queued, &x.Running, &x.Succeeded, &x.Failed, &x.Deferred, &x.LastSuccess, &x.LastFailure, &x.Cancelled, &x.Partial, &x.ArchiveFailures, &x.Duration); err != nil {
+		if err := rows.Scan(&x.Scope, &x.Queued, &x.Running, &x.Succeeded, &x.Failed, &x.Deferred, &x.LastSuccess, &x.LastFailure, &x.Cancelled, &x.Partial, &x.Duration); err != nil {
 			return v, err
 		}
 		v.Sync = append(v.Sync, x)

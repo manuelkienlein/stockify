@@ -130,10 +130,11 @@ func (s *Store) Listings(ctx context.Context, filter market.CatalogFilter) ([]ma
 	return items, rows.Err()
 }
 
+// Price, report and split windows share the same date parameters in Catalog.
 const priceWindow = `
- p.trading_date>=coalesce(nullif($4,'')::date,'-infinity'::date)
- AND p.trading_date<=coalesce(nullif($5,'')::date,'infinity'::date)
- AND ($6::timestamptz IS NULL OR p.updated_at >= $6)`
+ p.trading_date>=coalesce(nullif($2,'')::date,'-infinity'::date)
+ AND p.trading_date<=coalesce(nullif($3,'')::date,'infinity'::date)
+ AND ($4::timestamptz IS NULL OR p.updated_at >= $4)`
 
 // Catalog emits one stable listing per ISIN. For an issuer-only stock,
 // Core can use the ISIN and the most recent report denomination until a
@@ -153,15 +154,16 @@ func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.
      ORDER BY period_end DESC,source,currency LIMIT 1
  ) report ON true
  JOIN currency c ON c.code=coalesce(l.currency,report.currency)
- WHERE ($1='' OR instrument_key(master.isin,master.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
- AND (($4='' AND $5=''
-         AND ($6::timestamptz IS NULL OR greatest(master.catalog_updated_at,issuer.catalog_updated_at,c.catalog_updated_at)>=$6
+ WHERE ($1='' OR instrument_key(master.isin,master.asset_code)=$1) AND ($5::bigint=0 OR l.id=$5)
+ AND (($2='' AND $3=''
+         AND ($4::timestamptz IS NULL OR greatest(master.catalog_updated_at,issuer.catalog_updated_at,c.catalog_updated_at)>=$4
            OR EXISTS (SELECT FROM listing other JOIN currency oc ON oc.code=other.currency
-                      WHERE other.instrument_id=i.id AND oc.catalog_updated_at>=$6)))
+                      WHERE other.instrument_id=i.id AND oc.catalog_updated_at>=$4)))
       OR EXISTS (SELECT FROM listing changed JOIN price_feed cf ON cf.listing_id=changed.id
                  JOIN daily_price p ON p.feed_id=cf.id WHERE changed.instrument_id=i.id AND `+priceWindow+`)
+      OR EXISTS (SELECT FROM corporate_action a WHERE a.instrument_id=i.id AND `+splitWindow+`)
       OR EXISTS (SELECT FROM financial_report r WHERE r.instrument_id=i.id AND `+reportWindow+`))
- ORDER BY instrument_key(master.isin,master.asset_code),f.enabled DESC NULLS LAST,(f.provider='EODHD') DESC,l.id,f.id`, f.InstrumentKey(), f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince)
+ ORDER BY instrument_key(master.isin,master.asset_code),f.enabled DESC NULLS LAST,(f.provider='EODHD') DESC,l.id,f.id`, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.ListingID)
 	if err != nil {
 		return err
 	}
@@ -192,19 +194,23 @@ func (s reader) Quotes(ctx context.Context, f market.Filter, visit func(market.Q
 	query := `
  SELECT l.id,coalesce(i.isin,''),coalesce(i.asset_code,''),l.symbol,l.exchange_mic,l.currency,CASE WHEN f.provider='MANUAL' THEN 'MANUAL' ELSE f.provider||'.'||f.provider_symbol END,
  to_char(p.trading_date,'YYYY-MM-DD'),coalesce(p.open::text,''),coalesce(p.high::text,''),coalesce(p.low::text,''),
- p.close::text,coalesce(p.adjusted_close::text,''),coalesce(p.volume::text,''),p.updated_at
+ p.close::text,coalesce(p.adjusted_close::text,''),coalesce(p.volume::text,''),p.updated_at,
+ CASE WHEN NOT $8::boolean AND i.isin IS NOT NULL THEN (
+   SELECT trim_scale(round(p.close::numeric(38,18)*split_product(a.old_units)/split_product(a.new_units),18))::text
+   FROM corporate_action a WHERE a.instrument_id=i.id AND a.ex_date>p.trading_date AND a.ex_date<=current_date
+ ) ELSE p.close::text END
  FROM price_feed f JOIN listing l ON f.listing_id=l.id JOIN instrument i ON l.instrument_id=i.id
  ` + prices + `
- WHERE ($1='' OR instrument_key(i.isin,i.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
- ` + order + " LIMIT nullif($7::bigint,0) OFFSET $8"
-	rows, err := s.db.QueryContext(ctx, query, f.InstrumentKey(), f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset)
+ WHERE ($1='' OR instrument_key(i.isin,i.asset_code)=$1) AND ($5::bigint=0 OR l.id=$5)
+ ` + order + " LIMIT nullif($6::bigint,0) OFFSET $7"
+	rows, err := s.db.QueryContext(ctx, query, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.ListingID, f.Limit, f.Offset, f.RawOnly)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var q market.Quote
-		if err := rows.Scan(&q.ListingID, &q.ISIN, &q.AssetCode, &q.Symbol, &q.Exchange, &q.Currency, &q.Source, &q.Date, &q.Open, &q.High, &q.Low, &q.Close, &q.AdjustedClose, &q.Volume, &q.Updated); err != nil {
+		if err := rows.Scan(&q.ListingID, &q.ISIN, &q.AssetCode, &q.Symbol, &q.Exchange, &q.Currency, &q.Source, &q.Date, &q.Open, &q.High, &q.Low, &q.Close, &q.AdjustedClose, &q.Volume, &q.Updated, &q.SplitAdjustedClose); err != nil {
 			return err
 		}
 		if err := visit(q); err != nil {
@@ -212,31 +218,6 @@ func (s reader) Quotes(ctx context.Context, f market.Filter, visit func(market.Q
 		}
 	}
 	return rows.Err()
-}
-
-type Partition struct {
-	FeedID int64
-	Source string
-	Year   int
-}
-
-func (s *Store) Partitions(ctx context.Context, since *time.Time) ([]Partition, error) {
-	rows, err := s.QueryContext(ctx, `
- SELECT DISTINCT f.id,f.provider||'.'||f.provider_symbol,extract(year from p.trading_date)::int
- FROM daily_price p JOIN price_feed f ON f.id=p.feed_id WHERE $1::timestamptz IS NULL OR p.updated_at >= $1 ORDER BY 1,3`, since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var parts []Partition
-	for rows.Next() {
-		var p Partition
-		if err := rows.Scan(&p.FeedID, &p.Source, &p.Year); err != nil {
-			return nil, err
-		}
-		parts = append(parts, p)
-	}
-	return parts, rows.Err()
 }
 
 // Do not reduce local usage for a stale remote reading or an in-flight call.

@@ -746,4 +746,42 @@ BEGIN
     ASSERT (SELECT close_price=220 FROM portfolio_prices('book-one','2024-01-13','2024-01-13')
         WHERE instrument_id='example');
 END $$;
+\ir ../../core/src/main/resources/db/migration/V43__market_data_splits.sql
+\ir ../../core/src/main/resources/db/migration/V44__automatic_splits.sql
+DO $$
+BEGIN
+    INSERT INTO corporate_action(instrument_id,ex_date,new_units,old_units,source_id)
+    VALUES ('example','2025-03-03',3,2,resolve_source('EODHD')),
+           ('example','2025-03-04',1,5,resolve_source('EODHD'));
+    ASSERT (SELECT 30 * split_product(old_units) / split_product(new_units) = 100
+            FROM corporate_action WHERE instrument_id='example' AND recorded_by IS NULL);
+    ASSERT (SELECT split_product(new_units) = 1 FROM corporate_action WHERE false);
+    ASSERT split_adjusted_price('example','2025-03-02',30)=100;
+    ASSERT split_adjusted_price('example','2025-03-03',20)=100;
+    ASSERT split_adjusted_price('example','2025-03-04',100)=100;
+    ASSERT (SELECT sum(quantity)=0.6 AND count(*) FILTER (WHERE id IS NULL)=2
+            FROM portfolio_events('book-one','2025-03-04') WHERE instrument_id='example');
+    ASSERT (SELECT count(*)=0 FROM portfolio_events('book-two','2025-03-04') WHERE id IS NULL);
+    ASSERT (SELECT state='AVAILABLE' AND before_units=2 AND after_units=3 FROM portfolio_splits('book-one')
+            WHERE ex_date='2025-03-03');
+    ASSERT (SELECT state='WAITING' AND before_units=3 AND after_units=0.6 FROM portfolio_splits('book-one')
+            WHERE ex_date='2025-03-04');
+    INSERT INTO ledger_entry(id,portfolio_id,instrument_id,booking_date,type,amount,fee,quantity,currency_id,source)
+    VALUES (gen_random_uuid(),'book-one','example','2025-03-03','SPLIT',0,0,1,resolve_currency('EUR'),'MANUAL');
+    ASSERT (SELECT sum(quantity)=0.6 AND count(*) FILTER (WHERE id IS NULL)=1
+            FROM portfolio_events('book-one','2025-03-04') WHERE instrument_id='example');
+    ASSERT (SELECT state='BOOKED' AND after_units=3 FROM portfolio_splits('book-one') WHERE ex_date='2025-03-03');
+    ASSERT (SELECT state='AVAILABLE' AND before_units=3 AND after_units=0.6 FROM portfolio_splits('book-one')
+            WHERE ex_date='2025-03-04');
+    ASSERT NOT EXISTS (SELECT FROM ledger_entry l JOIN corporate_action a ON l.corporate_action_id=a.id
+                       WHERE a.recorded_by IS NULL);
+    -- A later action must not change the price comparison or the number of shares on a past date.
+    ASSERT (SELECT count(*)=1 FROM stocks_with_falling_pe('00000000-0000-0000-0000-000000000001',
+            'book-one','2024-01-02','2024-01-03','MANUAL') WHERE close_after>close_before);
+    ASSERT (SELECT sum(quantity)=1 FROM portfolio_events('book-one','2024-01-03') WHERE instrument_id='example');
+    -- A buyer on the ex-date already acquires the new units.
+    INSERT INTO ledger_entry(id,portfolio_id,instrument_id,booking_date,type,amount,fee,quantity,unit_price,currency_id,source)
+    VALUES (gen_random_uuid(),'book-one','example','2025-03-04','BUY',100,0,1,100,resolve_currency('EUR'),'MANUAL');
+    ASSERT (SELECT sum(quantity)=1.6 FROM portfolio_events('book-one','2025-03-04') WHERE instrument_id='example');
+END $$;
 ROLLBACK;

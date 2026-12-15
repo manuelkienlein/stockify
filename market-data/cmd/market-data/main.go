@@ -12,13 +12,11 @@ import (
 	"os"
 	"os/signal"
 	"slices"
-	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata"
 
 	"stockify/market-data/internal/api"
-	"stockify/market-data/internal/archive"
 	"stockify/market-data/internal/collector"
 	"stockify/market-data/internal/config"
 	"stockify/market-data/internal/ecb"
@@ -70,9 +68,6 @@ func run(ctx context.Context, args []string, env config.Environment) error {
 		if err := o.checkOutput(); err != nil {
 			return err
 		}
-	}
-	if o.command == "archive" && !c.Archive.Enabled {
-		return errors.New("archive is disabled")
 	}
 	selected, err := o.jobs(c)
 	if err != nil {
@@ -135,26 +130,8 @@ func run(ctx context.Context, args []string, env config.Environment) error {
 	}
 	client := eodhd.New(env.EODHDToken, c.Providers.EODHD, db)
 	app := jobs.Service{Config: c, Store: db, EODHD: client, Contact: env.SECContact, HasToken: env.EODHDToken != ""}
-	if c.Archive.Enabled && o.only != "fundamentals" && o.only != "catalog" {
-		target, err := archive.Open(initCtx, c.Archive)
-		if err != nil {
-			return err
-		}
-		dest := c.Archive.Path
-		if c.Archive.Storage == "s3" {
-			dest = strings.Join([]string{c.Archive.Endpoint, c.Archive.Bucket, c.Archive.Prefix}, "/")
-		}
-		app.Archive = &archive.Writer{Target: target, Store: db, Destination: c.Archive.Storage + ":" + dest}
-	}
-	if o.command == "archive" {
-		return app.Archive.Refresh(ctx, true)
-	}
-	app.Prices = collector.Collector{Store: db, Provider: client, Schedule: c.Sync.Prices}
+	app.Prices = collector.Collector{Store: db, Provider: client, Splits: client, Schedule: c.Sync.Prices}
 	app.FX = collector.FX{Store: db, Provider: ecb.New(c.Sync.FX.Timeout), Schedule: c.Sync.FX}
-	if app.Archive != nil && c.Archive.Raw {
-		app.FX.Raw = app.Archive.RawFX
-		app.Prices.Raw = app.Archive.Raw
-	}
 	if err := db.Exclusive(ctx, func() error {
 		if err := db.Migrate(initCtx); err != nil {
 			return err

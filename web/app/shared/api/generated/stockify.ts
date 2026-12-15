@@ -74,6 +74,7 @@ export type AssetResult = {
   quantity: Decimal
   realizedProfit: Decimal
   soldProceeds: Decimal
+  splits: Array<SplitAdjustment>
   taxPaid: Decimal
   taxRefunded: Decimal
   totalProfit: Decimal | null
@@ -623,6 +624,7 @@ export type Position = {
 }
 
 export type Price = {
+  adjustedClose: string | null
   close: string
   currency: string
   date: LocalDate
@@ -632,6 +634,7 @@ export type Price = {
   open: string | null
   recordedAt: Instant | null
   source: string
+  splitAdjustedClose: string
   volume: string | null
 }
 
@@ -795,6 +798,7 @@ export type Run = {
   from: LocalDate
   fundamentalsUpserted: number
   pricesUpserted: number
+  splitsUpserted: number
   startedAt: Instant
   state: State
   to: LocalDate
@@ -844,6 +848,14 @@ export type Split = {
   oldUnits: number
   source: string
   state: string
+}
+
+export type SplitAdjustment = {
+  afterUnits: Decimal
+  beforeUnits: Decimal
+  date: LocalDate
+  inCatalog: boolean
+  transactionId: UUID | null
 }
 
 export type State = "RUNNING" | "SUCCESS" | "NO_DATA" | "PARTIAL" | "FAILED"

@@ -155,9 +155,9 @@ func saveReports(ctx context.Context, tx *sql.Tx, id int64, reports []market.Rep
 }
 
 const reportWindow = `
- r.period_end>=coalesce(nullif($4,'')::date,'-infinity'::date)
- AND r.period_end<=coalesce(nullif($5,'')::date,'infinity'::date)
- AND ($6::timestamptz IS NULL OR r.updated_at >= $6)`
+ r.period_end>=coalesce(nullif($2,'')::date,'-infinity'::date)
+ AND r.period_end<=coalesce(nullif($3,'')::date,'infinity'::date)
+ AND ($4::timestamptz IS NULL OR r.updated_at >= $4)`
 
 func (s reader) Reports(ctx context.Context, f market.Filter, visit func(market.Report) error) error {
 	rows, err := s.db.QueryContext(ctx, `
@@ -168,7 +168,7 @@ func (s reader) Reports(ctx context.Context, f market.Filter, visit func(market.
  FROM financial_report r JOIN instrument i ON i.id=r.instrument_id
  WHERE ($1='' OR i.isin=$1) AND `+reportWindow+`
  ORDER BY r.period_end DESC,i.isin,r.fiscal_year,r.fiscal_period,r.source,r.currency
- LIMIT nullif($2::bigint,0) OFFSET $3`, f.InstrumentKey(), f.Limit, f.Offset, f.From, f.To, f.UpdatedSince)
+ LIMIT nullif($5::bigint,0) OFFSET $6`, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.Limit, f.Offset)
 	if err != nil {
 		return err
 	}

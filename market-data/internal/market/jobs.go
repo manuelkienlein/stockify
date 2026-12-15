@@ -65,14 +65,12 @@ func (r *SyncRequest) Normalize(today time.Time) error {
 }
 
 var ErrCredentials = errors.New("provider credentials rejected")
-var ErrArchive = errors.New("archive failed")
 var ErrCancelled = errors.New("job cancelled")
 
 type Job struct {
 	Planned         int         `json:"plannedRuns"`
 	Completed       int         `json:"completedRuns"`
 	CancelRequested bool        `json:"cancelRequested"`
-	ArchiveFailed   bool        `json:"archiveFailed"`
 	ID              int64       `json:"id"`
 	Request         SyncRequest `json:"request"`
 	Origin          string      `json:"origin"`

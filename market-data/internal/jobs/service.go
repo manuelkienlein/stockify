@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"stockify/market-data/internal/archive"
 	"stockify/market-data/internal/collector"
 	"stockify/market-data/internal/config"
 	"stockify/market-data/internal/eodhd"
@@ -24,7 +23,6 @@ type Service struct {
 	Contact  string
 	HasToken bool
 	FX       collector.FX
-	Archive  *archive.Writer
 }
 
 type Selection struct{ Prices, FX, Fundamentals bool }
@@ -100,30 +98,21 @@ func (a Service) Execute(ctx context.Context, j market.Job) error {
 		if r.To != "" {
 			req.To, _ = market.Date(r.To)
 		}
-		var err error
 		switch r.Dataset {
 		case "fundamentals":
 			return a.fundamentals(ctx, r.Provider, req)
 		case "fx":
-			err = a.FX.Sync(ctx, req)
+			return a.FX.Sync(ctx, req)
 		case "prices":
 			if a.Config.Providers.EODHD.CheckUsage {
 				if err := a.EODHD.Reconcile(ctx, store); err != nil {
 					return err
 				}
 			}
-			err = a.Prices.Sync(ctx, req)
+			return a.Prices.Sync(ctx, req)
 		default:
 			return market.ErrInvalid
 		}
-		if a.Archive != nil {
-			if ctx.Err() == nil {
-				if failure := a.Archive.RefreshDataset(ctx, r.Dataset, false); failure != nil {
-					err = errors.Join(err, fmt.Errorf("%w: %w", market.ErrArchive, failure))
-				}
-			}
-		}
-		return err
 	})
 }
 

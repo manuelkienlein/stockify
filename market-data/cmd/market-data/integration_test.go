@@ -1,13 +1,10 @@
 package main
 
 import (
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,9 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
-	"stockify/market-data/internal/archive"
 	"stockify/market-data/internal/collector"
 	"stockify/market-data/internal/config"
+	"stockify/market-data/internal/export"
 	"stockify/market-data/internal/jobs"
 	"stockify/market-data/internal/market"
 	"stockify/market-data/internal/postgres"
@@ -29,9 +26,9 @@ type fakeProvider struct {
 	calls int
 }
 
-func (p *fakeProvider) Prices(ctx context.Context, symbol string, from, to time.Time) ([]market.Price, []byte, error) {
+func (p *fakeProvider) Prices(ctx context.Context, symbol string, from, to time.Time) ([]market.Price, error) {
 	p.calls++
-	return []market.Price{{Date: "2026-01-02", Open: "91", High: "100", Low: "90", Close: p.close, Volume: "0", AdjustedClose: "92.75"}}, []byte("[]"), nil
+	return []market.Price{{Date: "2026-01-02", Open: "91", High: "100", Low: "90", Close: p.close, Volume: "0", AdjustedClose: "92.75"}}, nil
 }
 
 // Use an ephemeral schema and a dedicated test database, never DATABASE_URL.
@@ -98,7 +95,7 @@ func initialize(t *testing.T, db *postgres.Store, items []market.Subscription) {
 	}
 }
 
-func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
+func TestPriceSyncCorrections(t *testing.T) {
 	db := isolated(t)
 	ctx := t.Context()
 
@@ -119,15 +116,9 @@ func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
 		t.Fatal(feeds, err)
 	}
 	provider := &fakeProvider{close: "93.233456789012345678"}
-	dir := t.TempDir()
-	target, err := archive.Open(ctx, config.Archive{Storage: "filesystem", Path: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
 	app := jobs.Service{
-		Store:   db,
-		Prices:  collector.Collector{Provider: provider, Store: db, Schedule: config.Schedule{Concurrency: 2}},
-		Archive: &archive.Writer{Target: target, Store: db},
+		Store:  db,
+		Prices: collector.Collector{Provider: provider, Store: db, Schedule: config.Schedule{Concurrency: 2}},
 	}
 	day, _ := market.Date("2026-01-02")
 	req := collector.Request{Symbol: "AAPL.US", From: day, To: day}
@@ -185,19 +176,9 @@ func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
 			t.Error(tc.filter, count, err)
 		}
 	}
-	file, err := os.Open(filepath.Join(dir, "prices", "EODHD.AAPL.US", "2026.csv.gz"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	rdr, err := gzip.NewReader(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rdr.Close()
-	b, err := io.ReadAll(rdr)
-	if err != nil || !strings.Contains(string(b), "94.25,EODHD.AAPL.US") {
-		t.Fatal(err, string(b))
+	var prices strings.Builder
+	if err := export.Write(ctx, &prices, db, market.Filter{}, "prices.csv"); err != nil || !strings.Contains(prices.String(), "94.25,EODHD.AAPL.US") {
+		t.Fatal(err, prices.String())
 	}
 }
 
@@ -221,11 +202,7 @@ func TestQuota(t *testing.T) {
 	}
 }
 
-type failedArchive struct{}
-
-func (failedArchive) Put(context.Context, string, []byte) error { return errors.New("unavailable") }
-
-func TestArchiveRetryAndQuotaRotation(t *testing.T) {
+func TestQuotaRotation(t *testing.T) {
 	db := isolated(t)
 	ctx := t.Context()
 	initialize(t, db, testInstruments())
@@ -250,33 +227,12 @@ func TestArchiveRetryAndQuotaRotation(t *testing.T) {
 	if err != nil || reordered[0] != feeds[1] {
 		t.Fatal("skipped feed must be retried first", err)
 	}
-	writer := archive.Writer{Target: failedArchive{}, Store: db, Destination: "test"}
-	if err := writer.Refresh(ctx, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Save(ctx, feeds[0].ID, []market.Price{{Date: "2026-03-03", Close: "123.45"}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Refresh(ctx, false); err == nil {
-		t.Fatal("failed archive reported success")
-	}
-	dir := t.TempDir()
-	writer.Target, err = archive.Open(ctx, config.Archive{Storage: "filesystem", Path: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.Refresh(ctx, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "prices", "EODHD.AAPL.US", "2026.csv.gz")); err != nil {
-		t.Fatal(err)
-	}
 }
 
 type fakeFX struct{ rate string }
 
-func (p *fakeFX) Rates(_ context.Context, _ []string, from, to time.Time) ([]market.Rate, []byte, error) {
-	return []market.Rate{{Date: "2026-01-02", Base: "EUR", Quote: "USD", Rate: p.rate, Source: "ECB"}}, nil, nil
+func (p *fakeFX) Rates(_ context.Context, _ []string, from, to time.Time) ([]market.Rate, error) {
+	return []market.Rate{{Date: "2026-01-02", Base: "EUR", Quote: "USD", Rate: p.rate, Source: "ECB"}}, nil
 }
 
 func TestFXIntegration(t *testing.T) {
@@ -284,12 +240,7 @@ func TestFXIntegration(t *testing.T) {
 	ctx := t.Context()
 	initialize(t, db, nil)
 	provider := &fakeFX{rate: "1.25"}
-	dir := t.TempDir()
-	target, err := archive.Open(ctx, config.Archive{Storage: "filesystem", Path: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	app := jobs.Service{Store: db, FX: collector.FX{Store: db, Provider: provider, Schedule: config.FXSchedule{InitialDays: 365}}, Archive: &archive.Writer{Target: target, Store: db}}
+	app := jobs.Service{Store: db, FX: collector.FX{Store: db, Provider: provider, Schedule: config.FXSchedule{InitialDays: 365}}}
 	day, _ := market.Date("2026-01-02")
 	req := collector.Request{From: day, To: day}
 	for n, want := range []int{1, 0, 1} {
@@ -308,25 +259,14 @@ func TestFXIntegration(t *testing.T) {
 	if err != nil || !last["USD"].Equal(day) {
 		t.Fatal(last, err)
 	}
-	file, err := os.Open(filepath.Join(dir, "fx", "ECB", "2026.csv.gz"))
-	if err != nil {
+	var rates strings.Builder
+	if err := export.Write(ctx, &rates, db, market.Filter{}, "fx-rates.csv"); err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
-	rdr, err := gzip.NewReader(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rdr.Close()
-	b, err := io.ReadAll(rdr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The archive exports the corrected ECB rate as USD per EUR.
 	const want = "base_currency,quote_currency,rate_date,rate,source\n" +
 		"EUR,USD,2026-01-02,1.5,ECB\n"
-	if got := string(b); got != want {
-		t.Fatalf("unexpected FX archive CSV\ngot:  %q\nwant: %q", got, want)
+	if got := rates.String(); got != want {
+		t.Fatalf("unexpected FX CSV\ngot:  %q\nwant: %q", got, want)
 	}
 	id, err := db.StartFX(ctx)
 	if err != nil {
@@ -448,22 +388,27 @@ func TestStoredProfiles(t *testing.T) {
 	}
 }
 
-func TestUpgradePreservesOriginalManualRate(t *testing.T) {
-	ctx := t.Context()
+func schemaAtVersion(t *testing.T, version int64) *postgres.Store {
+	t.Helper()
 	db := emptySchema(t)
 	migrations, err := goose.NewProvider(goose.DialectPostgres, db.DB, os.DirFS("../../internal/postgres/migrations"), goose.WithTableName("market_data_migrations"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := migrations.UpTo(ctx, 12); err != nil {
+	if _, err := migrations.UpTo(t.Context(), version); err != nil {
 		t.Fatal(err)
 	}
+	return db
+}
+
+func TestUpgradePreservesOriginalManualRate(t *testing.T) {
+	ctx := t.Context()
+	db := schemaAtVersion(t, 12)
 	if _, err := db.ExecContext(ctx, `
         INSERT INTO currency(code) VALUES('USD');
         INSERT INTO exchange_rate(base_currency,quote_currency,rate_date,source,rate,manual_eur_per_unit) VALUES
             ('EUR','USD','2025-01-03','MANUAL',1.231,0.812345678901234567),
-            ('EUR','USD','2025-01-03','ECB',1.25,NULL);
-        INSERT INTO archive_checkpoint VALUES ('test:prices',now()),('test:fx',now())`); err != nil {
+            ('EUR','USD','2025-01-03','ECB',1.25,NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Migrate(ctx); err != nil {
@@ -477,8 +422,99 @@ func TestUpgradePreservesOriginalManualRate(t *testing.T) {
 		rates[1].Base != "USD" || rates[1].Quote != "EUR" || rates[1].Source != "MANUAL" || rates[1].Rate != "0.812345678901234567" {
 		t.Fatal(rates)
 	}
-	var pricesOnly bool
-	if err := db.QueryRowContext(ctx, `SELECT count(*)=1 AND min(destination)='test:prices' FROM archive_checkpoint`).Scan(&pricesOnly); err != nil || !pricesOnly {
-		t.Fatal("wrong archive checkpoints after upgrade", err)
+}
+
+func TestRemoveArchiveMigration(t *testing.T) {
+	ctx := t.Context()
+	db := schemaAtVersion(t, 14)
+	if _, err := db.ExecContext(ctx, `
+        INSERT INTO archive_checkpoint VALUES ('test:prices', now());
+        INSERT INTO sync_job(scope, request, origin, status, error_code, archive_failed, archived_runs, archived_rows)
+        VALUES ('prices', '{"dataset":"prices"}', 'cron', 'partial', 'archive_failed', true, 1, 25)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var removed bool
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass('archive_checkpoint') IS NULL
+        AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='sync_job'::regclass AND attname='archive_failed')`).Scan(&removed); err != nil || !removed {
+		t.Fatal("archive metadata still present", err)
+	}
+	history, err := db.Jobs(ctx, 0, "", 10, 0)
+	if err != nil || len(history) != 1 || history[0].Status != "partial" || history[0].Error != "sync_failed" || history[0].Runs != 1 || history[0].Rows != 25 {
+		t.Fatal(history, err)
+	}
+}
+
+func TestSplitsAndRefreshIntegration(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	initialize(t, db, testInstruments())
+	feeds, err := db.Feeds(ctx, "AAPL.US")
+	if err != nil || len(feeds) != 1 || feeds[0].ISIN != "US0378331005" {
+		t.Fatal(feeds, err)
+	}
+	feed := feeds[0]
+	if _, err := db.Save(ctx, feed.ID, []market.Price{
+		{Date: "2020-08-28", Close: "500", AdjustedClose: "110"},
+		{Date: "2020-08-31", Close: "125"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var checkpoint time.Time
+	if err := db.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	split := market.Split{ISIN: feed.ISIN, ExDate: "2020-08-31", NewUnits: 4, OldUnits: 1, Source: "EODHD"}
+	reverse := market.Split{ISIN: feed.ISIN, ExDate: "2021-01-01", NewUnits: 1, OldUnits: 2, Source: "EODHD"}
+	future := market.Split{ISIN: feed.ISIN, ExDate: "2100-01-01", NewUnits: 3, OldUnits: 2, Source: "EODHD"}
+	for _, want := range []int{3, 0} {
+		if n, err := db.SaveSplits(ctx, []market.Split{split, reverse, future}); err != nil || n != want {
+			t.Fatal(n, err)
+		}
+	}
+	conflict := split
+	conflict.NewUnits = 3
+	extra := split
+	extra.ExDate = "2019-01-02"
+	if _, err := db.SaveSplits(ctx, []market.Split{extra, conflict}); !errors.Is(err, market.ErrConflict) {
+		t.Fatal(err)
+	}
+	var rows []market.Quote
+	if err := db.Quotes(ctx, market.Filter{ISIN: feed.ISIN}, func(q market.Quote) error { rows = append(rows, q); return nil }); err != nil || len(rows) != 2 ||
+		rows[0].Close != "500" || rows[0].AdjustedClose != "110" || rows[0].SplitAdjustedClose != "250" || rows[1].SplitAdjustedClose != "250" {
+		t.Fatal(rows, err)
+	}
+	var delta []market.Subscription
+	if err := db.Catalog(ctx, market.Filter{UpdatedSince: &checkpoint}, func(i market.Subscription) error { delta = append(delta, i); return nil }); err != nil || len(delta) != 1 || delta[0].ISIN != feed.ISIN {
+		t.Fatal(delta, err)
+	}
+	days, err := db.RefreshWindow(ctx, feed.ID, time.Now().UTC())
+	if err != nil || len(days) != 2 || days[1].Format(time.DateOnly) != "2020-08-28" || days[0].Format(time.DateOnly) != "2020-08-31" {
+		t.Fatal(days, err)
+	}
+	if err := db.AdvanceRefresh(ctx, feed.ID, days[1], true); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := db.RefreshWindow(ctx, feed.ID, time.Now().UTC()); err != nil || len(pending) > 0 {
+		t.Fatal("future event triggered refresh", pending, err)
+	}
+	// A dividend restatement in the overlap also invalidates older provider values.
+	if _, err := db.Save(ctx, feed.ID, []market.Price{{Date: "2020-08-31", Close: "125", AdjustedClose: "110"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Save(ctx, feed.ID, []market.Price{{Date: "2020-08-31", Close: "125", AdjustedClose: "109"}}); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := db.RefreshWindow(ctx, feed.ID, time.Now().UTC()); err != nil || len(pending) != 1 || pending[0].Format(time.DateOnly) != "2020-08-28" {
+		t.Fatal("missing restatement", pending, err)
+	}
+	var splits strings.Builder
+	if err := export.Write(ctx, &splits, db, market.Filter{ISIN: feed.ISIN, To: "2020-12-31"}, "splits.csv"); err != nil {
+		t.Fatal(err)
+	}
+	if got := splits.String(); got != "isin,ex_date,new_units,old_units,source\nUS0378331005,2020-08-31,4,1,EODHD\n" {
+		t.Fatal(got)
 	}
 }

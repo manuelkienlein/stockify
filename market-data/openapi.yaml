@@ -949,7 +949,7 @@ components:
     UpdatedSince:
       name: updatedSince
       in: query
-      description: Earliest local update time, inclusive. Without from/to, catalog exports also include changed instruments, listings and issuer profiles.
+      description: Earliest local update time, inclusive. JSON quotes include revisions caused by effective splits. CSV and ZIP keep the raw quote timestamp and export splits separately. Without from/to, catalog exports also include changed instruments, listings and issuer profiles.
       schema: {type: string, format: date-time}
     JobLimit:
       name: limit
@@ -1325,7 +1325,7 @@ components:
         splitAdjustedClose: {type: string, description: Close adjusted only for subsequent splits effective through today}
         adjustedClose: {type: string}
         volume: {type: string}
-        updatedAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time, description: Latest raw price revision or effective split change at UTC midnight on the ex-date or the later time of recording}
     Split:
       type: object
       required: [isin, exDate, newUnits, oldUnits, source, updatedAt]

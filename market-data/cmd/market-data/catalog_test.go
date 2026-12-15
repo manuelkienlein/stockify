@@ -323,4 +323,28 @@ func BenchmarkCatalogDelta(b *testing.B) {
 			}
 		})
 	}
+	if _, err := db.ExecContext(ctx, `
+        INSERT INTO corporate_action(instrument_id,ex_date,new_units,old_units,source)
+        VALUES(2,'2025-01-11',2,1,'EODHD')`); err != nil {
+		b.Fatal(err)
+	}
+	for _, test := range []struct {
+		name     string
+		filter   market.Filter
+		expected int
+	}{
+		{"JSONSplitDelta", market.Filter{UpdatedSince: &checkpoint, Limit: 1000}, 11},
+		{"RawPriceDelta", market.Filter{UpdatedSince: &checkpoint, RawOnly: true}, 1},
+		{"Latest", market.Filter{ListingID: 2, Latest: true}, 1},
+	} {
+		b.Run(test.name, func(b *testing.B) {
+			for b.Loop() {
+				rows := 0
+				err := db.Quotes(ctx, test.filter, func(market.Quote) error { rows++; return nil })
+				if err != nil || rows != test.expected {
+					b.Fatal(rows, err)
+				}
+			}
+		})
+	}
 }

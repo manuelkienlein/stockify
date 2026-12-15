@@ -171,6 +171,15 @@ class Standalone(MarketDataChecks, unittest.TestCase):
         self.assertEqual(self.read("/fx-rates"), [])
         result = self.admin("POST", "/imports/fx_rates", data, 200, media="text/csv")
         self.assertEqual(result, {**preview, "preview": False})
+        # Exercise the image's SIGTERM path and reopen the same database.
+        self.stack.run("stop", "market-data")
+        stopped = json.loads(self.stack.run("ps", "--all", "--format", "json", "market-data"))
+        if isinstance(stopped, list):
+            stopped, = stopped
+        self.assertEqual((stopped["State"], stopped["ExitCode"]), ("exited", 0))
+        self.stack.run("up", "--no-build", "--wait", "--wait-timeout", "90", "market-data")
+        self.market = Client(self.stack.url("market-data", 8080))
+        self.assertEqual(self.market.request("/health/ready"), {"status": "ready"})
         self.assertEqual(self.read("/status")["latestRateDate"], "2025-01-03")
         rate, = self.read("/fx-rates?baseCurrency=USD&quoteCurrency=EUR")
         self.assertEqual((rate["baseCurrency"], rate["quoteCurrency"], rate["rate"]), ("USD", "EUR", amount))

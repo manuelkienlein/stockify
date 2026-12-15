@@ -518,3 +518,72 @@ func TestSplitsAndRefreshIntegration(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSplitChangesJSONDeltaWithoutRevisingRawPrices(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	initialize(t, db, testInstruments())
+	feeds, err := db.Feeds(ctx, "AAPL.US")
+	if err != nil || len(feeds) != 1 {
+		t.Fatal(feeds, err)
+	}
+	f := feeds[0]
+	if _, err := db.Save(ctx, f.ID, []market.Price{
+		{Date: "2020-08-28", Close: "500"}, {Date: "2020-08-31", Close: "125"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE daily_price SET updated_at='2020-09-01T00:00:00Z'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SaveSplits(ctx, []market.Split{
+		{ISIN: f.ISIN, ExDate: "2020-08-31", NewUnits: 4, OldUnits: 1, Source: "MANUAL"},
+		{ISIN: f.ISIN, ExDate: "2100-01-01", NewUnits: 2, OldUnits: 1, Source: "MANUAL"},
+	}); err == nil {
+		t.Fatal("provider path accepted manual splits")
+	}
+	events := []market.Split{
+		{ISIN: f.ISIN, ExDate: "2020-08-31", NewUnits: 4, OldUnits: 1, Source: "EODHD"},
+		{ISIN: f.ISIN, ExDate: "2100-01-01", NewUnits: 2, OldUnits: 1, Source: "EODHD"},
+	}
+	if n, err := db.SaveSplits(ctx, events); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	since, _ := market.Date("2021-01-01")
+	filter := market.Filter{ISIN: f.ISIN, UpdatedSince: &since}
+	for _, latest := range []bool{false, true} {
+		var got []market.Quote
+		q := filter
+		q.Latest = latest
+		if err := db.Quotes(ctx, q, func(v market.Quote) error { got = append(got, v); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].Date != "2020-08-28" || got[0].Close != "500" || got[0].SplitAdjustedClose != "125" || got[0].Updated.Before(since) {
+			t.Fatalf("latest=%v delta=%+v", latest, got)
+		}
+	}
+	var raw strings.Builder
+	if err := export.Write(ctx, &raw, db, filter, "prices.csv"); err != nil || strings.Count(raw.String(), "\n") != 1 {
+		t.Fatalf("unexpected raw price revision: %s (%v)", raw.String(), err)
+	}
+	// An event entered ahead of time also takes effect on its ex-date at UTC midnight.
+	if _, err := db.ExecContext(ctx, `UPDATE corporate_action SET ex_date=CURRENT_DATE,updated_at=CURRENT_DATE-10 WHERE ex_date='2100-01-01'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE corporate_action SET updated_at='2020-08-31' WHERE ex_date='2020-08-31'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT CURRENT_DATE::timestamptz").Scan(&since); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.Quotes(ctx, filter, func(v market.Quote) error {
+		count++
+		if !v.Updated.Equal(since) || v.SplitAdjustedClose != "62.5" {
+			t.Errorf("ex-date revision: %+v", v)
+		}
+		return nil
+	}); err != nil || count != 2 {
+		t.Fatal(count, err)
+	}
+}

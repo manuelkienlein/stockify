@@ -95,9 +95,16 @@ jobs:
       - name: Run unit, OpenAPI and PostgreSQL integration tests
         env:
           TEST_DATABASE_URL: postgres://postgres:local-test-only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/marketdata_test?sslmode=disable
-        run: go test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile="$RUNNER_TEMP/market-data.cover" ./...
+        run: |
+          test -n "$TEST_DATABASE_URL"
+          go test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile="$RUNNER_TEMP/market-data.cover" ./...
+          go test -run '^$' -bench '^BenchmarkCatalogDelta$' -benchtime=1x ./cmd/market-data
       - name: Summarize coverage
-        run: go tool cover -func="$RUNNER_TEMP/market-data.cover"
+        run: |
+          go tool cover -func="$RUNNER_TEMP/market-data.cover" | tee "$RUNNER_TEMP/market-data-coverage.txt"
+          echo "Market Data Go coverage — $(tail -1 "$RUNNER_TEMP/market-data-coverage.txt" | awk '{print $NF}')" >> "$GITHUB_STEP_SUMMARY"
+      - name: Fuzz split ratios
+        run: go test -run '^$' -fuzz '^FuzzSplitRatio$' -fuzztime=5s -parallel=2 ./internal/market
       - run: go run ./cmd/market-data validate-config
       - name: Test the standalone image, CLI and HTTP exports
         run: python3 ../tests/integration/test_deployment.py -v Standalone

@@ -52,7 +52,7 @@ func (s *splitFixture) Prices(_ context.Context, _ string, from, to time.Time) (
 	return []market.Price{{Date: to.Format(time.DateOnly), Close: "100"}}, nil
 }
 func (s *splitFixture) RefreshWindow(_ context.Context, _ int64, before time.Time) ([]time.Time, error) {
-	if s.last.IsZero() {
+	if s.last.IsZero() || !s.first.Before(before) {
 		return nil, nil
 	}
 	if s.last.Before(before) {
@@ -113,5 +113,26 @@ func TestBackfillRequestsSplitsThroughToday(t *testing.T) {
 	c := Collector{Provider: s, Splits: s, Store: s, Schedule: config.Schedule{Splits: true, Concurrency: 1}}
 	if err := c.Sync(t.Context(), Request{From: day, To: day}); err != nil || s.splitsThrough.Before(before) || s.saved != 1 {
 		t.Fatal(err, s)
+	}
+}
+
+func TestIncompleteOverlapDoesNotClearSplitRefresh(t *testing.T) {
+	// The provider returns only the latest day in the regular request.
+	// An older known day inside the overlap must remain pending.
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	s := &splitFixture{
+		feeds: []market.Feed{{ID: 1, Symbol: "AAPL.US", ISIN: "US0378331005", Last: &today}},
+		last:  today.AddDate(0, 0, -1), first: today.AddDate(0, 0, -2), failHistory: true,
+	}
+	c := Collector{Provider: s, Store: s, Schedule: config.Schedule{Concurrency: 1, Overlap: 14}}
+	if err := c.Sync(t.Context(), Request{}); !errors.Is(err, market.ErrDailyLimit) || s.advances != 0 {
+		t.Fatalf("incomplete overlap acknowledged: advances=%d error=%v", s.advances, err)
+	}
+	// On retry the last day was already supplied. A second request for it
+	// would still hit the quota, so only the remaining gap can be fetched.
+	count := 0
+	fresh := map[string]bool{s.last.Format(time.DateOnly): true}
+	if err := c.refreshHistory(t.Context(), s.feeds[0], today, fresh, &count); err != nil || count != 1 || s.advances != 1 {
+		t.Fatalf("expected one recovered day: changed=%d advances=%d error=%v", count, s.advances, err)
 	}
 }

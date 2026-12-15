@@ -67,6 +67,7 @@ services:
   # Starting this profile and connecting Core to it are independent choices.
   market-data:
     profiles: [market-data]
+    stop_grace_period: 25s
     image: ${STOCKIFY_REGISTRY:-ghcr.io/manuelkienlein}/stockify-market-data:${STOCKIFY_VERSION:-latest}
     depends_on:
       db:
@@ -79,7 +80,7 @@ services:
       MARKET_DATA_API_KEY: ${MARKET_DATA_API_KEY:-}
       MARKET_DATA_ADMIN_KEY: ${MARKET_DATA_ADMIN_KEY:-}
 
-      # The shared stack prefixes provider, logging and AWS variables to isolate them from Core.
+      # The shared stack prefixes provider and logging variables to isolate them from Core.
       SEC_CONTACT: ${MARKET_DATA_SEC_CONTACT:-}
       EODHD_API_TOKEN: ${MARKET_DATA_EODHD_API_TOKEN:-demo}
       LOG_LEVEL: ${MARKET_DATA_LOG_LEVEL:-info}

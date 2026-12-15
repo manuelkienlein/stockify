@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"time"
 
@@ -73,12 +74,50 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	return NewStore(db), nil
 }
 
-func (s *Store) Migrate(ctx context.Context) error {
+func (s *Store) migrationProvider(ctx context.Context) (*goose.Provider, error) {
 	files, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		return nil, err
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, s.DB, files, goose.WithTableName("market_data_migrations"))
+	if err != nil {
+		return nil, err
+	}
+	current, target, err := provider.GetVersions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if current > target {
+		return nil, fmt.Errorf("market data schema %d is newer than supported version %d", current, target)
+	}
+	return provider, nil
+}
+
+// Import and export must never initialize or upgrade an unrelated database.
+func (s *Store) CheckSchema(ctx context.Context) error {
+	var initialized bool
+	if err := s.QueryRowContext(ctx, "SELECT to_regclass('market_data_migrations') IS NOT NULL").Scan(&initialized); err != nil {
+		return err
+	}
+	if !initialized {
+		return errors.New("market data schema is missing, run sync --only catalog first")
+	}
+	provider, err := s.migrationProvider(ctx)
 	if err != nil {
 		return err
 	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, s.DB, files, goose.WithTableName("market_data_migrations"))
+	pending, err := provider.HasPending(ctx)
+	if err != nil {
+		return err
+	}
+	if pending {
+		return errors.New("market data schema needs an upgrade, run sync --only catalog first")
+	}
+	return nil
+}
+
+func (s *Store) Migrate(ctx context.Context) error {
+	provider, err := s.migrationProvider(ctx)
 	if err != nil {
 		return err
 	}

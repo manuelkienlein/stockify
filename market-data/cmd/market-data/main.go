@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -106,6 +107,11 @@ func run(ctx context.Context, args []string, env config.Environment) error {
 	defer db.Close()
 	db.DefaultInterval = c.Sync.Prices.DefaultInterval
 	db.ReserveUnits = c.Providers.EODHD.Reserve
+	if o.command == "import" || o.command == "export" {
+		if err := db.CheckSchema(initCtx); err != nil {
+			return err
+		}
+	}
 	if o.command == "import" {
 		src := os.Stdin
 		if o.input != "-" {
@@ -150,21 +156,27 @@ func run(ctx context.Context, args []string, env config.Environment) error {
 	if o.command == "sync" {
 		return app.Sync(ctx, selected, o.request())
 	}
-	return serve(app, ctx, env.APIKey, env.AdminKey, selected)
+	// A failed deployment must never start consuming queued provider requests.
+	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", c.Server.Port))
+	if err != nil {
+		return err
+	}
+	return serve(app, ctx, env.APIKey, env.AdminKey, selected, listener)
 }
 
-func serve(a jobs.Service, ctx context.Context, key, adminKey string, selected jobs.Selection) error {
+func serve(a jobs.Service, ctx context.Context, key, adminKey string, selected jobs.Selection, listener net.Listener) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	timer, err := scheduler.New(ctx, a, selected)
 	if err != nil {
+		listener.Close()
 		return err
 	}
 	workersDone := make(chan struct{})
 	go func() { defer close(workersDone); a.Work(ctx) }()
 	timer.Start()
 	server := &http.Server{
-		Addr: fmt.Sprintf(":%d", a.Config.Server.Port),
+		Addr: listener.Addr().String(),
 		Handler: api.New(a.Store, key, adminKey, api.Options{
 			Check:      a.Available,
 			MaxExports: a.Config.Server.MaxExports,
@@ -178,7 +190,7 @@ func serve(a jobs.Service, ctx context.Context, key, adminKey string, selected j
 		IdleTimeout:       time.Minute,
 	}
 	done := make(chan error, 1)
-	go func() { done <- server.ListenAndServe() }()
+	go func() { done <- server.Serve(listener) }()
 	slog.Info("market-data started", "address", server.Addr, "prices", selected.Prices, "fx", selected.FX, "fundamentals", selected.Fundamentals)
 	err = nil
 	select {

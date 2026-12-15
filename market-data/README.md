@@ -198,6 +198,8 @@ Eine Datei darf pro ISIN und Ex-Tag nur eine Zeile enthalten. Market Data kürzt
 
 Die CSV-Dateien behalten die ursprünglichen Kurse. Übernimm `splits.csv` zusammen mit den Kursen, um die Bereinigung in Core zu berechnen. Der automatische Abgleich übernimmt EODHD-Splits und manuell in Market Data erfasste Splits. Core [berechnet die Bestände](../docs/usage.md#aktiensplits-und-reverse-splits) automatisch und berücksichtigt vorhandene Brokerbuchungen genau einmal.
 
+Bei JSON-Kursen berücksichtigt `updatedAt` auch Änderungen an `splitAdjustedClose`. Wenn ein Split vorab eingetragen wurde, liefert `updatedSince` die betroffenen Kurse ab 00:00 UTC am Ex-Tag erneut. Bei einem nachgetragenen Split zählt der Zeitpunkt der Speicherung. Der Ex-Tag selbst und spätere Kurse bleiben von diesem Split unberührt. Für CSV und ZIP gilt weiterhin der Änderungszeitpunkt des Rohkurses. Ein reines Split-Update erscheint im gemeinsamen ZIP als Ereignis ohne erneute Übertragung der gesamten Kurshistorie.
+
 Neue Splits und Änderungen bereits gespeicherter bereinigter Kurse im Überlappungszeitraum lösen einen erneuten Abruf älterer EODHD-Kurse aus. Jede Notierung holt die betroffenen Daten bei ihrem nächsten regulären Lauf in Schritten von bis zu 730 Tagen nach. Bereits geladene Zeiträume des aktuellen Laufs werden ausgespart. Ein Auftrag mit explizitem `--to` verschiebt die Nachlieferung auf den nächsten regulären Lauf. Zusätzliche Anfragen zählen zum Kontingent. Der Dienst speichert den Fortschritt je Kursquelle. Fehlen in einer Nachlieferung bereits bekannte Handelstage, bleibt der Abschnitt zum erneuten Abruf vorgemerkt. Bis zum Abschluss können ältere Anbieterwerte noch den vorherigen Stand zeigen.
 
 ## Zeitplanung
@@ -470,6 +472,15 @@ curl -fsS -H "$admin" -X PUT --json '{"name":"Kanadischer Dollar","fxEnabled":fa
 
 ISIN, Krypto-Kürzel, Instrumententyp und Währungscode sind unveränderlich. Für einen anderen Handelsplatz, ein anderes Instrument, Symbol oder eine andere Handelswährung erstelle eine neue Notierung. Konfiguriere die Kursquelle separat über den Feed-Endpunkt. Pro Notierung und Anbieter ist höchstens eine Quelle aktiv. Manuelle Kurse können daneben bestehen. Der Dienst behält alte Kursreihen bei. Ein Anbietersymbol bleibt an seine Notierung gebunden. Bei Abhängigkeiten, Dubletten oder einer Sperre des betroffenen Bereichs liefert die API `409`. Für EODHD-Notierungen mit Historie verwende `interval: DISABLED`, für Währungen mit Historie `fxEnabled: false`. EUR bleibt die Basiswährung der EZB-Reihen.
 
+## Release und Betrieb
+
+- Verwende für Core, Web und Market Data dieselbe veröffentlichte Versionsnummer. Vergleiche nach dem Start `version` und `revision` von `GET /api/v1/version` mit Tag und Commit. `apiVersion` bezeichnet den OpenAPI-Vertrag.
+- Verwende eine eigene PostgreSQL-Datenbank und eine direkte Verbindung oder einen Pool mit fester Sitzungszuordnung. Eine Auftragssperre muss über mehrere Transaktionen hinweg auf derselben Datenbanksitzung bleiben. Ein Pool mit wechselnden Sitzungen pro Transaktion ist dafür ungeeignet.
+- Für den ersten Betrieb empfiehlt sich eine Instanz mit aktivem Zeitplan. Bei mehreren Instanzen startet jede ihren eigenen Zeitplan. Die Datenbanksperren verhindern gleichzeitige Aufträge desselben Bereichs. Ein verspäteter zweiter Start nach Abschluss des ersten Auftrags kann erneut Anbieterkontingent verbrauchen.
+- Beende vor einem Schemawechsel laufende Aufträge und alte Instanzen. Starte zuerst eine Instanz mit `sync --only catalog` oder `serve`. Der Dienst lehnt neuere Datenbankschemata ab. Ein älteres Image allein macht eine Migration nicht rückgängig. Prüfe vor dem Update die Wiederherstellung des bisherigen Datenbankstands.
+- Beide Compose-Dateien gewähren dem Dienst 25 Sekunden zum Beenden. Er stoppt Zeitplan und Worker, protokolliert unterbrochene Abrufe und wartet bis zu 15 Sekunden auf laufende HTTP-Anfragen und Hintergrundarbeiten. Prüfe nach dem Start `/health/ready` sowie die Auftragsübersicht. Unterbrochene Anbieterabrufe werden nicht automatisch wiederholt.
+- Überwache `/api/v1/status`, `/api/v1/metrics` und den freien Platz für temporäre Exporte. Ein erfolgreicher Healthcheck bestätigt die Erreichbarkeit der Datenbank. Die Aktualität der Daten erkennst du an den Kursdaten und den letzten erfolgreichen Aufträgen.
+
 ## Entwicklung und Tests
 
 Go 1.26.12 oder neuer und eine eigene PostgreSQL-Datenbank mit direkter Verbindung verwenden. Das Binary liest die Prozessumgebung. Die lokale `.env` wird von Docker Compose geladen. Beim direkten Aufruf `DATABASE_URL` (PostgreSQL-URL oder pgx-Verbindungsparameter) und benötigte Schlüssel in der Shell setzen. Für die API gilt `MARKET_DATA_API_KEY`, für Anbieter gelten `EODHD_API_TOKEN` und `SEC_CONTACT`. Für ein getrenntes PostgreSQL-Passwort verwende `PGPASSWORD`.
@@ -495,7 +506,14 @@ Für Migrationen, manuelle Importe, Auftragsverarbeitung und Sperren brauchst du
 TEST_DATABASE_URL='postgres://localhost/marketdata_test?sslmode=disable' go test -race -shuffle=on -count=1 ./...
 ```
 
-Der [Deployment-Test](../tests/integration/test_deployment.py) benötigt Python 3 und Docker Compose. Er baut das Image und startet ein eigenes Compose-Projekt mit PostgreSQL, zufälligen Testschlüsseln und deaktivierten Anbieterabrufen. Er prüft CLI-Vorschau, HTTP-Import, wiederholten Import, Status, Metriken und identische ZIP-Exporte. Anschließend entfernt er die Testcontainer und ihre Volumes. Die lokale `.env` wird dabei ignoriert.
+Die CI prüft zusätzlich Splitverhältnisse mit generierten Eingaben. Der Benchmark arbeitet mit 10.000 Instrumenten und einer Million Kursen. Er prüft die Zeilenzahlen bei Katalogabgleich, Korrektur, Split, Rohdatenexport und letztem Kurs. Für den Benchmark muss `TEST_DATABASE_URL` gesetzt sein. Vergleiche Zeitmessungen nur unter vergleichbaren Bedingungen.
+
+```sh
+go test -run '^$' -fuzz '^FuzzSplitRatio$' -fuzztime=5s -parallel=2 ./internal/market
+go test -run '^$' -bench '^BenchmarkCatalogDelta$' -benchtime=1x ./cmd/market-data
+```
+
+Der [Deployment-Test](../tests/integration/test_deployment.py) benötigt Python 3 und Docker Compose. Er baut das Image und startet ein eigenes Compose-Projekt mit PostgreSQL, zufälligen Testschlüsseln und deaktivierten Anbieterabrufen. Er prüft CLI-Vorschau, HTTP-Import, reguläres Beenden, Datenbestand nach einem Neustart, wiederholten Import, Status, Metriken und identische ZIP-Exporte. Anschließend entfernt er die Testcontainer und ihre Volumes. Die lokale `.env` wird dabei ignoriert.
 
 ```sh
 python3 ../tests/integration/test_deployment.py -v Standalone

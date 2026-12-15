@@ -131,10 +131,31 @@ func (s *Store) Listings(ctx context.Context, filter market.CatalogFilter) ([]ma
 }
 
 // Price, report and split windows share the same date parameters in Catalog.
-const priceWindow = `
+const priceDates = `
  p.trading_date>=coalesce(nullif($2,'')::date,'-infinity'::date)
- AND p.trading_date<=coalesce(nullif($3,'')::date,'infinity'::date)
- AND ($4::timestamptz IS NULL OR p.updated_at >= $4)`
+ AND p.trading_date<=coalesce(nullif($3,'')::date,'infinity'::date)`
+
+const priceWindow = priceDates + ` AND ($4::timestamptz IS NULL OR p.updated_at >= $4)`
+
+// An announced split first changes the JSON quote on its ex-date. A late
+// announcement instead changes it when the event is recorded.
+const splitRevision = `greatest(a.updated_at,a.ex_date::timestamp AT TIME ZONE 'UTC')`
+
+// Keep the updated_at index usable on large histories. The second branch
+// reads only previously unchanged bars before the latest affected ex-date.
+const revisedPrices = `(
+ SELECT * FROM daily_price WHERE updated_at >= $4::timestamptz
+ UNION ALL
+ SELECT old.* FROM (
+    SELECT a.instrument_id,max(a.ex_date) AS ex_date FROM corporate_action a
+    WHERE a.ex_date<=current_date AND ` + splitRevision + ` >= $4
+    GROUP BY a.instrument_id
+ ) changed
+ JOIN listing venue ON venue.instrument_id=changed.instrument_id
+ JOIN price_feed feed ON feed.listing_id=venue.id
+ JOIN daily_price old ON old.feed_id=feed.id AND old.trading_date<changed.ex_date
+ WHERE old.updated_at < $4
+)`
 
 // Catalog emits one stable listing per ISIN. For an issuer-only stock,
 // Core can use the ISIN and the most recent report denomination until a
@@ -182,28 +203,38 @@ func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.
 
 // Quotes reads one consistent result set without buffering a full export in RAM.
 func (s reader) Quotes(ctx context.Context, f market.Filter, visit func(market.Quote) error) error {
-	prices := "JOIN daily_price p ON p.feed_id=f.id AND " + priceWindow
+	source, window := "daily_price", priceWindow
+	if !f.RawOnly && f.UpdatedSince != nil {
+		source, window = revisedPrices, priceDates
+	}
+	prices := "JOIN " + source + " p ON p.feed_id=f.id AND " + window
 	order := " ORDER BY p.feed_id,p.trading_date"
 	if f.Latest {
 		// Read one observation per feed via the primary key, then rank the candidates.
-		prices = "CROSS JOIN LATERAL (SELECT * FROM daily_price p WHERE p.feed_id=f.id AND " + priceWindow +
+		prices = "CROSS JOIN LATERAL (SELECT * FROM " + source + " p WHERE p.feed_id=f.id AND " + window +
 			" ORDER BY p.trading_date DESC LIMIT 1) p"
 		order = " ORDER BY p.trading_date DESC,(f.provider='MANUAL') DESC,f.enabled DESC,f.id"
 		f.Limit = 1
 	}
+	// CSV and ZIP keep the raw revision and transfer splits separately.
+	projection, adjustment := "p.updated_at,p.close::text", ""
+	if !f.RawOnly {
+		projection = "greatest(p.updated_at,adj.revised),coalesce(adj.price,p.close::text)"
+		adjustment = ` CROSS JOIN LATERAL (
+            SELECT max(` + splitRevision + `) AS revised,
+                CASE WHEN count(*)>0 THEN trim_scale(round(p.close::numeric(38,18)*split_product(a.old_units)/split_product(a.new_units),18))::text END AS price
+            FROM corporate_action a WHERE a.instrument_id=i.id AND a.ex_date>p.trading_date AND a.ex_date<=current_date
+        ) adj `
+	}
 	query := `
  SELECT l.id,coalesce(i.isin,''),coalesce(i.asset_code,''),l.symbol,l.exchange_mic,l.currency,CASE WHEN f.provider='MANUAL' THEN 'MANUAL' ELSE f.provider||'.'||f.provider_symbol END,
  to_char(p.trading_date,'YYYY-MM-DD'),coalesce(p.open::text,''),coalesce(p.high::text,''),coalesce(p.low::text,''),
- p.close::text,coalesce(p.adjusted_close::text,''),coalesce(p.volume::text,''),p.updated_at,
- CASE WHEN NOT $8::boolean AND i.isin IS NOT NULL THEN (
-   SELECT trim_scale(round(p.close::numeric(38,18)*split_product(a.old_units)/split_product(a.new_units),18))::text
-   FROM corporate_action a WHERE a.instrument_id=i.id AND a.ex_date>p.trading_date AND a.ex_date<=current_date
- ) ELSE p.close::text END
+ p.close::text,coalesce(p.adjusted_close::text,''),coalesce(p.volume::text,''),` + projection + `
  FROM price_feed f JOIN listing l ON f.listing_id=l.id JOIN instrument i ON l.instrument_id=i.id
- ` + prices + `
+ ` + prices + adjustment + `
  WHERE ($1='' OR instrument_key(i.isin,i.asset_code)=$1) AND ($5::bigint=0 OR l.id=$5)
  ` + order + " LIMIT nullif($6::bigint,0) OFFSET $7"
-	rows, err := s.db.QueryContext(ctx, query, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.ListingID, f.Limit, f.Offset, f.RawOnly)
+	rows, err := s.db.QueryContext(ctx, query, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.ListingID, f.Limit, f.Offset)
 	if err != nil {
 		return err
 	}

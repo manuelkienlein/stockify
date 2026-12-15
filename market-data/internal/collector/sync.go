@@ -112,13 +112,18 @@ func (c Collector) run(ctx context.Context, f market.Feed, r Request, actions *s
 		cause = errors.Join(cause, c.Store.Finish(finish, id, count, cause))
 		slog.Info("sync finished", "symbol", f.Symbol, "changed", count, "error", cause)
 	}()
-	start := from
+	// A successful HTTP response may omit a previously stored trading day.
+	// Only skip dates actually received when processing a pending restatement.
+	var fresh map[string]bool
+	if f.ISIN != "" && r.To.IsZero() {
+		fresh = make(map[string]bool)
+	}
 	for !from.After(to) {
 		end := from.AddDate(0, 0, 729)
 		if end.After(to) {
 			end = to
 		}
-		n, err := c.download(ctx, f, from, end, nil)
+		n, err := c.download(ctx, f, from, end, nil, fresh)
 		count += n
 		if err != nil {
 			return err
@@ -139,15 +144,15 @@ func (c Collector) run(ctx context.Context, f market.Feed, r Request, actions *s
 	}
 	// Keep explicitly bounded runs in their window. A later regular run
 	// will pick up pending revisions outside it.
-	if f.ISIN == "" || !r.To.IsZero() {
+	if fresh == nil {
 		return nil
 	}
-	return c.refreshHistory(ctx, f, start, &count)
+	return c.refreshHistory(ctx, f, to.AddDate(0, 0, 1), fresh, &count)
 }
 
 // Work backwards from the last affected bar, excluding the fresh tail.
 // Checkpoint only after every previously known trading day has been returned.
-func (c Collector) refreshHistory(ctx context.Context, f market.Feed, before time.Time, count *int) error {
+func (c Collector) refreshHistory(ctx context.Context, f market.Feed, before time.Time, fresh map[string]bool, count *int) error {
 	for {
 		days, err := c.Store.RefreshWindow(ctx, f.ID, before)
 		if err != nil {
@@ -156,6 +161,17 @@ func (c Collector) refreshHistory(ctx context.Context, f market.Feed, before tim
 		if len(days) == 0 {
 			return c.Store.AdvanceRefresh(ctx, f.ID, before, true)
 		}
+		if fresh[days[0].Format(time.DateOnly)] {
+			// Requery below the confirmed prefix to preserve the store's
+			// look-ahead even when the entire page is already current.
+			for _, day := range days {
+				if !fresh[day.Format(time.DateOnly)] {
+					break
+				}
+				before = day
+			}
+			continue
+		}
 		end := days[0]
 		earliest := end.AddDate(0, 0, -729)
 		size := 1
@@ -163,7 +179,7 @@ func (c Collector) refreshHistory(ctx context.Context, f market.Feed, before tim
 			size++
 		}
 		begin := days[size-1]
-		n, err := c.download(ctx, f, begin, end, days[:size])
+		n, err := c.download(ctx, f, begin, end, days[:size], nil)
 		*count += n
 		if err != nil {
 			return err
@@ -193,19 +209,21 @@ func (c Collector) syncSplits(ctx context.Context, symbol, isin string, to time.
 	return c.Store.SaveSplits(ctx, rows)
 }
 
-func (c Collector) download(ctx context.Context, f market.Feed, from, to time.Time, expected []time.Time) (int, error) {
+func (c Collector) download(ctx context.Context, f market.Feed, from, to time.Time, expected []time.Time, fresh map[string]bool) (int, error) {
 	rows, err := c.Provider.Prices(ctx, f.Symbol, from, to)
 	if err != nil {
 		return 0, err
 	}
-	if len(expected) > 0 {
-		received := make(map[string]bool, len(rows))
+	if fresh != nil || len(expected) > 0 {
+		if fresh == nil {
+			fresh = make(map[string]bool, len(rows))
+		}
 		for _, row := range rows {
-			received[row.Date] = true
+			fresh[row.Date] = true
 		}
 		for _, day := range expected {
 			date := day.Format(time.DateOnly)
-			if !received[date] {
+			if !fresh[date] {
 				return 0, fmt.Errorf("incomplete price refresh: missing %s", date)
 			}
 		}

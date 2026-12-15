@@ -32,18 +32,19 @@ func parseArgs(args []string) (options, error) {
 	}
 	flags := flag.NewFlagSet(o.command, flag.ContinueOnError)
 	flags.StringVar(&o.configFile, "config", "config.yaml", "YAML configuration file")
-	var format, dataset string
+	var format, dataset, updatedSince string
 	switch o.command {
 	case "serve", "archive", "validate-config":
 	case "sync", "export":
 		flags.StringVar(&o.filter.From, "from", "", "first date (YYYY-MM-DD)")
 		flags.StringVar(&o.filter.To, "to", "", "last date (YYYY-MM-DD)")
+		flags.StringVar(&o.filter.ISIN, "isin", "", "one ISIN (export or sync --only fundamentals)")
 		if o.command == "sync" {
 			flags.StringVar(&o.symbol, "symbol", "", "only sync one EODHD symbol, e.g. AAPL.US")
 			flags.StringVar(&o.only, "only", "", "prices, fx, catalog or fundamentals")
 			flags.StringVar(&o.provider, "provider", "", "sec or eodhd (with --only fundamentals)")
 		} else {
-			flags.StringVar(&o.filter.ISIN, "isin", "", "only this ISIN for instruments, issuers and prices")
+			flags.StringVar(&updatedSince, "updated-since", "", "changes since this RFC3339 timestamp")
 			flags.StringVar(&o.filter.Currency, "currency", "", "only this quote currency for FX rates")
 			flags.StringVar(&dataset, "dataset", "", "all, prices, fx, reports, instruments or organizations (default: all for ZIP, prices for CSV)")
 			flags.StringVar(&format, "format", "zip", "zip or csv")
@@ -62,10 +63,20 @@ func parseArgs(args []string) (options, error) {
 	if flags.NArg() > 0 {
 		return o, errors.New("unexpected arguments")
 	}
+	if updatedSince != "" {
+		t, err := time.Parse(time.RFC3339, updatedSince)
+		if err != nil {
+			return o, errors.New("--updated-since requires an RFC3339 timestamp")
+		}
+		o.filter.UpdatedSince = &t
+	}
 	if err := o.filter.Validate(); err != nil {
 		return o, err
 	}
 	if o.command == "sync" {
+		if o.filter.ISIN != "" && (o.only != "fundamentals" || o.symbol != "") {
+			return o, errors.New("sync --isin requires --only fundamentals without --symbol")
+		}
 		if o.filter.To != "" && o.filter.From == "" {
 			return o, errors.New("sync --to requires --from")
 		}
@@ -125,7 +136,7 @@ func parseArgs(args []string) (options, error) {
 }
 
 func (o options) request() collector.Request {
-	r := collector.Request{Symbol: o.symbol}
+	r := collector.Request{Symbol: o.symbol, ISIN: o.filter.ISIN}
 	if o.filter.From != "" {
 		r.From, _ = market.Date(o.filter.From)
 	}

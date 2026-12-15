@@ -103,10 +103,33 @@ func (h handler) writeCatalog(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if l.InstrumentID < 1 || l.Validate() != nil {
-			http.Error(w, "expected instrumentId, symbol, exchange, currency and providerSymbol", http.StatusBadRequest)
+			http.Error(w, "expected instrumentId, symbol, exchange, currency and optional EODHD providerSymbol", http.StatusBadRequest)
 			return
 		}
 		id, err = h.store.SaveListing(ctx, id, l)
+	}
+	writeResult(w, r, id, "", err)
+}
+
+func (h handler) writeSource(w http.ResponseWriter, r *http.Request) {
+	id, err := identifier(r)
+	if err != nil || r.URL.RawQuery != "" {
+		http.Error(w, "invalid source path or query", http.StatusBadRequest)
+		return
+	}
+	source := market.SourceInput{Enabled: true}
+	if !decodeBody(w, r, &source) {
+		return
+	}
+	provider := r.PathValue("provider")
+	if !source.Valid(provider) {
+		http.Error(w, "expected provider eodhd and a valid providerSymbol", http.StatusBadRequest)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/listings/") {
+		err = h.store.SavePriceSource(r.Context(), id, provider, source)
+	} else {
+		err = h.store.SaveFundamentalsSource(r.Context(), id, provider, source)
 	}
 	writeResult(w, r, id, "", err)
 }

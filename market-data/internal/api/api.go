@@ -27,10 +27,11 @@ type Store interface {
 	Organizations(context.Context, string, int64) ([]market.Organization, error)
 	Instruments(context.Context, string, int64) ([]market.Instrument, error)
 	Listings(context.Context, string, int64) ([]market.Listing, error)
-	Currencies(context.Context, string) ([]market.Currency, error)
 	SaveOrganization(context.Context, int64, market.Organization) (int64, error)
 	SaveInstrument(context.Context, int64, market.InstrumentInput) (int64, error)
 	SaveListing(context.Context, int64, market.ListingInput) (int64, error)
+	SavePriceSource(context.Context, int64, string, market.SourceInput) error
+	SaveFundamentalsSource(context.Context, int64, string, market.SourceInput) error
 	SaveCurrency(context.Context, bool, market.Currency) error
 	DeleteOrganization(context.Context, int64) error
 	DeleteInstrument(context.Context, int64) error
@@ -62,6 +63,8 @@ func New(store Store, key, adminKey string) http.Handler {
 		api.HandleFunc("PUT "+base+"/{id}", h.writeCatalog)
 		api.HandleFunc("DELETE "+base+"/{id}", h.writeCatalog)
 	}
+	api.HandleFunc("PUT /api/v1/listings/{id}/feeds/{provider}", h.writeSource)
+	api.HandleFunc("PUT /api/v1/instruments/{id}/fundamentals/{provider}", h.writeSource)
 	api.HandleFunc("GET /api/v1/currencies", h.currencies)
 	api.HandleFunc("GET /api/v1/currencies/{code}", h.currencies)
 	api.HandleFunc("POST /api/v1/currencies", h.currencies)

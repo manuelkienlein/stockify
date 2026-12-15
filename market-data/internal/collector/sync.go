@@ -25,8 +25,8 @@ type Collector struct {
 }
 
 type Request struct {
-	Symbol   string
-	From, To time.Time
+	Symbol, ISIN string
+	From, To     time.Time
 }
 
 // Sync is called with the database's writer lock held. Process older attempts

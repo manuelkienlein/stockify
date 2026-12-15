@@ -12,10 +12,11 @@ import (
 
 type catalogStub struct {
 	Store
-	instrument market.InstrumentInput
-	listing    market.ListingInput
-	issuer     market.Organization
-	currency   market.Currency
+	instrument                      market.InstrumentInput
+	listing                         market.ListingInput
+	issuer                          market.Organization
+	currency                        market.Currency
+	priceSource, fundamentalsSource market.SourceInput
 }
 
 func (s *catalogStub) SaveInstrument(_ context.Context, id int64, i market.InstrumentInput) (int64, error) {
@@ -32,6 +33,20 @@ func (s *catalogStub) SaveListing(_ context.Context, id int64, l market.ListingI
 func (s *catalogStub) SaveOrganization(_ context.Context, id int64, o market.Organization) (int64, error) {
 	s.issuer = o
 	return 19, nil
+}
+func (s *catalogStub) SavePriceSource(_ context.Context, id int64, provider string, source market.SourceInput) error {
+	if id != 18 || provider != "eodhd" {
+		return market.ErrNotFound
+	}
+	s.priceSource = source
+	return nil
+}
+func (s *catalogStub) SaveFundamentalsSource(_ context.Context, id int64, provider string, source market.SourceInput) error {
+	if id != 17 || provider != "eodhd" {
+		return market.ErrNotFound
+	}
+	s.fundamentalsSource = source
+	return nil
 }
 func (s *catalogStub) SaveCurrency(_ context.Context, create bool, c market.Currency) error {
 	s.currency = c
@@ -60,6 +75,12 @@ func TestCatalogWrites(t *testing.T) {
 		{"DELETE", "organizations/19", "read", "", 403, ""},
 		{"PUT", "currencies/GBP", "read", "{}", 403, ""},
 		{"POST", "instruments", "admin", instrument, 201, "instruments/17"},
+		{"POST", "listings", "admin", `{"instrumentId":17,"symbol":"AAPL","exchange":"XNAS","currency":"USD"}`, 201, "listings/18"},
+		{"PUT", "listings/18/feeds/eodhd", "read", `{"providerSymbol":"AAPL.US"}`, 403, ""},
+		{"PUT", "listings/18/feeds/eodhd", "admin", `{"providerSymbol":"AAPL.US"}`, 204, ""},
+		{"PUT", "instruments/17/fundamentals/eodhd", "admin", `{"providerSymbol":"APC.XETRA","enabled":false}`, 204, ""},
+		{"PUT", "listings/18/feeds/other", "admin", `{"providerSymbol":"AAPL.US"}`, 400, ""},
+		{"PUT", "instruments/17/fundamentals/eodhd", "admin", `{"providerSymbol":"../x"}`, 400, ""},
 		{"POST", "listings", "admin", listing, 201, "listings/18"},
 		{"POST", "organizations", "admin", `{"name":"Apple","secCik":"320193"}`, 201, "organizations/19"},
 		{"POST", "currencies", "admin", `{"code":"GBP","fxEnabled":true}`, 201, "currencies/GBP"},
@@ -90,6 +111,9 @@ func TestCatalogWrites(t *testing.T) {
 		if w.Code != tc.status || tc.location != "" && w.Header().Get("Location") != "/api/v1/"+tc.location {
 			t.Errorf("%s %s: %d %v %s", tc.method, tc.path, w.Code, w.Header(), w.Body.String())
 		}
+	}
+	if !stub.priceSource.Enabled || stub.priceSource.ProviderSymbol != "AAPL.US" || stub.fundamentalsSource.Enabled || stub.fundamentalsSource.ProviderSymbol != "APC.XETRA" {
+		t.Fatal(stub)
 	}
 	if stub.instrument.Kind != "STOCK" || stub.instrument.OrganizationID != 19 || !stub.listing.Enabled || stub.issuer.SECCIK != "0000320193" || !stub.currency.FXEnabled {
 		t.Fatal(stub)

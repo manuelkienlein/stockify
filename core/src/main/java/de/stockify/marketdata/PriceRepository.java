@@ -89,7 +89,7 @@ public class PriceRepository {
                 ON CONFLICT (feed_id, quote_date) DO UPDATE
                 SET open_price = EXCLUDED.open_price, high_price = EXCLUDED.high_price, low_price = EXCLUDED.low_price,
                     close_price = EXCLUDED.close_price, volume = EXCLUDED.volume, recorded_at = EXCLUDED.recorded_at,
-                    adjusted_close = EXCLUDED.adjusted_close
+                    adjusted_close = EXCLUDED.adjusted_close, source_updated_at = NULL
                 """;
         try (Connection connection = dataSource.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
             requireInstrument(connection, id);

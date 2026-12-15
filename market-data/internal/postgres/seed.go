@@ -69,7 +69,7 @@ func seedInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscriptio
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `
- INSERT INTO currency(code) SELECT DISTINCT currency FROM requested_feeds ON CONFLICT DO NOTHING;
+ INSERT INTO currency(code) SELECT DISTINCT currency FROM requested_feeds WHERE currency <> '' ON CONFLICT DO NOTHING;
  INSERT INTO organization(name,sec_cik,country_code,industry_name,description,website)
  SELECT DISTINCT issuer,cik,issuer_country,industry,issuer_description,website
  FROM requested_feeds WHERE issuer IS NOT NULL;
@@ -81,10 +81,10 @@ func seedInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscriptio
  FROM requested_feeds r LEFT JOIN organization o ON o.name=r.issuer;
 
  INSERT INTO listing(instrument_id,symbol,exchange_mic,currency)
- SELECT i.id,r.symbol,r.mic,r.currency FROM requested_feeds r JOIN instrument i USING(isin);
+ SELECT i.id,r.symbol,r.mic,r.currency FROM requested_feeds r JOIN instrument i USING(isin) WHERE r.symbol <> '';
 
  INSERT INTO price_feed(listing_id,provider,provider_symbol)
  SELECT l.id,r.provider,r.provider_symbol FROM requested_feeds r JOIN instrument i USING(isin)
- JOIN listing l ON (l.instrument_id,l.symbol,l.exchange_mic,l.currency)=(i.id,r.symbol,r.mic,r.currency);`)
+ JOIN listing l ON (l.instrument_id,l.symbol,l.exchange_mic,l.currency)=(i.id,r.symbol,r.mic,r.currency) WHERE r.provider <> '';`)
 	return err
 }

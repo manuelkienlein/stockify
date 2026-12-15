@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"stockify/market-data/internal/market"
 )
@@ -25,6 +26,12 @@ func (sample) Organizations(_ context.Context, isin string, id int64) ([]market.
 	return []market.Organization{sampleIssuer}, nil
 }
 
+func (sample) Currencies(context.Context, string) ([]market.Currency, error) {
+	return []market.Currency{{Code: "CAD"}, {Code: "GBP"}, {Code: "JPY", Name: "Yen"}, {Code: "USD", Name: "US dollar"}}, nil
+}
+
+var updated = time.Date(2026, 1, 2, 10, 0, 0, 123000000, time.UTC)
+
 func (sample) Catalog(ctx context.Context, f market.Filter, visit func(market.Subscription) error) error {
 	if f.ISIN != "" && f.ISIN != "US0378331005" {
 		return nil
@@ -36,10 +43,10 @@ func (sample) Catalog(ctx context.Context, f market.Filter, visit func(market.Su
 }
 
 func (sample) Quotes(ctx context.Context, f market.Filter, visit func(market.Quote) error) error {
-	if f.ListingID == 99 {
+	if f.ListingID == 99 || (f.ISIN != "" && f.ISIN != "US0378331005") {
 		return nil
 	}
-	return visit(market.Quote{ListingID: 1, ISIN: "US0378331005", Symbol: "AAPL", Currency: "USD", Exchange: "XNAS", Source: "EODHD.AAPL.US", Price: market.Price{Date: "2026-01-02", Close: "93.233456789012345678", Volume: "0"}})
+	return visit(market.Quote{ListingID: 1, ISIN: "US0378331005", Symbol: "AAPL", Currency: "USD", Exchange: "XNAS", Source: "EODHD.AAPL.US", Updated: updated, Price: market.Price{Date: "2026-01-02", Close: "93.233456789012345678", Volume: "0"}})
 }
 
 func TestReadAPI(t *testing.T) {
@@ -125,14 +132,39 @@ func (sample) Reports(_ context.Context, f market.Filter, visit func(market.Repo
 	if f.ISIN != "" && f.ISIN != "US0378331005" {
 		return nil
 	}
-	return visit(market.Report{ISIN: "US0378331005", FiscalYear: 2025, FiscalPeriod: "FY", PeriodEnd: "2025-09-27", Currency: "USD", Source: "SEC.0000320193", NetIncome: "-123.4"})
+	return visit(market.Report{ISIN: "US0378331005", FiscalYear: 2025, FiscalPeriod: "FY", PeriodEnd: "2025-09-27", Currency: "CAD", Source: "SEC.0000320193", NetIncome: "-123.4"})
 }
 
 func (sample) Rates(ctx context.Context, f market.Filter, visit func(market.Rate) error) error {
 	if f.Currency != "" && f.Currency != "USD" {
 		return nil
 	}
-	return visit(market.Rate{Date: "2025-01-02", Base: "EUR", Quote: "USD", Rate: "1.2", Source: "ECB"})
+	return visit(market.Rate{Date: "2025-01-02", Base: "EUR", Quote: "USD", Rate: "1.2", Source: "ECB", Updated: updated})
+}
+
+type fxOnly struct{ sample }
+
+func (fxOnly) Rates(_ context.Context, _ market.Filter, visit func(market.Rate) error) error {
+	return visit(market.Rate{Date: "2025-01-02", Base: "EUR", Quote: "JPY", Rate: "150", Source: "ECB", Updated: updated})
+}
+
+func TestFXOnlyCurrencyInZIP(t *testing.T) {
+	req := httptest.NewRequest("GET", "/api/v1/exports/market-data.zip?isin=US0231351067", nil)
+	req.Header.Set("Authorization", "Bearer test")
+	w := httptest.NewRecorder()
+	New(fxOnly{}, "test", "").ServeHTTP(w, req)
+	z, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := z.Open("stockify-data/currencies.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if data, err := io.ReadAll(f); err != nil || string(data) != "currency_code,currency_name,symbol\nJPY,Yen,\n" {
+		t.Fatal(string(data), err)
+	}
 }
 
 func TestFXEndpoints(t *testing.T) {
@@ -162,7 +194,7 @@ func TestFXEndpoints(t *testing.T) {
 	}
 	zipBytes := get("exports/market-data.zip").Body.Bytes()
 	z, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
-	if err != nil || len(z.File) != 6 {
+	if err != nil || len(z.File) != 7 {
 		t.Fatal(err)
 	}
 	instruments, err := z.Open("stockify-data/instruments.csv")
@@ -176,8 +208,10 @@ func TestFXEndpoints(t *testing.T) {
 		t.Fatal(string(contents), err)
 	}
 	for file, want := range map[string]string{
-		"reports.csv":       "isin,fiscal_year,fiscal_period,period_start,period_end,published_on,currency,source,revenue,operating_income,net_income,total_assets,free_cash_flow,eps\nUS0378331005,2025,FY,,2025-09-27,,USD,SEC.0000320193,,,-123.4,,,\n",
+		"reports.csv":       "isin,fiscal_year,fiscal_period,period_start,period_end,published_on,currency,source,revenue,operating_income,net_income,total_assets,free_cash_flow,eps\nUS0378331005,2025,FY,,2025-09-27,,CAD,SEC.0000320193,,,-123.4,,,\n",
 		"organizations.csv": "organization_name,sec_cik,country_code,industry_name,description\nApple Inc.,0000320193,US,,\n",
+		"currencies.csv":    "currency_code,currency_name,symbol\nCAD,CAD,\nUSD,US dollar,\n",
+		"prices.csv":        "isin,symbol,quote_date,currency,close_price,source,venue,listing_symbol,open_price,high_price,low_price,adjusted_close,volume,recorded_at,source_updated_at\nUS0378331005,AAPL,2026-01-02,USD,93.233456789012345678,EODHD.AAPL.US,XNAS,AAPL,,,,,0,,2026-01-02T10:00:00.123Z\n",
 		"exchanges.csv":     "venue,venue_name,mic\nXNAS,,XNAS\n",
 	} {
 		f, err := z.Open("stockify-data/" + file)
@@ -189,7 +223,7 @@ func TestFXEndpoints(t *testing.T) {
 		if err != nil || string(contents) != want {
 			t.Fatal(file, string(contents), err)
 		}
-		if file != "exchanges.csv" && get("exports/"+file).Body.String() != want {
+		if (file == "reports.csv" || file == "organizations.csv") && get("exports/"+file).Body.String() != want {
 			t.Fatal("standalone issuer export differs from ZIP")
 		}
 	}
@@ -201,6 +235,7 @@ func TestFXEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
+	expected = "currency,rate_date,eur_per_unit,source,source_updated_at\nUSD,2025-01-02,0.833333333333333333,ECB,2026-01-02T10:00:00.123Z\n"
 	if contents, err := io.ReadAll(f); err != nil || string(contents) != expected {
 		t.Fatal(string(contents), err)
 	}

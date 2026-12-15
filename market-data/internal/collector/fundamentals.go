@@ -22,20 +22,20 @@ type Fundamentals struct {
 	Years    int
 }
 
-// Limit work to one listing per instrument. A source outage never rolls back
+// Run each instrument once per provider. A source outage never rolls back
 // completed instruments, and a quota failure leaves untried symbols first.
-func (f Fundamentals) Sync(ctx context.Context, symbol string, today time.Time) error {
-	targets, err := f.Store.Targets(ctx, f.Source, symbol)
+func (f Fundamentals) Sync(ctx context.Context, req Request, today time.Time) error {
+	targets, err := f.Store.Targets(ctx, f.Source, req.Symbol, req.ISIN)
 	if err != nil {
 		return err
 	}
-	if len(targets) == 0 && symbol != "" {
-		return fmt.Errorf("no eligible %s stock for %s", f.Source, symbol)
+	if len(targets) == 0 && (req.Symbol != "" || req.ISIN != "") {
+		return fmt.Errorf("no eligible %s stock for %s", f.Source, req.Symbol+req.ISIN)
 	}
 	var failures []error
 	for _, t := range targets {
 		i := t.Item
-		run, err := f.Store.StartFundamentals(ctx, t.FeedID, f.Source)
+		run, err := f.Store.StartFundamentals(ctx, t.InstrumentID, f.Source)
 		if err != nil {
 			return err
 		}
@@ -48,13 +48,13 @@ func (f Fundamentals) Sync(ctx context.Context, symbol string, today time.Time) 
 			return done
 		}
 		if err != nil {
-			failures = append(failures, fmt.Errorf("%s %s: %w", f.Source, i.ProviderSymbol, err))
+			failures = append(failures, fmt.Errorf("%s %s: %w", f.Source, i.ISIN, err))
 			if errors.Is(err, market.ErrBlocked) || errors.Is(err, market.ErrDailyLimit) || errors.Is(err, sec.ErrLimited) {
 				break
 			}
 			continue
 		}
-		slog.Info("fundamentals synced", "provider", f.Source, "symbol", i.ProviderSymbol, "reportsChanged", count)
+		slog.Info("fundamentals synced", "provider", f.Source, "isin", i.ISIN, "reportsChanged", count)
 	}
 	return errors.Join(failures...)
 }

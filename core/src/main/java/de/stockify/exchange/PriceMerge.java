@@ -9,11 +9,13 @@ import static de.stockify.exchange.CatalogExchangeMerge.reject;
 final class PriceMerge {
     private PriceMerge() {}
 
-    static int apply(Statement st, boolean hasVenues) throws SQLException {
+    static CatalogExchange.DatasetSummary apply(Statement st, boolean hasVenues, int rows) throws SQLException {
         reject(st, """
                 SELECT 1 FROM exchange_prices
                 WHERE venue !~ '^[A-Z0-9][A-Z0-9._-]{0,63}$' OR btrim(listing_symbol)=''
                    OR (recorded_at IS NOT NULL AND source IS DISTINCT FROM 'MANUAL')
+                   OR (source_updated_at IS NOT NULL AND
+                       (NOT isfinite(source_updated_at) OR coalesce(source,'') !~ '^EODHD[.][A-Z0-9._-]+[.][A-Z0-9]+$'))
                    OR close_price IS NULL OR quote_date IS NULL OR NOT isfinite(recorded_at)
                 """, "Ungültige Kursdaten. Bitte Handelsplatz, Datum, Schlusskurs und Zeitstempel prüfen.");
         st.execute("ANALYZE exchange_prices");
@@ -66,7 +68,7 @@ final class PriceMerge {
                 + listing + " ON CONFLICT DO NOTHING");
         st.execute("""
                 CREATE TEMP TABLE incoming_quotes ON COMMIT DROP AS
-                SELECT f.id feed_id,p.quote_date,p.open_price,p.high_price,p.low_price,p.close_price,p.adjusted_close,p.volume,p.recorded_at
+                SELECT f.id feed_id,p.quote_date,p.open_price,p.high_price,p.low_price,p.close_price,p.adjusted_close,p.volume,p.recorded_at,p.source_updated_at
                 """ + listing + """
                 JOIN market_price_feed f ON f.listing_id=l.id AND f.source_id=k.source_id
                 JOIN exchange_prices p ON (k.ref,k.venue,k.ticker,k.currency,k.source)=
@@ -74,11 +76,22 @@ final class PriceMerge {
                 """.formatted(MarketIdentity.KEY));
         reject(st, """
                 SELECT 1 FROM incoming_quotes GROUP BY feed_id,quote_date
-                HAVING count(DISTINCT (open_price,high_price,low_price,close_price,adjusted_close,volume,recorded_at))>1
+                HAVING count(DISTINCT (open_price,high_price,low_price,close_price,adjusted_close,volume,recorded_at,source_updated_at))>1
                 """, "Widersprüchliche Kurse für denselben Handelstag und dieselbe Kursreihe.");
-        return st.executeUpdate("""
-                INSERT INTO market_price(feed_id,quote_date,open_price,high_price,low_price,close_price,adjusted_close,volume,recorded_at)
+        // The comparison excludes rows without a source revision on either side.
+        // Count corrections separately for both preview and committed imports.
+        int updated = st.executeUpdate("""
+                UPDATE market_price p SET open_price=q.open_price,high_price=q.high_price,low_price=q.low_price,
+                    close_price=q.close_price,adjusted_close=q.adjusted_close,volume=q.volume,
+                    source_updated_at=q.source_updated_at
+                FROM incoming_quotes q WHERE p.feed_id=q.feed_id AND p.quote_date=q.quote_date
+                    AND q.source_updated_at > p.source_updated_at
+                """);
+        int added = st.executeUpdate("""
+                INSERT INTO market_price(feed_id,quote_date,open_price,high_price,low_price,close_price,
+                                         adjusted_close,volume,recorded_at,source_updated_at)
                 SELECT * FROM incoming_quotes ON CONFLICT(feed_id,quote_date) DO NOTHING
                 """);
+        return new CatalogExchange.DatasetSummary(CatalogExchangeData.PRICES,added,updated,rows-added-updated);
     }
 }

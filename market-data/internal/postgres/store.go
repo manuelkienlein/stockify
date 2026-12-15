@@ -14,13 +14,40 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
+	"stockify/market-data/internal/export"
 	"stockify/market-data/internal/market"
 )
 
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-type Store struct{ *sql.DB }
+type Store struct {
+	*sql.DB
+	reader
+}
+
+type reader struct {
+	db interface {
+		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	}
+}
+
+func NewStore(db *sql.DB) *Store {
+	return &Store{DB: db, reader: reader{db}}
+}
+
+// Keep every file in a ZIP on the same snapshot during concurrent syncs.
+func (s *Store) Snapshot(ctx context.Context, visit func(export.Source) error) error {
+	tx, err := s.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := visit(reader{tx}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
 func Open(ctx context.Context, dsn string) (*Store, error) {
 	if dsn == "" {
@@ -38,7 +65,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		db.Close()
 		return nil, errors.New("cannot connect to market data database")
 	}
-	return &Store{db}, nil
+	return NewStore(db), nil
 }
 
 func (s *Store) Migrate(ctx context.Context) error {
@@ -85,7 +112,7 @@ func (s *Store) Feeds(ctx context.Context, symbol string) ([]market.Feed, error)
 	rows, err := s.QueryContext(ctx, `
  SELECT f.id,f.provider_symbol,
    (SELECT max(p.trading_date) FROM daily_price p WHERE p.feed_id=f.id)
- FROM price_feed f WHERE f.enabled AND ($1='' OR provider_symbol=$1)
+ FROM price_feed f WHERE f.provider='EODHD' AND f.enabled AND ($1='' OR provider_symbol=$1)
  ORDER BY (SELECT max(started_at) FROM sync_run r WHERE r.feed_id=f.id AND r.dataset='prices' AND r.status<>'deferred') NULLS FIRST, f.id`, symbol)
 	if err != nil {
 		return nil, err

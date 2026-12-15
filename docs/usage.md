@@ -125,8 +125,8 @@ DE0000000001,2025-01-03,EUR,101.375
 Die ISIN im Beispiel ist fiktiv. Ohne ISIN kannst du die Spalte `symbol` verwenden, wenn das Symbol im Zielkatalog eindeutig ist. Mit `source` kannst du verschiedene Anbieter trennen. Fehlt die Quelle, verwendet Stockify `CSV`. Die [Kursvorlage](../web/public/prices.csv) enthält auch die optionalen Spalten.
 
 1. Wähle **Marktdaten importieren** und lade eine CSV oder ein ZIP hoch. Stockify erkennt einzelne CSVs anhand ihrer Spalten.
-2. **Datei prüfen** zeigt je Datenart, wie viele Zeilen neu sind, leere Stammdatenfelder ergänzen oder übersprungen werden. Bereits vorhandene Kurse und Berichte bleiben auch bei abweichenden Werten erhalten.
-3. Bestätige den Import in der Vorschau. Die Schaltfläche zeigt die Anzahl der neuen und ergänzten Zeilen. Bei unbekannten Instrumenten, mehrdeutigen Symbolen oder widersprüchlichen Splitverhältnissen wird die gesamte Lieferung zurückgewiesen. Splits lösen keine Depotbuchung aus.
+2. **Datei prüfen** zeigt je Datenart neue, aktualisierte und übersprungene Zeilen. Zu den Aktualisierungen gehören ergänzte Stammdaten und neuere Versionen bereits importierter EODHD- oder EZB-Kurse. Manuelle Kurse und frühere Importe ohne Versionsangabe bleiben erhalten.
+3. Bestätige den Import in der Vorschau. Die Schaltfläche zeigt die Anzahl der neuen und aktualisierten Zeilen. Bei unbekannten Instrumenten, mehrdeutigen Symbolen oder widersprüchlichen Splitverhältnissen wird die gesamte Lieferung zurückgewiesen. Splits lösen keine Depotbuchung aus.
 
 ### Kurse und Unternehmensdaten weitergeben
 

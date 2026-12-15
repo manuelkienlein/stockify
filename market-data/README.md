@@ -56,7 +56,7 @@ Die Vorlagen werden versioniert und in das Image kopiert. Für persönliche Star
 
 ### Instrumente in der Startdatei
 
-Für Aktien reichen sechs Spalten. Bis zum ersten erfolgreichen Profilabruf dient das Symbol als Name. Wenn du keinen Namen vorgibst, lade das Profil am besten vor dem ersten Stockify-Import. Stockify behält einen bereits vergebenen Instrumentennamen bei. Die bisherige Form mit `name` und `kind` bleibt gültig.
+Für eine Notierung reichen `isin,symbol,exchange,currency`. Die beiden Spalten `provider,provider_symbol` sind optional. Trage beide Werte ein, wenn der Dienst Kurse abrufen soll. Für ein Instrument ohne Notierung kannst du `symbol,exchange,currency` gemeinsam weglassen oder leer lassen. Für eine Aktie mit SEC-Zuordnung genügt etwa `isin,name,organization_name,sec_cik`. Bis zum ersten erfolgreichen Profilabruf dient das Symbol als Name. Wenn du keinen Namen vorgibst, lade das Profil am besten vor dem ersten Stockify-Import. Stockify behält einen bereits vergebenen Instrumentennamen bei. Die bisherige Form mit `name` und `kind` bleibt gültig.
 
 ```csv
 isin,symbol,exchange,currency,provider,provider_symbol
@@ -92,7 +92,7 @@ docker compose up -d --force-recreate market-data
 
 | Abschnitt | Standard in der Vorlage | Bedeutung |
 | --- | --- | --- |
-| `sync.prices` | täglich 22:30 UTC | EODHD-Tageskurse aller aktiven Notierungen |
+| `sync.prices` | täglich 22:30 UTC | Tageskurse aller aktiven EODHD-Kursquellen |
 | `sync.fundamentals` | deaktiviert, Sonntag 05:00 UTC | Unternehmensprofile und Berichte für Aktien |
 | `sync.fx` | Montag bis Freitag 16:15 UTC | EZB-Referenzkurse für USD, GBP und CHF |
 | `initial_history_days` | 365 | Anfängliche Historie je neuer Reihe in Kalendertagen |
@@ -116,11 +116,11 @@ EODHD-Anfragen umfassen bis zu 730 Kalendertage. Das Tageslimit gilt pro UTC-Tag
 
 Die Vorlage lässt `sync.fundamentals.enabled` ausgeschaltet. Du kannst einen einzelnen Abruf auch ohne Zeitplan starten. Bei gemeinsamem Betrieb im Stockify-Hauptverzeichnis verwende `MARKET_DATA_SEC_CONTACT` und `MARKET_DATA_EODHD_API_TOKEN` in der dortigen `.env`. Im eigenständigen Stack heißen sie `SEC_CONTACT` und `EODHD_API_TOKEN`. Erstelle den Container nach Änderungen an den Umgebungsvariablen neu.
 
-Für einen ersten Test mit der SEC trage deine Kontakt-E-Mail ein. Die folgenden Befehle gelten im Verzeichnis `market-data/`.
+Für einen ersten Test mit der SEC trage deine Kontakt-E-Mail ein. Mit `organization_name` und `sec_cik` genügt eine Aktie ohne Notierung. Für einen reinen SEC-Betrieb setze `providers.eodhd.enabled` und `sync.fx.enabled` auf `false` und wähle `[sec]` für `sync.fundamentals.providers`. Dafür brauchst du keinen EODHD-Schlüssel. Die folgenden Befehle gelten im Verzeichnis `market-data/`.
 
 ```sh
 docker compose up -d --build --wait market-data
-docker compose exec market-data market-data sync --only fundamentals --provider sec --symbol AMZN.US
+docker compose exec market-data market-data sync --only fundamentals --provider sec --isin US0231351067
 docker compose exec market-data market-data export --dataset reports --format csv --output /tmp/reports.csv
 ```
 
@@ -138,7 +138,7 @@ sync:
 ```
 
 - `providers` unterstützt `[sec]`, `[eodhd]` oder beide. `sync --only fundamentals` verwendet die Liste, `--provider` beschränkt den manuellen Lauf auf eine Quelle. Ein normaler `sync` ohne Filter berücksichtigt Fundamentaldaten nur bei aktiviertem Zeitplan.
-- Ohne `--symbol` wählt der Dienst je Aktie und Anbieter eine aktive Notierung. `--symbol` erwartet das vollständige Anbietersymbol. Die Historie umfasst 1 bis 20 Jahre, soweit verfügbar. Die Optionen `--from` und `--to` gelten bei Fundamentaldaten nur für den Export.
+- Der Dienst plant jeden Anbieter je Aktie einmal. `--isin` wählt eine einzelne Aktie aus. Alternativ filtert `--symbol` nach dem vollständigen Anbietersymbol. EODHD verwendet die eigene Zuordnung am Instrument. Fehlt diese, gilt wie bisher das erste aktive EODHD-Kurssymbol. Eine explizit deaktivierte Zuordnung verhindert diesen Rückgriff. Die Historie umfasst 1 bis 20 Jahre, soweit verfügbar. Die Optionen `--from` und `--to` gelten bei Fundamentaldaten nur für den Export.
 - [SEC EDGAR](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) verwendet die vorhandene CIK. Ohne Kennung sucht der Dienst nur bei US-ISIN und `.US`-Symbol nach einem eindeutigen Ticker. Für andere Unternehmen trage `organization_name` und `sec_cik` ein. Mehrere Aktienklassen teilen sich den Abruf pro CIK. Der Dienst sendet die Kontaktadresse im User-Agent und wartet mindestens 200 ms zwischen zwei SEC-Anfragen eines Laufs.
 - Die SEC liefert unter anderem den Namen und die Branche. EODHD kann auch Beschreibung, Website, Sektor und Land ergänzen. Bei mehreren Quellen haben manuelle Werte für dasselbe Feld Vorrang vor EODHD und SEC. Widersprüchliche Identitäten führen zu einem Fehler. Prüfe bei fehlender Zuordnung die ISIN, das Anbietersymbol und die CIK.
 - Die Berichte enthalten je nach Quelle Umsatz, operatives Ergebnis, Nettoergebnis, Bilanzsumme, freien Cashflow und Gewinn je Aktie. Gespeichert werden strukturierte Kennzahlen. Quellen, Berichtswährungen und Perioden bleiben getrennt. Fehlende Werte bleiben leer.
@@ -156,6 +156,7 @@ In Stockify unter **Einstellungen → Admin → Import & Export** das ZIP auswä
 
 | Datei | Inhalt |
 | --- | --- |
+| `currencies.csv` | Verwendete Währungen aus Notierungen, Kursen, Berichten und Wechselkursen. Fehlt der Name, dient der Code als Name. |
 | `instruments.csv` | Eine Zeile je ISIN mit Symbol, Name, Typ, Währung, optionalen Profilfeldern sowie `eodhd_symbol` und `eodhd_currency` für den aktiven Anschluss. Stockify kann damit neue Instrumente vor den Kursen anlegen. |
 | `organizations.csv` | Ein Eintrag je zugehörigem Unternehmen, sofern vorhanden. |
 | `exchanges.csv` | Die Handelsplätze der exportierten Kurse, sofern vorhanden. |
@@ -163,13 +164,13 @@ In Stockify unter **Einstellungen → Admin → Import & Export** das ZIP auswä
 | `reports.csv` | Jahres- und Quartalsberichte je ISIN, Quelle und Währung. Vor dem ersten Abruf enthält die Datei nur die Kopfzeile. |
 | `fx_rates.csv` | Wechselkurse in Euro je Fremdwährungseinheit |
 
-Die Stammdaten stammen aus der Datenbank. Bei mehreren Notierungen liefert die zuerst gespeicherte passende aktive Notierung Symbol und Währung. Auch Kurse deaktivierter Notierungen behalten ihre Stammdaten. Ein vollständiger Export enthält zusätzlich aktive Instrumente ohne Kurse. Stockify kann bereits ohne Kursdaten den EODHD-Anschluss für manuelle Abrufe anlegen. Die erste Kurszeile ergänzt den Handelsplatz (MIC). Vorhandene Anschlüsse bleiben bestehen. Der Import aktiviert keinen automatischen Abruf in Stockify.
+Alle Dateien des kombinierten ZIPs stammen aus demselben Datenbankstand. Eine Notierung ohne Kursquelle erscheint mit leerem `eodhd_symbol`. Bei Aktien ohne Notierung verwendet der Export die ISIN als Symbol und die Währung des jüngsten Berichts. Ohne Notierung und ohne Bericht fehlt die für Core erforderliche Währung. Solche Instrumente bleiben im lokalen Katalog. Bei mehreren Notierungen liefert die zuerst gespeicherte passende aktive Notierung Symbol und Währung. Auch Kurse deaktivierter Notierungen behalten ihre Stammdaten. Ein vollständiger Export enthält zusätzlich aktive Instrumente ohne Kurse. Stockify kann bereits ohne Kursdaten den EODHD-Anschluss für manuelle Abrufe anlegen. Die erste Kurszeile ergänzt den Handelsplatz (MIC). Vorhandene Anschlüsse bleiben bestehen. Der Import aktiviert keinen automatischen Abruf in Stockify.
 
-Bei einem Zeitfilter enthält das ZIP nur die Instrumente und Unternehmen der ausgewählten Kurse und Berichte. Für reine Profiländerungen exportiere ohne Zeitfilter, auch ohne `updatedSince`. Die Währungen müssen im Zielkatalog bekannt sein. Der separate Export `prices.zip` setzt bereits vorhandene Instrumente voraus.
+Mit `--updated-since 2026-01-01T00:00:00Z` bzw. `updatedSince` in der API enthält das ZIP auch geänderte Instrumente, Notierungen und Unternehmensprofile ohne neue Kurse oder Berichte. Unveränderte Anbieterprofile lösen keinen erneuten Export aus. Mit `from` oder `to` liefert der Export nur Stammdaten zu den ausgewählten Kursen und Berichten. Löschungen werden nicht übertragen. Der separate Export `prices.zip` setzt bereits vorhandene Instrumente voraus.
 
 **Kursrichtung**. Die EZB liefert Einheiten der Fremdwährung je Euro. Datenbank und JSON-API verwenden diese Originalrichtung mit expliziter Basis- und Zielwährung. Für Stockify wird beim CSV- und ZIP-Export der Kehrwert auf bis zu 18 Nachkommastellen gerundet. Bei einem Beispielkurs von 1,25 USD je EUR steht in `eur_per_unit` somit 0,8. Die Quelle ist `ECB`.
 
-**Erneuter Import**. Hat Stockify eine ISIN bereits ohne Unternehmensprofil angelegt, kannst du das vollständige ZIP erneut importieren. Stockify ergänzt fehlende Profilangaben und behält vorhandene Einträge bei. Prüfe bei einem abweichenden Unternehmen zuerst die Zuordnung. Geänderte Kurse aktualisiert der Dienst in seiner eigenen Datenbank. Der CSV-/ZIP-Import in Stockify überspringt vorhandene Werte derselben Reihe am selben Tag.
+**Erneuter Import**. Hat Stockify eine ISIN bereits ohne Unternehmensprofil angelegt, kannst du das vollständige ZIP erneut importieren. Stockify ergänzt fehlende Profilangaben und behält vorhandene Einträge bei. Prüfe bei einem abweichenden Unternehmen zuerst die Zuordnung. Das kombinierte ZIP enthält `source_updated_at` für EODHD-Tageskurse und EZB-Wechselkurse. Ab Core-Migration V36 korrigiert ein neuerer Zeitstempel einen früheren versionierten Import derselben Reihe am selben Tag. Ältere Pakete, lokale Änderungen und bestehende Kurse ohne Zeitstempel bleiben geschützt. Einzelne CSVs und `prices.zip` behalten ihr bisheriges Format. Aktualisiere Core vor dem Import eines neuen kombinierten ZIPs.
 
 | CLI-Optionen für `export` | Ausgabe |
 | --- | --- |
@@ -228,9 +229,16 @@ Setze für Schreibzugriffe `MARKET_DATA_ADMIN_KEY` in der jeweiligen `.env` und 
 | `/currencies` | `/currencies/{code}` | Handelswährung anlegen und EZB-Abruf mit `fxEnabled` steuern |
 | `/organizations` | `/organizations/{id}` | Unternehmen einschließlich CIK, Land, Branche und Website verwalten |
 | `/instruments` | `/instruments/{id}` | Wertpapier mit ISIN und Name anlegen, optional mit `organizationId` verknüpfen |
-| `/listings` | `/listings/{id}` | Instrument über `instrumentId` mit einem Handelsplatz, einer vorhandenen Währung und einem EODHD-Symbol verbinden |
+| `/listings` | `/listings/{id}` | Instrument über `instrumentId` mit Handelsplatz, Symbol und vorhandener Währung verbinden |
 
 `POST` auf die Sammlung liefert `201` mit `Location` und der erzeugten ID bzw. dem Währungscode. `GET` liest Sammlung oder Eintrag. `PUT` ersetzt die Eingabefelder eines Eintrags vollständig. Ausgelassene optionale Felder werden geleert oder erhalten ihren Standardwert. `DELETE` entfernt ungenutzte Einträge. Beide Änderungen liefern `204`.
+
+Kursquellen und Fundamentaldaten lassen sich getrennt über zwei Admin-Endpunkte mit `PUT` verwalten. Beide erwarten `providerSymbol` und optional `enabled` (Standard `true`). Derzeit ist `eodhd` als Anbieter verfügbar. Die SEC-Kennung wird am Unternehmen gepflegt.
+
+| Pfad unter `/api/v1` | Wirkung |
+| --- | --- |
+| `/listings/{id}/feeds/eodhd` | Kursquelle einer Notierung setzen. `GET /listings/{id}` zeigt sie in `feeds`. |
+| `/instruments/{id}/fundamentals/eodhd` | Eigenes Symbol für Fundamentaldaten einer Aktie setzen. `GET /instruments/{id}` zeigt die Zuordnung in `fundamentals`. |
 
 Dieses Beispiel benötigt `jq`. Die neue Aktie ist nach dem ersten Aufruf im Katalog sichtbar. Ihre aktive Notierung wird beim nächsten Kursabruf und beim vollständigen Stockify-Export berücksichtigt. Für zusätzliche Symbole kann ein eigener EODHD-Schlüssel erforderlich sein.
 
@@ -239,13 +247,15 @@ api=http://127.0.0.1:8081/api/v1
 admin="Authorization: Bearer $MARKET_DATA_ADMIN_KEY"
 id=$(curl -fsS -H "$admin" --json '{"isin":"US5949181045","name":"Microsoft","kind":"STOCK"}' \
   "$api/instruments" | jq -er '.id')
-curl -fsS -H "$admin" --json "{\"instrumentId\":$id,\"symbol\":\"MSFT\",\"exchange\":\"XNAS\",\"currency\":\"USD\",\"providerSymbol\":\"MSFT.US\"}" \
-  "$api/listings"
+listing=$(curl -fsS -H "$admin" --json "{\"instrumentId\":$id,\"symbol\":\"MSFT\",\"exchange\":\"XNAS\",\"currency\":\"USD\"}" \
+  "$api/listings" | jq -er '.id')
+curl -fsS -H "$admin" -X PUT --json '{"providerSymbol":"MSFT.US"}' "$api/listings/$listing/feeds/eodhd"
+curl -fsS -H "$admin" -X PUT --json '{"providerSymbol":"MSFT.US","enabled":false}' "$api/instruments/$id/fundamentals/eodhd"
 curl -fsS -H "$admin" --json '{"code":"CAD","name":"Kanadischer Dollar","fxEnabled":true}' "$api/currencies"
 curl -fsS -H "$admin" -X PUT --json '{"name":"Kanadischer Dollar","fxEnabled":false}' "$api/currencies/CAD"
 ```
 
-ISIN und Währungscode sind unveränderlich. Für einen anderen Handelsplatz, ein anderes Instrument, Symbol oder eine andere Handelswährung erstelle eine neue Notierung. Das Anbietersymbol und `enabled` kannst du per `PUT` ändern. Der Dienst behält alte Kursreihen bei. Ein Anbietersymbol bleibt an seine Notierung gebunden. Bei Abhängigkeiten, Dubletten oder während einer Synchronisierung liefert die API `409`. Für Notierungen mit Historie verwende `enabled: false`, für Währungen mit Historie `fxEnabled: false`. EUR bleibt die Basiswährung.
+ISIN und Währungscode sind unveränderlich. Für einen anderen Handelsplatz, ein anderes Instrument, Symbol oder eine andere Handelswährung erstelle eine neue Notierung. Wie bisher kannst du `providerSymbol` und `enabled` direkt in der Notierung für EODHD angeben. Ohne `providerSymbol` bleiben vorhandene Kursquellen unverändert. Der Dienst behält alte Kursreihen bei. Ein Anbietersymbol bleibt an seine Notierung gebunden. Bei Abhängigkeiten, Dubletten oder während einer Synchronisierung liefert die API `409`. Für Notierungen mit Historie verwende `enabled: false`, für Währungen mit Historie `fxEnabled: false`. EUR bleibt die Basiswährung.
 
 ## Optionales Archiv
 

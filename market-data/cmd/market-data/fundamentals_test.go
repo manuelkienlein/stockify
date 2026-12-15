@@ -23,6 +23,19 @@ func TestFundamentalsOptions(t *testing.T) {
 	if j, err := o.jobs(c); err != nil || j != (jobs{fundamentals: true}) {
 		t.Fatal(err, j)
 	}
+	target, err := parseArgs([]string{"sync", "--only", "fundamentals", "--provider", "sec", "--isin", "US0231351067"})
+	if err != nil || target.request().ISIN != "US0231351067" || target.symbol != "" {
+		t.Fatal(target, err)
+	}
+	delta, err := parseArgs([]string{"export", "--updated-since", "2026-03-01T10:00:00Z"})
+	if err != nil || delta.filter.UpdatedSince == nil || delta.filter.UpdatedSince.Hour() != 10 {
+		t.Fatal(delta, err)
+	}
+	for _, args := range [][]string{{"sync", "--isin", "US0231351067"}, {"sync", "--only", "fundamentals", "--isin", "US0231351067", "--symbol", "AMZN.US"}, {"export", "--updated-since", "bad"}} {
+		if _, err := parseArgs(args); err == nil {
+			t.Error("accepted", args)
+		}
+	}
 	c.Sync.Fundamentals.Enabled = true
 	if j, err := (options{command: "serve"}).jobs(c); err != nil || !j.fundamentals {
 		t.Fatal(err, j)
@@ -40,12 +53,17 @@ func TestFundamentalsOptions(t *testing.T) {
 
 type fakeFundamentals struct {
 	calls int
+	byCIK bool
 	data  market.Fundamentals
 }
 
 func (f *fakeFundamentals) Fundamentals(_ context.Context, i market.Subscription, _ time.Time, _ int) (market.Fundamentals, error) {
 	f.calls++
-	if i.ProviderSymbol != "AMZN.US" {
+	if f.byCIK {
+		if i.ProviderSymbol != "" || i.Organization.SECCIK != "0001018724" {
+			return market.Fundamentals{}, errors.New("expected only CIK")
+		}
+	} else if i.ProviderSymbol != "AMZN.US" {
 		return market.Fundamentals{}, errors.New("unexpected symbol")
 	}
 	return f.data, nil
@@ -65,7 +83,7 @@ func TestFundamentalsReconciliation(t *testing.T) {
 	}}
 	job := collector.Fundamentals{Store: s, Source: "sec", Years: 5, Provider: f}
 	for range 2 {
-		if err := job.Sync(ctx, "AMZN.US", time.Now()); err != nil {
+		if err := job.Sync(ctx, collector.Request{Symbol: "AMZN.US"}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -105,7 +123,7 @@ func TestFundamentalsReconciliation(t *testing.T) {
 	if _, err := s.SaveOrganization(ctx, manual.OrganizationID, company); err != nil {
 		t.Fatal(err)
 	}
-	if err := job.Sync(ctx, "AMZN.US", time.Now()); err != nil {
+	if err := job.Sync(ctx, collector.Request{Symbol: "AMZN.US"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	check("My name", "Custom")
@@ -149,5 +167,76 @@ func TestSharedEODHDCredits(t *testing.T) {
 	}
 	if delay, err := s.Reserve(ctx, 20, 2, 1); delay <= 0 || err != nil {
 		t.Fatal(delay, err)
+	}
+}
+
+func TestIndependentSources(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	company := market.Organization{Name: "Test issuer", SECCIK: "0001018724"}
+	stock := market.Subscription{ISIN: "US0231351067", Name: "Test stock", Kind: "STOCK", Metadata: market.Metadata{Organization: company}}
+	fund := market.Subscription{ISIN: "DE0000000123", Kind: "ETF", Name: "Test fund", Symbol: "FND", Exchange: "XETR", Currency: "EUR", Metadata: stock.Metadata}
+	initialize(t, db, []market.Subscription{stock, fund})
+	listings, err := db.Listings(ctx, "", 0)
+	if err != nil || len(listings) != 1 || listings[0].Feeds == nil || len(listings[0].Feeds) > 0 {
+		t.Fatal(listings, err)
+	}
+	if targets, err := db.Targets(ctx, "sec", "", ""); err != nil || len(targets) != 1 || targets[0].Item.ISIN != stock.ISIN {
+		t.Fatal(targets, err)
+	}
+	f := &fakeFundamentals{byCIK: true, data: market.Fundamentals{
+		Profile: market.Profile{Organization: company},
+		Reports: []market.Report{{Source: "SEC.0001018724", FiscalYear: 2025, FiscalPeriod: "FY", PeriodEnd: "2025-12-31", Currency: "CAD", Revenue: "2"}},
+	}}
+	job := collector.Fundamentals{Store: db, Provider: f, Source: "sec", Years: 5}
+	if err := job.Sync(ctx, collector.Request{ISIN: stock.ISIN}, time.Now()); err != nil || f.calls != 1 {
+		t.Fatal(err, f.calls)
+	}
+	var id int64
+	if err := db.QueryRow("SELECT instrument_id FROM sync_run WHERE dataset='sec' AND feed_id IS NULL AND status='ok'").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	var catalog []market.Subscription
+	err = db.Catalog(ctx, market.Filter{}, func(i market.Subscription) error { catalog = append(catalog, i); return nil })
+	if err != nil || len(catalog) != 2 || catalog[1].Symbol != stock.ISIN || catalog[1].Currency != "CAD" || catalog[1].ProviderSymbol != "" {
+		t.Fatal(catalog, err)
+	}
+	source := market.SourceInput{ProviderSymbol: "AMZN.US", Enabled: true}
+	if err := db.SaveFundamentalsSource(ctx, id, "eodhd", source); err != nil {
+		t.Fatal(err)
+	}
+	if targets, err := db.Targets(ctx, "eodhd", "", ""); err != nil || len(targets) != 1 || targets[0].Item.ProviderSymbol != "AMZN.US" {
+		t.Fatal(targets, err)
+	}
+	if feeds, err := db.Feeds(ctx, ""); err != nil || len(feeds) != 0 {
+		t.Fatal(feeds, err)
+	}
+	listing, err := db.SaveListing(ctx, 0, market.ListingInput{InstrumentID: id, Symbol: "AMZN", Exchange: "XNAS", Currency: "USD"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.Enabled = false
+	if err := db.SaveFundamentalsSource(ctx, id, "eodhd", source); err != nil {
+		t.Fatal(err)
+	}
+	price := market.SourceInput{ProviderSymbol: "AMZN.US", Enabled: true}
+	if err := db.SavePriceSource(ctx, listing, "eodhd", price); err != nil {
+		t.Fatal(err)
+	}
+	if targets, err := db.Targets(ctx, "eodhd", "", ""); err != nil || len(targets) != 0 {
+		t.Fatal(targets, err)
+	}
+	if feeds, err := db.Feeds(ctx, ""); err != nil || len(feeds) != 1 {
+		t.Fatal(feeds, err)
+	}
+	price.Enabled = false
+	if err := db.SavePriceSource(ctx, listing, "eodhd", price); err != nil {
+		t.Fatal(err)
+	}
+	if targets, err := db.Targets(ctx, "sec", "", stock.ISIN); err != nil || len(targets) != 1 || targets[0].Item.ProviderSymbol != "" {
+		t.Fatal(targets, err)
+	}
+	if rows, err := db.Instruments(ctx, "", id); err != nil || len(rows) != 1 || len(rows[0].Fundamentals) != 1 || rows[0].Fundamentals[0].Enabled {
+		t.Fatal(rows, err)
 	}
 }

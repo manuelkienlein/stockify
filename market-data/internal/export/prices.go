@@ -10,15 +10,28 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"stockify/market-data/internal/market"
 )
 
 type Source interface {
+	Currencies(context.Context, string) ([]market.Currency, error)
 	Reports(context.Context, market.Filter, func(market.Report) error) error
 	Catalog(context.Context, market.Filter, func(market.Subscription) error) error
 	Rates(context.Context, market.Filter, func(market.Rate) error) error
 	Quotes(context.Context, market.Filter, func(market.Quote) error) error
+}
+
+type snapshotSource interface {
+	Snapshot(context.Context, func(Source) error) error
+}
+
+func revision(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 var header = []string{"isin", "symbol", "quote_date", "currency", "close_price", "source", "venue", "listing_symbol", "open_price", "high_price", "low_price", "adjusted_close", "volume", "recorded_at"}
@@ -46,11 +59,18 @@ func (b *budget) Write(p []byte) (int, error) {
 // Write uses the requested public filename to select datasets. CSV files are
 // also used for individual archive partitions.
 func Write(ctx context.Context, w io.Writer, db Source, f market.Filter, filename string) error {
+	if snapshot, ok := db.(snapshotSource); ok && filename == "market-data.zip" {
+		return snapshot.Snapshot(ctx, func(src Source) error { return write(ctx, w, src, f, filename) })
+	}
+	return write(ctx, w, db, f, filename)
+}
+
+func write(ctx context.Context, w io.Writer, db Source, f market.Filter, filename string) error {
 	out := &budget{w, 512 << 20}
 	expanded := &budget{out, 4 << 30}
 	switch filename {
 	case "reports.csv":
-		return writeReports(ctx, expanded, db, f)
+		return writeReports(ctx, expanded, db, f, nil)
 	case "prices.csv":
 		return writePrices(ctx, expanded, nil, db, f, nil)
 	case "instruments.csv":
@@ -62,12 +82,12 @@ func Write(ctx context.Context, w io.Writer, db Source, f market.Filter, filenam
 		}
 		return refs.writeOrganizations(expanded)
 	case "fx-rates.csv":
-		return writeRates(ctx, expanded, db, f)
+		return writeRates(ctx, expanded, db, f, nil)
 	case "prices.zip", "market-data.zip":
 		archive := zip.NewWriter(out)
 		var refs *references
 		if filename == "market-data.zip" {
-			refs = &references{issuers: map[string]market.Organization{}, venues: map[string]bool{}}
+			refs = &references{issuers: map[string]market.Organization{}, venues: map[string]bool{}, currencies: map[string]bool{}}
 		}
 		if err := writePrices(ctx, expanded, archive, db, f, refs); err != nil {
 			return err
@@ -81,10 +101,7 @@ func Write(ctx context.Context, w io.Writer, db Source, f market.Filter, filenam
 			if err := writeInstruments(ctx, expanded, db, f, refs); err != nil {
 				return err
 			}
-			if err := refs.writeZip(archive, expanded); err != nil {
-				return err
-			}
-			if err := zipReports(ctx, archive, expanded, db, f); err != nil {
+			if err := zipReports(ctx, archive, expanded, db, f, refs); err != nil {
 				return err
 			}
 			rates, err := archive.Create("stockify-data/fx_rates.csv")
@@ -92,7 +109,14 @@ func Write(ctx context.Context, w io.Writer, db Source, f market.Filter, filenam
 				return err
 			}
 			expanded.w = rates
-			if err := writeRates(ctx, expanded, db, f); err != nil {
+			if err := writeRates(ctx, expanded, db, f, refs); err != nil {
+				return err
+			}
+			currencies, err := db.Currencies(ctx, "")
+			if err != nil {
+				return err
+			}
+			if err := refs.writeZip(archive, expanded, currencies); err != nil {
 				return err
 			}
 		}
@@ -121,7 +145,11 @@ func writePrices(ctx context.Context, expanded *budget, archive *zip.Writer, db 
 		}
 		partStart = expanded.remaining
 		csvOut = csv.NewWriter(expanded)
-		return csvOut.Write(header)
+		columns := header
+		if refs != nil {
+			columns = append(columns, "source_updated_at")
+		}
+		return csvOut.Write(columns)
 	}
 	if err := start(); err != nil {
 		return err
@@ -140,7 +168,12 @@ func writePrices(ctx context.Context, expanded *budget, archive *zip.Writer, db 
 				return err
 			}
 		}
-		return csvOut.Write(fields(q))
+		row := fields(q)
+		if refs != nil {
+			refs.currencies[q.Currency] = true
+			row = append(row, revision(q.Updated))
+		}
+		return csvOut.Write(row)
 	})
 	if err != nil {
 		return err

@@ -107,10 +107,20 @@ var (
 )
 
 func (l ListingInput) Validate() error {
-	if !mic.MatchString(l.Exchange) || !ValidCurrency(l.Currency) || !symbol.MatchString(l.Symbol) || !providerSymbol.MatchString(l.ProviderSymbol) {
+	if !mic.MatchString(l.Exchange) || !ValidCurrency(l.Currency) || !symbol.MatchString(l.Symbol) || (l.ProviderSymbol != "" && !providerSymbol.MatchString(l.ProviderSymbol)) {
 		return errors.New("invalid symbol, MIC, currency or EODHD providerSymbol")
 	}
 	return nil
+}
+
+// A source can be configured independently of the listing or instrument.
+type SourceInput struct {
+	ProviderSymbol string `json:"providerSymbol"`
+	Enabled        bool   `json:"enabled"`
+}
+
+func (s SourceInput) Valid(provider string) bool {
+	return provider == "eodhd" && providerSymbol.MatchString(s.ProviderSymbol)
 }
 
 const MaxFXCurrencies = 50

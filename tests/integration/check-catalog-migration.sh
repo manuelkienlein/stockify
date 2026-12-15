@@ -678,6 +678,7 @@ BEGIN
 END $$;
 SQL
   cat "$migrations"/V35__preferred_price_feed.sql
+  cat "$migrations"/V36__market_data_revisions.sql
   cat <<'SQL'
 DO $$
 DECLARE

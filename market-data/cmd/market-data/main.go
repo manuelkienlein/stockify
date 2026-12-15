@@ -182,7 +182,7 @@ func (a application) sync(ctx context.Context, selected jobs, req collector.Requ
 		err = errors.Join(err, a.collector.Sync(ctx, req))
 	}
 	if selected.fundamentals {
-		err = errors.Join(err, a.fundamentals(ctx, req.Symbol))
+		err = errors.Join(err, a.fundamentals(ctx, req))
 	}
 	if a.archive != nil && (selected.prices || selected.fx) {
 		err = errors.Join(err, a.archive.Refresh(ctx, false))

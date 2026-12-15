@@ -24,10 +24,18 @@ func loadInstruments(path string) ([]market.Subscription, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: missing CSV header: %w", path, err)
 	}
-	fields := []string{"isin", "symbol", "exchange", "currency", "provider", "provider_symbol"}
+	fields := []string{"isin"}
 	columns := map[string]int{}
 	for i, k := range header {
 		columns[strings.TrimSpace(strings.TrimPrefix(k, "\ufeff"))] = i
+	}
+	for _, group := range [][]string{{"symbol", "exchange", "currency"}, {"provider", "provider_symbol"}} {
+		for _, name := range group {
+			if _, ok := columns[name]; ok {
+				fields = append(fields, group...)
+				break
+			}
+		}
 	}
 	for _, k := range fields {
 		if _, ok := columns[k]; !ok {
@@ -102,15 +110,22 @@ func validateInstruments(items []market.Subscription) error {
 			return fmt.Errorf("conflicting names or kinds for %s", i.ISIN)
 		}
 		instruments[i.ISIN] = current
-		listing := market.ListingInput{Symbol: i.Symbol, Exchange: i.Exchange, Currency: i.Currency, ProviderSymbol: i.ProviderSymbol}
-		if i.Provider != "eodhd" || listing.Validate() != nil {
-			return fmt.Errorf("invalid listing or EODHD mapping at instruments.csv record %d", n+2)
+		source := market.SourceInput{ProviderSymbol: i.ProviderSymbol}
+		if (i.Provider != "" || i.ProviderSymbol != "") && !source.Valid(i.Provider) {
+			return fmt.Errorf("invalid price mapping at instruments.csv record %d", n+2)
+		}
+		listing := market.ListingInput{Symbol: i.Symbol, Exchange: i.Exchange, Currency: i.Currency}
+		if (listing != (market.ListingInput{}) || i.Provider != "") && listing.Validate() != nil {
+			return fmt.Errorf("invalid listing at instruments.csv record %d", n+2)
 		}
 		key := i.ISIN + "/" + i.Exchange + "/" + i.Symbol + "/" + i.Currency
-		if seen[key] || seen[i.ProviderSymbol] {
+		if seen[key] || (i.ProviderSymbol != "" && seen[i.ProviderSymbol]) {
 			return fmt.Errorf("duplicate listing or provider symbol at instruments.csv record %d", n+2)
 		}
-		seen[key], seen[i.ProviderSymbol] = true, true
+		seen[key] = true
+		if i.ProviderSymbol != "" {
+			seen[i.ProviderSymbol] = true
+		}
 	}
 	return validateMetadata(items)
 }

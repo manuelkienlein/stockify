@@ -123,7 +123,8 @@ public class MarketEventsService {
                 INSERT INTO fx_rate(currency_id,rate_date,eur_per_unit,source_id,recorded_by)
                 VALUES (resolve_currency(?),?,?,resolve_source(?),?)
                 ON CONFLICT(currency_id,rate_date,source_id) DO UPDATE SET
-                    eur_per_unit=excluded.eur_per_unit, recorded_by=excluded.recorded_by, recorded_at=now()
+                    eur_per_unit=excluded.eur_per_unit, recorded_by=excluded.recorded_by, recorded_at=now(),
+                    source_updated_at=NULL
                 WHERE fx_rate.eur_per_unit<>excluded.eur_per_unit
                 """)) {
             for (var rate : input.rates().stream().sorted(java.util.Comparator.comparing(RateInput::date)).toList()) {

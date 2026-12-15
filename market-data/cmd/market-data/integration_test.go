@@ -60,7 +60,7 @@ func isolated(t *testing.T) *postgres.Store {
 		return err
 	}))
 	t.Cleanup(func() { db.Close() })
-	s := &postgres.Store{DB: db}
+	s := postgres.NewStore(db)
 	if err := s.Exclusive(ctx, func() error { return s.Migrate(ctx) }); err != nil {
 		t.Fatal(err)
 	}

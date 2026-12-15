@@ -101,31 +101,73 @@ func (s *Store) SaveListing(ctx context.Context, id int64, l market.ListingInput
 			if !same {
 				return fmt.Errorf("%w: create a new listing for a different instrument, symbol, exchange or currency", market.ErrConflict)
 			}
-			if _, err := tx.ExecContext(ctx, "UPDATE price_feed SET enabled=false WHERE listing_id=$1 AND enabled", id); err != nil {
-				return err
-			}
 		}
-		// Never reassign a series. A replacement symbol starts a separate
-		// feed while the old feed and its historical prices remain readable.
-		res, err := tx.ExecContext(ctx, `
-            INSERT INTO price_feed(listing_id,provider,provider_symbol,enabled) VALUES($1,'EODHD',$2,$3)
-            ON CONFLICT(provider,provider_symbol) DO UPDATE SET enabled=excluded.enabled
-            WHERE price_feed.listing_id=excluded.listing_id`, id, l.ProviderSymbol, l.Enabled)
-		if err != nil {
-			return err
+		// Compatibility with clients that supply a mapping on the listing.
+		if l.ProviderSymbol == "" {
+			return nil
 		}
-		if n, err := res.RowsAffected(); err != nil {
-			return err
-		} else if n == 0 {
-			return fmt.Errorf("%w: provider symbol belongs to another listing", market.ErrConflict)
-		}
-		return nil
+		return setPriceSource(ctx, tx, id, "eodhd", market.SourceInput{ProviderSymbol: l.ProviderSymbol, Enabled: l.Enabled})
 	})
 	return id, err
 }
 
-func (s *Store) Currencies(ctx context.Context, code string) ([]market.Currency, error) {
-	rows, err := s.QueryContext(ctx, "SELECT code,name,fx_enabled FROM currency WHERE $1='' OR code=$1 ORDER BY code", code)
+func (s *Store) SavePriceSource(ctx context.Context, listingID int64, provider string, source market.SourceInput) error {
+	return s.edit(ctx, func(tx *sql.Tx) error {
+		var id int64
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM listing WHERE id=$1", listingID).Scan(&id); err != nil {
+			return err
+		}
+		return setPriceSource(ctx, tx, id, provider, source)
+	})
+}
+
+// A new symbol starts a separate series. Never move a historical feed or
+// disable a different provider when replacing an active mapping.
+func setPriceSource(ctx context.Context, tx *sql.Tx, id int64, provider string, source market.SourceInput) error {
+	if !source.Valid(provider) {
+		return market.ErrInvalid
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE price_feed SET enabled=false
+        WHERE listing_id=$1 AND provider=upper($2) AND provider_symbol<>$3 AND enabled`, id, provider, source.ProviderSymbol); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `
+        INSERT INTO price_feed(listing_id,provider,provider_symbol,enabled) VALUES($1,upper($2),$3,$4)
+        ON CONFLICT(provider,provider_symbol) DO UPDATE SET enabled=excluded.enabled
+        WHERE price_feed.listing_id=excluded.listing_id`, id, provider, source.ProviderSymbol, source.Enabled)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return fmt.Errorf("%w: provider symbol belongs to another listing", market.ErrConflict)
+	}
+	return nil
+}
+
+func (s *Store) SaveFundamentalsSource(ctx context.Context, instrumentID int64, provider string, source market.SourceInput) error {
+	if !source.Valid(provider) {
+		return market.ErrInvalid
+	}
+	return s.edit(ctx, func(tx *sql.Tx) error {
+		var kind string
+		if err := tx.QueryRowContext(ctx, "SELECT kind FROM instrument WHERE id=$1", instrumentID).Scan(&kind); err != nil {
+			return err
+		}
+		if kind != "STOCK" {
+			return fmt.Errorf("%w: fundamentals require a stock", market.ErrInvalid)
+		}
+		_, err := tx.ExecContext(ctx, `
+            INSERT INTO fundamentals_source(instrument_id,provider,provider_symbol,enabled) VALUES($1,upper($2),$3,$4)
+            ON CONFLICT(instrument_id,provider) DO UPDATE SET provider_symbol=excluded.provider_symbol, enabled=excluded.enabled`,
+			instrumentID, provider, source.ProviderSymbol, source.Enabled)
+		return err
+	})
+}
+
+func (s reader) Currencies(ctx context.Context, code string) ([]market.Currency, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT code,name,fx_enabled FROM currency WHERE $1='' OR code=$1 ORDER BY code", code)
 	if err != nil {
 		return nil, err
 	}

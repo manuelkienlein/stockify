@@ -140,7 +140,7 @@ func TestCatalogChangesAffectNextSync(t *testing.T) {
 	if err := db.Exclusive(ctx, func() error { return db.DeleteListing(ctx, lid) }); !errors.Is(err, market.ErrBusy) {
 		t.Fatal(err)
 	}
-	if targets, err := db.Targets(ctx, "sec", "AMZN.US"); err != nil || len(targets) != 1 || targets[0].Item.ISIN != input.ISIN {
+	if targets, err := db.Targets(ctx, "sec", "AMZN.US", ""); err != nil || len(targets) != 1 || targets[0].Item.ISIN != input.ISIN {
 		t.Fatal(targets, err)
 	}
 	provider := &fakeProvider{close: "93"}
@@ -155,7 +155,64 @@ func TestCatalogChangesAffectNextSync(t *testing.T) {
 	if err := prices.Sync(ctx, collector.Request{}); err != nil || provider.calls != 1 {
 		t.Fatal(err)
 	}
-	if targets, err := db.Targets(ctx, "sec", "AMZN.US"); err != nil || len(targets) != 0 {
+	if targets, err := db.Targets(ctx, "sec", "AMZN.US", ""); err != nil || len(targets) != 0 {
 		t.Fatal(targets, err)
 	}
+}
+
+func TestCatalogDeltaWithoutPrices(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	items := testInstruments()
+	company := market.Organization{Name: "Shared issuer"}
+	for i := range items {
+		items[i].Organization = company
+	}
+	initialize(t, db, items)
+	instruments, err := db.Instruments(ctx, items[0].ISIN, 0)
+	if err != nil || len(instruments) != 1 {
+		t.Fatal(instruments, err)
+	}
+	stock := instruments[0]
+	var since time.Time
+	checkpoint := func() {
+		t.Helper()
+		if err := db.QueryRow("SELECT clock_timestamp()").Scan(&since); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want int) {
+		t.Helper()
+		var got []market.Subscription
+		if err := db.Catalog(ctx, market.Filter{UpdatedSince: &since}, func(i market.Subscription) error { got = append(got, i); return nil }); err != nil || len(got) != want {
+			t.Fatal(got, err)
+		}
+		checkpoint()
+	}
+	checkpoint()
+	check(0)
+	if _, err := db.SaveInstrument(ctx, stock.ID, market.InstrumentInput{ISIN: stock.ISIN, Name: "Edited", Kind: "STOCK", OrganizationID: stock.Organization.ID}); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	company.Description = "New issuer profile"
+	if _, err := db.SaveOrganization(ctx, stock.Organization.ID, company); err != nil {
+		t.Fatal(err)
+	}
+	check(2)
+	d := market.Fundamentals{Profile: market.Profile{Organization: market.Organization{Name: company.Name, IndustryName: "Retail"}}}
+	for _, want := range []int{2, 0} {
+		if _, err := db.SaveFundamentals(ctx, items[0], "sec", d); err != nil {
+			t.Fatal(err)
+		}
+		check(want)
+	}
+	listings, err := db.Listings(ctx, stock.ISIN, 0)
+	if err != nil || len(listings) != 1 {
+		t.Fatal(listings, err)
+	}
+	if err := db.SavePriceSource(ctx, listings[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "NEW.US", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
 }

@@ -36,29 +36,30 @@ type InstrumentFields struct {
 
 type Instrument struct {
 	Metadata
-	ID   int64  `json:"id"`
-	ISIN string `json:"isin"`
-	Name string `json:"name"`
-	Kind string `json:"kind"`
+	Fundamentals []ProviderMapping `json:"fundamentals"`
+	ID           int64             `json:"id"`
+	ISIN         string            `json:"isin"`
+	Name         string            `json:"name"`
+	Kind         string            `json:"kind"`
 }
 
-type ListingFeed struct {
+type ProviderMapping struct {
 	Provider       string `json:"provider"`
 	ProviderSymbol string `json:"providerSymbol"`
 	Enabled        bool   `json:"enabled"`
 }
 
 type Listing struct {
-	Feeds        []ListingFeed `json:"feeds"`
-	ID           int64         `json:"id"`
-	InstrumentID int64         `json:"instrumentId"`
-	ISIN         string        `json:"isin"`
-	Symbol       string        `json:"symbol"`
-	Exchange     string        `json:"exchange"`
-	Currency     string        `json:"currency"`
+	Feeds        []ProviderMapping `json:"feeds"`
+	ID           int64             `json:"id"`
+	InstrumentID int64             `json:"instrumentId"`
+	ISIN         string            `json:"isin"`
+	Symbol       string            `json:"symbol"`
+	Exchange     string            `json:"exchange"`
+	Currency     string            `json:"currency"`
 }
 
-// Subscription identifies an instrument, its listing and the external feed.
+// Subscription describes an instrument with an optional listing and provider.
 type Subscription struct {
 	Metadata
 	ISIN           string `json:"isin"`

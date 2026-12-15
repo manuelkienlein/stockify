@@ -122,7 +122,7 @@ async function submit() {
               <tr>
                 <th scope="col" class="max-sm:sr-only">Datenart</th>
                 <th scope="col" class="numeric">Neu</th>
-                <th scope="col" class="numeric">Ergänzt</th>
+                <th scope="col" class="numeric">Aktualisiert</th>
                 <th scope="col" class="numeric">Übersprungen</th>
               </tr>
             </thead>
@@ -150,8 +150,8 @@ async function submit() {
         <p v-if="!completed && rows.length" class="text-sm text-muted">
           {{
             changes
-              ? 'Nur neue Einträge und fehlende Stammdaten werden übernommen. Bestehende Werte bleiben erhalten.'
-              : 'Alle Einträge sind bereits vorhanden. Auch bei abweichenden Werten bleiben die lokalen Daten erhalten.'
+              ? 'Der Import ergänzt fehlende Daten. Neuere Versionen von EODHD- und EZB-Kursen können frühere Importe korrigieren.'
+              : 'Alle Einträge sind bereits vorhanden. Es liegen keine anwendbaren Korrekturen vor.'
           }}
         </p>
       </section>

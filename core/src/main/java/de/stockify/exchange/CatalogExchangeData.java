@@ -61,12 +61,12 @@ public enum CatalogExchangeData {
     PRICES("prices", "quote_date,currency,close_price", """
         SELECT i.isin,i.symbol,p.quote_date,c.code currency,p.close_price,d.source,
                nullif(e.code,'UNSPECIFIED') venue, nullif(l.symbol,i.id) listing_symbol,
-               p.open_price,p.high_price,p.low_price,p.adjusted_close,p.volume,p.recorded_at
+               p.open_price,p.high_price,p.low_price,p.adjusted_close,p.volume,p.recorded_at,p.source_updated_at
         FROM market_listing l JOIN exchange e ON e.id=l.exchange_id JOIN currency c ON c.id=l.currency_id
         JOIN exchange_selection s ON s.id=l.instrument_id JOIN instrument i ON i.id=s.id
         JOIN market_price_feed f ON f.listing_id=l.id JOIN source_catalog d ON d.id=f.source_id
         JOIN market_price p ON p.feed_id=f.id
-        """, "isin,symbol,quote_date,currency,close_price,source,venue,listing_symbol,open_price,high_price,low_price,adjusted_close,volume,recorded_at"),
+        """, "isin,symbol,quote_date,currency,close_price,source,venue,listing_symbol,open_price,high_price,low_price,adjusted_close,volume,recorded_at,source_updated_at"),
     REPORTS("reports", "fiscal_year,fiscal_period,currency,period_end", """
         WITH reports AS (
             SELECT r.instrument_id,r.organization_id,r.period_id,r.source,r.currency,r.published_on,r.data
@@ -100,9 +100,9 @@ public enum CatalogExchangeData {
         JOIN exchange_selection s ON s.id=a.instrument_id JOIN instrument i ON i.id=s.id
         """, "isin,symbol,ex_date,new_units,old_units,source"),
     FX_RATES("fx_rates", "currency,rate_date,eur_per_unit", """
-        SELECT c.code AS currency,r.rate_date,r.eur_per_unit,d.source
+        SELECT c.code AS currency,r.rate_date,r.eur_per_unit,d.source,r.source_updated_at
         FROM fx_rate r JOIN currency c ON c.id=r.currency_id JOIN source_catalog d ON d.id=r.source_id
-        """, "currency,rate_date,eur_per_unit,source");
+        """, "currency,rate_date,eur_per_unit,source,source_updated_at");
 
     static final String DIRECTORY = "stockify-data/";
     final String key;

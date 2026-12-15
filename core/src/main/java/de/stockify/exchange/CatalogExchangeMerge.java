@@ -8,7 +8,7 @@ import java.util.*;
 import static de.stockify.exchange.CatalogExchangeData.*;
 import static de.stockify.shared.Jdbc.query;
 
-/** Merge in dependency order, regardless of ZIP order. Never overwrite an existing observation. */
+/** Merge in dependency order, regardless of ZIP order. Only newer provider revisions can correct observations. */
 final class CatalogExchangeMerge {
     private CatalogExchangeMerge() {}
 
@@ -34,10 +34,16 @@ final class CatalogExchangeMerge {
             reject(st, "SELECT 1 FROM " + part.table + " WHERE source !~ '^[A-Z0-9][A-Z0-9._-]{0,63}$'",
                     "Ungültige Quelle in " + part.filename + ". Bitte einen Anbietercode wie EODHD oder CSV verwenden.");
             if (part != FX_RATES) MarketIdentity.resolve(st,part);
+            if (part == PRICES) {
+                summary.add(PriceMerge.apply(st,parts.contains(EXCHANGES),rows));
+                continue;
+            }
+            if (part == FX_RATES) {
+                summary.add(mergeRates(st,actor,rows));
+                continue;
+            }
             int added = switch (part) {
-                case PRICES -> PriceMerge.apply(st,parts.contains(EXCHANGES));
                 case VALUATIONS -> mergeValuations(st);
-                case FX_RATES -> mergeRates(st,actor);
                 case SPLITS -> mergeSplits(st,actor);
                 case REPORTS -> ReportMerge.apply(st);
                 default -> throw new IllegalStateException(part.name());
@@ -84,16 +90,28 @@ final class CatalogExchangeMerge {
         }
     }
 
-    private static int mergeRates(Statement st, UUID actor) throws SQLException {
+    private static CatalogExchange.DatasetSummary mergeRates(Statement st, UUID actor, int rows) throws SQLException {
         reject(st, """
-                SELECT 1 FROM exchange_fx_rates GROUP BY currency,rate_date,source HAVING count(DISTINCT eur_per_unit)>1
-                """, "Die Datei enthält widersprüchliche Wechselkurse.");
-        try (var insert = query(st.getConnection(), """
-                INSERT INTO fx_rate(currency_id,rate_date,eur_per_unit,source_id,recorded_by)
-                SELECT resolve_currency(currency),rate_date,eur_per_unit,resolve_source(source),?
+                SELECT 1 FROM exchange_fx_rates WHERE source_updated_at IS NOT NULL
+                    AND (source<>'ECB' OR NOT isfinite(source_updated_at))
+                UNION ALL SELECT 1 FROM exchange_fx_rates GROUP BY currency,rate_date,source
+                    HAVING count(DISTINCT (eur_per_unit,source_updated_at))>1
+                """, "Die Datei enthält ungültige oder widersprüchliche Wechselkurse.");
+        try (var update = query(st.getConnection(), """
+                UPDATE fx_rate r SET eur_per_unit=x.eur_per_unit,source_updated_at=x.source_updated_at,
+                    recorded_by=?,recorded_at=now()
+                FROM exchange_fx_rates x JOIN source_catalog s ON s.source=x.source JOIN currency c ON c.code=x.currency
+                WHERE r.currency_id=c.id AND r.rate_date=x.rate_date AND r.source_id=s.id
+                    AND x.source_updated_at > r.source_updated_at
+                """,actor);
+             var insert = query(st.getConnection(), """
+                INSERT INTO fx_rate(currency_id,rate_date,eur_per_unit,source_id,recorded_by,source_updated_at)
+                SELECT resolve_currency(currency),rate_date,eur_per_unit,resolve_source(source),?,source_updated_at
                 FROM exchange_fx_rates ON CONFLICT DO NOTHING
                 """,actor)) {
-            return insert.executeUpdate();
+            int updated = update.executeUpdate();
+            int added = insert.executeUpdate();
+            return new CatalogExchange.DatasetSummary(FX_RATES,added,updated,rows-added-updated);
         }
     }
 

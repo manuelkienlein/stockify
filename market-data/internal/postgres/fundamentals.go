@@ -10,43 +10,53 @@ import (
 	"stockify/market-data/internal/market"
 )
 
-// Select once per ISIN. Rotate requests independently of the price schedule.
+// Rotate by instrument, even when a listing changes or there is no feed.
+// SEC resolves a missing CIK via a US ticker. An explicit EODHD fundamentals
+// mapping (including a disabled one) supersedes the legacy price mapping.
 type Target struct {
-	FeedID int64
-	Item   market.Subscription
+	InstrumentID int64
+	Item         market.Subscription
 }
 
-func (s *Store) Targets(ctx context.Context, provider, symbol string) ([]Target, error) {
+func (s *Store) Targets(ctx context.Context, provider, symbol, isin string) ([]Target, error) {
 	rows, err := s.QueryContext(ctx, `
- SELECT id,isin,symbol,exchange_mic,currency,provider_symbol,cik FROM (
-    SELECT DISTINCT ON (i.isin) f.id,i.isin,l.symbol,l.exchange_mic,l.currency,f.provider_symbol,coalesce(o.sec_cik,'') cik,
-      (SELECT max(started_at) FROM sync_run r WHERE r.feed_id=f.id AND r.dataset=$1 AND status<>'deferred') last_run
-    FROM instrument i JOIN listing l ON l.instrument_id=i.id JOIN price_feed f ON f.listing_id=l.id
-    LEFT JOIN organization o ON o.id=i.organization_id
-    WHERE f.enabled AND i.kind='STOCK' AND ($2='' OR f.provider_symbol=$2)
-      AND ($1<>'sec' OR o.sec_cik IS NOT NULL OR (i.isin LIKE 'US%' AND f.provider_symbol LIKE '%.US'))
-    ORDER BY i.isin,l.id,f.id
- ) t ORDER BY last_run NULLS FIRST,id`, provider, symbol)
+ SELECT i.id,i.isin,coalesce(o.sec_cik,''),coalesce(fs.provider_symbol,feed.provider_symbol,'')
+ FROM instrument i
+ LEFT JOIN organization o ON o.id=i.organization_id
+ LEFT JOIN fundamentals_source fs ON $1='eodhd' AND fs.instrument_id=i.id AND fs.provider='EODHD'
+ LEFT JOIN LATERAL (
+     SELECT f.provider_symbol FROM listing l JOIN price_feed f ON f.listing_id=l.id
+     WHERE l.instrument_id=i.id AND f.provider='EODHD' AND f.enabled
+       AND ($2='' OR f.provider_symbol=$2)
+       AND ($1='eodhd' OR o.sec_cik IS NOT NULL OR (i.isin LIKE 'US%' AND f.provider_symbol LIKE '%.US'))
+     ORDER BY l.id,f.id LIMIT 1
+ ) feed ON fs.instrument_id IS NULL AND ($1='eodhd' OR o.sec_cik IS NULL OR $2<>'')
+ WHERE i.kind='STOCK' AND ($3='' OR i.isin=$3)
+   AND ($2='' OR coalesce(fs.provider_symbol,feed.provider_symbol)=$2)
+   AND (($1='sec' AND (o.sec_cik IS NOT NULL OR feed.provider_symbol IS NOT NULL))
+        OR ($1='eodhd' AND coalesce(fs.enabled,feed.provider_symbol IS NOT NULL)))
+ ORDER BY (SELECT max(started_at) FROM sync_run r WHERE r.instrument_id=i.id
+           AND r.dataset=$1 AND status<>'deferred') NULLS FIRST,i.id`, provider, symbol, isin)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Target
+	var targets []Target
 	for rows.Next() {
 		var t Target
 		i := &t.Item
-		i.Kind, i.Provider = "STOCK", "eodhd"
-		if err := rows.Scan(&t.FeedID, &i.ISIN, &i.Symbol, &i.Exchange, &i.Currency, &i.ProviderSymbol, &i.Organization.SECCIK); err != nil {
+		i.Kind, i.Provider = "STOCK", provider
+		if err := rows.Scan(&t.InstrumentID, &i.ISIN, &i.Organization.SECCIK, &i.ProviderSymbol); err != nil {
 			return nil, err
 		}
-		items = append(items, t)
+		targets = append(targets, t)
 	}
-	return items, rows.Err()
+	return targets, rows.Err()
 }
 
-func (s *Store) StartFundamentals(ctx context.Context, feedID int64, provider string) (int64, error) {
+func (s *Store) StartFundamentals(ctx context.Context, instrumentID int64, provider string) (int64, error) {
 	var id int64
-	err := s.QueryRowContext(ctx, "INSERT INTO sync_run(feed_id,dataset,status) VALUES($1,$2,'running') RETURNING id", feedID, provider).Scan(&id)
+	err := s.QueryRowContext(ctx, "INSERT INTO sync_run(instrument_id,dataset,status) VALUES($1,$2,'running') RETURNING id", instrumentID, provider).Scan(&id)
 	return id, err
 }
 
@@ -95,7 +105,9 @@ func (s *Store) SaveFundamentals(ctx context.Context, item market.Subscription, 
 	}
 	_, err = tx.ExecContext(ctx, `
  INSERT INTO provider_profile(instrument_id,provider,profile,organization_id) VALUES($1,$2,$3,$4)
- ON CONFLICT(instrument_id,provider) DO UPDATE SET profile=excluded.profile,organization_id=excluded.organization_id,checked_at=now()`, id, provider, string(profile), issuer)
+ ON CONFLICT(instrument_id,provider) DO UPDATE SET profile=excluded.profile,organization_id=excluded.organization_id,checked_at=now()
+ WHERE (provider_profile.profile,provider_profile.organization_id) IS DISTINCT FROM
+       (excluded.profile,excluded.organization_id)`, id, provider, string(profile), issuer)
 	if err != nil {
 		return 0, err
 	}
@@ -144,8 +156,8 @@ const reportWindow = `
  AND r.period_end<=coalesce(nullif($5,'')::date,'infinity'::date)
  AND ($6::timestamptz IS NULL OR r.updated_at >= $6)`
 
-func (s *Store) Reports(ctx context.Context, f market.Filter, visit func(market.Report) error) error {
-	rows, err := s.QueryContext(ctx, `
+func (s reader) Reports(ctx context.Context, f market.Filter, visit func(market.Report) error) error {
+	rows, err := s.db.QueryContext(ctx, `
  SELECT i.isin,r.source,r.fiscal_year,r.fiscal_period,r.currency,coalesce(r.period_start::text,''),r.period_end::text,
     coalesce(r.published_on::text,''),coalesce(trim_scale(r.revenue)::text,''),coalesce(trim_scale(r.operating_income)::text,''),
     coalesce(trim_scale(r.net_income)::text,''),coalesce(trim_scale(r.total_assets)::text,''),

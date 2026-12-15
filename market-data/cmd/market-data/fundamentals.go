@@ -9,7 +9,7 @@ import (
 	"stockify/market-data/internal/sec"
 )
 
-func (a application) fundamentals(ctx context.Context, symbol string) error {
+func (a application) fundamentals(ctx context.Context, req collector.Request) error {
 	var failures []error
 	f := a.cfg.Sync.Fundamentals
 	today := time.Now().UTC().Truncate(24 * time.Hour)
@@ -23,7 +23,7 @@ func (a application) fundamentals(ctx context.Context, symbol string) error {
 			}
 		}
 		job := collector.Fundamentals{Store: a.store, Provider: provider, Source: source, Years: f.HistoryYears}
-		if err := job.Sync(ctx, symbol, today); err != nil {
+		if err := job.Sync(ctx, req, today); err != nil {
 			failures = append(failures, err)
 		}
 	}

@@ -11,11 +11,12 @@ import (
 	"stockify/market-data/internal/market"
 )
 
-// Keep only the referenced issuers and venues in memory. Instrument and price
+// Keep only the referenced issuers, currencies and venues in memory. Instrument and price
 // rows are streamed and use the same filter as their associated reference data.
 type references struct {
-	issuers map[string]market.Organization
-	venues  map[string]bool
+	issuers    map[string]market.Organization
+	venues     map[string]bool
+	currencies map[string]bool
 }
 
 func (r *references) collect(i market.Subscription) {
@@ -31,6 +32,9 @@ func writeInstruments(ctx context.Context, w io.Writer, db Source, f market.Filt
 	}
 	err := db.Catalog(ctx, f, func(i market.Subscription) error {
 		refs.collect(i)
+		if refs != nil {
+			refs.currencies[i.Currency] = true
+		}
 		currency := ""
 		if i.ProviderSymbol != "" {
 			currency = i.Currency
@@ -60,7 +64,33 @@ func (r *references) writeOrganizations(w io.Writer) error {
 	return out.Error()
 }
 
-func (r *references) writeZip(z *zip.Writer, b *budget) error {
+func (r *references) writeZip(z *zip.Writer, b *budget, currencies []market.Currency) error {
+	entry, err := z.Create("stockify-data/currencies.csv")
+	if err != nil {
+		return err
+	}
+	b.w = entry
+	out := csv.NewWriter(b)
+	if err := out.Write([]string{"currency_code", "currency_name", "symbol"}); err != nil {
+		return err
+	}
+	for _, c := range currencies {
+		if !r.currencies[c.Code] {
+			continue
+		}
+		name := c.Name
+		if name == "" {
+			name = c.Code
+		}
+		if err := out.Write([]string{c.Code, name, ""}); err != nil {
+			return err
+		}
+	}
+	out.Flush()
+	if err := out.Error(); err != nil {
+		return err
+	}
+
 	if len(r.issuers) > 0 {
 		entry, err := z.Create("stockify-data/organizations.csv")
 		if err != nil {

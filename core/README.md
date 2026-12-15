@@ -271,7 +271,13 @@ DE0000000001,EX,2025-01-03,EUR,101.375,EXAMPLE,XETRA,EX,5042
 - `symbol` bezeichnet das Wertpapier. `listing_symbol` ist sein Kürzel am jeweiligen Handelsplatz. Ohne `venue` und `listing_symbol` verwendet Stockify die Standardnotierung. Der Export lässt ihre internen Ersatzwerte leer.
 - Die optionale `source` unterscheidet Kursreihen. Sie besteht aus bis zu 64 Großbuchstaben, Ziffern, Punkten, Binde- und Unterstrichen und beginnt alphanumerisch. Der Teil vor dem ersten Punkt kennzeichnet den Anbieter. Fehlt die Quelle, gilt `CSV`.
 - `open_price,high_price,low_price` gemeinsam befüllen oder leer lassen. `volume` und `adjusted_close` sind optional. `recorded_at` ist für manuelle Kurse mit Quelle `MANUAL` reserviert.
-- Ein Kurs ist über Instrument, Handelsplatz, Börsensymbol, Währung, Quelle und Datum bestimmt. Vorhandene Werte bleiben erhalten. Widersprüchliche Kurse für denselben Schlüssel innerhalb einer Lieferung führen zum Abbruch.
+- Ein Kurs ist über Instrument, Handelsplatz, Börsensymbol, Währung, Quelle und Datum bestimmt. Ohne Versionsangabe bleiben vorhandene Werte erhalten. Widersprüchliche Kurse für denselben Schlüssel innerhalb einer Lieferung führen zum Abbruch.
+
+### Korrekturen aus Market Data
+
+Ab V36 können `prices.csv` für `EODHD.<Symbol>` und `fx_rates.csv` für `ECB` die optionale Spalte `source_updated_at` enthalten. Das kombinierte Market-Data-ZIP liefert den Änderungszeitpunkt in UTC. Ein späterer Stand aktualisiert dieselbe Kursreihe am selben Tag, wenn der bisherige Wert ebenfalls einen solchen Zeitstempel hat. Die Vorschau zählt diese Änderungen unter `updated`. Wiederholungen und ältere Versionen werden übersprungen.
+
+Bei lokalen Änderungen über die Kurs- und Wechselkurs-API entfällt die importierte Versionsangabe. Damit bleiben diese Werte ebenso wie frühere Importe ohne Zeitstempel geschützt. Manuelle Kurse verwenden weiterhin `recorded_at`.
 
 ### Instrumente und Berichte
 

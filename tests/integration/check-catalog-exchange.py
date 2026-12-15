@@ -211,6 +211,32 @@ upload(csv_bytes(split), 409, fmt="csv")
 upload(csv_bytes(dict(company, sec_cik="111111")), 409, fmt="csv")
 upload(csv_bytes(dict(report, organization_name="Other company")), 409, fmt="csv")
 
+# Provider revisions correct only the same series. Test preview, duplicate
+# import and reverse order for both daily prices and exchange rates.
+first_revision = "2026-01-02T10:00:00.123456Z"
+correction = "2026-01-02T10:00:00.123457Z"
+versioned = dict(quote, source="EODHD.WET.DE", source_updated_at=first_revision)
+rate = dict(currency="ZZZ", rate_date="2024-12-30", eur_per_unit="0.82", source="ECB", source_updated_at=first_revision)
+original = pack({"prices": csv_bytes(versioned), "fx_rates": csv_bytes(rate)})
+revised = pack({"prices": csv_bytes(dict(versioned, close_price="20.5", volume="2345", source_updated_at=correction)),
+                "fx_rates": csv_bytes(dict(rate, eur_per_unit="0.83", source_updated_at=correction))})
+for data, options, action in [(original, {}, "added"), (revised, {"preview": "true"}, "updated"),
+                              (revised, {}, "updated"), (revised, {}, "skipped"), (original, {}, "skipped")]:
+    response = upload(data, **options)
+    for dataset in ("prices", "fx_rates"):
+        assert counts(response, dataset)[action] == 1, response
+assert counts(upload(csv_bytes(dict(versioned, source_updated_at="", close_price="18")), fmt="csv"), "prices")["skipped"] == 1
+corrected = next(r for r in rows(export([local], ["prices"], False), "prices") if r["source"] == versioned["source"])
+assert float(corrected["close_price"]) == 20.5 and float(corrected["volume"]) == 2345
+corrected_fx = next(r for r in rows(export([], ["fx_rates"], False), "fx_rates")
+                    if r["source"] == "ECB" and r["currency"] == "ZZZ" and r["rate_date"] == rate["rate_date"])
+assert float(corrected_fx["eur_per_unit"]) == 0.83
+upload(csv_bytes(dict(versioned, source="MANUAL")), 409, fmt="csv")
+upload(csv_bytes(dict(rate, source="MANUAL")), 409, fmt="csv")
+legacy = dict(versioned, quote_date="2024-12-20", source_updated_at="")
+assert counts(upload(csv_bytes(legacy), fmt="csv"), "prices")["added"] == 1
+assert counts(upload(csv_bytes(dict(legacy, source_updated_at=correction, close_price="19")), fmt="csv"), "prices")["skipped"] == 1
+
 # Roll back a new instrument on a later error. Do not silently fall back to a symbol when a supplied ISIN is unknown.
 extra = "ROLLBACK" + tag
 bad = {"instruments": csv_bytes(dict(asset, symbol=extra)),

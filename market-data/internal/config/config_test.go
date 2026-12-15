@@ -58,6 +58,22 @@ func TestInstrumentCSV(t *testing.T) {
 	if err != nil || len(c) != 1 || c[0].Name != "Test, Inc." || c[0].Kind != "STOCK" {
 		t.Fatal(c, err)
 	}
+	issuerOnly := "isin,name,organization_name,sec_cik\nUS0231351067,Example,Issuer,1018724\n"
+	if items, err := load(issuerOnly); err != nil || len(items) != 1 || items[0].Organization.SECCIK != "0001018724" || items[0].Symbol != "" {
+		t.Fatal(items, err)
+	}
+	plain := "isin,symbol,exchange,currency\nUS0378331005,AAPL,XNAS,USD\nUS0231351067,AMZN,XNAS,USD\nDE0000000123,,,\n"
+	if items, err := load(plain); err != nil || len(items) != 3 || items[0].Provider != "" || items[2].Symbol != "" {
+		t.Fatal(items, err)
+	}
+	for _, mapping := range []string{"AAPL.US,", ",eodhd", "AAPL.US,unknown"} {
+		if _, err := load(header + strings.Replace(row, "AAPL.US,eodhd", mapping, 1)); err == nil {
+			t.Error("accepted incomplete mapping", mapping)
+		}
+	}
+	if _, err := load(strings.Replace(plain, "AAPL,XNAS", "AAPL,", 1)); err == nil {
+		t.Error("accepted partial listing")
+	}
 	withKind := "kind," + header + "ETF," + row
 	c, err = load(withKind)
 	if err != nil || c[0].Kind != "ETF" {

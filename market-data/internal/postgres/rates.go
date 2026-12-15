@@ -52,8 +52,8 @@ func (s *Store) SaveRates(ctx context.Context, rates []market.Rate) (int, error)
 	return int(n), err
 }
 
-func (s *Store) Rates(ctx context.Context, f market.Filter, visit func(market.Rate) error) error {
-	rows, err := s.QueryContext(ctx, `
+func (s reader) Rates(ctx context.Context, f market.Filter, visit func(market.Rate) error) error {
+	rows, err := s.db.QueryContext(ctx, `
  SELECT base_currency,quote_currency,to_char(rate_date,'YYYY-MM-DD'),source,rate::text,updated_at
  FROM exchange_rate WHERE base_currency='EUR' AND ($1='' OR quote_currency=$1)
  AND rate_date>=coalesce(nullif($2,'')::date,'-infinity'::date)

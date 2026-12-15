@@ -53,7 +53,11 @@ if [ "${1:-release}" = release ]; then
   edit_catalog PUT currencies/CAD '{"name":"Canadian dollar","fxEnabled":false}'
   issuer=$(edit_catalog POST organizations '{"name":"Test issuer"}' | jq -er '.id')
   instrument=$(edit_catalog POST instruments "{\"isin\":\"CA0000000001\",\"name\":\"Test\",\"organizationId\":$issuer}" | jq -er '.id')
-  listing=$(edit_catalog POST listings "{\"instrumentId\":$instrument,\"symbol\":\"TST\",\"exchange\":\"XTSE\",\"currency\":\"CAD\",\"providerSymbol\":\"TST.TO\"}" | jq -er '.id')
+  listing=$(edit_catalog POST listings "{\"instrumentId\":$instrument,\"symbol\":\"TST\",\"exchange\":\"XTSE\",\"currency\":\"CAD\"}" | jq -er '.id')
+  curl -fsS -H "$auth" "$base/api/v1/listings/$listing" | jq -e '.feeds == []'
+  edit_catalog PUT "listings/$listing/feeds/eodhd" '{"providerSymbol":"TST.TO"}'
+  edit_catalog PUT "instruments/$instrument/fundamentals/eodhd" '{"providerSymbol":"TST.TO","enabled":false}'
+  curl -fsS -H "$auth" "$base/api/v1/instruments/$instrument" | jq -e '.fundamentals[0].enabled == false'
   edit_catalog DELETE currencies/CHF ''
   stack exec -T market-data market-data sync --only catalog
   curl -fsS -H "$auth" "$base/api/v1/listings/$listing" | jq -e '.isin=="CA0000000001" and .feeds[0].enabled'
@@ -68,7 +72,7 @@ archive=$(mktemp)
 cookies=$(mktemp)
 trap 'rm -f "$archive" "$cookies"' EXIT
 curl -fsS -H "$auth" "$base/api/v1/exports/market-data.zip" -o "$archive"
-unzip -t "$archive" stockify-data/instruments.csv stockify-data/organizations.csv stockify-data/prices.csv stockify-data/reports.csv stockify-data/fx_rates.csv
+unzip -t "$archive" stockify-data/currencies.csv stockify-data/instruments.csv stockify-data/organizations.csv stockify-data/prices.csv stockify-data/reports.csv stockify-data/fx_rates.csv
 unzip -p "$archive" stockify-data/instruments.csv | grep -qx 'isin,symbol,name,kind,currency,organization_name,sec_cik,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication,eodhd_symbol,eodhd_currency'
 unzip -p "$archive" stockify-data/instruments.csv | grep -q '^US0231351067,.*,AMZN[.]US,USD$'
 unzip -p "$archive" stockify-data/organizations.csv | grep -q '^"Amazon.com, Inc.",0001018724,US,'
@@ -81,5 +85,5 @@ if [ "${1:-release}" = dev ] && [ -n "${STOCKIFY_SMOKE_PASSWORD:-}" ]; then
     curl -fsS -c "$cookies" -H 'X-Stockify-Request: 1' -H 'Content-Type: application/json' --data-binary @- "$api/sessions" >/dev/null
   curl -fsS -b "$cookies" -H 'X-Stockify-Request: 1' -H 'Content-Type: application/zip' \
     --data-binary "@$archive" "$api/catalog/exchange/import/zip?preview=true" |
-    jq -e 'any(.[]; .dataset == "ORGANIZATIONS") and any(.[]; .dataset == "INSTRUMENTS")'
+    jq -e 'any(.[]; .dataset == "CURRENCIES") and any(.[]; .dataset == "ORGANIZATIONS") and any(.[]; .dataset == "INSTRUMENTS")'
 fi

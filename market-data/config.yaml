@@ -18,10 +18,16 @@ sync:
     overlap_days: 14
     concurrency: 2
 
+  # Opt in after setting SEC_CONTACT or choosing EODHD with sufficient credits.
+  fundamentals:
+    enabled: false
+    cron: "0 5 * * 0"
+    providers: [sec]
+    history_years: 5
+
   fx:
     enabled: true
     cron: "15 16 * * 1-5"
-    currencies: [USD, GBP, CHF]
     initial_history_days: 365
     overlap_days: 14
     timeout: 45s
@@ -32,5 +38,3 @@ archive:
   path: /data/archive
   format: csv.gz
   raw: false
-
-instruments_file: instruments.csv

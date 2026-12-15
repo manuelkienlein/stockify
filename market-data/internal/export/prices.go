@@ -15,6 +15,7 @@ import (
 )
 
 type Source interface {
+	Reports(context.Context, market.Filter, func(market.Report) error) error
 	Catalog(context.Context, market.Filter, func(market.Subscription) error) error
 	Rates(context.Context, market.Filter, func(market.Rate) error) error
 	Quotes(context.Context, market.Filter, func(market.Quote) error) error
@@ -48,6 +49,8 @@ func Write(ctx context.Context, w io.Writer, db Source, f market.Filter, filenam
 	out := &budget{w, 512 << 20}
 	expanded := &budget{out, 4 << 30}
 	switch filename {
+	case "reports.csv":
+		return writeReports(ctx, expanded, db, f)
 	case "prices.csv":
 		return writePrices(ctx, expanded, nil, db, f, nil)
 	case "instruments.csv":
@@ -79,6 +82,9 @@ func Write(ctx context.Context, w io.Writer, db Source, f market.Filter, filenam
 				return err
 			}
 			if err := refs.writeZip(archive, expanded); err != nil {
+				return err
+			}
+			if err := zipReports(ctx, archive, expanded, db, f); err != nil {
 				return err
 			}
 			rates, err := archive.Create("stockify-data/fx_rates.csv")

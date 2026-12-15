@@ -10,6 +10,8 @@ services:
       DATABASE_URL: "host=db port=5432 dbname=marketdata user=marketdata sslmode=disable"
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in market-data/.env}
       MARKET_DATA_API_KEY: ${MARKET_DATA_API_KEY:?Set MARKET_DATA_API_KEY in market-data/.env}
+      MARKET_DATA_ADMIN_KEY: ${MARKET_DATA_ADMIN_KEY:-}
+      SEC_CONTACT: ${SEC_CONTACT:-}
       EODHD_API_TOKEN: ${EODHD_API_TOKEN:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
@@ -23,8 +25,8 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ./instruments.csv
-        target: /app/instruments.csv
+        source: ${MARKET_DATA_INIT_DIR:-./init}
+        target: /app/init
         read_only: true
         bind:
           create_host_path: false

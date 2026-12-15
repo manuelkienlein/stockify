@@ -37,8 +37,8 @@ type allowance struct {
 	until time.Time
 }
 
-func (a *allowance) Reserve(context.Context, int, int) (time.Duration, error) {
-	a.calls++
+func (a *allowance) Reserve(_ context.Context, _, _, cost int) (time.Duration, error) {
+	a.calls += cost
 	return 0, nil
 }
 

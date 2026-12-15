@@ -14,14 +14,14 @@ import (
 )
 
 type options struct {
-	command, configFile string
-	filter              market.Filter
-	symbol, only        string
-	filename, output    string
+	command, configFile    string
+	filter                 market.Filter
+	symbol, only, provider string
+	filename, output       string
 }
 
 type jobs struct {
-	prices, fx bool
+	prices, fx, fundamentals bool
 }
 
 func parseArgs(args []string) (options, error) {
@@ -40,11 +40,12 @@ func parseArgs(args []string) (options, error) {
 		flags.StringVar(&o.filter.To, "to", "", "last date (YYYY-MM-DD)")
 		if o.command == "sync" {
 			flags.StringVar(&o.symbol, "symbol", "", "only sync one EODHD symbol, e.g. AAPL.US")
-			flags.StringVar(&o.only, "only", "", "prices, fx or catalog (default: all configured providers)")
+			flags.StringVar(&o.only, "only", "", "prices, fx, catalog or fundamentals")
+			flags.StringVar(&o.provider, "provider", "", "sec or eodhd (with --only fundamentals)")
 		} else {
 			flags.StringVar(&o.filter.ISIN, "isin", "", "only this ISIN for instruments, issuers and prices")
 			flags.StringVar(&o.filter.Currency, "currency", "", "only this quote currency for FX rates")
-			flags.StringVar(&dataset, "dataset", "", "all, prices, fx, instruments or organizations (default: all for ZIP, prices for CSV)")
+			flags.StringVar(&dataset, "dataset", "", "all, prices, fx, reports, instruments or organizations (default: all for ZIP, prices for CSV)")
 			flags.StringVar(&format, "format", "zip", "zip or csv")
 			flags.StringVar(&o.output, "output", "", "output filename")
 		}
@@ -72,10 +73,19 @@ func parseArgs(args []string) (options, error) {
 			return o, errors.New("cannot sync future dates")
 		}
 		if o.only == "catalog" && (o.symbol != "" || o.filter.From != "" || o.filter.To != "") {
-			return o, errors.New("--only catalog reconciles the complete configuration without date or symbol filters")
+			return o, errors.New("--only catalog initializes the database without date or symbol filters")
+		}
+		if o.provider != "" && (o.only != "fundamentals" || (o.provider != "sec" && o.provider != "eodhd")) {
+			return o, errors.New("--provider sec or eodhd requires --only fundamentals")
+		}
+		if o.only == "fundamentals" {
+			if o.filter.From != "" || o.filter.To != "" {
+				return o, errors.New("use sync.fundamentals.history_years instead of a date filter")
+			}
+			return o, nil
 		}
 		if o.only != "" && o.only != "prices" && o.only != "fx" && o.only != "catalog" {
-			return o, errors.New("expected --only prices, fx or catalog")
+			return o, errors.New("expected --only prices, fx, catalog or fundamentals")
 		}
 		if o.symbol != "" {
 			if o.only == "fx" {
@@ -95,18 +105,17 @@ func parseArgs(args []string) (options, error) {
 		switch {
 		case dataset == "prices" && (format == "zip" || format == "csv") && o.filter.Currency == "":
 			o.filename = "prices." + format
-		case (dataset == "instruments" || dataset == "organizations") && format == "csv" && o.filter.Currency == "":
+		case (dataset == "reports" || dataset == "instruments" || dataset == "organizations") && format == "csv" && o.filter.Currency == "":
 			o.filename = dataset + ".csv"
 		case dataset == "fx" && format == "csv" && o.filter.ISIN == "":
 			o.filename = "fx-rates.csv"
 		case dataset == "all" && format == "zip":
 			o.filename = "market-data.zip"
 		default:
-			return o, errors.New("choose prices (CSV/ZIP), fx, instruments or organizations (CSV) or all (ZIP) with matching filters")
+			return o, errors.New("choose prices (CSV/ZIP), fx, reports, instruments or organizations (CSV) or all (ZIP) with matching filters")
 		}
 		if o.output == "" {
 			o.output = o.filename
-			// instruments.csv is also the default input file in the working directory.
 			if dataset == "instruments" || dataset == "organizations" {
 				o.output = "stockify-" + o.filename
 			}
@@ -127,35 +136,36 @@ func (o options) request() collector.Request {
 }
 
 func (o options) jobs(c config.Config) (jobs, error) {
-	prices := c.Providers.EODHD.Enabled && len(c.Instruments) > 0
+	prices := c.Providers.EODHD.Enabled
 	fx := c.Sync.FX.Enabled
+	fund := c.Sync.Fundamentals.Enabled
 	if o.command == "serve" {
-		return jobs{prices: prices && c.Sync.Prices.Enabled, fx: fx}, nil
+		return jobs{prices: prices && c.Sync.Prices.Enabled, fx: fx, fundamentals: fund}, nil
 	}
 	if o.command != "sync" || o.only == "catalog" {
 		return jobs{}, nil
 	}
+	if o.only == "fundamentals" {
+		return jobs{fundamentals: true}, nil
+	}
+	fund = fund && o.only == "" && o.filter.From == ""
 	if o.only == "fx" {
 		prices = false
 	}
 	if o.only == "prices" {
 		fx = false
 	}
-	if !prices && !fx {
+	if !prices && !fx && !fund {
 		return jobs{}, errors.New("no active sources for the requested sync")
 	}
-	if o.symbol != "" {
-		for _, item := range c.Instruments {
-			if item.ProviderSymbol == o.symbol {
-				return jobs{prices: true}, nil
-			}
-		}
-		return jobs{}, fmt.Errorf("unknown provider symbol %s", o.symbol)
-	}
-	return jobs{prices: prices, fx: fx}, nil
+	return jobs{prices: prices, fx: fx, fundamentals: fund}, nil
 }
 
-func (o options) checkOutput(instruments string) error {
+func (o options) initDir() string {
+	return filepath.Join(filepath.Dir(o.configFile), "init")
+}
+
+func (o options) checkOutput() error {
 	out, err := os.Stat(o.output)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -163,12 +173,12 @@ func (o options) checkOutput(instruments string) error {
 	if err != nil {
 		return err
 	}
-	inputs := []string{o.configFile}
-	if instruments != "" {
-		inputs = append(inputs, filepath.Join(filepath.Dir(o.configFile), instruments))
-	}
+	inputs := []string{o.configFile, filepath.Join(o.initDir(), "instruments.csv"), filepath.Join(o.initDir(), "currencies.csv")}
 	for _, path := range inputs {
 		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return err
 		}

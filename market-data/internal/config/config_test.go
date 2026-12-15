@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"stockify/market-data/internal/market"
 )
 
 func TestConfiguration(t *testing.T) {
 	const file = "../../cmd/market-data/testdata/feeds.yaml"
 	c, err := Load(file)
-	if err != nil || len(c.Instruments) != 2 || c.Instruments[0].ProviderSymbol != "AAPL.US" || len(c.Sync.FX.Currencies) != 3 {
+	if err != nil || !c.Sync.FX.Enabled || !c.Providers.EODHD.Enabled {
 		t.Fatal(c, err)
 	}
 	data, err := os.ReadFile(file)
@@ -19,42 +21,46 @@ func TestConfiguration(t *testing.T) {
 	}
 	good := string(data)
 	for _, bad := range []string{
-		"{}", good + "\nunknown: true", good + "\n---\nx: 1", good + "\ninstruments_file: instruments.csv",
+		good + "\nunknown: true", good + "\n---\nx: 1", good + "\ninstruments_file: instruments.csv",
 		strings.Replace(good, "UTC", "bad/zone", 1),
 		strings.Replace(good, "30 22 * * *", "* *", 1),
 		strings.Replace(good, "concurrency: 2", "concurrency: 0", 1),
 		strings.Replace(strings.Replace(good, "storage: filesystem", "storage: s3", 1), "enabled: false", "enabled: true", 1),
-		strings.Replace(good, "USD, GBP, CHF", "EUR", 1),
-		strings.Replace(good, "USD, GBP, CHF", "USD, USD", 1),
+		"sync: {fx: {currencies: [USD]}}", "instruments: []",
 		"instruments_file: ../instruments.csv",
 	} {
-		if _, err := decode(strings.NewReader(bad), filepath.Dir(file)); err == nil {
+		if _, err := decode(strings.NewReader(bad)); err == nil {
 			t.Error("invalid configuration accepted", bad)
 		}
 	}
-	if _, err := decode(strings.NewReader("instruments: []"), "."); err != nil {
+	for _, bad := range []string{"providers: [other]", "providers: []", "providers: [sec, sec]", "history_years: 0", "history_years: 21", "cron: invalid"} {
+		if _, err := decode(strings.NewReader("sync:\n  fundamentals:\n    " + bad)); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	if _, err := decode(strings.NewReader("{}")); err != nil {
 		t.Error(err)
 	}
 }
 
 func TestInstrumentCSV(t *testing.T) {
 	dir := t.TempDir()
-	const cfg = "instruments_file: my.csv"
+
 	const header = "name,isin,exchange,symbol,currency,provider_symbol,provider\n"
 	const row = "\"Test, Inc.\",US0378331005,XNAS,AAPL,USD,AAPL.US,eodhd\n"
-	load := func(csv string) (Config, error) {
+	load := func(csv string) ([]market.Subscription, error) {
 		if err := os.WriteFile(filepath.Join(dir, "my.csv"), []byte(csv), 0600); err != nil {
 			t.Fatal(err)
 		}
-		return decode(strings.NewReader(cfg), dir)
+		return loadInstruments(filepath.Join(dir, "my.csv"))
 	}
 	c, err := load("\ufeff" + header + row)
-	if err != nil || len(c.Instruments) != 1 || c.Instruments[0].Name != "Test, Inc." || c.Instruments[0].Kind != "STOCK" {
+	if err != nil || len(c) != 1 || c[0].Name != "Test, Inc." || c[0].Kind != "STOCK" {
 		t.Fatal(c, err)
 	}
 	withKind := "kind," + header + "ETF," + row
 	c, err = load(withKind)
-	if err != nil || c.Instruments[0].Kind != "ETF" {
+	if err != nil || c[0].Kind != "ETF" {
 		t.Fatal(c, err)
 	}
 	if _, err := load("kind," + header + "UNKNOWN," + row); err == nil {
@@ -63,7 +69,7 @@ func TestInstrumentCSV(t *testing.T) {
 	if _, err := load(withKind + "STOCK," + strings.NewReplacer("XNAS", "XETR", "AAPL.US", "APC.XETRA").Replace(row)); err == nil {
 		t.Error("accepted conflicting kinds for the same ISIN")
 	}
-	for _, bad := range []string{"", header, header + row + row, header + row + "ABC", header + strings.Replace(row, "XNAS", "../", 1), strings.Replace(header, "provider_symbol", "provider", 1) + row} {
+	for _, bad := range []string{"", header + row + row, header + row + "ABC", header + strings.Replace(row, "XNAS", "../", 1), strings.Replace(header, "provider_symbol", "provider", 1) + row} {
 		if _, err := load(bad); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
@@ -74,11 +80,11 @@ func TestCatalogMetadata(t *testing.T) {
 	const prefix = "isin,name,kind,symbol,exchange,currency,provider,provider_symbol,"
 	const row = "US0378331005,Apple,STOCK,AAPL,XNAS,USD,eodhd,AAPL.US,"
 	dir := t.TempDir()
-	load := func(body string) (Config, error) {
+	load := func(body string) ([]market.Subscription, error) {
 		if err := os.WriteFile(filepath.Join(dir, "items.csv"), []byte(prefix+body), 0600); err != nil {
 			t.Fatal(err)
 		}
-		return decode(strings.NewReader("instruments_file: items.csv"), dir)
+		return loadInstruments(filepath.Join(dir, "items.csv"))
 	}
 	header := "organization_name,sec_cik,organization_country_code,industry_name,country_code,sector_code,description,website\n"
 	details := "Apple,320193,US,Technology,US,TECHNOLOGY,\"Text, with comma\",https://www.apple.com/\n"
@@ -87,13 +93,13 @@ func TestCatalogMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, b := c.Instruments[0], c.Instruments[1]
+	a, b := c[0], c[1]
 	if a.Metadata != b.Metadata || a.Organization.SECCIK != "0000320193" || a.Description != "Text, with comma" || a.Organization.CountryCode != "US" {
 		t.Fatal(a, b)
 	}
 	share := "US0000000001,Other,STOCK,SHR,XNAS,USD,eodhd,SHR.US,"
 	c, err = load(header + share + "Apple,,,,,,,\n" + row + details)
-	if err != nil || c.Instruments[0].Organization != a.Organization {
+	if err != nil || c[0].Organization != a.Organization {
 		t.Fatal(c, err)
 	}
 	for _, bad := range []string{
@@ -116,7 +122,7 @@ func TestCatalogMetadata(t *testing.T) {
 	}
 	fund := "expense_ratio_pct,distribution,benchmark,replication\n" + strings.Replace(row, "STOCK", "ETF", 1)
 	c, err = load(fund + "0.12345,ACCUMULATING,World,Physical\n")
-	if err != nil || c.Instruments[0].ExpenseRatioPct != "0.12345" {
+	if err != nil || c[0].ExpenseRatioPct != "0.12345" {
 		t.Fatal(c, err)
 	}
 	for _, bad := range []string{"-1,ACCUMULATING", "100.001,DISTRIBUTING", "1.000001,ACCUMULATING", "0.1,OTHER", "NaN,DISTRIBUTING"} {
@@ -126,20 +132,35 @@ func TestCatalogMetadata(t *testing.T) {
 	}
 }
 
-func TestInlineProfiles(t *testing.T) {
-	const input = `instruments:
-  - isin: US0378331005
-    symbol: AAPL
-    exchange: XNAS
-    name: Apple
-    currency: USD
-    provider: eodhd
-    provider_symbol: AAPL.US
-    country_code: US
-    organization: {name: Apple Inc., sec_cik: "320193", country_code: US}
-`
-	c, err := decode(strings.NewReader(input), ".")
-	if err != nil || c.Instruments[0].Organization.SECCIK != "0000320193" || c.Instruments[0].CountryCode != "US" {
-		t.Fatal(c, err)
+func TestSeedFiles(t *testing.T) {
+	dir := t.TempDir()
+	write := func(file, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("config.yaml", "sync: {fx: {enabled: true}}")
+	if _, err := Load(filepath.Join(dir, "config.yaml")); err != nil {
+		t.Fatal("settings require CSVs", err)
+	}
+	const header = "code,name,fx_enabled\n"
+	write("currencies.csv", header+"EUR,Euro,false\nGBP,Pound,true\n")
+	if _, err := LoadSeed(dir, true); err == nil {
+		t.Fatal("missing instrument file")
+	}
+	seed, err := LoadSeed(dir, false)
+	if err != nil || len(seed.Currencies) != 2 || !seed.Currencies[1].FXEnabled {
+		t.Fatal(seed, err)
+	}
+	write("instruments.csv", "isin,symbol,exchange,currency,provider,provider_symbol\n")
+	if seed, err = LoadSeed(dir, true); err != nil || len(seed.Instruments) != 0 {
+		t.Fatal(seed, err)
+	}
+	for _, bad := range []string{"", "code,name\n", header + "EUR,Euro,true", header + "USD,Dollar,yes", header + "UK,Pound,false", header + "GBP,,true\nGBP,,false"} {
+		write("currencies.csv", bad)
+		if _, err := LoadSeed(dir, true); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
 	}
 }

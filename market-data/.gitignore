@@ -7,4 +7,5 @@
 *.gz
 
 /config/
-!/instruments.csv
+!/init/instruments.csv
+!/init/currencies.csv

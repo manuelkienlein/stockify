@@ -30,8 +30,8 @@ func (sample) Catalog(ctx context.Context, f market.Filter, visit func(market.Su
 		return nil
 	}
 	return visit(market.Subscription{
-		ISIN: "US0378331005", Symbol: "AAPL", Name: "Apple, Inc.", Kind: "STOCK", Currency: "USD",
-		Metadata: market.Metadata{CountryCode: "US", SectorCode: "TECHNOLOGY", Organization: sampleIssuer},
+		ISIN: "US0378331005", ProviderSymbol: "AAPL.US", Symbol: "AAPL", Name: "Apple, Inc.", Kind: "STOCK", Currency: "USD",
+		Metadata: market.Metadata{InstrumentFields: market.InstrumentFields{CountryCode: "US", SectorCode: "TECHNOLOGY"}, Organization: sampleIssuer},
 	})
 }
 
@@ -43,13 +43,19 @@ func (sample) Quotes(ctx context.Context, f market.Filter, visit func(market.Quo
 }
 
 func TestReadAPI(t *testing.T) {
-	h := New(sample{}, "test")
+	h := New(sample{}, "test", "")
 	for _, tc := range []struct {
 		path, key string
 		status    int
 	}{
 		{"/health/live", "", 200},
 		{"/api/v1/prices", "bad", 401},
+		{"/api/v1/reports", "", 401},
+		{"/api/v1/exports/reports.csv", "", 401},
+		{"/api/v1/reports?isin=US0378331005&limit=2", "test", 200},
+		{"/api/v1/reports?currency=USD", "test", 400},
+		{"/api/v1/reports?from=2025-02-29", "test", 400},
+		{"/api/v1/exports/reports.csv?offset=1", "test", 400},
 		{"/api/v1/organizations", "", 401},
 		{"/api/v1/organizations", "test", 200},
 		{"/api/v1/organizations/1", "test", 200},
@@ -88,7 +94,7 @@ func TestStockifyZIP(t *testing.T) {
 	r := httptest.NewRequest("GET", "/api/v1/exports/prices.zip?isin=US0378331005", nil)
 	r.Header.Set("Authorization", "Bearer test")
 	w := httptest.NewRecorder()
-	New(sample{}, "test").ServeHTTP(w, r)
+	New(sample{}, "test", "").ServeHTTP(w, r)
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/zip" {
 		t.Fatal(w.Code)
 	}
@@ -115,6 +121,13 @@ func TestStockifyZIP(t *testing.T) {
 	}
 }
 
+func (sample) Reports(_ context.Context, f market.Filter, visit func(market.Report) error) error {
+	if f.ISIN != "" && f.ISIN != "US0378331005" {
+		return nil
+	}
+	return visit(market.Report{ISIN: "US0378331005", FiscalYear: 2025, FiscalPeriod: "FY", PeriodEnd: "2025-09-27", Currency: "USD", Source: "SEC.0000320193", NetIncome: "-123.4"})
+}
+
 func (sample) Rates(ctx context.Context, f market.Filter, visit func(market.Rate) error) error {
 	if f.Currency != "" && f.Currency != "USD" {
 		return nil
@@ -123,7 +136,7 @@ func (sample) Rates(ctx context.Context, f market.Filter, visit func(market.Rate
 }
 
 func TestFXEndpoints(t *testing.T) {
-	h := New(sample{}, "test")
+	h := New(sample{}, "test", "")
 	get := func(path string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", "/api/v1/"+path, nil)
 		r.Header.Set("Authorization", "Bearer test")
@@ -149,7 +162,7 @@ func TestFXEndpoints(t *testing.T) {
 	}
 	zipBytes := get("exports/market-data.zip").Body.Bytes()
 	z, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
-	if err != nil || len(z.File) != 5 {
+	if err != nil || len(z.File) != 6 {
 		t.Fatal(err)
 	}
 	instruments, err := z.Open("stockify-data/instruments.csv")
@@ -157,12 +170,13 @@ func TestFXEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer instruments.Close()
-	want := "isin,symbol,name,kind,currency,organization_name,sec_cik,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication\n" +
-		"US0378331005,AAPL,\"Apple, Inc.\",STOCK,USD,Apple Inc.,0000320193,US,TECHNOLOGY,,,,,\n"
+	want := "isin,symbol,name,kind,currency,organization_name,sec_cik,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication,eodhd_symbol,eodhd_currency\n" +
+		"US0378331005,AAPL,\"Apple, Inc.\",STOCK,USD,Apple Inc.,0000320193,US,TECHNOLOGY,,,,,,AAPL.US,USD\n"
 	if contents, err := io.ReadAll(instruments); err != nil || string(contents) != want || get("exports/instruments.csv").Body.String() != want {
 		t.Fatal(string(contents), err)
 	}
 	for file, want := range map[string]string{
+		"reports.csv":       "isin,fiscal_year,fiscal_period,period_start,period_end,published_on,currency,source,revenue,operating_income,net_income,total_assets,free_cash_flow,eps\nUS0378331005,2025,FY,,2025-09-27,,USD,SEC.0000320193,,,-123.4,,,\n",
 		"organizations.csv": "organization_name,sec_cik,country_code,industry_name,description\nApple Inc.,0000320193,US,,\n",
 		"exchanges.csv":     "venue,venue_name,mic\nXNAS,,XNAS\n",
 	} {
@@ -175,7 +189,7 @@ func TestFXEndpoints(t *testing.T) {
 		if err != nil || string(contents) != want {
 			t.Fatal(file, string(contents), err)
 		}
-		if file == "organizations.csv" && get("exports/"+file).Body.String() != want {
+		if file != "exchanges.csv" && get("exports/"+file).Body.String() != want {
 			t.Fatal("standalone issuer export differs from ZIP")
 		}
 	}
@@ -195,7 +209,7 @@ func TestFXEndpoints(t *testing.T) {
 // Exercise net/http's real download path, including transfers beyond its
 // initial 512-byte buffer, not only ResponseRecorder.
 func TestCompleteDownload(t *testing.T) {
-	server := httptest.NewServer(New(sample{}, "test"))
+	server := httptest.NewServer(New(sample{}, "test", ""))
 	defer server.Close()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/exports/market-data.zip", nil)
 	if err != nil {

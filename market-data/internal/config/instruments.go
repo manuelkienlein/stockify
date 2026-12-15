@@ -12,8 +12,7 @@ import (
 	"stockify/market-data/internal/market"
 )
 
-// Validate the complete file before the caller can reconcile the database.
-// A truncated or empty file must never silently disable every feed.
+// A header without records starts an empty catalog for API-only setup.
 func loadInstruments(path string) ([]market.Subscription, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -25,7 +24,7 @@ func loadInstruments(path string) ([]market.Subscription, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: missing CSV header: %w", path, err)
 	}
-	fields := []string{"isin", "name", "symbol", "exchange", "currency", "provider", "provider_symbol"}
+	fields := []string{"isin", "symbol", "exchange", "currency", "provider", "provider_symbol"}
 	columns := map[string]int{}
 	for i, k := range header {
 		columns[strings.TrimSpace(strings.TrimPrefix(k, "\ufeff"))] = i
@@ -36,7 +35,7 @@ func loadInstruments(path string) ([]market.Subscription, error) {
 		}
 	}
 	for _, optional := range []string{
-		"kind", "organization_name", "sec_cik", "organization_country_code", "industry_name",
+		"name", "kind", "organization_name", "sec_cik", "organization_country_code", "industry_name",
 		"organization_description", "website", "country_code", "sector_code", "description",
 		"benchmark", "expense_ratio_pct", "distribution", "replication",
 	} {
@@ -77,15 +76,41 @@ func loadInstruments(path string) ([]market.Subscription, error) {
 					Name: get("organization_name"), SECCIK: get("sec_cik"), CountryCode: get("organization_country_code"),
 					IndustryName: get("industry_name"), Description: get("organization_description"), Website: get("website"),
 				},
-				CountryCode: get("country_code"), SectorCode: get("sector_code"), Description: get("description"),
-				Benchmark: get("benchmark"), ExpenseRatioPct: get("expense_ratio_pct"),
-				Distribution: get("distribution"), Replication: get("replication"),
+				InstrumentFields: market.InstrumentFields{CountryCode: get("country_code"), SectorCode: get("sector_code"), Description: get("description"),
+					Benchmark: get("benchmark"), ExpenseRatioPct: get("expense_ratio_pct"),
+					Distribution: get("distribution"), Replication: get("replication")},
 			},
 		}
 		items = append(items, item)
 	}
-	if len(items) == 0 {
-		return nil, fmt.Errorf("%s: empty instrument list, use instruments: [] to disable all", path)
+	return items, validateInstruments(items)
+}
+
+func validateInstruments(items []market.Subscription) error {
+	seen := map[string]bool{}
+	type identity struct{ name, kind string }
+	instruments := map[string]identity{}
+	for n := range items {
+		i := &items[n]
+		input := market.InstrumentInput{ISIN: i.ISIN, Name: i.Name, Kind: i.Kind, InstrumentFields: i.InstrumentFields}
+		if err := input.Normalize(); err != nil {
+			return fmt.Errorf("instruments.csv record %d: %w", n+2, err)
+		}
+		i.Kind = input.Kind
+		current := identity{i.Name, i.Kind}
+		if previous, ok := instruments[i.ISIN]; ok && previous != current {
+			return fmt.Errorf("conflicting names or kinds for %s", i.ISIN)
+		}
+		instruments[i.ISIN] = current
+		listing := market.ListingInput{Symbol: i.Symbol, Exchange: i.Exchange, Currency: i.Currency, ProviderSymbol: i.ProviderSymbol}
+		if i.Provider != "eodhd" || listing.Validate() != nil {
+			return fmt.Errorf("invalid listing or EODHD mapping at instruments.csv record %d", n+2)
+		}
+		key := i.ISIN + "/" + i.Exchange + "/" + i.Symbol + "/" + i.Currency
+		if seen[key] || seen[i.ProviderSymbol] {
+			return fmt.Errorf("duplicate listing or provider symbol at instruments.csv record %d", n+2)
+		}
+		seen[key], seen[i.ProviderSymbol] = true, true
 	}
-	return items, nil
+	return validateMetadata(items)
 }

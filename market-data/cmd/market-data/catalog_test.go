@@ -1,0 +1,161 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"stockify/market-data/internal/collector"
+	"stockify/market-data/internal/config"
+	"stockify/market-data/internal/market"
+)
+
+func TestSeedOnce(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	// A failure after the first write rolls back both the data and the marker.
+	err := db.Initialize(ctx, func(bool) (market.Seed, error) {
+		return market.Seed{Currencies: []market.Currency{{Code: "USD"}, {Code: "EUR", FXEnabled: true}}}, nil
+	})
+	if err == nil {
+		t.Fatal("invalid seed accepted")
+	}
+	if items, err := db.Currencies(ctx, "USD"); err != nil || len(items) != 0 {
+		t.Fatal("partial seed", items, err)
+	}
+	initialize(t, db, testInstruments()[:1])
+	listings, err := db.Listings(ctx, "", 0)
+	if err != nil || len(listings) != 1 {
+		t.Fatal(listings, err)
+	}
+	l := listings[0]
+	if err := db.DeleteListing(ctx, l.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteInstrument(ctx, l.InstrumentID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteCurrency(ctx, "USD"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Initialize(ctx, func(bool) (market.Seed, error) {
+		return market.Seed{}, errors.New("read the seed files after initialization")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := db.Instruments(ctx, "", 0); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+	if rows, err := db.Currencies(ctx, "USD"); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+}
+
+func TestExistingCatalogUpgrade(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	if _, err := db.ExecContext(ctx, "INSERT INTO instrument(isin,name) VALUES('US0231351067','Edited')"); err != nil {
+		t.Fatal(err)
+	}
+	err := db.Initialize(ctx, func(include bool) (market.Seed, error) {
+		if include {
+			t.Fatal("requested instruments for an existing database")
+		}
+		return market.Seed{Currencies: []market.Currency{{Code: "CHF", FXEnabled: true}}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := db.Instruments(ctx, "", 0); err != nil || len(rows) != 1 || rows[0].Name != "Edited" {
+		t.Fatal(rows, err)
+	}
+	if rows, err := db.Currencies(ctx, "CHF"); err != nil || len(rows) != 1 || !rows[0].FXEnabled {
+		t.Fatal(rows, err)
+	}
+}
+
+type currencyRecorder struct{ requests [][]string }
+
+func (p *currencyRecorder) Rates(_ context.Context, codes []string, _, _ time.Time) ([]market.Rate, []byte, error) {
+	p.requests = append(p.requests, codes)
+	return nil, nil, nil
+}
+
+func TestCatalogChangesAffectNextSync(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	initialize(t, db, nil)
+	recorder := new(currencyRecorder)
+	fx := collector.FX{Store: db, Provider: recorder, Schedule: config.FXSchedule{InitialDays: 1}}
+	if err := fx.Sync(ctx, collector.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveCurrency(ctx, false, market.Currency{Code: "USD"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.Sync(ctx, collector.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveCurrency(ctx, true, market.Currency{Code: "CAD", FXEnabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.Sync(ctx, collector.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(recorder.requests) != 2 || !slices.Equal(recorder.requests[0], []string{"USD"}) || !slices.Equal(recorder.requests[1], []string{"CAD"}) {
+		t.Fatal(recorder.requests)
+	}
+
+	org, err := db.SaveOrganization(ctx, 0, market.Organization{Name: "Issuer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := db.Organizations(ctx, "", org); err != nil || len(rows) != 1 {
+		t.Fatal(rows, err)
+	}
+	input := market.InstrumentInput{ISIN: "US0231351067", Name: "Amazon", Kind: "STOCK", OrganizationID: org}
+	id, err := db.SaveInstrument(ctx, 0, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listing := market.ListingInput{InstrumentID: id, Symbol: "AMZN", Exchange: "XNAS", Currency: "USD", ProviderSymbol: "AMZN.US", Enabled: true}
+	lid, err := db.SaveListing(ctx, 0, listing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteOrganization(ctx, org); !errors.Is(err, market.ErrConflict) {
+		t.Fatal(err)
+	}
+	if err := db.DeleteCurrency(ctx, "USD"); !errors.Is(err, market.ErrConflict) {
+		t.Fatal(err)
+	}
+	if err := db.DeleteInstrument(ctx, id); !errors.Is(err, market.ErrConflict) {
+		t.Fatal(err)
+	}
+	if err := db.Exclusive(ctx, func() error { return db.DeleteListing(ctx, lid) }); !errors.Is(err, market.ErrBusy) {
+		t.Fatal(err)
+	}
+	if targets, err := db.Targets(ctx, "sec", "AMZN.US"); err != nil || len(targets) != 1 || targets[0].Item.ISIN != input.ISIN {
+		t.Fatal(targets, err)
+	}
+	provider := &fakeProvider{close: "93"}
+	prices := collector.Collector{Store: db, Provider: provider, Schedule: config.Schedule{InitialDays: 1, Concurrency: 1}}
+	if err := prices.Sync(ctx, collector.Request{Symbol: "AMZN.US"}); err != nil || provider.calls != 1 {
+		t.Fatal(err)
+	}
+	listing.Enabled = false
+	if _, err := db.SaveListing(ctx, lid, listing); err != nil {
+		t.Fatal(err)
+	}
+	if err := prices.Sync(ctx, collector.Request{}); err != nil || provider.calls != 1 {
+		t.Fatal(err)
+	}
+	if targets, err := db.Targets(ctx, "sec", "AMZN.US"); err != nil || len(targets) != 0 {
+		t.Fatal(targets, err)
+	}
+}

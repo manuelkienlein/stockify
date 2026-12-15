@@ -18,9 +18,9 @@ func organizationFields(o *market.Organization) []any {
 
 func (s *Store) Organizations(ctx context.Context, isin string, id int64) ([]market.Organization, error) {
 	rows, err := s.QueryContext(ctx, `
- SELECT `+organizationColumns+` FROM organization o
- WHERE ($2::bigint=0 OR o.id=$2) AND EXISTS (
-   SELECT FROM instrument i WHERE i.organization_id=o.id AND ($1='' OR i.isin=$1))
+ SELECT `+organizationColumns+` FROM organization_details o
+ WHERE ($2::bigint=0 OR o.id=$2) AND ($1='' OR EXISTS (
+   SELECT FROM instrument i WHERE i.organization_id=o.id AND i.isin=$1))
  ORDER BY o.name,o.id`, isin, id)
 	if err != nil {
 		return nil, err
@@ -51,7 +51,7 @@ func scanProfile(rows *sql.Rows, m *market.Metadata, fields ...any) error {
 func (s *Store) Instruments(ctx context.Context, isin string, id int64) ([]market.Instrument, error) {
 	rows, err := s.QueryContext(ctx, `
  SELECT i.id,i.isin,i.name,i.kind,`+profileColumns+`
- FROM instrument i LEFT JOIN organization o ON o.id=i.organization_id
+ FROM instrument_details i LEFT JOIN organization_details o ON o.id=i.organization_id
  WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR i.id=$2) ORDER BY i.id`, isin, id)
 	if err != nil {
 		return nil, err
@@ -68,11 +68,11 @@ func (s *Store) Instruments(ctx context.Context, isin string, id int64) ([]marke
 	return items, rows.Err()
 }
 
-func (s *Store) Listings(ctx context.Context, isin string) ([]market.Listing, error) {
+func (s *Store) Listings(ctx context.Context, isin string, id int64) ([]market.Listing, error) {
 	rows, err := s.QueryContext(ctx, `
  SELECT l.id,i.id,i.isin,l.symbol,l.exchange_mic,l.currency,f.provider,f.provider_symbol,f.enabled
  FROM listing l JOIN instrument i ON i.id=l.instrument_id JOIN price_feed f ON f.listing_id=l.id
- WHERE ($1='' OR i.isin=$1) ORDER BY l.id,f.enabled DESC,f.id`, isin)
+ WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR l.id=$2) ORDER BY l.id,f.enabled DESC,f.id DESC`, isin, id)
 	if err != nil {
 		return nil, err
 	}
@@ -102,20 +102,22 @@ const priceWindow = `
 // includes active instruments that have not received their first price yet.
 func (s *Store) Catalog(ctx context.Context, f market.Filter, visit func(market.Subscription) error) error {
 	rows, err := s.QueryContext(ctx, `
- SELECT DISTINCT ON (i.isin) i.isin,i.name,i.kind,l.symbol,l.currency,`+profileColumns+`
- FROM instrument i LEFT JOIN organization o ON o.id=i.organization_id
+ SELECT DISTINCT ON (i.isin) i.isin,i.name,i.kind,l.symbol,l.currency,
+ CASE WHEN f.enabled AND f.provider='EODHD' THEN f.provider_symbol ELSE '' END,`+profileColumns+`
+ FROM instrument_details i LEFT JOIN organization_details o ON o.id=i.organization_id
  JOIN listing l ON l.instrument_id=i.id JOIN price_feed f ON f.listing_id=l.id
  WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
  AND ((f.enabled AND $4='' AND $5='' AND $6::timestamptz IS NULL)
-      OR EXISTS (SELECT FROM daily_price p WHERE p.feed_id=f.id AND `+priceWindow+`))
- ORDER BY i.isin,f.enabled DESC,l.id`, f.ISIN, f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince)
+      OR EXISTS (SELECT FROM daily_price p WHERE p.feed_id=f.id AND `+priceWindow+`)
+      OR EXISTS (SELECT FROM financial_report r WHERE r.instrument_id=i.id AND `+reportWindow+`))
+ ORDER BY i.isin,f.enabled DESC,l.id,f.id`, f.ISIN, f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var item market.Subscription
-		if err := scanProfile(rows, &item.Metadata, &item.ISIN, &item.Name, &item.Kind, &item.Symbol, &item.Currency); err != nil {
+		if err := scanProfile(rows, &item.Metadata, &item.ISIN, &item.Name, &item.Kind, &item.Symbol, &item.Currency, &item.ProviderSymbol); err != nil {
 			return err
 		}
 		if err := visit(item); err != nil {
@@ -186,7 +188,7 @@ func (s *Store) Partitions(ctx context.Context, since *time.Time) ([]Partition, 
 
 // Reserve counts every attempt including retries. The rolling minute is kept
 // across restarts. A nonzero delay tells the caller to wait outside the DB.
-func (s *Store) Reserve(ctx context.Context, daily, minute int) (time.Duration, error) {
+func (s *Store) Reserve(ctx context.Context, daily, minute, cost int) (time.Duration, error) {
 	tx, err := s.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -203,7 +205,7 @@ func (s *Store) Reserve(ctx context.Context, daily, minute int) (time.Duration, 
 	if err != nil {
 		return 0, err
 	}
-	if calls >= daily {
+	if cost < 1 || calls > daily-cost {
 		return 0, market.ErrDailyLimit
 	}
 	if blocked.Valid && blocked.Time.After(now) {
@@ -215,7 +217,7 @@ func (s *Store) Reserve(ctx context.Context, daily, minute int) (time.Duration, 
 	_, err = tx.ExecContext(ctx, `
  UPDATE provider_usage SET usage_date=CURRENT_DATE,calls=$1,
  requests=array_append(ARRAY(SELECT t FROM unnest(requests) t WHERE t>now()-interval '1 minute'),now())
- WHERE provider='EODHD'`, calls+1)
+ WHERE provider='EODHD'`, calls+cost)
 	if err != nil {
 		return 0, err
 	}

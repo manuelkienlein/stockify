@@ -70,6 +70,30 @@ func isolated(t *testing.T) *postgres.Store {
 	return s
 }
 
+func testInstruments() []market.Subscription {
+	return []market.Subscription{
+		{ISIN: "US0378331005", Name: "Apple", Kind: "STOCK", Symbol: "AAPL", Exchange: "XNAS", Currency: "USD", Provider: "eodhd", ProviderSymbol: "AAPL.US"},
+		{ISIN: "US0231351067", Name: "Amazon", Kind: "STOCK", Symbol: "AMZN", Exchange: "XNAS", Currency: "USD", Provider: "eodhd", ProviderSymbol: "AMZN.US"},
+	}
+}
+
+func initialize(t *testing.T, db *postgres.Store, items []market.Subscription) {
+	t.Helper()
+	err := db.Initialize(t.Context(), func(empty bool) (market.Seed, error) {
+		if !empty {
+			t.Fatal("expected an empty catalog")
+		}
+		return market.Seed{Instruments: items, Currencies: []market.Currency{{Code: "USD", FXEnabled: true}}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func listingInput(l market.Listing) market.ListingInput {
+	return market.ListingInput{InstrumentID: l.InstrumentID, Symbol: l.Symbol, Exchange: l.Exchange, Currency: l.Currency, ProviderSymbol: l.Feeds[0].ProviderSymbol, Enabled: l.Feeds[0].Enabled}
+}
+
 func TestIntegration(t *testing.T) {
 	db := isolated(t)
 	ctx := t.Context()
@@ -77,13 +101,15 @@ func TestIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Configure(ctx, cfg.Instruments); err != nil {
-		t.Fatal(err)
+	initialize(t, db, testInstruments())
+	listings, err := db.Listings(ctx, "", 0)
+	if err != nil || len(listings) != 2 {
+		t.Fatal(err, listings)
 	}
-	wrong := cfg.Instruments[0]
+	wrong := listingInput(listings[0])
 	wrong.Exchange = "XTST"
-	if err := db.Configure(ctx, []market.Subscription{wrong}); err == nil {
-		t.Fatal("provider symbol moved between listings")
+	if _, err := db.SaveListing(ctx, 0, wrong); !errors.Is(err, market.ErrConflict) {
+		t.Fatal("provider symbol moved between listings", err)
 	}
 	feeds, err := db.Feeds(ctx, "")
 	if err != nil || len(feeds) != 2 {
@@ -110,8 +136,17 @@ func TestIntegration(t *testing.T) {
 			t.Fatal(err, changed)
 		}
 	}
-	if err := db.Configure(ctx, nil); err != nil {
-		t.Fatal(err)
+	for _, l := range listings {
+		if l.Symbol == "AAPL" {
+			if err := db.DeleteListing(ctx, l.ID); !errors.Is(err, market.ErrConflict) {
+				t.Fatal("deleted used listing", err)
+			}
+		}
+		input := listingInput(l)
+		input.Enabled = false
+		if _, err := db.SaveListing(ctx, l.ID, input); err != nil {
+			t.Fatal(err)
+		}
 	}
 	remaining, err := db.Feeds(ctx, "")
 	if err != nil || len(remaining) > 0 {
@@ -164,19 +199,19 @@ func TestIntegration(t *testing.T) {
 func TestQuota(t *testing.T) {
 	store := isolated(t)
 	ctx := t.Context()
-	if d, err := store.Reserve(ctx, 2, 1); d != 0 || err != nil {
+	if d, err := store.Reserve(ctx, 2, 1, 1); d != 0 || err != nil {
 		t.Fatal(d, err)
 	}
-	if d, err := store.Reserve(ctx, 2, 1); d <= 0 || err != nil {
+	if d, err := store.Reserve(ctx, 2, 1, 1); d <= 0 || err != nil {
 		t.Fatal(d, err)
 	}
-	if _, err := store.Reserve(ctx, 1, 1); !errors.Is(err, market.ErrDailyLimit) {
+	if _, err := store.Reserve(ctx, 1, 1, 1); !errors.Is(err, market.ErrDailyLimit) {
 		t.Fatal(err)
 	}
 	if err := store.Block(ctx, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Reserve(ctx, 5, 10); !errors.Is(err, market.ErrBlocked) {
+	if _, err := store.Reserve(ctx, 5, 10, 1); !errors.Is(err, market.ErrBlocked) {
 		t.Fatal(err)
 	}
 }
@@ -188,13 +223,7 @@ func (failedArchive) Put(context.Context, string, []byte) error { return errors.
 func TestArchiveRetryAndQuotaRotation(t *testing.T) {
 	db := isolated(t)
 	ctx := t.Context()
-	cfg, err := config.Load("testdata/feeds.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Configure(ctx, cfg.Instruments); err != nil {
-		t.Fatal(err)
-	}
+	initialize(t, db, testInstruments())
 	feeds, err := db.Feeds(ctx, "")
 	if err != nil || len(feeds) != 2 {
 		t.Fatal(feeds, err)
@@ -248,13 +277,14 @@ func (p *fakeFX) Rates(_ context.Context, _ []string, from, to time.Time) ([]mar
 func TestFXIntegration(t *testing.T) {
 	db := isolated(t)
 	ctx := t.Context()
+	initialize(t, db, nil)
 	provider := &fakeFX{rate: "1.25"}
 	dir := t.TempDir()
 	target, err := archive.Open(ctx, config.Archive{Storage: "filesystem", Path: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := application{store: db, fx: collector.FX{Store: db, Provider: provider, Schedule: config.FXSchedule{Currencies: []string{"USD"}, InitialDays: 365}}, archive: &archive.Writer{Target: target, Store: db}}
+	app := application{store: db, fx: collector.FX{Store: db, Provider: provider, Schedule: config.FXSchedule{InitialDays: 365}}, archive: &archive.Writer{Target: target, Store: db}}
 	day, _ := market.Date("2026-01-02")
 	req := collector.Request{From: day, To: day}
 	for n, want := range []int{1, 0, 1} {
@@ -300,35 +330,19 @@ func TestFXIntegration(t *testing.T) {
 	}
 }
 
-func TestConfigurationReconciliation(t *testing.T) {
+func TestSeveralListings(t *testing.T) {
 	db := isolated(t)
 	ctx := t.Context()
-	cfg, err := config.Load("testdata/feeds.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	extra := cfg.Instruments[0]
+	items := testInstruments()
+	items[0].Kind = "ETF"
+	extra := items[0]
 	extra.Exchange, extra.Currency, extra.Symbol, extra.ProviderSymbol = "XETR", "EUR", "APC", "APC.XETRA"
-	items := append(cfg.Instruments, extra)
-	for _, subset := range [][]market.Subscription{items, items, items[:1], items, nil, items} {
-		if err := db.Configure(ctx, subset); err != nil {
-			t.Fatal(err)
-		}
-		active, err := db.Feeds(ctx, "")
-		if err != nil || len(active) != len(subset) {
-			t.Fatal(active, err)
-		}
-	}
-	listings, err := db.Listings(ctx, items[0].ISIN)
+	initialize(t, db, append(items, extra))
+	listings, err := db.Listings(ctx, items[0].ISIN, 0)
 	if err != nil || len(listings) != 2 || listings[0].InstrumentID != listings[1].InstrumentID {
 		t.Fatal(listings, err)
 	}
-	// A new instrument can be exported before the first sync. Its listings must
-	// not produce duplicate ISINs in the master data file.
-	items[0].Kind, items[2].Kind = "ETF", "ETF"
-	if err := db.Configure(ctx, items); err != nil {
-		t.Fatal(err)
-	}
+	// Multiple listings must export just one instrument before its first price.
 	var catalog []market.Subscription
 	err = db.Catalog(ctx, market.Filter{ISIN: items[0].ISIN}, func(i market.Subscription) error {
 		catalog = append(catalog, i)
@@ -342,23 +356,16 @@ func TestConfigurationReconciliation(t *testing.T) {
 func TestStoredProfiles(t *testing.T) {
 	ctx := t.Context()
 	db := isolated(t)
-	cfg, err := config.Load("testdata/feeds.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, b := cfg.Instruments[0], cfg.Instruments[1]
-	a.Metadata = market.Metadata{CountryCode: "US", SectorCode: "TECHNOLOGY", Description: "Common stock",
+	items := testInstruments()
+	a, b := items[0], items[1]
+	a.Metadata = market.Metadata{InstrumentFields: market.InstrumentFields{CountryCode: "US", SectorCode: "TECHNOLOGY", Description: "Common stock"},
 		Organization: market.Organization{Name: "Test issuer", SECCIK: "0000000123", IndustryName: "Software",
 			CountryCode: "US", Description: "Company, Inc.", Website: "https://example.test/"}}
 	b.Metadata = a.Metadata
 	fund := market.Subscription{ISIN: "DE0000000123", Name: "Fund", Kind: "ETF", Exchange: "XETR", Symbol: "FND",
 		Currency: "EUR", Provider: "eodhd", ProviderSymbol: "FND.XETRA",
-		Metadata: market.Metadata{CountryCode: "DE", Benchmark: "World", ExpenseRatioPct: "0.12345", Distribution: "ACCUMULATING", Replication: "Physical"}}
-	for range 2 {
-		if err := db.Configure(ctx, []market.Subscription{a, b, fund}); err != nil {
-			t.Fatal(err)
-		}
-	}
+		Metadata: market.Metadata{InstrumentFields: market.InstrumentFields{CountryCode: "DE", Benchmark: "World", ExpenseRatioPct: "0.12345", Distribution: "ACCUMULATING", Replication: "Physical"}}}
+	initialize(t, db, []market.Subscription{a, b, fund})
 	issuers, err := db.Organizations(ctx, "", 0)
 	if err != nil || len(issuers) != 1 || issuers[0].ID == 0 {
 		t.Fatal(issuers, err)
@@ -374,27 +381,33 @@ func TestStoredProfiles(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Metadata != fund.Metadata {
 		t.Fatal(rows, err)
 	}
-	// Reject a reused CIK or name without changing the existing profile or disabling unrelated feeds.
+	// A conflicting CIK or name must leave the existing profile and feeds alone.
 	for _, change := range []market.Organization{{Name: "Different issuer", SECCIK: issuer.SECCIK}, {Name: issuer.Name, SECCIK: "0000000456"}} {
-		wrong := a
-		wrong.Organization = change
-		if err := db.Configure(ctx, []market.Subscription{wrong}); err == nil {
-			t.Fatal("accepted conflicting issuer")
+		if _, err := db.SaveOrganization(ctx, 0, change); !errors.Is(err, market.ErrConflict) {
+			t.Fatal("accepted conflicting issuer", err)
 		}
 	}
 	if feeds, err := db.Feeds(ctx, ""); err != nil || len(feeds) != 3 {
 		t.Fatal(feeds, err)
 	}
-	a.Organization.Description = "Updated profile"
-	a.ProviderSymbol = "NEW.US"
-	if err := db.Configure(ctx, []market.Subscription{a}); err != nil {
+	issuer.Description = "Updated profile"
+	if _, err := db.SaveOrganization(ctx, issuer.ID, issuer); err != nil {
+		t.Fatal(err)
+	}
+	list, err := db.Listings(ctx, a.ISIN, 0)
+	if err != nil || len(list) != 1 {
+		t.Fatal(list, err)
+	}
+	input := listingInput(list[0])
+	input.ProviderSymbol = "NEW.US"
+	if _, err := db.SaveListing(ctx, list[0].ID, input); err != nil {
 		t.Fatal(err)
 	}
 	orgs, err := db.Organizations(ctx, b.ISIN, issuer.ID)
-	if err != nil || len(orgs) != 1 || orgs[0].Description != a.Organization.Description {
+	if err != nil || len(orgs) != 1 || orgs[0].Description != issuer.Description {
 		t.Fatal(orgs, err)
 	}
-	list, err := db.Listings(ctx, a.ISIN)
+	list, err = db.Listings(ctx, a.ISIN, 0)
 	if err != nil || len(list) != 1 || len(list[0].Feeds) != 2 || list[0].Feeds[0].ProviderSymbol != "NEW.US" || !list[0].Feeds[0].Enabled || list[0].Feeds[1].Enabled {
 		t.Fatal(list, err)
 	}

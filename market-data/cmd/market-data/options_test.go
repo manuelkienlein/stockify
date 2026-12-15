@@ -60,17 +60,20 @@ func TestCatalogExportProtectsInputs(t *testing.T) {
 	if err != nil || o.output != "stockify-instruments.csv" {
 		t.Fatal(o, err)
 	}
-	for _, file := range []string{"config.yaml", "instruments.csv"} {
+	if err := os.Mkdir(o.initDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"config.yaml", "init/instruments.csv", "init/currencies.csv"} {
 		o.output = filepath.Join(dir, file)
 		if err := os.WriteFile(o.output, []byte("input"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := o.checkOutput("instruments.csv"); err == nil {
+		if err := o.checkOutput(); err == nil {
 			t.Fatal("overwriting " + file)
 		}
 	}
 	o.output = filepath.Join(dir, "output.csv")
-	if err := o.checkOutput("instruments.csv"); err != nil {
+	if err := o.checkOutput(); err != nil {
 		t.Fatal(err)
 	}
 }

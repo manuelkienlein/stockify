@@ -7,7 +7,6 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"time"
 
@@ -55,6 +54,8 @@ func (s *Store) Migrate(ctx context.Context) error {
 	return err
 }
 
+const writerLock int64 = 7462291601
+
 // Hold one session lock across a whole operation, including command-line runs.
 // Never return a session with a live advisory lock to the pool.
 func (s *Store) Exclusive(ctx context.Context, fn func() error) error {
@@ -64,118 +65,20 @@ func (s *Store) Exclusive(ctx context.Context, fn func() error) error {
 	}
 	defer conn.Close()
 	var acquired bool
-	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock(7462291601)").Scan(&acquired); err != nil {
+	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1)", writerLock).Scan(&acquired); err != nil {
 		return err
 	}
 	if !acquired {
-		return errors.New("another market data operation is running")
+		return market.ErrBusy
 	}
 	defer func() {
 		release, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := conn.ExecContext(release, "SELECT pg_advisory_unlock(7462291601)"); err != nil {
+		if _, err := conn.ExecContext(release, "SELECT pg_advisory_unlock($1)", writerLock); err != nil {
 			conn.Raw(func(any) error { return driver.ErrBadConn })
 		}
 	}()
 	return fn()
-}
-
-// Reconcile the entire configured set atomically. A provider ticker must never
-// silently move to a new listing and take its historical prices along.
-func (s *Store) Configure(ctx context.Context, items []market.Subscription) error {
-	tx, err := s.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	// Stage once per configuration so the number of round trips stays constant
-	// for large lists. Avoid rewriting unchanged listings or toggling every feed.
-	if items == nil {
-		items = []market.Subscription{}
-	}
-	data, err := json.Marshal(items)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `
- CREATE TEMP TABLE requested_feeds ON COMMIT DROP AS
- SELECT isin,name,kind,symbol,mic,currency,upper(provider) AS provider,provider_symbol,
-        organization->>'name' AS issuer,organization->>'secCik' AS cik,
-        organization->>'countryCode' AS issuer_country,organization->>'industryName' AS industry,
-        organization->>'description' AS issuer_description,organization->>'website' AS website,
-        "countryCode" AS country_code,"sectorCode" AS sector_code,description,
-        benchmark,"expenseRatioPct" AS expense_ratio_pct,distribution,replication
- FROM jsonb_to_recordset($1::jsonb) AS t(
-    isin text,name text,kind text,symbol text,mic text,currency text,provider text,provider_symbol text,
-    organization jsonb,"countryCode" text,"sectorCode" text,description text,
-    benchmark text,"expenseRatioPct" numeric,distribution text,replication text)`, string(data))
-	if err != nil {
-		return err
-	}
-	var conflict string
-	err = tx.QueryRowContext(ctx, `
- SELECT r.provider_symbol FROM requested_feeds r JOIN price_feed f USING(provider,provider_symbol)
- JOIN listing l ON l.id=f.listing_id JOIN instrument i ON i.id=l.instrument_id
- WHERE (i.isin,l.symbol,l.exchange_mic,l.currency)<>(r.isin,r.symbol,r.mic,r.currency) LIMIT 1`).Scan(&conflict)
-	if err == nil {
-		return fmt.Errorf("provider symbol %s is already bound to another listing", conflict)
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	// A name and a CIK must not resolve to two different existing issuers.
-	err = tx.QueryRowContext(ctx, `
- SELECT r.issuer FROM requested_feeds r JOIN organization o ON o.name=r.issuer OR o.sec_cik=r.cik
- WHERE r.cik IS NOT NULL AND (o.name<>r.issuer OR o.sec_cik<>r.cik) LIMIT 1`).Scan(&conflict)
-	if err == nil {
-		return fmt.Errorf("conflicting SEC CIK or organization name for %s", conflict)
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `
- INSERT INTO organization AS o(name,sec_cik,country_code,industry_name,description,website)
- SELECT DISTINCT issuer,cik,issuer_country,industry,issuer_description,website
- FROM requested_feeds WHERE issuer IS NOT NULL
- ON CONFLICT(name) DO UPDATE SET
-   sec_cik=coalesce(excluded.sec_cik,o.sec_cik),country_code=excluded.country_code,
-   industry_name=excluded.industry_name,description=excluded.description,website=excluded.website
- WHERE (o.sec_cik,o.country_code,o.industry_name,o.description,o.website) IS DISTINCT FROM
-   (coalesce(excluded.sec_cik,o.sec_cik),excluded.country_code,excluded.industry_name,excluded.description,excluded.website);
-
- INSERT INTO instrument(isin,name,kind,organization_id,country_code,sector_code,description,
-                        benchmark,expense_ratio_pct,distribution,replication)
- SELECT DISTINCT r.isin,r.name,r.kind,o.id,r.country_code,r.sector_code,r.description,
-                 r.benchmark,r.expense_ratio_pct,r.distribution,r.replication
- FROM requested_feeds r LEFT JOIN organization o ON o.name=r.issuer LEFT JOIN instrument i ON i.isin=r.isin
- WHERE (i.name,i.kind,i.organization_id,i.country_code,i.sector_code,i.description,
-        i.benchmark,i.expense_ratio_pct,i.distribution,i.replication) IS DISTINCT FROM
-       (r.name,r.kind,o.id,r.country_code,r.sector_code,r.description,
-        r.benchmark,r.expense_ratio_pct,r.distribution,r.replication)
- ON CONFLICT(isin) DO UPDATE SET name=excluded.name,kind=excluded.kind,organization_id=excluded.organization_id,
-   country_code=excluded.country_code,sector_code=excluded.sector_code,description=excluded.description,
-   benchmark=excluded.benchmark,expense_ratio_pct=excluded.expense_ratio_pct,
-   distribution=excluded.distribution,replication=excluded.replication;
-
- INSERT INTO listing(instrument_id,symbol,exchange_mic,currency)
- SELECT i.id,r.symbol,r.mic,r.currency FROM requested_feeds r JOIN instrument i USING(isin)
- LEFT JOIN listing l ON (l.instrument_id,l.symbol,l.exchange_mic,l.currency)=(i.id,r.symbol,r.mic,r.currency)
- WHERE l.id IS NULL;
-
- INSERT INTO price_feed(listing_id,provider,provider_symbol)
- SELECT l.id,r.provider,r.provider_symbol FROM requested_feeds r JOIN instrument i USING(isin)
- JOIN listing l ON (l.instrument_id,l.symbol,l.exchange_mic,l.currency)=(i.id,r.symbol,r.mic,r.currency)
- LEFT JOIN price_feed f ON (f.provider,f.provider_symbol)=(r.provider,r.provider_symbol)
- WHERE f.id IS NULL;
-
- UPDATE price_feed f SET enabled=NOT f.enabled
- WHERE f.enabled IS DISTINCT FROM EXISTS (
-   SELECT 1 FROM requested_feeds r WHERE (r.provider,r.provider_symbol)=(f.provider,f.provider_symbol)
- );`)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 func (s *Store) Feeds(ctx context.Context, symbol string) ([]market.Feed, error) {
@@ -183,7 +86,7 @@ func (s *Store) Feeds(ctx context.Context, symbol string) ([]market.Feed, error)
  SELECT f.id,f.provider_symbol,
    (SELECT max(p.trading_date) FROM daily_price p WHERE p.feed_id=f.id)
  FROM price_feed f WHERE f.enabled AND ($1='' OR provider_symbol=$1)
- ORDER BY (SELECT max(started_at) FROM sync_run r WHERE r.feed_id=f.id AND r.status<>'deferred') NULLS FIRST, f.id`, symbol)
+ ORDER BY (SELECT max(started_at) FROM sync_run r WHERE r.feed_id=f.id AND r.dataset='prices' AND r.status<>'deferred') NULLS FIRST, f.id`, symbol)
 	if err != nil {
 		return nil, err
 	}

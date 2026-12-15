@@ -36,15 +36,41 @@ stack exec -T -e PGPASSWORD="$db_password" db \
 
 curl -fsS "$base/health/ready" | jq -e '.status == "ready"'
 test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/v1/prices")" = 401
+curl -fsS -H "$auth" "$base/api/v1/reports" | jq -e '. == []'
 curl -fsS -H "$auth" "$base/api/v1/prices" | jq -e '. == []'
 curl -fsS -H "$auth" "$base/api/v1/listings?isin=US0231351067" | jq -e '.[0].feeds[0].providerSymbol == "AMZN.US"'
 curl -fsS -H "$auth" "$base/api/v1/organizations?isin=US0231351067" | jq -e 'length == 1 and .[0].secCik == "0001018724"'
+curl -fsS -H "$auth" "$base/api/v1/currencies" | jq -e '[.[] | select(.fxEnabled) | .code] == ["CHF","GBP","USD"]'
+test "$(curl -sS -H "$auth" -o /dev/null -w '%{http_code}' -X DELETE "$base/api/v1/currencies/CHF")" = 403
+
+# Check writes through the real HTTP server and a second catalog initialization.
+if [ "${1:-release}" = release ]; then
+  admin="Authorization: Bearer ${MARKET_DATA_ADMIN_KEY:?}"
+  edit_catalog() {
+    curl -fsS -H "$admin" -H 'Content-Type: application/json' -X "$1" "$base/api/v1/$2" --data "$3"
+  }
+  edit_catalog POST currencies '{"code":"CAD","name":"Dollar","fxEnabled":true}' | jq -e '.code == "CAD"'
+  edit_catalog PUT currencies/CAD '{"name":"Canadian dollar","fxEnabled":false}'
+  issuer=$(edit_catalog POST organizations '{"name":"Test issuer"}' | jq -er '.id')
+  instrument=$(edit_catalog POST instruments "{\"isin\":\"CA0000000001\",\"name\":\"Test\",\"organizationId\":$issuer}" | jq -er '.id')
+  listing=$(edit_catalog POST listings "{\"instrumentId\":$instrument,\"symbol\":\"TST\",\"exchange\":\"XTSE\",\"currency\":\"CAD\",\"providerSymbol\":\"TST.TO\"}" | jq -er '.id')
+  edit_catalog DELETE currencies/CHF ''
+  stack exec -T market-data market-data sync --only catalog
+  curl -fsS -H "$auth" "$base/api/v1/listings/$listing" | jq -e '.isin=="CA0000000001" and .feeds[0].enabled'
+  curl -fsS -H "$auth" "$base/api/v1/currencies/CAD" | jq -e '.name=="Canadian dollar" and .fxEnabled==false'
+  test "$(curl -sS -H "$auth" -o /dev/null -w '%{http_code}' "$base/api/v1/currencies/CHF")" = 404
+  edit_catalog DELETE "listings/$listing" ''
+  edit_catalog DELETE "instruments/$instrument" ''
+  edit_catalog DELETE "organizations/$issuer" ''
+  edit_catalog DELETE currencies/CAD ''
+fi
 archive=$(mktemp)
 cookies=$(mktemp)
 trap 'rm -f "$archive" "$cookies"' EXIT
 curl -fsS -H "$auth" "$base/api/v1/exports/market-data.zip" -o "$archive"
-unzip -t "$archive" stockify-data/instruments.csv stockify-data/organizations.csv stockify-data/prices.csv stockify-data/fx_rates.csv
-unzip -p "$archive" stockify-data/instruments.csv | grep -qx 'isin,symbol,name,kind,currency,organization_name,sec_cik,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication'
+unzip -t "$archive" stockify-data/instruments.csv stockify-data/organizations.csv stockify-data/prices.csv stockify-data/reports.csv stockify-data/fx_rates.csv
+unzip -p "$archive" stockify-data/instruments.csv | grep -qx 'isin,symbol,name,kind,currency,organization_name,sec_cik,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication,eodhd_symbol,eodhd_currency'
+unzip -p "$archive" stockify-data/instruments.csv | grep -q '^US0231351067,.*,AMZN[.]US,USD$'
 unzip -p "$archive" stockify-data/organizations.csv | grep -q '^"Amazon.com, Inc.",0001018724,US,'
 
 # The disposable development stack has a smoke-test admin. Exercise Core's

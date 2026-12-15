@@ -1,0 +1,106 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"stockify/market-data/internal/market"
+)
+
+type catalogStub struct {
+	Store
+	instrument market.InstrumentInput
+	listing    market.ListingInput
+	issuer     market.Organization
+	currency   market.Currency
+}
+
+func (s *catalogStub) SaveInstrument(_ context.Context, id int64, i market.InstrumentInput) (int64, error) {
+	if id == 99 {
+		return 0, market.ErrNotFound
+	}
+	s.instrument = i
+	return 17, nil
+}
+func (s *catalogStub) SaveListing(_ context.Context, id int64, l market.ListingInput) (int64, error) {
+	s.listing = l
+	return 18, nil
+}
+func (s *catalogStub) SaveOrganization(_ context.Context, id int64, o market.Organization) (int64, error) {
+	s.issuer = o
+	return 19, nil
+}
+func (s *catalogStub) SaveCurrency(_ context.Context, create bool, c market.Currency) error {
+	s.currency = c
+	return nil
+}
+func (s *catalogStub) DeleteInstrument(context.Context, int64) error   { return market.ErrConflict }
+func (s *catalogStub) DeleteListing(context.Context, int64) error      { return market.ErrBusy }
+func (s *catalogStub) DeleteOrganization(context.Context, int64) error { return nil }
+func (s *catalogStub) DeleteCurrency(context.Context, string) error    { return nil }
+func (s *catalogStub) Currencies(context.Context, string) ([]market.Currency, error) {
+	return []market.Currency{s.currency}, nil
+}
+
+func TestCatalogWrites(t *testing.T) {
+	stub := new(catalogStub)
+	h := New(stub, "read", "admin")
+	const instrument = `{"isin":"US0378331005","name":"Apple","organizationId":19}`
+	const listing = `{"instrumentId":17,"symbol":"AAPL","exchange":"XNAS","currency":"USD","providerSymbol":"AAPL.US"}`
+	for _, tc := range []struct {
+		method, path, key, body string
+		status                  int
+		location                string
+	}{
+		{"POST", "instruments", "", instrument, 401, ""},
+		{"POST", "instruments", "read", instrument, 403, ""},
+		{"DELETE", "organizations/19", "read", "", 403, ""},
+		{"PUT", "currencies/GBP", "read", "{}", 403, ""},
+		{"POST", "instruments", "admin", instrument, 201, "instruments/17"},
+		{"POST", "listings", "admin", listing, 201, "listings/18"},
+		{"POST", "organizations", "admin", `{"name":"Apple","secCik":"320193"}`, 201, "organizations/19"},
+		{"POST", "currencies", "admin", `{"code":"GBP","fxEnabled":true}`, 201, "currencies/GBP"},
+		{"GET", "currencies/GBP", "admin", "", 200, ""},
+		{"GET", "currencies", "read", "", 200, ""},
+		{"GET", "currencies?isin=x", "read", "", 400, ""},
+		{"PUT", "instruments/17", "admin", instrument, 204, ""},
+		{"PUT", "instruments/99", "admin", instrument, 404, ""},
+		{"POST", "instruments", "admin", instrument + "{}", 400, ""},
+		{"POST", "instruments", "admin", `{"isin":"US0378331005","name":"Apple","expenseRatioPct":"0.5"}`, 400, ""},
+		{"POST", "instruments", "admin", `{"isin":"US0378331005","name":"Apple","typo":1}`, 400, ""},
+		{"PUT", "organizations/19", "admin", `{"name":"Apple","secCik":"0"}`, 400, ""},
+		{"POST", "listings", "admin", strings.Replace(listing, "AAPL.US", "../x", 1), 400, ""},
+		{"PUT", "listings/0", "admin", listing, 400, ""},
+		{"POST", "currencies", "admin", `{"code":"EUR","fxEnabled":true}`, 400, ""},
+		{"PUT", "currencies/GBP", "admin", "null", 400, ""},
+		{"PUT", "currencies/GBP", "admin", `{"code":"USD"}`, 409, ""},
+		{"DELETE", "instruments/17", "admin", "", 409, ""},
+		{"DELETE", "listings/18", "admin", "", 409, ""},
+		{"DELETE", "organizations/19", "admin", "", 204, ""},
+		{"DELETE", "currencies/GBP", "admin", "", 204, ""},
+	} {
+		r := httptest.NewRequest(tc.method, "/api/v1/"+tc.path, strings.NewReader(tc.body))
+		r.Header.Set("Authorization", "Bearer "+tc.key)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.status || tc.location != "" && w.Header().Get("Location") != "/api/v1/"+tc.location {
+			t.Errorf("%s %s: %d %v %s", tc.method, tc.path, w.Code, w.Header(), w.Body.String())
+		}
+	}
+	if stub.instrument.Kind != "STOCK" || stub.instrument.OrganizationID != 19 || !stub.listing.Enabled || stub.issuer.SECCIK != "0000320193" || !stub.currency.FXEnabled {
+		t.Fatal(stub)
+	}
+	for _, adminKey := range []string{"", "read"} {
+		r := httptest.NewRequest(http.MethodDelete, "/api/v1/organizations/19", nil)
+		r.Header.Set("Authorization", "Bearer read")
+		w := httptest.NewRecorder()
+		New(stub, "read", adminKey).ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Fatal(w.Code)
+		}
+	}
+}

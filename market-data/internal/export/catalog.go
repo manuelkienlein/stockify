@@ -26,13 +26,17 @@ func (r *references) collect(i market.Subscription) {
 
 func writeInstruments(ctx context.Context, w io.Writer, db Source, f market.Filter, refs *references) error {
 	out := csv.NewWriter(w)
-	if err := out.Write([]string{"isin", "symbol", "name", "kind", "currency", "organization_name", "sec_cik", "country_code", "sector_code", "description", "benchmark", "expense_ratio_pct", "distribution", "replication"}); err != nil {
+	if err := out.Write([]string{"isin", "symbol", "name", "kind", "currency", "organization_name", "sec_cik", "country_code", "sector_code", "description", "benchmark", "expense_ratio_pct", "distribution", "replication", "eodhd_symbol", "eodhd_currency"}); err != nil {
 		return err
 	}
 	err := db.Catalog(ctx, f, func(i market.Subscription) error {
 		refs.collect(i)
+		currency := ""
+		if i.ProviderSymbol != "" {
+			currency = i.Currency
+		}
 		return out.Write([]string{i.ISIN, i.Symbol, i.Name, i.Kind, i.Currency, i.Organization.Name, i.Organization.SECCIK,
-			i.CountryCode, i.SectorCode, i.Description, i.Benchmark, i.ExpenseRatioPct, i.Distribution, i.Replication})
+			i.CountryCode, i.SectorCode, i.Description, i.Benchmark, i.ExpenseRatioPct, i.Distribution, i.Replication, i.ProviderSymbol, currency})
 	})
 	if err != nil {
 		return err

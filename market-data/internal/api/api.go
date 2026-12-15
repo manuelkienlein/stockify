@@ -26,12 +26,21 @@ type Store interface {
 	PingContext(context.Context) error
 	Organizations(context.Context, string, int64) ([]market.Organization, error)
 	Instruments(context.Context, string, int64) ([]market.Instrument, error)
-	Listings(context.Context, string) ([]market.Listing, error)
+	Listings(context.Context, string, int64) ([]market.Listing, error)
+	Currencies(context.Context, string) ([]market.Currency, error)
+	SaveOrganization(context.Context, int64, market.Organization) (int64, error)
+	SaveInstrument(context.Context, int64, market.InstrumentInput) (int64, error)
+	SaveListing(context.Context, int64, market.ListingInput) (int64, error)
+	SaveCurrency(context.Context, bool, market.Currency) error
+	DeleteOrganization(context.Context, int64) error
+	DeleteInstrument(context.Context, int64) error
+	DeleteListing(context.Context, int64) error
+	DeleteCurrency(context.Context, string) error
 }
 
 type handler struct{ store Store }
 
-func New(store Store, key string) http.Handler {
+func New(store Store, key, adminKey string) http.Handler {
 	h := handler{store}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { jsonResponse(w, map[string]string{"status": "live"}) })
@@ -45,13 +54,23 @@ func New(store Store, key string) http.Handler {
 		jsonResponse(w, map[string]string{"status": "ready"})
 	})
 	api := http.NewServeMux()
-	api.HandleFunc("GET /api/v1/instruments", h.catalog)
-	api.HandleFunc("GET /api/v1/instruments/{id}", h.catalog)
-	api.HandleFunc("GET /api/v1/organizations", h.catalog)
-	api.HandleFunc("GET /api/v1/organizations/{id}", h.catalog)
-	api.HandleFunc("GET /api/v1/listings", h.catalog)
+	for _, resource := range []string{"instruments", "organizations", "listings"} {
+		base := "/api/v1/" + resource
+		api.HandleFunc("GET "+base, h.catalog)
+		api.HandleFunc("GET "+base+"/{id}", h.catalog)
+		api.HandleFunc("POST "+base, h.writeCatalog)
+		api.HandleFunc("PUT "+base+"/{id}", h.writeCatalog)
+		api.HandleFunc("DELETE "+base+"/{id}", h.writeCatalog)
+	}
+	api.HandleFunc("GET /api/v1/currencies", h.currencies)
+	api.HandleFunc("GET /api/v1/currencies/{code}", h.currencies)
+	api.HandleFunc("POST /api/v1/currencies", h.currencies)
+	api.HandleFunc("PUT /api/v1/currencies/{code}", h.currencies)
+	api.HandleFunc("DELETE /api/v1/currencies/{code}", h.currencies)
 	api.HandleFunc("GET /api/v1/listings/{id}/prices", h.marketData)
 	api.HandleFunc("GET /api/v1/listings/{id}/prices/latest", h.marketData)
+	api.HandleFunc("GET /api/v1/reports", h.marketData)
+	api.HandleFunc("GET /api/v1/exports/reports.csv", h.marketData)
 	api.HandleFunc("GET /api/v1/prices", h.marketData)
 	api.HandleFunc("GET /api/v1/fx-rates", h.marketData)
 	api.HandleFunc("GET /api/v1/exports/fx-rates.csv", h.marketData)
@@ -62,9 +81,15 @@ func New(store Store, key string) http.Handler {
 	api.HandleFunc("GET /api/v1/exports/prices.csv", h.marketData)
 	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if key == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+key)) != 1 {
+		auth := []byte(r.Header.Get("Authorization"))
+		admin := adminKey != "" && adminKey != key && subtle.ConstantTimeCompare(auth, []byte("Bearer "+adminKey)) == 1
+		if !admin && (key == "" || subtle.ConstantTimeCompare(auth, []byte("Bearer "+key)) != 1) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", 401)
+			return
+		}
+		if !admin && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "admin key required", http.StatusForbidden)
 			return
 		}
 		api.ServeHTTP(w, r)
@@ -108,24 +133,24 @@ func (h handler) catalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case r.URL.Path == "/api/v1/listings":
-		items, err := h.store.Listings(r.Context(), isin)
-		catalogResponse(w, r, items, 0, err)
+	case strings.HasPrefix(r.URL.Path, "/api/v1/listings"):
+		items, err := h.store.Listings(r.Context(), isin, id)
+		catalogResponse(w, r, items, id != 0, err)
 	case strings.HasPrefix(r.URL.Path, "/api/v1/organizations"):
 		items, err := h.store.Organizations(r.Context(), isin, id)
-		catalogResponse(w, r, items, id, err)
+		catalogResponse(w, r, items, id != 0, err)
 	default:
 		items, err := h.store.Instruments(r.Context(), isin, id)
-		catalogResponse(w, r, items, id, err)
+		catalogResponse(w, r, items, id != 0, err)
 	}
 }
 
-func catalogResponse[T any](w http.ResponseWriter, r *http.Request, items []T, id int64, err error) {
+func catalogResponse[T any](w http.ResponseWriter, r *http.Request, items []T, single bool, err error) {
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	if id != 0 {
+	if single {
 		if len(items) == 0 {
 			http.NotFound(w, r)
 			return
@@ -181,7 +206,7 @@ func filter(r *http.Request, file bool) (market.Filter, error) {
 		case "isin", "currency", "from", "to", "updatedSince":
 		case "limit", "offset":
 			if file || f.Latest {
-				return f, errors.New("pagination is only available for price lists")
+				return f, errors.New("pagination is only available for data lists")
 			}
 		default:
 			return f, errors.New("unknown query parameter")
@@ -199,6 +224,16 @@ func (h handler) marketData(w http.ResponseWriter, r *http.Request) {
 	}
 	if file {
 		h.download(w, r, f, path.Base(r.URL.Path))
+		return
+	}
+	if r.URL.Path == "/api/v1/reports" {
+		rows := []market.Report{}
+		err = h.store.Reports(r.Context(), f, func(row market.Report) error { rows = append(rows, row); return nil })
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		jsonResponse(w, rows)
 		return
 	}
 	if r.URL.Path == "/api/v1/fx-rates" {

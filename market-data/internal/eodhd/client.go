@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+
 	"stockify/market-data/internal/config"
 	"stockify/market-data/internal/market"
 )
 
 type Quota interface {
-	Reserve(context.Context, int, int) (time.Duration, error)
+	Reserve(context.Context, int, int, int) (time.Duration, error)
 	Block(context.Context, time.Time) error
 }
 
@@ -52,35 +53,43 @@ var errInvalid = errors.New("invalid EODHD price data")
 func (c *Client) Prices(ctx context.Context, symbol string, from, to time.Time) ([]market.Price, []byte, error) {
 	q := url.Values{"api_token": {c.token}, "fmt": {"json"}, "period": {"d"}, "order": {"a"}, "from": {from.Format(time.DateOnly)}, "to": {to.Format(time.DateOnly)}}
 	endpoint := "https://eodhd.com/api/eod/" + url.PathEscape(symbol) + "?" + q.Encode()
+	b, err := c.get(ctx, endpoint, 1, maxSize)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := parse(b, from, to)
+	return rows, b, err
+}
+
+func (c *Client) get(ctx context.Context, endpoint string, cost int, size int64) ([]byte, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		for {
-			delay, err := c.quota.Reserve(ctx, c.limits.Daily, c.limits.Minute)
+			delay, err := c.quota.Reserve(ctx, c.limits.Daily, c.limits.Minute, cost)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			if delay <= 0 {
 				break
 			}
 			if err = wait(ctx, delay); err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
-			return nil, nil, errors.New("invalid EODHD request")
+			return nil, errors.New("invalid EODHD request")
 		}
 		req.Header.Set("Accept", "application/json")
 		resp, err := c.http.Do(req)
 		if err == nil {
 			if resp.StatusCode == 200 {
-				b, readErr := io.ReadAll(io.LimitReader(resp.Body, maxSize+1))
+				b, readErr := io.ReadAll(io.LimitReader(resp.Body, size+1))
 				resp.Body.Close()
 				if readErr == nil {
-					if len(b) > maxSize {
-						return nil, nil, errInvalid
+					if int64(len(b)) > size {
+						return nil, errors.New("EODHD response too large")
 					}
-					rows, err := parse(b, from, to)
-					return rows, b, err
+					return b, nil
 				}
 			} else {
 				resp.Body.Close()
@@ -91,22 +100,22 @@ func (c *Client) Prices(ctx context.Context, symbol string, from, to time.Time) 
 						until = time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1)
 					}
 					if err := c.quota.Block(ctx, until); err != nil {
-						return nil, nil, err
+						return nil, err
 					}
-					return nil, nil, market.ErrBlocked
+					return nil, market.ErrBlocked
 				}
 				if code < 500 && code != 408 {
-					return nil, nil, fmt.Errorf("EODHD HTTP %d", code)
+					return nil, fmt.Errorf("EODHD HTTP %d", code)
 				}
 			}
 		}
 		if attempt < 2 {
 			if err := wait(ctx, time.Second<<attempt); err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 		}
 	}
-	return nil, nil, errors.New("EODHD unavailable after three attempts")
+	return nil, errors.New("EODHD unavailable after three attempts")
 }
 
 func retryAt(value string, now time.Time) time.Time {

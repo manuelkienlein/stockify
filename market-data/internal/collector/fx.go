@@ -25,7 +25,7 @@ type FX struct {
 
 // Request the earliest missing window once for all currencies. Adding a new
 // currency does not cause a separate request per existing series.
-func (c FX) bounds(last map[string]time.Time, req Request) (time.Time, time.Time) {
+func (c FX) bounds(codes []string, last map[string]time.Time, req Request) (time.Time, time.Time) {
 	to := req.To
 	if to.IsZero() {
 		to = time.Now().UTC().Truncate(24 * time.Hour)
@@ -34,7 +34,7 @@ func (c FX) bounds(last map[string]time.Time, req Request) (time.Time, time.Time
 		return req.From, to
 	}
 	var from time.Time
-	for _, code := range c.Schedule.Currencies {
+	for _, code := range codes {
 		start := to.AddDate(0, 0, 1-c.Schedule.InitialDays)
 		if t, ok := last[code]; ok {
 			start = t.UTC().AddDate(0, 0, -c.Schedule.Overlap)
@@ -47,8 +47,18 @@ func (c FX) bounds(last map[string]time.Time, req Request) (time.Time, time.Time
 }
 
 func (c FX) Sync(ctx context.Context, req Request) (cause error) {
-	if len(c.Schedule.Currencies) == 0 {
-		return errors.New("no currencies configured for ECB")
+	currencies, err := c.Store.Currencies(ctx, "")
+	if err != nil {
+		return err
+	}
+	var codes []string
+	for _, currency := range currencies {
+		if currency.FXEnabled {
+			codes = append(codes, currency.Code)
+		}
+	}
+	if len(codes) == 0 {
+		return nil
 	}
 	id, err := c.Store.StartFX(ctx)
 	if err != nil {
@@ -65,13 +75,13 @@ func (c FX) Sync(ctx context.Context, req Request) (cause error) {
 	if err != nil {
 		return err
 	}
-	from, to := c.bounds(last, req)
+	from, to := c.bounds(codes, last, req)
 	for !from.After(to) {
 		end := from.AddDate(0, 0, 365)
 		if end.After(to) {
 			end = to
 		}
-		rates, raw, err := c.Provider.Rates(ctx, c.Schedule.Currencies, from, end)
+		rates, raw, err := c.Provider.Rates(ctx, codes, from, end)
 		if err != nil {
 			return err
 		}

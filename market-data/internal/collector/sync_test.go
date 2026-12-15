@@ -29,16 +29,16 @@ func TestHistoryAndCatchUp(t *testing.T) {
 }
 
 func TestFXHistoryForNewCurrency(t *testing.T) {
-	c := FX{Schedule: config.FXSchedule{InitialDays: 365, Overlap: 14, Currencies: []string{"USD", "GBP"}}}
+	c := FX{Schedule: config.FXSchedule{InitialDays: 365, Overlap: 14}}
 	day, _ := market.Date("2026-12-31")
 	last, _ := market.Date("2026-12-30")
 	dates := map[string]time.Time{"USD": last}
-	start, _ := c.bounds(dates, Request{To: day})
+	start, _ := c.bounds([]string{"USD", "GBP"}, dates, Request{To: day})
 	if start.Format(time.DateOnly) != "2026-01-01" {
 		t.Fatal(start)
 	}
 	dates["GBP"] = last
-	start, _ = c.bounds(dates, Request{To: day})
+	start, _ = c.bounds([]string{"USD", "GBP"}, dates, Request{To: day})
 	if start.Format(time.DateOnly) != "2026-12-16" {
 		t.Fatal(start)
 	}

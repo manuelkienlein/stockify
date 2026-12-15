@@ -5,4 +5,5 @@
 !internal/
 
 !config.yaml
-!instruments.csv
+!init/instruments.csv
+!init/currencies.csv

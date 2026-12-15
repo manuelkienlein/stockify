@@ -1,8 +1,8 @@
 #!/bin/sh
 # Exercise a fresh, isolated installation without source trees or development ports.
 set -eu
-unset COMPOSE_FILE COMPOSE_PROFILES MARKET_DATA_CONFIG_FILE MARKET_DATA_INSTRUMENTS_FILE
-unset MARKET_DATA_DB_PASSWORD MARKET_DATA_API_KEY
+unset COMPOSE_FILE COMPOSE_PROFILES MARKET_DATA_CONFIG_FILE MARKET_DATA_INIT_DIR
+unset MARKET_DATA_DB_PASSWORD MARKET_DATA_API_KEY MARKET_DATA_ADMIN_KEY
 root=$PWD
 tmp=$(mktemp -d)
 cp compose.yaml "$tmp/"
@@ -16,7 +16,8 @@ cleanup() {
   if [ "$?" -ne 0 ]; then stack --profile market-data logs; fi
   stack --profile market-data down -v
   if [ -d market-data ]; then
-    rm -f market-data/config.yaml market-data/instruments.csv
+    rm -f market-data/config.yaml market-data/init/instruments.csv market-data/init/currencies.csv
+    rmdir market-data/init
     rmdir market-data
   fi
   rm compose.yaml
@@ -36,12 +37,13 @@ curl -fsS "$base/backend/api/v1/registrations" -H 'X-Stockify-Request: 1' \
   -H 'Content-Type: application/json' \
   -d '{"email":"owner@example.test","password":"temporary-test-only"}' | jq -e '.role == "ADMIN"'
 
-# Enable the optional profile with just the two editable files beside Compose.
-mkdir market-data
+# Enable the optional profile with the configuration and seed files beside Compose.
+mkdir -p market-data/init
 cp "$root/market-data/internal/config/testdata/config.yaml" market-data/config.yaml
-cp "$root/market-data/instruments.csv" market-data/instruments.csv
+cp "$root/market-data/init/instruments.csv" "$root/market-data/init/currencies.csv" market-data/init/
 export MARKET_DATA_DB_PASSWORD=$(openssl rand -hex 24)
 export MARKET_DATA_API_KEY=$(openssl rand -hex 32)
+export MARKET_DATA_ADMIN_KEY=$(openssl rand -hex 32)
 export MARKET_DATA_PORT=18081
 stack --profile market-data config --format json | jq -e '
   all(.services[]; has("build") | not) and

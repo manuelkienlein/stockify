@@ -10,24 +10,28 @@ import (
 // An issuer may have multiple share classes. Its headquarters and description
 // are independent of the instrument's domicile and product description.
 type Organization struct {
-	ID           int64  `json:"id,omitempty" yaml:"-"`
+	ID           int64  `json:"id,omitempty"`
 	Name         string `json:"name"`
-	SECCIK       string `json:"secCik,omitempty" yaml:"sec_cik"`
-	CountryCode  string `json:"countryCode,omitempty" yaml:"country_code"`
-	IndustryName string `json:"industryName,omitempty" yaml:"industry_name"`
+	SECCIK       string `json:"secCik,omitempty"`
+	CountryCode  string `json:"countryCode,omitempty"`
+	IndustryName string `json:"industryName,omitempty"`
 	Description  string `json:"description,omitempty"`
 	Website      string `json:"website,omitempty"`
 }
 
 type Metadata struct {
-	Organization    Organization `json:"organization,omitzero" yaml:"organization"`
-	CountryCode     string       `json:"countryCode,omitempty" yaml:"country_code"`
-	SectorCode      string       `json:"sectorCode,omitempty" yaml:"sector_code"`
-	Description     string       `json:"description,omitempty"`
-	Benchmark       string       `json:"benchmark,omitempty"`
-	ExpenseRatioPct string       `json:"expenseRatioPct,omitempty" yaml:"expense_ratio_pct"`
-	Distribution    string       `json:"distribution,omitempty"`
-	Replication     string       `json:"replication,omitempty"`
+	InstrumentFields
+	Organization Organization `json:"organization,omitzero"`
+}
+
+type InstrumentFields struct {
+	CountryCode     string `json:"countryCode,omitempty"`
+	SectorCode      string `json:"sectorCode,omitempty"`
+	Description     string `json:"description,omitempty"`
+	Benchmark       string `json:"benchmark,omitempty"`
+	ExpenseRatioPct string `json:"expenseRatioPct,omitempty"`
+	Distribution    string `json:"distribution,omitempty"`
+	Replication     string `json:"replication,omitempty"`
 }
 
 type Instrument struct {
@@ -56,7 +60,7 @@ type Listing struct {
 
 // Subscription identifies an instrument, its listing and the external feed.
 type Subscription struct {
-	Metadata       `yaml:",inline"`
+	Metadata
 	ISIN           string `json:"isin"`
 	Name           string `json:"name"`
 	Kind           string `json:"kind"`
@@ -64,7 +68,7 @@ type Subscription struct {
 	Exchange       string `json:"mic"`
 	Currency       string `json:"currency"`
 	Provider       string `json:"provider"`
-	ProviderSymbol string `yaml:"provider_symbol" json:"provider_symbol"`
+	ProviderSymbol string `json:"provider_symbol"`
 }
 
 type Feed struct {
@@ -155,4 +159,5 @@ type Rate struct {
 
 var currencyCode = regexp.MustCompile("^[A-Z]{3}$")
 
-func ValidForeignCurrency(code string) bool { return code != "EUR" && currencyCode.MatchString(code) }
+func ValidCurrency(code string) bool        { return currencyCode.MatchString(code) }
+func ValidForeignCurrency(code string) bool { return code != "EUR" && ValidCurrency(code) }

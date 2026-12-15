@@ -79,9 +79,9 @@ func (s *Store) Instruments(ctx context.Context, isin string, id int64) ([]marke
 
 func (s *Store) Listings(ctx context.Context, isin string, id int64) ([]market.Listing, error) {
 	rows, err := s.QueryContext(ctx, `
- SELECT l.id,i.id,i.isin,l.symbol,l.exchange_mic,l.currency,coalesce(f.provider,''),coalesce(f.provider_symbol,''),coalesce(f.enabled,false)
+ SELECT l.id,i.id,i.isin,l.symbol,l.exchange_mic,l.currency,coalesce(f.provider,''),CASE WHEN f.provider='MANUAL' THEN '' ELSE coalesce(f.provider_symbol,'') END,coalesce(f.enabled,false)
  FROM listing l JOIN instrument i ON i.id=l.instrument_id LEFT JOIN price_feed f ON f.listing_id=l.id
- WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR l.id=$2) ORDER BY l.id,f.enabled DESC,f.id DESC`, isin, id)
+ WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR l.id=$2) ORDER BY l.id,f.enabled DESC,(f.provider='EODHD') DESC,f.id DESC`, isin, id)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +135,7 @@ func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.
          AND ($6::timestamptz IS NULL OR greatest(master.catalog_updated_at,issuer.catalog_updated_at,c.catalog_updated_at)>=$6))
       OR EXISTS (SELECT FROM daily_price p WHERE p.feed_id=f.id AND `+priceWindow+`)
       OR EXISTS (SELECT FROM financial_report r WHERE r.instrument_id=i.id AND `+reportWindow+`))
- ORDER BY i.isin,f.enabled DESC NULLS LAST,l.id,f.id`, f.ISIN, f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince)
+ ORDER BY i.isin,f.enabled DESC NULLS LAST,(f.provider='EODHD') DESC,l.id,f.id`, f.ISIN, f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince)
 	if err != nil {
 		return err
 	}
@@ -155,7 +155,7 @@ func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.
 // Quotes reads one consistent result set without buffering a full export in RAM.
 func (s reader) Quotes(ctx context.Context, f market.Filter, visit func(market.Quote) error) error {
 	query := `
- SELECT l.id,i.isin,l.symbol,l.exchange_mic,l.currency,f.provider||'.'||f.provider_symbol,
+ SELECT l.id,i.isin,l.symbol,l.exchange_mic,l.currency,CASE WHEN f.provider='MANUAL' THEN 'MANUAL' ELSE f.provider||'.'||f.provider_symbol END,
  to_char(p.trading_date,'YYYY-MM-DD'),coalesce(p.open::text,''),coalesce(p.high::text,''),coalesce(p.low::text,''),
  p.close::text,coalesce(p.adjusted_close::text,''),coalesce(p.volume::text,''),p.updated_at
  FROM daily_price p JOIN price_feed f ON p.feed_id=f.id

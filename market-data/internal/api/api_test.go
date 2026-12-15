@@ -50,7 +50,7 @@ func (sample) Quotes(ctx context.Context, f market.Filter, visit func(market.Quo
 }
 
 func TestReadAPI(t *testing.T) {
-	h := New(sample{}, "test", "")
+	h := New(sample{}, "test", "", Options{})
 	for _, tc := range []struct {
 		path, key string
 		status    int
@@ -101,7 +101,7 @@ func TestStockifyZIP(t *testing.T) {
 	r := httptest.NewRequest("GET", "/api/v1/exports/prices.zip?isin=US0378331005", nil)
 	r.Header.Set("Authorization", "Bearer test")
 	w := httptest.NewRecorder()
-	New(sample{}, "test", "").ServeHTTP(w, r)
+	New(sample{}, "test", "", Options{}).ServeHTTP(w, r)
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/zip" {
 		t.Fatal(w.Code)
 	}
@@ -152,7 +152,7 @@ func TestFXOnlyCurrencyInZIP(t *testing.T) {
 	req := httptest.NewRequest("GET", "/api/v1/exports/market-data.zip?isin=US0231351067", nil)
 	req.Header.Set("Authorization", "Bearer test")
 	w := httptest.NewRecorder()
-	New(fxOnly{}, "test", "").ServeHTTP(w, req)
+	New(fxOnly{}, "test", "", Options{}).ServeHTTP(w, req)
 	z, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestFXOnlyCurrencyInZIP(t *testing.T) {
 }
 
 func TestFXEndpoints(t *testing.T) {
-	h := New(sample{}, "test", "")
+	h := New(sample{}, "test", "", Options{})
 	get := func(path string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", "/api/v1/"+path, nil)
 		r.Header.Set("Authorization", "Bearer test")
@@ -244,7 +244,7 @@ func TestFXEndpoints(t *testing.T) {
 // Exercise net/http's real download path, including transfers beyond its
 // initial 512-byte buffer, not only ResponseRecorder.
 func TestCompleteDownload(t *testing.T) {
-	server := httptest.NewServer(New(sample{}, "test", ""))
+	server := httptest.NewServer(New(sample{}, "test", "", Options{}))
 	defer server.Close()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/exports/market-data.zip", nil)
 	if err != nil {

@@ -174,17 +174,8 @@ func parse(b []byte, from, to time.Time) ([]market.Price, error) {
 				return nil, err
 			}
 		}
-		if p.Open != "" || p.High != "" || p.Low != "" {
-			if p.Open == "" || p.High == "" || p.Low == "" {
-				return nil, errInvalid
-			}
-			low, high := decimal.RequireFromString(p.Low), decimal.RequireFromString(p.High)
-			for _, price := range []string{p.Open, p.Close} {
-				d := decimal.RequireFromString(price)
-				if low.GreaterThan(d) || high.LessThan(d) {
-					return nil, errInvalid
-				}
-			}
+		if !p.ValidRange() {
+			return nil, errInvalid
 		}
 		prices = append(prices, p)
 	}

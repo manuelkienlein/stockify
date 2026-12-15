@@ -106,6 +106,10 @@ var (
 	mic            = regexp.MustCompile("^[A-Z0-9]{4}$")
 )
 
+func ValidListingFilter(ticker, exchange string) bool {
+	return (ticker == "" || symbol.MatchString(ticker)) && (exchange == "" || mic.MatchString(exchange))
+}
+
 func (l ListingInput) Validate() error {
 	if !mic.MatchString(l.Exchange) || !ValidCurrency(l.Currency) || !symbol.MatchString(l.Symbol) || (l.ProviderSymbol != "" && !providerSymbol.MatchString(l.ProviderSymbol)) {
 		return errors.New("invalid symbol, MIC, currency or EODHD providerSymbol")

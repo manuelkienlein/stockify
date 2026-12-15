@@ -30,7 +30,7 @@ Für das [optionale Profil](installation.md#market-data-aktivieren) gilt die `.e
 | `COMPOSE_PROFILES` | leer | Mit `market-data` startet der Dienst bei `docker compose up` mit. |
 | `MARKET_DATA_DB_PASSWORD` | nur beim Self-Hosting erforderlich | Passwort der Rolle `marketdata`. Muss sich von `STOCKIFY_DB_PASSWORD` unterscheiden. Die Entwicklungsdatei verwendet immer den Zugang von Core. |
 | `MARKET_DATA_API_KEY` | bei Aktivierung erforderlich | Bearer-Token für die Lese-API und den ZIP-Download |
-| `MARKET_DATA_ADMIN_KEY` | leer | Optionaler separater Bearer-Token für [CRUD-Zugriffe](../market-data/README.md#stammdaten-per-api-verwalten). Ohne diesen Wert bleibt die API schreibgeschützt. |
+| `MARKET_DATA_ADMIN_KEY` | leer | Separater Bearer-Token für [Katalogänderungen](../market-data/README.md#stammdaten-per-api-verwalten), [CSV-Importe](../market-data/README.md#csv-import-in-market-data) und den [Start von Abrufen](../market-data/README.md#synchronisierungen-starten-und-prüfen). Ohne diesen Wert bleibt die API schreibgeschützt. |
 | `MARKET_DATA_PORT` | `8081` | Hostport auf 127.0.0.1 |
 | `MARKET_DATA_EODHD_API_TOKEN` | `demo` | Für weitere Symbole eigenen Anbieterschlüssel verwenden. |
 | `MARKET_DATA_SEC_CONTACT` | leer | Kontakt-E-Mail für SEC EDGAR. [Unternehmensprofile und Berichte](../market-data/README.md#unternehmensprofile-und-berichte) werden nur nach Aktivierung oder manuellem Aufruf abgerufen. |

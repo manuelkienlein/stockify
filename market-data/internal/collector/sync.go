@@ -29,7 +29,7 @@ type Request struct {
 	From, To     time.Time
 }
 
-// Sync is called with the database's writer lock held. Process older attempts
+// Sync holds the price scope. Process older attempts
 // first so a daily quota smaller than the watchlist rotates fairly.
 func (c Collector) Sync(ctx context.Context, req Request) error {
 	feeds, err := c.Store.Feeds(ctx, req.Symbol)

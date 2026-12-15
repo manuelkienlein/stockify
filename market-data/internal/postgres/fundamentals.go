@@ -56,7 +56,7 @@ func (s *Store) Targets(ctx context.Context, provider, symbol, isin string) ([]T
 
 func (s *Store) StartFundamentals(ctx context.Context, instrumentID int64, provider string) (int64, error) {
 	var id int64
-	err := s.QueryRowContext(ctx, "INSERT INTO sync_run(instrument_id,dataset,status) VALUES($1,$2,'running') RETURNING id", instrumentID, provider).Scan(&id)
+	err := s.QueryRowContext(ctx, "INSERT INTO sync_run(instrument_id,dataset,status,job_id) VALUES($1,$2,'running',nullif($3::bigint,0)) RETURNING id", instrumentID, provider, s.jobID).Scan(&id)
 	return id, err
 }
 
@@ -114,7 +114,15 @@ func (s *Store) SaveFundamentals(ctx context.Context, item market.Subscription, 
 	if len(d.Reports) == 0 {
 		return 0, tx.Commit()
 	}
-	data, err := json.Marshal(d.Reports)
+	n, err := saveReports(ctx, tx, id, d.Reports)
+	if err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
+}
+
+func saveReports(ctx context.Context, tx *sql.Tx, id int64, reports []market.Report) (int, error) {
+	data, err := json.Marshal(reports)
 	if err != nil {
 		return 0, err
 	}
@@ -148,7 +156,7 @@ func (s *Store) SaveFundamentals(ctx context.Context, item market.Subscription, 
 	if err != nil {
 		return 0, err
 	}
-	return int(count), tx.Commit()
+	return int(count), nil
 }
 
 const reportWindow = `

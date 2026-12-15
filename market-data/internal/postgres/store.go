@@ -24,6 +24,7 @@ var migrations embed.FS
 type Store struct {
 	*sql.DB
 	reader
+	jobID int64
 }
 
 type reader struct {
@@ -83,16 +84,21 @@ func (s *Store) Migrate(ctx context.Context) error {
 
 const writerLock int64 = 7462291601
 
-// Hold one session lock across a whole operation, including command-line runs.
-// Never return a session with a live advisory lock to the pool.
+// Exclusive protects schema changes and the one-time seed only.
 func (s *Store) Exclusive(ctx context.Context, fn func() error) error {
+	return s.lock(ctx, writerLock, fn)
+}
+
+// Use a dedicated session per dataset across CLI, API and scheduled runs.
+// Never return a session with a live advisory lock to the pool.
+func (s *Store) lock(ctx context.Context, key int64, fn func() error) error {
 	conn, err := s.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 	var acquired bool
-	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1)", writerLock).Scan(&acquired); err != nil {
+	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1)", key).Scan(&acquired); err != nil {
 		return err
 	}
 	if !acquired {
@@ -101,7 +107,7 @@ func (s *Store) Exclusive(ctx context.Context, fn func() error) error {
 	defer func() {
 		release, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := conn.ExecContext(release, "SELECT pg_advisory_unlock($1)", writerLock); err != nil {
+		if _, err := conn.ExecContext(release, "SELECT pg_advisory_unlock($1)", key); err != nil {
 			conn.Raw(func(any) error { return driver.ErrBadConn })
 		}
 	}()
@@ -131,7 +137,7 @@ func (s *Store) Feeds(ctx context.Context, symbol string) ([]market.Feed, error)
 
 func (s *Store) Start(ctx context.Context, id int64) (int64, error) {
 	var run int64
-	err := s.QueryRowContext(ctx, "INSERT INTO sync_run(feed_id,status) VALUES($1,'running') RETURNING id", id).Scan(&run)
+	err := s.QueryRowContext(ctx, "INSERT INTO sync_run(feed_id,status,job_id) VALUES($1,'running',nullif($2::bigint,0)) RETURNING id", id, s.jobID).Scan(&run)
 	return run, err
 }
 
@@ -140,7 +146,7 @@ func (s *Store) Finish(ctx context.Context, run int64, count int, cause error) e
 	var msg *string
 	if cause != nil {
 		status = "failed"
-		if errors.Is(cause, market.ErrDailyLimit) || errors.Is(cause, market.ErrBlocked) {
+		if limited(cause) {
 			status = "deferred"
 		}
 		desc := cause.Error()
@@ -154,6 +160,14 @@ func (s *Store) Save(ctx context.Context, feedID int64, prices []market.Price) (
 	if len(prices) == 0 {
 		return 0, nil
 	}
+	return savePrices(ctx, s.DB, feedID, prices)
+}
+
+type executor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func savePrices(ctx context.Context, s executor, feedID int64, prices []market.Price) (int, error) {
 	// jsonb_to_recordset performs one atomic bulk upsert, including corrections.
 	data, err := json.Marshal(prices)
 	if err != nil {
@@ -177,13 +191,6 @@ func (s *Store) Save(ctx context.Context, feedID int64, prices []market.Price) (
 
 func (s *Store) StartFX(ctx context.Context) (int64, error) {
 	var run int64
-	err := s.QueryRowContext(ctx, "INSERT INTO sync_run(dataset,status) VALUES('fx','running') RETURNING id").Scan(&run)
+	err := s.QueryRowContext(ctx, "INSERT INTO sync_run(dataset,status,job_id) VALUES('fx','running',nullif($1::bigint,0)) RETURNING id", s.jobID).Scan(&run)
 	return run, err
-}
-
-// Called with the writer lock held. All remaining running jobs belong to a
-// previous process that exited before recording the result.
-func (s *Store) Recover(ctx context.Context) error {
-	_, err := s.ExecContext(ctx, "UPDATE sync_run SET status='failed',finished_at=now(),error_message='interrupted' WHERE status='running'")
-	return err
 }

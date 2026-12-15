@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"stockify/market-data/internal/collector"
@@ -18,6 +19,8 @@ type options struct {
 	filter                 market.Filter
 	symbol, only, provider string
 	filename, output       string
+	dataset, input         string
+	preview                bool
 }
 
 type jobs struct {
@@ -35,6 +38,10 @@ func parseArgs(args []string) (options, error) {
 	var format, dataset, updatedSince string
 	switch o.command {
 	case "serve", "archive", "validate-config":
+	case "import":
+		flags.StringVar(&o.input, "input", "", "CSV file, or - for stdin")
+		flags.StringVar(&o.dataset, "dataset", "", "instruments, currencies, organizations, prices, reports or fx_rates (defaults to file name)")
+		flags.BoolVar(&o.preview, "preview", false, "validate in a rolled-back transaction")
 	case "sync", "export":
 		flags.StringVar(&o.filter.From, "from", "", "first date (YYYY-MM-DD)")
 		flags.StringVar(&o.filter.To, "to", "", "last date (YYYY-MM-DD)")
@@ -51,7 +58,7 @@ func parseArgs(args []string) (options, error) {
 			flags.StringVar(&o.output, "output", "", "output filename")
 		}
 	default:
-		fmt.Fprintln(os.Stderr, "Usage: market-data [serve|sync|export|archive|validate-config] [flags]")
+		fmt.Fprintln(os.Stderr, "Usage: market-data [serve|sync|import|export|archive|validate-config] [flags]")
 		if o.command == "--help" || o.command == "-h" {
 			return o, flag.ErrHelp
 		}
@@ -62,6 +69,14 @@ func parseArgs(args []string) (options, error) {
 	}
 	if flags.NArg() > 0 {
 		return o, errors.New("unexpected arguments")
+	}
+	if o.command == "import" {
+		if o.input == "" || (o.input == "-" && o.dataset == "") {
+			return o, errors.New("import requires --input and, for stdin, --dataset")
+		}
+		if o.dataset == "" {
+			o.dataset = strings.TrimSuffix(filepath.Base(o.input), ".csv")
+		}
 	}
 	if updatedSince != "" {
 		t, err := time.Parse(time.RFC3339, updatedSince)

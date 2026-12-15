@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"stockify/market-data/internal/market"
@@ -171,7 +172,11 @@ func writePrices(ctx context.Context, expanded *budget, archive *zip.Writer, db 
 		row := fields(q)
 		if refs != nil {
 			refs.currencies[q.Currency] = true
-			row = append(row, revision(q.Updated))
+			stamp := ""
+			if strings.HasPrefix(q.Source, "EODHD.") {
+				stamp = revision(q.Updated)
+			}
+			row = append(row, stamp)
 		}
 		return csvOut.Write(row)
 	})

@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
   title: Market Data
-  version: 1.5.0
-  description: Local instrument and issuer profiles, annual and quarterly financial statements, end-of-day prices and ECB reference rates. All amounts and volumes are exact decimal strings. Catalog writes require a distinct MARKET_DATA_ADMIN_KEY.
+  version: 1.6.0
+  description: Local instrument and issuer profiles, annual and quarterly financial statements, end-of-day prices and ECB reference rates. All amounts and volumes are exact decimal strings. Catalog writes, CSV imports and sync requests require a distinct MARKET_DATA_ADMIN_KEY.
 servers:
   - url: http://127.0.0.1:8081
     description: Local Market Data service
@@ -565,6 +565,141 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {description: Export exceeds file size limit}
+  /api/v1/imports/{dataset}:
+    post:
+      operationId: importCSV
+      description: Import one UTF-8 CSV atomically. Observations must have source MANUAL or omit it. Preview rolls back the transaction. Maximum 16 MiB and 50000 records.
+      security: [{admin: []}]
+      parameters:
+        - name: dataset
+          in: path
+          required: true
+          schema: {type: string, enum: [currencies, organizations, instruments, prices, reports, fx_rates]}
+        - name: preview
+          in: query
+          schema: {type: boolean, default: false}
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema: {type: string, format: binary}
+      responses:
+        '200':
+          description: Input row count and number of changes, including catalog dependencies for instruments.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dataset, rows, changes, preview]
+                properties:
+                  dataset: {type: string}
+                  rows: {type: integer}
+                  changes: {type: integer}
+                  preview: {type: boolean}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {description: File exceeds 16 MiB}
+        '415': {description: Expected text/csv}
+  /api/v1/sync-jobs:
+    post:
+      operationId: enqueueSync
+      description: Queue one provider operation for a background worker. This can consume provider credits even if the schedule is disabled.
+      security: [{admin: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SyncRequest'}
+            example: {dataset: fundamentals, provider: sec, isin: US0231351067}
+      responses:
+        '202':
+          description: Persisted job
+          headers:
+            Location:
+              description: Job status URL
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '415': {description: Expected application/json}
+    get:
+      operationId: listSyncJobs
+      parameters:
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/JobStatus'}
+        - $ref: '#/components/parameters/JobLimit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Most recent jobs first, including CLI and scheduled requests
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Job'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/sync-jobs/{id}:
+    get:
+      operationId: getSyncJob
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: Job with counts from individual runs
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {description: Job not found}
+  /api/v1/sync-jobs/{id}/runs:
+    get:
+      operationId: listSyncRuns
+      parameters:
+        - $ref: '#/components/parameters/ID'
+        - $ref: '#/components/parameters/JobLimit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Per-feed, per-instrument or FX batch runs, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SyncRun'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {description: Job not found}
+  /api/v1/status:
+    get:
+      operationId: getStatus
+      responses:
+        '200':
+          description: Catalog, data freshness, EODHD usage and job statistics
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Status'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/metrics:
+    get:
+      operationId: getMetrics
+      responses:
+        '200':
+          description: Prometheus text format 0.0.4 with catalog, quota and job metrics
+          content:
+            text/plain:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
 components:
   securitySchemes:
     bearer: {type: http, scheme: bearer, description: MARKET_DATA_API_KEY for read access}
@@ -609,6 +744,10 @@ components:
       in: query
       description: Earliest local update time, inclusive. Without from/to, catalog exports also include changed instruments, listings and issuer profiles.
       schema: {type: string, format: date-time}
+    JobLimit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
     Limit:
       name: limit
       in: query
@@ -626,7 +765,7 @@ components:
             type: array
             items: {$ref: '#/components/schemas/Quote'}
     Rates:
-      description: ECB rates ordered by quote currency and date
+      description: Rates ordered by quote currency, date and source
       content:
         application/json:
           schema:
@@ -663,6 +802,82 @@ components:
               code: {type: string, pattern: '^[A-Z]{3}$'}
     Unauthorized: {description: Missing or invalid API key}
   schemas:
+    SyncRequest:
+      type: object
+      additionalProperties: false
+      required: [dataset]
+      description: Prices use EODHD, FX uses ECB, fundamentals default to SEC. Dates apply to prices and FX. Provide from when using to. For fundamentals select either symbol or isin.
+      properties:
+        dataset: {type: string, enum: [prices, fx, fundamentals]}
+        provider: {type: string, enum: [ecb, eodhd, sec]}
+        symbol: {type: string, example: AMZN.US}
+        isin: {type: string, pattern: '^[A-Z]{2}[A-Z0-9]{9}[0-9]$'}
+        from: {type: string, format: date}
+        to: {type: string, format: date}
+    JobStatus:
+      type: string
+      enum: [queued, running, ok, failed, deferred]
+    Job:
+      type: object
+      required: [id, request, origin, status, createdAt, runs, failedRuns, rowsWritten]
+      properties:
+        id: {type: integer, format: int64}
+        request: {$ref: '#/components/schemas/SyncRequest'}
+        origin: {type: string, enum: [api, cli, cron]}
+        status: {$ref: '#/components/schemas/JobStatus'}
+        createdAt: {type: string, format: date-time}
+        startedAt: {type: string, format: date-time}
+        finishedAt: {type: string, format: date-time}
+        error: {type: string, enum: [provider_limit, interrupted, timeout, unavailable_source, sync_failed]}
+        runs: {type: integer}
+        failedRuns: {type: integer}
+        rowsWritten: {type: integer, format: int64}
+    SyncRun:
+      type: object
+      required: [id, status, startedAt, rowsWritten]
+      properties:
+        id: {type: integer, format: int64}
+        isin: {type: string}
+        symbol: {type: string}
+        status: {type: string, enum: [running, ok, failed, deferred]}
+        startedAt: {type: string, format: date-time}
+        finishedAt: {type: string, format: date-time}
+        rowsWritten: {type: integer}
+    Status:
+      type: object
+      required: [asOf, instruments, listings, activePriceFeeds, fxCurrencies, eodhd, sync]
+      properties:
+        asOf: {type: string, format: date-time}
+        instruments: {type: integer, format: int64}
+        listings: {type: integer, format: int64}
+        activePriceFeeds: {type: integer, format: int64}
+        fxCurrencies: {type: integer, format: int64}
+        latestPriceDate: {type: string, format: date}
+        latestRateDate: {type: string, format: date}
+        latestReportEnd: {type: string, format: date}
+        eodhd:
+          type: object
+          required: [unitsUsedToday, dailyLimit, requestsPerMinute, requestsLastMinute]
+          properties:
+            unitsUsedToday: {type: integer}
+            dailyLimit: {type: integer}
+            requestsPerMinute: {type: integer}
+            requestsLastMinute: {type: integer}
+            blockedUntil: {type: string, format: date-time}
+        sync:
+          type: array
+          items:
+            type: object
+            required: [scope, queued, running, succeeded, failed, deferred]
+            properties:
+              scope: {type: string, enum: [prices, fx, sec, eodhd]}
+              queued: {type: integer, format: int64}
+              running: {type: integer, format: int64}
+              succeeded: {type: integer, format: int64}
+              failed: {type: integer, format: int64}
+              deferred: {type: integer, format: int64}
+              lastSuccess: {type: string, format: date-time}
+              lastFailure: {type: string, format: date-time}
     InstrumentInput:
       type: object
       additionalProperties: false
@@ -819,7 +1034,8 @@ components:
         date: {type: string, format: date}
         rate:
           type: string
-          description: Units of quote currency per 1 EUR, as published by the ECB
+          description: Units of quote currency per 1 EUR
           example: '1.25'
-        source: {type: string, enum: [ECB]}
+        eurPerUnit: {type: string, description: Original unrounded EUR amount for manual rates}
+        source: {type: string, enum: [ECB, MANUAL]}
         updatedAt: {type: string, format: date-time}

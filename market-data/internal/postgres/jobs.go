@@ -1,0 +1,180 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"time"
+
+	"stockify/market-data/internal/market"
+)
+
+var scopeKeys = map[string]int64{"prices": writerLock + 1, "fx": writerLock + 2, "sec": writerLock + 3, "eodhd": writerLock + 4}
+
+func (s *Store) WithScope(ctx context.Context, scope string, fn func() error) error {
+	key, ok := scopeKeys[scope]
+	if !ok {
+		return market.ErrInvalid
+	}
+	return s.lock(ctx, key, fn)
+}
+
+// Only the owner of the corresponding session lock may declare a previous
+// worker interrupted. Never replay a possibly billable request automatically.
+func (s *Store) recoverScope(ctx context.Context, scope string) error {
+	_, err := s.ExecContext(ctx, `WITH interrupted AS (
+        UPDATE sync_run SET status='failed',finished_at=now(),error_message='interrupted'
+        WHERE dataset=$1 AND status='running')
+        UPDATE sync_job SET status='failed',finished_at=now(),error_code='interrupted'
+        WHERE scope=$1 AND status='running'`, scope)
+	return err
+}
+
+func (s *Store) Recover(ctx context.Context) error {
+	for scope := range scopeKeys {
+		err := s.WithScope(ctx, scope, func() error { return s.recoverScope(ctx, scope) })
+		if err != nil && !errors.Is(err, market.ErrBusy) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) createJob(ctx context.Context, r market.SyncRequest, origin, status string) (market.Job, error) {
+	j := market.Job{Request: r, Origin: origin, Status: status}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return j, err
+	}
+	err = s.QueryRowContext(ctx, `INSERT INTO sync_job(scope,request,origin,status,started_at)
+        VALUES($1,$2,$3,$4,CASE WHEN $4='running' THEN clock_timestamp() END)
+        ON CONFLICT DO NOTHING RETURNING id,created_at,started_at`, r.Scope(), string(data), origin, status).Scan(&j.ID, &j.Created, &j.Started)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = market.ErrBusy
+	}
+	return j, err
+}
+
+func (s *Store) Enqueue(ctx context.Context, r market.SyncRequest) (market.Job, error) {
+	var job market.Job
+	err := s.WithScope(ctx, r.Scope(), func() error {
+		if err := s.recoverScope(ctx, r.Scope()); err != nil {
+			return err
+		}
+		var err error
+		job, err = s.createJob(ctx, r, "api", "queued")
+		return err
+	})
+	return job, err
+}
+
+func limited(err error) bool {
+	return errors.Is(err, market.ErrDailyLimit) || errors.Is(err, market.ErrBlocked) || errors.Is(err, market.ErrLimited)
+}
+
+// Store only public error codes on jobs. Provider and database errors belong
+// in the service logs and must not be copied to the read API.
+func outcome(err error) (string, string) {
+	switch {
+	case err == nil:
+		return "ok", ""
+	case limited(err):
+		return "deferred", "provider_limit"
+	case errors.Is(err, context.Canceled):
+		return "failed", "interrupted"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "failed", "timeout"
+	case errors.Is(err, market.ErrInvalid):
+		return "failed", "unavailable_source"
+	default:
+		return "failed", "sync_failed"
+	}
+}
+
+// CLI and cron create jobs immediately. API jobs are durably queued before
+// the response and claimed by ID so competing workers cannot execute twice.
+func (s *Store) RunJob(ctx context.Context, j market.Job, run func(*Store) error) error {
+	scope := j.Request.Scope()
+	return s.WithScope(ctx, scope, func() error {
+		if err := s.recoverScope(ctx, scope); err != nil {
+			return err
+		}
+		if j.ID != 0 {
+			var id int64
+			err := s.QueryRowContext(ctx, `UPDATE sync_job SET status='running',started_at=clock_timestamp()
+                WHERE id=$1 AND scope=$2 AND status='queued' RETURNING id`, j.ID, scope).Scan(&id)
+			if errors.Is(err, sql.ErrNoRows) {
+				return market.ErrBusy
+			}
+			if err != nil {
+				return err
+			}
+		} else {
+			job, err := s.createJob(ctx, j.Request, j.Origin, "running")
+			if err != nil {
+				return err
+			}
+			j = job
+		}
+		local := *s
+		local.jobID = j.ID
+		slog.Info("sync job started", "job", j.ID, "scope", scope, "origin", j.Origin)
+		cause := run(&local)
+		status, code := outcome(cause)
+		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, err := s.ExecContext(finish, `UPDATE sync_job SET status=$2,error_code=nullif($3,''),finished_at=clock_timestamp()
+            WHERE id=$1 AND status='running'`, j.ID, status, code)
+		slog.Info("sync job finished", "job", j.ID, "scope", scope, "status", status, "errorCode", code)
+		return errors.Join(cause, err)
+	})
+}
+
+func (s *Store) Jobs(ctx context.Context, id int64, status string, limit, offset int) ([]market.Job, error) {
+	rows, err := s.QueryContext(ctx, `SELECT j.id,j.request,j.origin,j.status,j.created_at,j.started_at,j.finished_at,
+        coalesce(j.error_code,''),stats.runs,stats.failed,stats.written
+        FROM (SELECT * FROM sync_job WHERE ($1::bigint=0 OR id=$1) AND ($2='' OR status=$2)
+              ORDER BY id DESC LIMIT $3 OFFSET $4) j
+        CROSS JOIN LATERAL (SELECT count(*) runs,count(*) FILTER(WHERE status='failed') failed,
+              coalesce(sum(rows_written),0) written FROM sync_run WHERE job_id=j.id) stats
+        ORDER BY j.id DESC`, id, status, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	jobs := []market.Job{}
+	for rows.Next() {
+		var j market.Job
+		var data []byte
+		if err := rows.Scan(&j.ID, &data, &j.Origin, &j.Status, &j.Created, &j.Started, &j.Finished, &j.Error, &j.Runs, &j.Failed, &j.Rows); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(data, &j.Request); err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, rows.Err()
+}
+
+func (s *Store) Runs(ctx context.Context, id int64, limit, offset int) ([]market.Run, error) {
+	rows, err := s.QueryContext(ctx, `SELECT r.id,coalesce(i.isin,''),coalesce(f.provider_symbol,''),r.status,r.started_at,r.finished_at,r.rows_written
+        FROM sync_run r LEFT JOIN price_feed f ON f.id=r.feed_id LEFT JOIN listing l ON l.id=f.listing_id
+        LEFT JOIN instrument i ON i.id=coalesce(r.instrument_id,l.instrument_id)
+        WHERE r.job_id=$1 ORDER BY r.id DESC LIMIT $2 OFFSET $3`, id, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	runs := []market.Run{}
+	for rows.Next() {
+		var r market.Run
+		if err := rows.Scan(&r.ID, &r.ISIN, &r.Symbol, &r.Status, &r.Started, &r.Finished, &r.Rows); err != nil {
+			return nil, err
+		}
+		runs = append(runs, r)
+	}
+	return runs, rows.Err()
+}

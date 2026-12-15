@@ -26,7 +26,7 @@ type Client struct {
 	companies map[string]market.Fundamentals
 }
 
-var ErrLimited = errors.New("SEC access limited; stopping SEC sync")
+var ErrLimited = market.ErrLimited
 var historyName = regexp.MustCompile(`^CIK[0-9]{10}-submissions-[0-9]{3}\.json$`)
 var errMissing = errors.New("no SEC data for this issuer")
 

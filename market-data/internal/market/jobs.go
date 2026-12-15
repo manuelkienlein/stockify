@@ -1,0 +1,91 @@
+package market
+
+import (
+	"errors"
+	"time"
+)
+
+// Each request operates on one source and consumes only its own quota.
+type SyncRequest struct {
+	Dataset  string `json:"dataset"`
+	Provider string `json:"provider,omitempty"`
+	Symbol   string `json:"symbol,omitempty"`
+	ISIN     string `json:"isin,omitempty"`
+	From     string `json:"from,omitempty"`
+	To       string `json:"to,omitempty"`
+}
+
+func (r SyncRequest) Scope() string {
+	if r.Dataset == "fundamentals" {
+		return r.Provider
+	}
+	return r.Dataset
+}
+
+func (r *SyncRequest) Normalize(today time.Time) error {
+	if err := (Filter{From: r.From, To: r.To, ISIN: r.ISIN}).Validate(); err != nil {
+		return err
+	}
+	if r.Symbol != "" && !providerSymbol.MatchString(r.Symbol) {
+		return errors.New("invalid provider symbol")
+	}
+	if r.To != "" && r.From == "" {
+		return errors.New("to requires from")
+	}
+	now := today.UTC().Format(time.DateOnly)
+	if r.To > now || r.From > now {
+		return errors.New("cannot sync future dates")
+	}
+	switch r.Dataset {
+	case "prices":
+		if r.Provider == "" {
+			r.Provider = "eodhd"
+		}
+		if r.Provider != "eodhd" || r.ISIN != "" {
+			return errors.New("prices require eodhd and an optional symbol")
+		}
+	case "fx":
+		if r.Provider == "" {
+			r.Provider = "ecb"
+		}
+		if r.Provider != "ecb" || r.ISIN != "" || r.Symbol != "" {
+			return errors.New("fx requires ecb without instrument filters")
+		}
+	case "fundamentals":
+		if r.Provider == "" {
+			r.Provider = "sec"
+		}
+		if (r.Provider != "sec" && r.Provider != "eodhd") || r.From != "" || (r.Symbol != "" && r.ISIN != "") {
+			return errors.New("choose sec or eodhd with at most one symbol or isin and no dates")
+		}
+	default:
+		return errors.New("expected dataset prices, fx or fundamentals")
+	}
+	return nil
+}
+
+type Job struct {
+	ID       int64       `json:"id"`
+	Request  SyncRequest `json:"request"`
+	Origin   string      `json:"origin"`
+	Status   string      `json:"status"`
+	Created  time.Time   `json:"createdAt"`
+	Started  *time.Time  `json:"startedAt,omitempty"`
+	Finished *time.Time  `json:"finishedAt,omitempty"`
+	Error    string      `json:"error,omitempty"`
+	Runs     int         `json:"runs"`
+	Failed   int         `json:"failedRuns"`
+	Rows     int64       `json:"rowsWritten"`
+}
+
+type Run struct {
+	ID       int64      `json:"id"`
+	ISIN     string     `json:"isin,omitempty"`
+	Symbol   string     `json:"symbol,omitempty"`
+	Status   string     `json:"status"`
+	Started  time.Time  `json:"startedAt"`
+	Finished *time.Time `json:"finishedAt,omitempty"`
+	Rows     int        `json:"rowsWritten"`
+}
+
+var ErrLimited = errors.New("SEC access limited")

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"regexp"
 	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 // An issuer may have multiple share classes. Its headquarters and description
@@ -90,6 +92,28 @@ type Price struct {
 	Volume        string `json:"volume,omitempty"`
 }
 
+// ValidRange checks the optional OHLC group after decimal validation.
+func (p Price) ValidRange() bool {
+	if p.Open == "" && p.Low == "" && p.High == "" {
+		return true
+	}
+	low, err := decimal.NewFromString(p.Low)
+	if err != nil {
+		return false
+	}
+	high, err := decimal.NewFromString(p.High)
+	if err != nil {
+		return false
+	}
+	for _, v := range []string{p.Open, p.Close} {
+		d, err := decimal.NewFromString(v)
+		if err != nil || low.GreaterThan(d) || high.LessThan(d) {
+			return false
+		}
+	}
+	return true
+}
+
 type Quote struct {
 	ListingID int64  `json:"listingId"`
 	ISIN      string `json:"isin"`
@@ -102,6 +126,7 @@ type Quote struct {
 }
 
 type Filter struct {
+	Source            string
 	Currency          string
 	ISIN              string
 	ListingID, FeedID int64
@@ -150,12 +175,13 @@ var (
 
 // Rate is the number of quote currency units for one unit of the base.
 type Rate struct {
-	Base    string    `json:"base"`
-	Quote   string    `json:"quote"`
-	Date    string    `json:"date"`
-	Rate    string    `json:"rate"`
-	Source  string    `json:"source"`
-	Updated time.Time `json:"updatedAt"`
+	EURPerUnit string    `json:"eurPerUnit,omitempty"`
+	Base       string    `json:"base"`
+	Quote      string    `json:"quote"`
+	Date       string    `json:"date"`
+	Rate       string    `json:"rate"`
+	Source     string    `json:"source"`
+	Updated    time.Time `json:"updatedAt"`
 }
 
 var currencyCode = regexp.MustCompile("^[A-Z]{3}$")

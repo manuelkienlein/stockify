@@ -29,10 +29,18 @@ func writeRates(ctx context.Context, w io.Writer, db Source, f market.Filter, re
 		if perUnit.IsZero() {
 			return errors.New("exchange rate outside Stockify precision")
 		}
-		values := []string{row.Quote, row.Date, perUnit.String(), row.Source}
+		exact := perUnit.String()
+		if row.EURPerUnit != "" {
+			exact = row.EURPerUnit
+		}
+		values := []string{row.Quote, row.Date, exact, row.Source}
 		if refs != nil {
 			refs.currencies[row.Quote] = true
-			values = append(values, revision(row.Updated))
+			stamp := ""
+			if row.Source == "ECB" {
+				stamp = revision(row.Updated)
+			}
+			values = append(values, stamp)
 		}
 		return out.Write(values)
 	})

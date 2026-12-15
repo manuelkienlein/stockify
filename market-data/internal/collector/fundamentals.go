@@ -44,7 +44,10 @@ func (f Fundamentals) Sync(ctx context.Context, req Request, today time.Time) er
 		if err == nil {
 			count, err = f.Store.SaveFundamentals(ctx, i, f.Source, data)
 		}
-		if done := f.Store.Finish(ctx, run, count, err); done != nil {
+		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		done := f.Store.Finish(finish, run, count, err)
+		cancel()
+		if done != nil {
 			return done
 		}
 		if err != nil {

@@ -11,20 +11,28 @@ import (
 	"stockify/market-data/internal/market"
 )
 
-// Keep a sync's snapshot of feeds, currencies and issuers stable. The
-// transaction lock conflicts with the session lock used by CLI and cron.
-func (s *Store) edit(ctx context.Context, fn func(*sql.Tx) error) error {
+// Keep only the affected inputs stable. Disjoint edits and syncs can proceed
+// concurrently. Acquire every lock without waiting to avoid lock inversions.
+func (s *Store) edit(ctx context.Context, fn func(*sql.Tx) error, scopes ...string) error {
 	tx, err := s.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	var locked bool
-	if err = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock($1)", writerLock).Scan(&locked); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock_shared($1)", writerLock).Scan(&locked); err != nil {
 		return err
 	}
 	if !locked {
 		return market.ErrBusy
+	}
+	for _, scope := range scopes {
+		if err = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock($1)", scopeKeys[scope]).Scan(&locked); err != nil {
+			return err
+		}
+		if !locked {
+			return market.ErrBusy
+		}
 	}
 	if err = fn(tx); err == nil {
 		return tx.Commit()
@@ -57,7 +65,7 @@ func (s *Store) SaveOrganization(ctx context.Context, id int64, o market.Organiz
 			args = append(args, id)
 		}
 		return tx.QueryRowContext(ctx, query, args...).Scan(&id)
-	})
+	}, "sec", "eodhd")
 	return id, err
 }
 
@@ -81,7 +89,7 @@ func (s *Store) SaveInstrument(ctx context.Context, id int64, i market.Instrumen
 			args = append(args, id)
 		}
 		return tx.QueryRowContext(ctx, query, args...).Scan(&id)
-	})
+	}, "sec", "eodhd")
 	return id, err
 }
 
@@ -107,7 +115,7 @@ func (s *Store) SaveListing(ctx context.Context, id int64, l market.ListingInput
 			return nil
 		}
 		return setPriceSource(ctx, tx, id, "eodhd", market.SourceInput{ProviderSymbol: l.ProviderSymbol, Enabled: l.Enabled})
-	})
+	}, "prices", "sec", "eodhd")
 	return id, err
 }
 
@@ -118,7 +126,7 @@ func (s *Store) SavePriceSource(ctx context.Context, listingID int64, provider s
 			return err
 		}
 		return setPriceSource(ctx, tx, id, provider, source)
-	})
+	}, "prices", "sec", "eodhd")
 }
 
 // A new symbol starts a separate series. Never move a historical feed or
@@ -163,7 +171,7 @@ func (s *Store) SaveFundamentalsSource(ctx context.Context, instrumentID int64, 
             ON CONFLICT(instrument_id,provider) DO UPDATE SET provider_symbol=excluded.provider_symbol, enabled=excluded.enabled`,
 			instrumentID, provider, source.ProviderSymbol, source.Enabled)
 		return err
-	})
+	}, "eodhd")
 }
 
 func (s reader) Currencies(ctx context.Context, code string) ([]market.Currency, error) {
@@ -202,19 +210,19 @@ func (s *Store) SaveCurrency(ctx context.Context, create bool, c market.Currency
 			}
 		}
 		return nil
-	})
+	}, "fx")
 }
 
 func (s *Store) DeleteOrganization(ctx context.Context, id int64) error {
 	return s.edit(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, "DELETE FROM organization WHERE id=$1 RETURNING id", id).Scan(&id)
-	})
+	}, "sec", "eodhd")
 }
 
 func (s *Store) DeleteInstrument(ctx context.Context, id int64) error {
 	return s.edit(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, "DELETE FROM instrument WHERE id=$1 RETURNING id", id).Scan(&id)
-	})
+	}, "prices", "sec", "eodhd")
 }
 
 func (s *Store) DeleteListing(ctx context.Context, id int64) error {
@@ -223,7 +231,7 @@ func (s *Store) DeleteListing(ctx context.Context, id int64) error {
 			return err
 		}
 		return tx.QueryRowContext(ctx, "DELETE FROM listing WHERE id=$1 RETURNING id", id).Scan(&id)
-	})
+	}, "prices", "sec", "eodhd")
 }
 
 func (s *Store) DeleteCurrency(ctx context.Context, code string) error {
@@ -232,5 +240,5 @@ func (s *Store) DeleteCurrency(ctx context.Context, code string) error {
 	}
 	return s.edit(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, "DELETE FROM currency WHERE code=$1 RETURNING code", code).Scan(&code)
-	})
+	}, "fx")
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,7 +13,6 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -26,6 +26,7 @@ import (
 	"stockify/market-data/internal/ecb"
 	"stockify/market-data/internal/eodhd"
 	"stockify/market-data/internal/export"
+	"stockify/market-data/internal/importcsv"
 	"stockify/market-data/internal/market"
 	"stockify/market-data/internal/postgres"
 	"stockify/market-data/internal/sec"
@@ -111,11 +112,30 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	defer db.Close()
+	if o.command == "import" {
+		src := os.Stdin
+		if o.input != "-" {
+			src, err = os.Open(o.input)
+			if err != nil {
+				return err
+			}
+			defer src.Close()
+		}
+		batch, err := importcsv.Read(o.dataset, src)
+		if err != nil {
+			return err
+		}
+		result, err := db.Import(ctx, batch, o.preview)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
+	}
 	if o.command == "export" {
 		return export.Atomic(o.output, func(w io.Writer) error { return export.Write(ctx, w, db, o.filter, o.filename) })
 	}
 	client := eodhd.New(token, c.Providers.EODHD, db)
-	app := application{cfg: c, store: db, eodhd: client, contact: contact}
+	app := application{cfg: c, store: db, eodhd: client, contact: contact, hasToken: token != ""}
 	if c.Archive.Enabled && o.only != "fundamentals" && o.only != "catalog" {
 		target, err := archive.Open(initCtx, c.Archive)
 		if err != nil {
@@ -128,7 +148,7 @@ func run(ctx context.Context, args []string) error {
 		app.archive = &archive.Writer{Target: target, Store: db, Destination: c.Archive.Storage + ":" + dest}
 	}
 	if o.command == "archive" {
-		return db.Exclusive(ctx, func() error { return app.archive.Refresh(ctx, true) })
+		return app.archive.Refresh(ctx, true)
 	}
 	app.collector = collector.Collector{Store: db, Provider: client, Schedule: c.Sync.Prices}
 	app.fx = collector.FX{Store: db, Provider: ecb.New(c.Sync.FX.Timeout), Schedule: c.Sync.FX}
@@ -146,19 +166,13 @@ func run(ctx context.Context, args []string) error {
 		if err := db.Initialize(initCtx, loadSeed); err != nil {
 			return err
 		}
-		if o.only == "catalog" {
-			return nil
-		}
-		cancel()
-		if o.command == "sync" {
-			return app.sync(ctx, selected, o.request())
-		}
 		return nil
 	}); err != nil {
 		return err
 	}
+	cancel()
 	if o.command == "sync" {
-		return nil
+		return app.sync(ctx, selected, o.request())
 	}
 	return app.serve(ctx, key, adminKey, selected)
 }
@@ -169,25 +183,9 @@ type application struct {
 	collector collector.Collector
 	eodhd     *eodhd.Client
 	contact   string
+	hasToken  bool
 	fx        collector.FX
 	archive   *archive.Writer
-}
-
-func (a application) sync(ctx context.Context, selected jobs, req collector.Request) error {
-	var err error
-	if selected.fx {
-		err = a.fx.Sync(ctx, req)
-	}
-	if selected.prices {
-		err = errors.Join(err, a.collector.Sync(ctx, req))
-	}
-	if selected.fundamentals {
-		err = errors.Join(err, a.fundamentals(ctx, req))
-	}
-	if a.archive != nil && (selected.prices || selected.fx) {
-		err = errors.Join(err, a.archive.Refresh(ctx, false))
-	}
-	return err
 }
 
 func (a application) serve(ctx context.Context, key, adminKey string, selected jobs) error {
@@ -195,40 +193,28 @@ func (a application) serve(ctx context.Context, key, adminKey string, selected j
 	defer cancel()
 	zone, _ := time.LoadLocation(a.cfg.Scheduler.Timezone)
 	scheduler := cron.New(cron.WithLocation(zone), cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger)))
-	// Serialize scheduled writers, including jobs in the same minute.
-	var writer sync.Mutex
-	add := func(spec string, job jobs) error {
-		_, err := scheduler.AddFunc(spec, func() {
-			writer.Lock()
-			defer writer.Unlock()
-			if ctx.Err() != nil {
-				return
+	for _, j := range a.requests(selected, collector.Request{}, "cron") {
+		spec := a.cfg.Sync.Fundamentals.Cron
+		switch j.Request.Dataset {
+		case "fx":
+			spec = a.cfg.Sync.FX.Cron
+		case "prices":
+			spec = a.cfg.Sync.Prices.Cron
+		}
+		if _, err := scheduler.AddFunc(spec, func() {
+			if err := a.execute(ctx, j); err != nil {
+				slog.Error("scheduled sync", "scope", j.Request.Scope(), "error", err)
 			}
-			if err := a.store.Exclusive(ctx, func() error { return a.sync(ctx, job, collector.Request{}) }); err != nil {
-				slog.Error("scheduled sync", "error", err)
-			}
-		})
-		return err
-	}
-	if selected.prices {
-		if err := add(a.cfg.Sync.Prices.Cron, jobs{prices: true}); err != nil {
+		}); err != nil {
 			return err
 		}
 	}
-	if selected.fx {
-		if err := add(a.cfg.Sync.FX.Cron, jobs{fx: true}); err != nil {
-			return err
-		}
-	}
-	if selected.fundamentals {
-		if err := add(a.cfg.Sync.Fundamentals.Cron, jobs{fundamentals: true}); err != nil {
-			return err
-		}
-	}
+	workersDone := make(chan struct{})
+	go func() { defer close(workersDone); a.work(ctx) }()
 	scheduler.Start()
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", a.cfg.Server.Port),
-		Handler:           api.New(a.store, key, adminKey),
+		Handler:           api.New(a.store, key, adminKey, api.Options{Check: a.available, Daily: a.cfg.Providers.EODHD.Daily, Minute: a.cfg.Providers.EODHD.Minute}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      5 * time.Minute,
@@ -252,6 +238,11 @@ func (a application) serve(ctx context.Context, key, adminKey string, selected j
 	}
 	select {
 	case <-stopped.Done():
+	case <-shutdown.Done():
+		return shutdown.Err()
+	}
+	select {
+	case <-workersDone:
 	case <-shutdown.Done():
 		return shutdown.Err()
 	}

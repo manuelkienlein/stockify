@@ -4,11 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 
 	"stockify/market-data/internal/market"
 )
 
-// Initialize is called under the same advisory lock as migration and sync.
+// Initialize is called under the same advisory lock as migration.
 // Claim the import in the seed transaction. A rollback leaves it retryable.
 func (s *Store) Initialize(ctx context.Context, load func(bool) (market.Seed, error)) error {
 	tx, err := s.BeginTx(ctx, nil)
@@ -40,7 +41,7 @@ func (s *Store) Initialize(ctx context.Context, load func(bool) (market.Seed, er
 		}
 	}
 	if empty && len(seed.Instruments) > 0 {
-		if err := seedInstruments(ctx, tx, seed.Instruments); err != nil {
+		if _, err := mergeInstruments(ctx, tx, seed.Instruments); err != nil {
 			return err
 		}
 	}
@@ -48,7 +49,7 @@ func (s *Store) Initialize(ctx context.Context, load func(bool) (market.Seed, er
 }
 
 // Stage the complete list once, including instruments with several listings.
-func seedInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscription) error {
+func stageInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscription) error {
 	data, err := json.Marshal(items)
 	if err != nil {
 		return err
@@ -65,26 +66,88 @@ func seedInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscriptio
     isin text,name text,kind text,symbol text,mic text,currency text,provider text,provider_symbol text,
     organization jsonb,"countryCode" text,"sectorCode" text,description text,
     benchmark text,"expenseRatioPct" numeric,distribution text,replication text)`, string(data))
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `
- INSERT INTO currency(code) SELECT DISTINCT currency FROM requested_feeds WHERE currency <> '' ON CONFLICT DO NOTHING;
- INSERT INTO organization(name,sec_cik,country_code,industry_name,description,website)
- SELECT DISTINCT issuer,cik,issuer_country,industry,issuer_description,website
- FROM requested_feeds WHERE issuer IS NOT NULL;
-
- INSERT INTO instrument(isin,name,kind,organization_id,country_code,sector_code,description,
-                        benchmark,expense_ratio_pct,distribution,replication)
- SELECT DISTINCT r.isin,r.name,r.kind,o.id,r.country_code,r.sector_code,r.description,
-                 r.benchmark,r.expense_ratio_pct,r.distribution,r.replication
- FROM requested_feeds r LEFT JOIN organization o ON o.name=r.issuer;
-
- INSERT INTO listing(instrument_id,symbol,exchange_mic,currency)
- SELECT i.id,r.symbol,r.mic,r.currency FROM requested_feeds r JOIN instrument i USING(isin) WHERE r.symbol <> '';
-
- INSERT INTO price_feed(listing_id,provider,provider_symbol)
- SELECT l.id,r.provider,r.provider_symbol FROM requested_feeds r JOIN instrument i USING(isin)
- JOIN listing l ON (l.instrument_id,l.symbol,l.exchange_mic,l.currency)=(i.id,r.symbol,r.mic,r.currency) WHERE r.provider <> '';`)
 	return err
 }
+
+// CSVs may add listings and fill gaps. Changing existing identities or
+// replacing active subscriptions remains an explicit catalog operation.
+func mergeInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscription) (int, error) {
+	if len(items) == 0 {
+		return 0, nil
+	}
+	if err := stageInstruments(ctx, tx, items); err != nil {
+		return 0, err
+	}
+	var conflict bool
+	if err := tx.QueryRowContext(ctx, `
+        SELECT EXISTS (
+            SELECT FROM requested_feeds r JOIN instrument i USING(isin)
+            LEFT JOIN organization o ON o.id=i.organization_id
+            WHERE i.kind<>r.kind OR r.issuer<>o.name
+            UNION ALL
+            SELECT FROM requested_feeds r JOIN organization o ON o.name=r.issuer WHERE o.sec_cik<>r.cik
+            UNION ALL
+            SELECT FROM requested_feeds r JOIN price_feed f ON f.provider=r.provider AND f.provider_symbol=r.provider_symbol
+            JOIN listing l ON l.id=f.listing_id JOIN instrument i ON i.id=l.instrument_id
+            WHERE (i.isin,l.symbol,l.exchange_mic,l.currency)<>(r.isin,r.symbol,r.mic,r.currency)
+            UNION ALL
+            SELECT FROM requested_feeds r JOIN instrument i USING(isin)
+            JOIN listing l ON (l.instrument_id,l.symbol,l.exchange_mic,l.currency)=(i.id,r.symbol,r.mic,r.currency)
+            JOIN price_feed f ON f.listing_id=l.id AND f.provider=r.provider AND f.enabled
+            WHERE f.provider_symbol<>r.provider_symbol
+        )`).Scan(&conflict); err != nil {
+		return 0, err
+	}
+	if conflict {
+		return 0, fmt.Errorf("%w: conflicting kind, issuer, CIK or provider mapping", market.ErrConflict)
+	}
+	total := 0
+	for _, stmt := range []string{
+		`INSERT INTO currency(code) SELECT DISTINCT currency FROM requested_feeds WHERE currency <> '' ON CONFLICT DO NOTHING`,
+		`INSERT INTO organization AS o(name,sec_cik,country_code,industry_name,description,website)
+         SELECT DISTINCT issuer,cik,issuer_country,industry,issuer_description,website
+         FROM requested_feeds WHERE issuer IS NOT NULL ` + fillIssuer,
+		`INSERT INTO instrument AS i(isin,name,kind,organization_id,country_code,sector_code,description,
+                                benchmark,expense_ratio_pct,distribution,replication)
+         SELECT DISTINCT r.isin,r.name,r.kind,o.id,r.country_code,r.sector_code,r.description,
+                         r.benchmark,r.expense_ratio_pct,r.distribution,r.replication
+         FROM requested_feeds r LEFT JOIN organization o ON o.name=r.issuer
+         ON CONFLICT(isin) DO UPDATE SET
+            name=coalesce(nullif(i.name,''),excluded.name),organization_id=coalesce(i.organization_id,excluded.organization_id),
+            country_code=coalesce(i.country_code,excluded.country_code),sector_code=coalesce(i.sector_code,excluded.sector_code),
+            description=coalesce(i.description,excluded.description),benchmark=coalesce(i.benchmark,excluded.benchmark),
+            expense_ratio_pct=coalesce(i.expense_ratio_pct,excluded.expense_ratio_pct),
+            distribution=coalesce(i.distribution,excluded.distribution),replication=coalesce(i.replication,excluded.replication)
+         WHERE (i.name='' AND excluded.name<>'') OR (i.organization_id IS NULL AND excluded.organization_id IS NOT NULL)
+            OR (i.country_code IS NULL AND excluded.country_code IS NOT NULL) OR (i.sector_code IS NULL AND excluded.sector_code IS NOT NULL)
+            OR (i.description IS NULL AND excluded.description IS NOT NULL) OR (i.benchmark IS NULL AND excluded.benchmark IS NOT NULL)
+            OR (i.expense_ratio_pct IS NULL AND excluded.expense_ratio_pct IS NOT NULL)
+            OR (i.distribution IS NULL AND excluded.distribution IS NOT NULL) OR (i.replication IS NULL AND excluded.replication IS NOT NULL)`,
+		`INSERT INTO listing(instrument_id,symbol,exchange_mic,currency)
+         SELECT i.id,r.symbol,r.mic,r.currency FROM requested_feeds r JOIN instrument i USING(isin) WHERE r.symbol <> ''
+         ON CONFLICT DO NOTHING`,
+		`INSERT INTO price_feed(listing_id,provider,provider_symbol)
+         SELECT l.id,r.provider,r.provider_symbol FROM requested_feeds r JOIN instrument i USING(isin)
+         JOIN listing l ON (l.instrument_id,l.symbol,l.exchange_mic,l.currency)=(i.id,r.symbol,r.mic,r.currency)
+         WHERE r.provider <> '' ON CONFLICT DO NOTHING`,
+	} {
+		res, err := tx.ExecContext(ctx, stmt)
+		if err != nil {
+			return 0, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		total += int(n)
+	}
+	return total, nil
+}
+
+const fillIssuer = `ON CONFLICT(name) DO UPDATE SET
+    sec_cik=coalesce(o.sec_cik,excluded.sec_cik),country_code=coalesce(o.country_code,excluded.country_code),
+    industry_name=coalesce(o.industry_name,excluded.industry_name),description=coalesce(o.description,excluded.description),
+    website=coalesce(o.website,excluded.website)
+ WHERE (o.sec_cik IS NULL AND excluded.sec_cik IS NOT NULL) OR (o.country_code IS NULL AND excluded.country_code IS NOT NULL)
+    OR (o.industry_name IS NULL AND excluded.industry_name IS NOT NULL) OR (o.description IS NULL AND excluded.description IS NOT NULL)
+    OR (o.website IS NULL AND excluded.website IS NOT NULL)`

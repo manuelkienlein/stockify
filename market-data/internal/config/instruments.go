@@ -19,6 +19,10 @@ func loadInstruments(path string) ([]market.Subscription, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return ReadInstruments(f, path, 0)
+}
+
+func ReadInstruments(f io.Reader, path string, limit int) ([]market.Subscription, error) {
 	rows := csv.NewReader(f)
 	header, err := rows.Read()
 	if err != nil {
@@ -62,6 +66,9 @@ func loadInstruments(path string) ([]market.Subscription, error) {
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if limit > 0 && len(items) >= limit {
+			return nil, fmt.Errorf("more than %d records", limit)
 		}
 		for i, s := range record {
 			if !utf8.ValidString(s) || strings.ContainsRune(s, 0) {

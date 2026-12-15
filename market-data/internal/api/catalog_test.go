@@ -62,7 +62,7 @@ func (s *catalogStub) Currencies(context.Context, string) ([]market.Currency, er
 
 func TestCatalogWrites(t *testing.T) {
 	stub := new(catalogStub)
-	h := New(stub, "read", "admin")
+	h := New(stub, "read", "admin", Options{})
 	const instrument = `{"isin":"US0378331005","name":"Apple","organizationId":19}`
 	const listing = `{"instrumentId":17,"symbol":"AAPL","exchange":"XNAS","currency":"USD","providerSymbol":"AAPL.US"}`
 	for _, tc := range []struct {
@@ -122,7 +122,7 @@ func TestCatalogWrites(t *testing.T) {
 		r := httptest.NewRequest(http.MethodDelete, "/api/v1/organizations/19", nil)
 		r.Header.Set("Authorization", "Bearer read")
 		w := httptest.NewRecorder()
-		New(stub, "read", adminKey).ServeHTTP(w, r)
+		New(stub, "read", adminKey, Options{}).ServeHTTP(w, r)
 		if w.Code != http.StatusForbidden {
 			t.Fatal(w.Code)
 		}

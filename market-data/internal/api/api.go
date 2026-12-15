@@ -1,4 +1,4 @@
-// Package api exposes only local data. Requests can never trigger a provider call.
+// Package api serves local reads. Only authenticated admins can queue a provider sync.
 package api
 
 import (
@@ -22,6 +22,11 @@ import (
 )
 
 type Store interface {
+	Import(context.Context, market.Import, bool) (market.ImportResult, error)
+	Enqueue(context.Context, market.SyncRequest) (market.Job, error)
+	Jobs(context.Context, int64, string, int, int) ([]market.Job, error)
+	Runs(context.Context, int64, int, int) ([]market.Run, error)
+	Status(context.Context) (market.Status, error)
 	export.Source
 	PingContext(context.Context) error
 	Organizations(context.Context, string, int64) ([]market.Organization, error)
@@ -39,10 +44,18 @@ type Store interface {
 	DeleteCurrency(context.Context, string) error
 }
 
-type handler struct{ store Store }
+type Options struct {
+	Check         func(market.SyncRequest) error
+	Daily, Minute int
+}
 
-func New(store Store, key, adminKey string) http.Handler {
-	h := handler{store}
+type handler struct {
+	store   Store
+	options Options
+}
+
+func New(store Store, key, adminKey string, opts Options) http.Handler {
+	h := handler{store, opts}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { jsonResponse(w, map[string]string{"status": "live"}) })
 	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +68,13 @@ func New(store Store, key, adminKey string) http.Handler {
 		jsonResponse(w, map[string]string{"status": "ready"})
 	})
 	api := http.NewServeMux()
+	api.HandleFunc("POST /api/v1/imports/{dataset}", h.importCSV)
+	api.HandleFunc("POST /api/v1/sync-jobs", h.enqueue)
+	api.HandleFunc("GET /api/v1/sync-jobs", h.jobs)
+	api.HandleFunc("GET /api/v1/sync-jobs/{id}", h.jobs)
+	api.HandleFunc("GET /api/v1/sync-jobs/{id}/runs", h.runs)
+	api.HandleFunc("GET /api/v1/status", h.status)
+	api.HandleFunc("GET /api/v1/metrics", h.status)
 	for _, resource := range []string{"instruments", "organizations", "listings"} {
 		base := "/api/v1/" + resource
 		api.HandleFunc("GET "+base, h.catalog)

@@ -1,3 +1,6 @@
+# Stockify | Use compose.dev.yaml for local builds.
+# Only pass each service the settings it needs. Internal addresses stay the same
+# when host ports change.
 services:
   web:
     image: ${STOCKIFY_REGISTRY:-ghcr.io/manuelkienlein}/stockify-web:${STOCKIFY_VERSION:-latest}
@@ -24,7 +27,7 @@ services:
     volumes:
       - stockify_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U stockify -d stockify"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "stockify", "-d", "stockify"]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -40,15 +43,160 @@ services:
       STOCKIFY_JDBC_URL: jdbc:postgresql://db:5432/stockify
       STOCKIFY_DB_USER: stockify
       STOCKIFY_DB_PASSWORD: ${STOCKIFY_DB_PASSWORD:?Set STOCKIFY_DB_PASSWORD in .env}
+
+      # Browser access
+      STOCKIFY_AUTH_SECURE_COOKIE: ${STOCKIFY_AUTH_SECURE_COOKIE:-false}
       STOCKIFY_CORS_ORIGINS: ${STOCKIFY_CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://[::1]:3000}
+
+      # Core reads from Market Data only when both values are set.
+      STOCKIFY_MARKET_DATA_URL: ${STOCKIFY_MARKET_DATA_URL:-}
+      STOCKIFY_MARKET_DATA_API_KEY: ${STOCKIFY_MARKET_DATA_API_KEY:-}
+      STOCKIFY_MARKET_DATA_FULL_SYNC: ${STOCKIFY_MARKET_DATA_FULL_SYNC:-false}
+
+      # UTC schedules. When connected, each schedule imports the catalog.
+      STOCKIFY_MARKET_SYNC_CRON: ${STOCKIFY_MARKET_SYNC_CRON:-0 0 23 * * ?}
+      STOCKIFY_MARKET_SEC_REPORT_CRON: ${STOCKIFY_MARKET_SEC_REPORT_CRON:-off}
+
+      # Direct providers are only used when Core is disconnected from Market Data.
       STOCKIFY_MARKET_EODHD_API_TOKEN: ${STOCKIFY_MARKET_EODHD_API_TOKEN:-}
       STOCKIFY_MARKET_EODHD_DAILY_CALLS: ${STOCKIFY_MARKET_EODHD_DAILY_CALLS:-20}
       STOCKIFY_MARKET_EODHD_REQUESTS_PER_MINUTE: ${STOCKIFY_MARKET_EODHD_REQUESTS_PER_MINUTE:-20}
-      STOCKIFY_MARKET_SEC_REPORT_CRON: ${STOCKIFY_MARKET_SEC_REPORT_CRON:-off}
       STOCKIFY_MARKET_SEC_CONTACT: ${STOCKIFY_MARKET_SEC_CONTACT:-}
-      STOCKIFY_MARKET_SYNC_CRON: ${STOCKIFY_MARKET_SYNC_CRON:-0 30 22 * * ?}
-      STOCKIFY_AUTH_SECURE_COOKIE: ${STOCKIFY_AUTH_SECURE_COOKIE:-false}
     restart: unless-stopped
+
+  # Starting this profile and connecting Core to it are independent choices.
+  market-data:
+    profiles: [market-data]
+    image: ${STOCKIFY_REGISTRY:-ghcr.io/manuelkienlein}/stockify-market-data:${STOCKIFY_VERSION:-latest}
+    depends_on:
+      db:
+        condition: service_healthy
+      market-data-init:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: "host=db port=5432 dbname=marketdata user=marketdata sslmode=disable"
+      PGPASSWORD: ${MARKET_DATA_DB_PASSWORD:-}
+      MARKET_DATA_API_KEY: ${MARKET_DATA_API_KEY:-}
+      MARKET_DATA_ADMIN_KEY: ${MARKET_DATA_ADMIN_KEY:-}
+
+      # The shared stack prefixes provider, logging and AWS variables to isolate them from Core.
+      SEC_CONTACT: ${MARKET_DATA_SEC_CONTACT:-}
+      EODHD_API_TOKEN: ${MARKET_DATA_EODHD_API_TOKEN:-demo}
+      LOG_LEVEL: ${MARKET_DATA_LOG_LEVEL:-info}
+
+      # Forward optional overrides without masking YAML or Viper defaults.
+      MARKET_DATA_SERVER_MAX_EXPORTS:
+      MARKET_DATA_RETENTION_RUN_DAYS:
+      MARKET_DATA_RETENTION_JOB_DAYS:
+      MARKET_DATA_SCHEDULER_TIMEZONE:
+
+      MARKET_DATA_PROVIDERS_EODHD_ENABLED:
+      MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT:
+      MARKET_DATA_PROVIDERS_EODHD_REQUESTS_PER_MINUTE:
+      MARKET_DATA_PROVIDERS_EODHD_RESERVE:
+      MARKET_DATA_PROVIDERS_EODHD_CHECK_USAGE:
+      MARKET_DATA_PROVIDERS_EODHD_TIMEOUT:
+
+      MARKET_DATA_SYNC_PRICES_ENABLED:
+      MARKET_DATA_SYNC_PRICES_CRON:
+      MARKET_DATA_SYNC_PRICES_INITIAL_HISTORY_DAYS:
+      MARKET_DATA_SYNC_PRICES_OVERLAP_DAYS:
+      MARKET_DATA_SYNC_PRICES_CONCURRENCY:
+      MARKET_DATA_SYNC_PRICES_DEFAULT_INTERVAL:
+
+      MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED:
+      MARKET_DATA_SYNC_FUNDAMENTALS_CRON:
+      MARKET_DATA_SYNC_FUNDAMENTALS_PROVIDERS:
+      MARKET_DATA_SYNC_FUNDAMENTALS_HISTORY_YEARS:
+
+      MARKET_DATA_SYNC_FX_ENABLED:
+      MARKET_DATA_SYNC_FX_CRON:
+      MARKET_DATA_SYNC_FX_INITIAL_HISTORY_DAYS:
+      MARKET_DATA_SYNC_FX_OVERLAP_DAYS:
+      MARKET_DATA_SYNC_FX_TIMEOUT:
+
+      MARKET_DATA_ARCHIVE_ENABLED:
+      MARKET_DATA_ARCHIVE_RAW:
+      MARKET_DATA_ARCHIVE_STORAGE:
+      MARKET_DATA_ARCHIVE_REGION:
+      MARKET_DATA_ARCHIVE_BUCKET:
+      MARKET_DATA_ARCHIVE_PREFIX:
+      MARKET_DATA_ARCHIVE_ENDPOINT:
+
+      # Optional S3 credentials
+      AWS_ACCESS_KEY_ID: ${MARKET_DATA_AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${MARKET_DATA_AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${MARKET_DATA_AWS_SESSION_TOKEN:-}
+    volumes:
+      - type: bind
+        source: ${MARKET_DATA_CONFIG_FILE:-./market-data/config.yaml}
+        target: /app/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MARKET_DATA_INIT_DIR:-./market-data/init}
+        target: /app/init
+        read_only: true
+        bind:
+          create_host_path: false
+      - market_data_archive:/data/archive
+    ports:
+      - "127.0.0.1:${MARKET_DATA_PORT:-8081}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/ready"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  # Provision the database even on an existing volume. Only this helper needs
+  # the PostgreSQL administrator login to set up Market Data.
+  market-data-init:
+    profiles: [market-data]
+    image: postgres:17-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: stockify
+      PGDATABASE: postgres
+      PGPASSWORD: ${STOCKIFY_DB_PASSWORD:?Set STOCKIFY_DB_PASSWORD in .env}
+      MARKET_DATA_DB_PASSWORD: ${MARKET_DATA_DB_PASSWORD:-}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        : "$${MARKET_DATA_DB_PASSWORD:?Set MARKET_DATA_DB_PASSWORD in .env for the market-data profile}"
+        if [ "$$MARKET_DATA_DB_PASSWORD" = "$$PGPASSWORD" ]; then
+          echo "Use a separate MARKET_DATA_DB_PASSWORD" >&2
+          exit 1
+        fi
+        psql -X -v ON_ERROR_STOP=1 <<'SQL'
+        SELECT pg_advisory_lock(7462291602);
+        DO 'BEGIN
+          IF EXISTS (SELECT FROM pg_roles WHERE rolname = ''marketdata''
+                     AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin))
+             OR EXISTS (SELECT FROM pg_database WHERE datname = ''marketdata''
+                        AND pg_get_userbyid(datdba) <> ''marketdata'') THEN
+            RAISE EXCEPTION ''Conflicting marketdata role or database owner'';
+          END IF;
+        END';
+        SELECT NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'marketdata') AS create_role \gset
+        \if :create_role
+          \getenv password MARKET_DATA_DB_PASSWORD
+          CREATE ROLE marketdata LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'password';
+        \endif
+        SELECT NOT EXISTS (SELECT FROM pg_database WHERE datname = 'marketdata') AS create_db \gset
+        \if :create_db
+          CREATE DATABASE marketdata OWNER marketdata;
+          REVOKE ALL ON DATABASE marketdata FROM PUBLIC;
+        \endif
+        SQL
+        PGUSER=marketdata PGDATABASE=marketdata PGPASSWORD="$$MARKET_DATA_DB_PASSWORD" \
+          psql -X -v ON_ERROR_STOP=1 -c 'SELECT current_database(), current_user'
 
 volumes:
   stockify_data:
+  market_data_archive:

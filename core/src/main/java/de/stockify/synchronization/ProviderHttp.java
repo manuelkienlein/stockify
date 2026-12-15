@@ -34,6 +34,11 @@ class ProviderHttp {
         }
     }
 
+    <T> HttpResponse<T> sendMarketData(HttpRequest request, HttpResponse.BodyHandler<T> body)
+            throws IOException, InterruptedException {
+        return client.send(request, body);
+    }
+
     @PreDestroy
     void stop() {
         client.shutdownNow();

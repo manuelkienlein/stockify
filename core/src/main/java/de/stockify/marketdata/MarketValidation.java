@@ -12,12 +12,15 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import static de.stockify.marketdata.MarketModels.InstrumentInput;
 import static de.stockify.marketdata.MarketModels.PriceBatchInput;
 import static de.stockify.marketdata.MarketModels.PriceInput;
 
 public final class MarketValidation {
+    private static final Pattern EODHD_SYMBOL = Pattern.compile("[A-Z0-9][A-Z0-9._-]{0,40}\\.[A-Z0-9]{1,10}");
+
     private MarketValidation() {
     }
 
@@ -73,6 +76,12 @@ public final class MarketValidation {
         } catch (DateTimeParseException exception) {
             throw ApiProblem.badRequest(label + " must be an ISO date (YYYY-MM-DD).");
         }
+    }
+
+    public static String eodhdSymbol(String symbol) {
+        String normalized = symbol.strip().toUpperCase(Locale.ROOT);
+        if (!EODHD_SYMBOL.matcher(normalized).matches()) throw ApiProblem.badRequest("Invalid EODHD symbol.");
+        return normalized;
     }
 
     public static String currency(String value) {

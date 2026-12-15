@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import de.stockify.shared.ApiProblem;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -37,6 +39,36 @@ class Accounts {
         static Role fromJson(String value) {
             return valueOf(value);
         }
+    }
+
+    public record PortfolioSelection(String portfolioId, String displayCurrency) {}
+    public record PortfolioPreferences(String portfolioId, String name, String baseCurrency, String displayCurrency,
+                                       BigDecimal exchangeRate, LocalDate rateDate, String source) {}
+
+    PortfolioPreferences portfolio(UUID owner) {
+        return rows(database, """
+                SELECT p.id,p.name,c.code,d.code,f.rate,f.rate_date,f.source
+                FROM "user" u JOIN portfolio p ON p.id=u.portfolio_id AND p.owner_id=u.id
+                JOIN currency c ON c.id=p.base_currency_id
+                LEFT JOIN currency d ON d.id=u.display_currency_id
+                LEFT JOIN LATERAL fx_conversion(nullif(c.code,d.code),d.code,current_date) f ON true
+                WHERE u.id=?
+                """, row -> new PortfolioPreferences(row.getString(1), row.getString(2), row.getString(3),
+                row.getString(4), row.getBigDecimal(5), row.getObject(6, LocalDate.class), row.getString(7)),
+                owner).getFirst();
+    }
+
+    void selectPortfolio(UUID owner, PortfolioSelection selection) {
+        if (selection == null || selection.portfolioId() == null) throw ApiProblem.badRequest("Depot fehlt.");
+        var currency = selection.displayCurrency();
+        if (currency != null && !currency.matches("[A-Z]{3}")) throw ApiProblem.badRequest("Ungültige Anzeigewährung.");
+        var updated = rows(database, """
+                UPDATE "user" u SET portfolio_id=p.id, display_currency_id=d.id
+                FROM portfolio p LEFT JOIN currency d ON d.code=?
+                WHERE u.id=? AND p.owner_id=u.id AND p.id=? AND (?::text IS NULL OR d.id IS NOT NULL)
+                RETURNING u.id
+                """, row -> row.getString(1), currency, owner, selection.portfolioId(), currency);
+        if (updated.isEmpty()) throw ApiProblem.badRequest("Unbekanntes Depot oder unbekannte Anzeigewährung.");
     }
 
     public record User(UUID id, String email, Role role, String portfolioId) {}

@@ -220,7 +220,7 @@ export type FiscalPeriod = "FY" | "Q1" | "Q2" | "Q3" | "Q4"
 
 export type ForeignBooking = {
   booking: EntryInput
-  eurPerUnit: Decimal
+  exchangeRate: Decimal
 }
 
 export type Fundamentals = {
@@ -293,7 +293,7 @@ export type FundamentalsInput = {
 
 export type FxConversion = {
   currency: string
-  eurPerUnit: Decimal
+  exchangeRate: Decimal
   originalPrice: Decimal
   rateDate: LocalDate
   source: string
@@ -530,6 +530,7 @@ export type Overview = {
   eodhdConfigured: boolean
   instruments: Array<InstrumentStatus>
   latest: BatchRun | null
+  marketData: PullStatus | null
   secConfigured: boolean
 }
 
@@ -587,9 +588,24 @@ export type Portfolio = {
 }
 
 export type PortfolioInput = {
-  baseCurrency: "EUR"
+  baseCurrency: string
   id: string
   name: string
+}
+
+export type PortfolioPreferences = {
+  baseCurrency: string
+  displayCurrency: string | null
+  exchangeRate: Decimal | null
+  name: string
+  portfolioId: string
+  rateDate: LocalDate | null
+  source: string | null
+}
+
+export type PortfolioSelection = {
+  displayCurrency: string | null
+  portfolioId: string
 }
 
 export type Position = {
@@ -627,6 +643,22 @@ export type PriceBatchInput = {
 
 export type PriceBatchResult = {
   upserted: number
+}
+
+export type PriceFeed = {
+  currency: string
+  id: string
+  latestQuoteDate?: string | null
+  mic?: string | null
+  preferred: boolean
+  provider: string
+  providerSymbol?: string | null
+  symbol?: string | null
+  venue?: string | null
+}
+
+export type PriceFeedPreference = {
+  feedId: string
 }
 
 export type PriceInput = {
@@ -669,6 +701,23 @@ export type Profile = {
 
 export type Provider = "SEC" | "EODHD"
 
+export type PullStage = "DOWNLOADING" | "IMPORTING"
+
+export type PullState = "IDLE" | "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED"
+
+export type PullStatus = {
+  changed: number
+  error: string | null
+  finishedAt: string | null
+  full: boolean
+  nextScheduledAt: string | null
+  scheduledFull: boolean
+  stage: PullStage | null
+  startedAt: string | null
+  state: PullState
+  watermark: string | null
+}
+
 export type Quote = {
   close: string
   currency: string
@@ -677,19 +726,21 @@ export type Quote = {
 }
 
 export type Rate = {
-  currency: string
+  baseCurrency: string
   date: LocalDate
-  eurPerUnit: string
+  quoteCurrency: string
+  rate: string
   source: string
 }
 
 export type RateInput = {
   date: LocalDate
-  eurPerUnit: Decimal
+  rate: Decimal
 }
 
 export type RatesInput = {
-  currency: string
+  baseCurrency: string
+  quoteCurrency: string
   rates: Array<RateInput>
   source: string
 }
@@ -763,7 +814,7 @@ export type Selection = {
 export type Settlement = {
   amount: Decimal
   currency: string
-  eurPerUnit: Decimal
+  exchangeRate: Decimal
   fee: Decimal
   unitPrice: Decimal | null
 }
@@ -911,6 +962,8 @@ export type Warning = {
 
 export const operations = {
   getMarketDataOverview: { method: 'GET', path: '/api/v1/admin/market-data' },
+  getMarketDataPull: { method: 'GET', path: '/api/v1/admin/market-data/pull' },
+  pullMarketData: { method: 'POST', path: '/api/v1/admin/market-data/pull' },
   listMarketDataRuns: { method: 'GET', path: '/api/v1/admin/market-data/runs' },
   createMarketDataRun: { method: 'POST', path: '/api/v1/admin/market-data/runs' },
   getMarketDataRun: { method: 'GET', path: '/api/v1/admin/market-data/runs/{runId}' },
@@ -949,6 +1002,9 @@ export const operations = {
   getInstrumentProfile: { method: 'GET', path: '/api/v1/catalog/instruments/{id}' },
   replaceInstrumentProfile: { method: 'PUT', path: '/api/v1/catalog/instruments/{id}' },
   createIdentifierMapping: { method: 'POST', path: '/api/v1/catalog/instruments/{id}/identifier-mappings' },
+  resetPreferredPriceFeed: { method: 'DELETE', path: '/api/v1/catalog/instruments/{id}/preferred-price-feed' },
+  setPreferredPriceFeed: { method: 'PUT', path: '/api/v1/catalog/instruments/{id}/preferred-price-feed' },
+  listInstrumentPriceFeeds: { method: 'GET', path: '/api/v1/catalog/instruments/{id}/price-feeds' },
   getInstrumentSyncStatus: { method: 'GET', path: '/api/v1/catalog/instruments/{id}/sync-runs' },
   createInstrumentSyncRun: { method: 'POST', path: '/api/v1/catalog/instruments/{id}/sync-runs' },
   listValuations: { method: 'GET', path: '/api/v1/catalog/instruments/{id}/valuations' },
@@ -1018,6 +1074,8 @@ export const operations = {
   revokeAccessToken: { method: 'DELETE', path: '/api/v1/users/me/access-tokens/{tokenId}' },
   getAccessToken: { method: 'GET', path: '/api/v1/users/me/access-tokens/{tokenId}' },
   changePassword: { method: 'PUT', path: '/api/v1/users/me/password' },
+  getPortfolioPreferences: { method: 'GET', path: '/api/v1/users/me/portfolio' },
+  selectPortfolio: { method: 'PUT', path: '/api/v1/users/me/portfolio' },
   deleteUser: { method: 'DELETE', path: '/api/v1/users/{userId}' },
   getUser: { method: 'GET', path: '/api/v1/users/{userId}' },
   replaceUser: { method: 'PUT', path: '/api/v1/users/{userId}' },
@@ -1025,6 +1083,8 @@ export const operations = {
 
 export interface ApiRequests {
   getMarketDataOverview: { path?: never; query?: never; body?: never }
+  getMarketDataPull: { path?: never; query?: never; body?: never }
+  pullMarketData: { path?: never; query?: { full?: boolean }; body?: never }
   listMarketDataRuns: { path?: never; query?: { limit?: number }; body?: never }
   createMarketDataRun: { path?: never; query?: never; body: BatchRequest }
   getMarketDataRun: { path: { runId: UUID }; query?: never; body?: never }
@@ -1050,7 +1110,7 @@ export interface ApiRequests {
   deleteExchange: { path: { code: string }; query?: never; body?: never }
   getExchange: { path: { code: string }; query?: never; body?: never }
   replaceExchange: { path: { code: string }; query?: never; body: Exchange }
-  listFxRates: { path?: never; query?: { currency?: string; to?: string }; body?: never }
+  listFxRates: { path?: never; query?: { baseCurrency?: string; quoteCurrency?: string; to?: string }; body?: never }
   upsertFxRates: { path?: never; query?: never; body: RatesInput }
   listIndustries: { path?: never; query?: never; body?: never }
   createIndustry: { path?: never; query?: never; body: Industry }
@@ -1063,6 +1123,9 @@ export interface ApiRequests {
   getInstrumentProfile: { path: { id: string }; query?: never; body?: never }
   replaceInstrumentProfile: { path: { id: string }; query?: never; body: Profile }
   createIdentifierMapping: { path: { id: string }; query?: never; body: Identifier }
+  resetPreferredPriceFeed: { path: { id: string }; query?: never; body?: never }
+  setPreferredPriceFeed: { path: { id: string }; query?: never; body: PriceFeedPreference }
+  listInstrumentPriceFeeds: { path: { id: string }; query?: never; body?: never }
   getInstrumentSyncStatus: { path: { id: string }; query?: never; body?: never }
   createInstrumentSyncRun: { path: { id: string }; query?: never; body?: Request }
   listValuations: { path: { id: string }; query?: never; body?: never }
@@ -1132,6 +1195,8 @@ export interface ApiRequests {
   revokeAccessToken: { path: { tokenId: UUID }; query?: never; body?: never }
   getAccessToken: { path: { tokenId: UUID }; query?: never; body?: never }
   changePassword: { path?: never; query?: never; body: PasswordChange }
+  getPortfolioPreferences: { path?: never; query?: never; body?: never }
+  selectPortfolio: { path?: never; query?: never; body: PortfolioSelection }
   deleteUser: { path: { userId: UUID }; query?: never; body?: never }
   getUser: { path: { userId: UUID }; query?: never; body?: never }
   replaceUser: { path: { userId: UUID }; query?: never; body: UserUpdate }
@@ -1139,6 +1204,8 @@ export interface ApiRequests {
 
 export interface ApiResponses {
   getMarketDataOverview: Overview
+  getMarketDataPull: PullStatus
+  pullMarketData: PullStatus
   listMarketDataRuns: Array<SyncJobSummary>
   createMarketDataRun: BatchRun
   getMarketDataRun: BatchRun
@@ -1177,6 +1244,9 @@ export interface ApiResponses {
   getInstrumentProfile: Profile
   replaceInstrumentProfile: void
   createIdentifierMapping: void
+  resetPreferredPriceFeed: void
+  setPreferredPriceFeed: void
+  listInstrumentPriceFeeds: Array<PriceFeed>
   getInstrumentSyncStatus: Status
   createInstrumentSyncRun: Run
   listValuations: Array<CatalogValuation>
@@ -1246,6 +1316,8 @@ export interface ApiResponses {
   revokeAccessToken: void
   getAccessToken: AccessToken
   changePassword: void
+  getPortfolioPreferences: PortfolioPreferences
+  selectPortfolio: void
   deleteUser: void
   getUser: User
   replaceUser: User

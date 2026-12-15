@@ -1,0 +1,103 @@
+# Standalone deployment with its own PostgreSQL container.
+# Use the .env in this directory. The shared stack uses ../compose.yaml.
+name: market-data
+services:
+  market-data:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "host=db port=5432 dbname=marketdata user=marketdata sslmode=disable"
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in market-data/.env}
+      MARKET_DATA_API_KEY: ${MARKET_DATA_API_KEY:?Set MARKET_DATA_API_KEY in market-data/.env}
+      MARKET_DATA_ADMIN_KEY: ${MARKET_DATA_ADMIN_KEY:-}
+
+      # Provider and logging variables use the names expected by the Go process.
+      SEC_CONTACT: ${SEC_CONTACT:-}
+      EODHD_API_TOKEN: ${EODHD_API_TOKEN:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+
+      # Forward optional overrides without masking YAML or Viper defaults.
+      MARKET_DATA_SERVER_MAX_EXPORTS:
+      MARKET_DATA_RETENTION_RUN_DAYS:
+      MARKET_DATA_RETENTION_JOB_DAYS:
+      MARKET_DATA_SCHEDULER_TIMEZONE:
+
+      MARKET_DATA_PROVIDERS_EODHD_ENABLED:
+      MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT:
+      MARKET_DATA_PROVIDERS_EODHD_REQUESTS_PER_MINUTE:
+      MARKET_DATA_PROVIDERS_EODHD_RESERVE:
+      MARKET_DATA_PROVIDERS_EODHD_CHECK_USAGE:
+      MARKET_DATA_PROVIDERS_EODHD_TIMEOUT:
+
+      MARKET_DATA_SYNC_PRICES_ENABLED:
+      MARKET_DATA_SYNC_PRICES_CRON:
+      MARKET_DATA_SYNC_PRICES_INITIAL_HISTORY_DAYS:
+      MARKET_DATA_SYNC_PRICES_OVERLAP_DAYS:
+      MARKET_DATA_SYNC_PRICES_CONCURRENCY:
+      MARKET_DATA_SYNC_PRICES_DEFAULT_INTERVAL:
+
+      MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED:
+      MARKET_DATA_SYNC_FUNDAMENTALS_CRON:
+      MARKET_DATA_SYNC_FUNDAMENTALS_PROVIDERS:
+      MARKET_DATA_SYNC_FUNDAMENTALS_HISTORY_YEARS:
+
+      MARKET_DATA_SYNC_FX_ENABLED:
+      MARKET_DATA_SYNC_FX_CRON:
+      MARKET_DATA_SYNC_FX_INITIAL_HISTORY_DAYS:
+      MARKET_DATA_SYNC_FX_OVERLAP_DAYS:
+      MARKET_DATA_SYNC_FX_TIMEOUT:
+
+      MARKET_DATA_ARCHIVE_ENABLED:
+      MARKET_DATA_ARCHIVE_RAW:
+      MARKET_DATA_ARCHIVE_STORAGE:
+      MARKET_DATA_ARCHIVE_REGION:
+      MARKET_DATA_ARCHIVE_BUCKET:
+      MARKET_DATA_ARCHIVE_PREFIX:
+      MARKET_DATA_ARCHIVE_ENDPOINT:
+
+      # Optional S3 credentials
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+    volumes:
+      - type: bind
+        source: ${MARKET_DATA_CONFIG_FILE:-./config.yaml}
+        target: /app/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MARKET_DATA_INIT_DIR:-./init}
+        target: /app/init
+        read_only: true
+        bind:
+          create_host_path: false
+      - archive:/data/archive
+    ports:
+      - "127.0.0.1:${MARKET_DATA_PORT:-8081}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/ready"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+      start_period: 10s
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: marketdata
+      POSTGRES_USER: marketdata
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in market-data/.env}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "marketdata", "-d", "marketdata"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+volumes:
+  database:
+  archive:

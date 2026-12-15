@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { pagePaths } from '~/shared/utils/page-paths'
-import { money, percent, tone } from '~/shared/utils/format'
+import { percent, tone } from '~/shared/utils/format'
 import { decimalNumber } from '~/features/portfolio/api/portfolio-api-model'
+
+const { money } = usePortfolioCurrency()
 
 const props = defineProps<{ compact?: boolean }>()
 const { assets, investmentPerformance, dividends, totalProfit, serverSummary } = usePortfolio()

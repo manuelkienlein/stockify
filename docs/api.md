@@ -68,7 +68,9 @@ stockify_request "$api/portfolios/$portfolio/transactions?limit=100&offset=0" | 
 
 - Weitere eigene Depots liefert `GET /portfolios`. Für fremde Depot-IDs antwortet der Server mit `404`.
 - Seiten mit `items`, `total`, `offset` und `limit` ab Offset 0 laden. Den Offset um die tatsächlich gelesene Anzahl erhöhen und bei einer leeren Seite oder Erreichen von `total` aufhören. Das Limit liegt zwischen 1 und 1.000. Die Importliste liefert ein Array und endet bei einer kürzeren Seite.
-- `GET /portfolios/{portfolioId}/transactions` liefert mit `netAmount` den vorzeichenbehafteten Geldfluss in EUR für alle gefilterten Buchungen vor der Seiteneinteilung. Gebühren sind abgezogen. Auch eine leere Seite hinter dem letzten Treffer behält die Summe.
+- `GET /users/me/portfolio` liefert in einer angemeldeten Sitzung das aktive Depot und die optionale Anzeigewährung. Mit `PUT /users/me/portfolio` und `{"portfolioId":"mein-depot","displayCurrency":"USD"}` wählst du ein eigenes Depot. Mit `displayCurrency: null` schaltest du die Zusatzanzeige aus.
+- `POST /portfolios/{portfolioId}/foreign-transactions` erhält die Originalbuchung in `booking` und den Abrechnungskurs in `exchangeRate`. Ein Beispiel enthält die [Core-Dokumentation](../core/README.md).
+- `GET /portfolios/{portfolioId}/transactions` liefert mit `netAmount` den vorzeichenbehafteten Geldfluss in Depotwährung für alle gefilterten Buchungen vor der Seiteneinteilung. Gebühren sind abgezogen. Auch eine leere Seite hinter dem letzten Treffer behält die Summe.
 - `POST /portfolios/{portfolioId}/import-previews` und der Import selbst liefern direkte Konflikte unter `differences`. `inputIndex` zählt ab null im Array `transactions`. `previous` und `incoming` enthalten die beiden Buchungen. `conflicts` zählt auch mit ausgelassene Steuerzeilen.
 - `GET /portfolios/{portfolioId}/pending-imports` nennt je Datei die Zahl vorgemerkter Buchungen in `bookings` und die Zahl noch offener Zuordnungsanfragen in `unresolved`.
 - Daten im Format `YYYY-MM-DD` angeben. Beide Grenzen eines Zeitraums sind inklusive. Geldbeträge, Kurse und Stückzahlen als Dezimalstrings mit Punkt verarbeiten. Ein unbekannter Wert wie `totalValue: null` ist von null Euro zu unterscheiden.
@@ -93,6 +95,12 @@ Die Antwort enthält die Buchung und den Header `Location`. Verwende je Buchung 
 Storniere eine Buchung mit `POST /portfolios/{portfolioId}/transactions/{transactionId}/cancellations`. Sende `{}` oder einen Grund mit höchstens 500 Zeichen, etwa `{"reason":"Doppelte Erfassung"}`. Bei Erfolg liefert die API `204`. Die stornierte Buchung bleibt im Journal erhalten.
 
 Für mehrere Buchungen prüft `POST /portfolios/{portfolioId}/import-previews` den normalisierten JSON-Stapel. `POST /portfolios/{portfolioId}/imports` verarbeitet denselben Stapel. Über die zurückgegebene `batchId` lässt sich mit `GET /portfolios/{portfolioId}/imports/{id}` der Status lesen. Für Marktdaten gibt es auch den [CSV- und ZIP-Austausch](../core/README.md#katalog-zwischen-instanzen-übertragen).
+
+## Kursquelle auswählen
+
+`GET /catalog/instruments/{id}/price-feeds` liefert die lokalen Kursreihen einschließlich noch leerer Reihen. `venue` ist der Handelsplatzcode, `mic` der gegebenenfalls bestätigte MIC. `providerSymbol` enthält den vollständigen Anbieterschlüssel wie `AMZN.US`. `preferred` zeigt die explizite Auswahl.
+
+Als Admin setzt du die Präferenz mit `PUT /catalog/instruments/{id}/preferred-price-feed` und einem JSON-Objekt wie `{"feedId":"42"}`. Verwende die Zeichenkette aus `id` der gewünschten Kursreihe. Die ID gilt nur in dieser Instanz. Für unbekannte oder einem anderen Instrument zugeordnete Reihen antwortet die API mit `404`. Mit `DELETE` auf demselben Pfad stellst du die automatische Auswahl wieder her. Beide Änderungen liefern bei Erfolg `204` und lassen die Abrufkonfiguration unverändert.
 
 ## Längere Abrufe und Fehler
 
@@ -166,7 +174,7 @@ stockify_request --json "$profile" "$api/catalog/instruments" | jq .
 
 Änderungen an einer Gesellschaft betreffen alle verknüpften Instrumente. Wer im Instrumentenprofil nur die `issuerId` übergibt, übernimmt die vorhandenen Gesellschaftsdaten. Für die Pflege der Gesellschaft selbst verwende `PUT /catalog/organizations/{id}`. Dabei werden ausgelassene optionale Felder geleert. `PUT /catalog/instruments/{id}` liefert `204`, die übrigen Katalogressourcen liefern nach `PUT` den aktualisierten Eintrag.
 
-Bereits verwendete Stammdaten lassen sich erst löschen, wenn keine geschützten Verknüpfungen mehr bestehen. Stockify antwortet bei Konflikten mit `409`. Die Basiswährung EUR und die eingebauten Anbieter MANUAL, SEC und EODHD bleiben erhalten.
+Bereits verwendete Stammdaten lassen sich erst löschen, wenn keine geschützten Verknüpfungen mehr bestehen. Stockify antwortet bei Konflikten mit `409`. Die Standardwährung EUR und die eingebauten Anbieter MANUAL, SEC und EODHD bleiben erhalten.
 
 Die kompakte Marktsicht unter `/instruments` enthält Kurs- und Bewertungsdaten. `dailyChangePct` misst die prozentuale Änderung zum vorherigen verfügbaren Schlusskurs in derselben Währung. Fehlt der Vergleichskurs oder liegt ein Split dazwischen, ist der Wert `null`. Für vollständige Profile nutze `/catalog/instruments`. Beide Sichten beziehen sich auf dieselbe Instrumenten-ID. `GET /catalog/references` liefert die Auswahllisten der Weboberfläche einschließlich historischer Ländernamen ohne Code. Die Sammlung `/catalog/countries` enthält nur Länder mit Code.
 

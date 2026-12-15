@@ -6,7 +6,7 @@ Quarkus mit Java 25, PostgreSQL 17 und Flyway. Core verwaltet private Depots pro
 
 Starte PostgreSQL wie unter [Lokale Entwicklung](../docs/development.md) beschrieben. Mit einer passenden Datenbankverbindung startet `mvn quarkus:dev` aus `core/` den Entwicklungsserver. `mvn verify` baut und testet Core ohne laufenden Webserver. `docker build .` erzeugt das Image aus diesem Verzeichnis.
 
-Im Entwicklungsbetrieb erreichst du [Swagger UI](http://127.0.0.1:8080/q/swagger-ui/), [OpenAPI](http://127.0.0.1:8080/q/openapi) und [Bereitschaft](http://127.0.0.1:8080/q/health/ready) auf dem lokalen API-Port. Im normalen [Compose-Betrieb](../docs/installation.md) bleibt dieser Port intern. Hinweise zu Umgebungsvariablen stehen in der [Konfiguration](../docs/configuration.md).
+Im Entwicklungsbetrieb erreichst du [Swagger UI](http://127.0.0.1:8080/q/swagger-ui/), [OpenAPI](http://127.0.0.1:8080/q/openapi) und [Bereitschaft](http://127.0.0.1:8080/q/health/ready) auf dem lokalen API-Port. Im normalen [Compose-Betrieb](../docs/installation.md) bleibt dieser Port intern. Die [Konfiguration](../docs/configuration.md) beschreibt die Compose-Variablen. Für den [direkten Start](../docs/development.md#einzelne-dienste-ohne-compose) stehen die Standardwerte in [application.properties](src/main/resources/application.properties).
 
 ## REST-API
 
@@ -43,6 +43,8 @@ Die [OpenAPI-Beschreibung](src/main/resources/META-INF/openapi.json) definiert d
 | `GET`, `POST /catalog/organizations`, `GET`, `PUT`, `DELETE /catalog/organizations/{id}` | Gesellschaften über eine öffentliche UUID verwalten |
 | `GET`, `POST /catalog/{sammlung}`, `GET`, `PUT`, `DELETE /catalog/{sammlung}/{code}` | [Katalog pflegen](../docs/api.md#katalog-pflegen) für `currencies`, `countries`, `sectors`, `industries`, `providers` und `exchanges` |
 | `POST /catalog/instruments/{id}/identifier-mappings` | Brokerkennung zuordnen |
+| `GET /catalog/instruments/{id}/price-feeds` | Lokale Notierungen mit Handelsplatz, Währung, Quelle, Anbietersymbol, letztem Kurstag und Auswahl lesen |
+| `PUT`, `DELETE /catalog/instruments/{id}/preferred-price-feed` | Als Admin die bevorzugte Kursreihe festlegen oder zur [automatischen Auswahl](../docs/api.md#kursquelle-auswählen) zurückkehren |
 | `GET`, `POST /catalog/instruments/{id}/sync-runs` | Als Admin die Feed-Konfiguration und den letzten Lauf lesen oder einen Abruf starten |
 | `GET /instruments/{id}` | Instrument lesen |
 | `GET`, `POST /instruments/{id}/prices` | Gemeinsame Kursreihen lesen. Mit `preferred=true` je Währung und Tag den bevorzugten Feed wählen. Admins können manuelle und Anbieterkurse speichern. |
@@ -69,9 +71,9 @@ Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa
 - `import_batch` protokolliert jeden abgeschlossenen Import. Ein Fremdschlüssel bindet Buchungen an Depot, Import-ID und Quelle. Aktive Importreferenzen mit `tr:` und `stockify:` sind je Depot quellenübergreifend eindeutig. Ein Import prüft Referenzen beim Speichern erneut und legt neue Buchungen in einer Transaktion an. Ein widersprüchlicher Trade sperrt auch seine zugehörige Steuerbuchung im selben Importlauf.
 - `market_price` speichert eine Beobachtung je Feed und Tag. Die Notierung bestimmt Handelsplatz und Währung. `watchlist_entry` verbindet Depots mit beobachteten Instrumenten.
 - `financial_report_export` liefert die aktuellen Berichte einschließlich wirksamer Korrekturen getrennt nach Eigentümer. Der CSV-Export nutzt `instrument_report` für die zusammengeführten Werte je Aktie. Das KGV ist ein dimensionsloser Faktor und EPS wird je Aktie angegeben.
-- Für die Stichtagsansicht verwendet die Portfolio-Logik den jüngsten verfügbaren EUR-Marktkurs oder Buchungskurs. Die Position liefert Bewertungsquelle und Datum. Bei fehlendem Anfangsbestand bleiben Gesamtwert und unbekannte Einstandswerte offen. Belegte Teilergebnisse sind weiterhin abrufbar.
+- Für die Stichtagsansicht verwendet die Portfolio-Logik den jüngsten verfügbaren Markt- oder Buchungskurs in Depotwährung. Die Position liefert Bewertungsquelle und Datum. Bei fehlendem Anfangsbestand bleiben Gesamtwert und unbekannte Einstandswerte offen. Belegte Teilergebnisse sind weiterhin abrufbar.
 - Manuelle Kurse werden mit Quelle `MANUAL` gespeichert. Je Instrument, Datum und Währung gilt der jeweils zuletzt gespeicherte manuelle Kurs. Ein optionaler Zeitpunkt wird als Offset-Zeitstempel übergeben, etwa `2026-03-02T18:20:00+01:00`. Die Tagesbewertung verwendet das übergebene Kalenderdatum.
-- Für jeden Tag im Verlauf gilt pro Instrument der letzte bis dahin in EUR bewertbare Schlusskurs. Der Kurs kann vor dem Zeitraum liegen. Splits nach dem Kurstag passen den Stückpreis an. Ab dem fünften Kalendertag meldet die API `STALE_MARKET_PRICE`, der Jahresvergleich kennzeichnet betroffene Jahre über `staleMarketPrice`. Die Bewertung läuft weiter. Bei der Stichtagsansicht gilt der Hinweis auch für einen verwendeten Buchungskurs.
+- Für jeden Tag im Verlauf gilt pro Instrument der letzte bis dahin in Depotwährung bewertbare Schlusskurs. Der Kurs kann vor dem Zeitraum liegen. Splits nach dem Kurstag passen den Stückpreis an. Ab dem fünften Kalendertag meldet die API `STALE_MARKET_PRICE`, der Jahresvergleich kennzeichnet betroffene Jahre über `staleMarketPrice`. Die Bewertung läuft weiter. Bei der Stichtagsansicht gilt der Hinweis auch für einen verwendeten Buchungskurs.
 - Ohne vorherigen Kurs oder bei ungeklärtem Bestand bleibt der Tageswert leer. Bei einer Lücke ohne externe Geldflüsse lässt sich die zeitgewichtete Rendite vom letzten bekannten Depotwert aus fortführen. Fehlt die Basis oder fällt eine Nettoein- oder -auszahlung in die Lücke, kennzeichnet `RETURN_RESTART` den Beginn eines neuen Abschnitts. Rendite und maximaler Drawdown für den gesamten Zeitraum bleiben dann leer. Die Volatilität berücksichtigt vollständige Kalendermonate aus allen Abschnitten. Der Jahresvergleich verwendet den Schlusswert des Vorjahres als Basis.
 - Der Kursgewinn im Jahresvergleich ist die Änderung des Wertpapierbestandswerts plus Bruttoverkaufserlöse abzüglich Bruttokaufbeträge. Ein- und Auszahlungen, Zinsen, Dividenden, Gebühren und Steuern werden getrennt erfasst. Der Kursgewinn bleibt ohne belastbare Bewertung an einem der beiden Stichtage offen.
 
@@ -91,9 +93,10 @@ Die [Flyway-Migrationen](src/main/resources/db/migration/) definieren das Datenm
 | `exchange`, `market_listing` | Handelsplatz, lokales Symbol und Handelswährung. Bei Anbieterkürzeln wie US bleibt der MIC bis zur fachlichen Zuordnung offen. |
 | `data_provider`, `data_source` | Anbieter und optionaler externer Schlüssel einer Reihe. `source_catalog` liefert das bisherige API-Format, etwa `EODHD.EX.XETRA`. |
 | `corporate_action` | Ein Splitverhältnis pro Instrument und Ex-Tag. Die aktive Journalbuchung je Depot referenziert auch Instrument und Datum. |
-| `fx_rate`, `eur_instrument_price` | Zeitreihe in EUR je Einheit einer Fremdwährung und Sicht auf in EUR bewertbare Schlusskurse. |
+| `fx_rate`, `fx_conversion` | Währungspaare und stichtagsbezogene Umrechnung in die Depotwährung. |
 | `report_period`, `report_series` | Eigentümer, Geschäftsjahr, Periode, Enddatum und gegebenenfalls Beginn. Eine Reihe ergänzt Quelle, Währung und bei Aktienwerten die Anteilsklasse. |
 | `report_revision`, `company_figures`, `share_figures` | Fortlaufende Fassungen, Veröffentlichungs- und Erfassungszeit, Herkunft, Bearbeiter bei manuellen Änderungen sowie verfügbare Belege. Die Beträge bleiben exakte Dezimalwerte. |
+| `instrument_price_preference` | Optionale bevorzugte Kursreihe je Instrument für alle Nutzer der Instanz |
 | `api_report_sync`, `api_eodhd_feed` | Letzter erfolgreicher Berichtsimport je Instrument und Quelle sowie Feed-Konfiguration. |
 | `api_provider_usage` | Tagesverbrauch und vom Anbieter vorgegebene Sperrfrist je Anbieter. |
 | `market_sync_run`, `market_sync_item` | Status und Fortschritt manueller und geplanter Sammelabrufe mit Ergebnissen je Instrument. |
@@ -116,9 +119,13 @@ Die Tabelle `financial_report` bewahrt den Stand vor der Einführung der Bericht
 
 Ändert eine Korrektur den Vorbestand, müssen betroffene Katalogsplits zuerst in umgekehrter Zeitfolge storniert werden. Nach der Korrektur lassen sie sich chronologisch neu buchen. Beim Brokerimport zählt eine deckungsgleiche Splitbuchung für Instrument und Ex-Tag als Duplikat. Abweichende Stückzahlen führen zu einem Konflikt.
 
-**Abrechnung.** `transactions/foreign` erwartet unter `booking` den regulären Buchungsdatensatz mit Originalwährung und daneben `eurPerUnit`, etwa `{"booking":{"type":"DEPOSIT","date":"2025-01-06","currency":"USD","amount":"100"},"eurPerUnit":"0.92"}`. Das Journal führt 92 EUR und gibt die Originaldaten in `settlement` zurück. Bruttobetrag und Gebühr werden separat kaufmännisch auf Cent gerundet, der Stückpreis auf bis zu 18 Nachkommastellen. Der Kurs der Abrechnung bleibt unabhängig von späteren Marktkurskorrekturen. Das System führt ein EUR-Verrechnungskonto je Depot.
+**Depotwahl.** Ein Depot hat eine feste `baseCurrency`. V39 übernimmt für bisherige Depots EUR und erhält die Abrechnungen. Im Web wählt ein Nutzer über `GET` und `PUT /users/me/portfolio` das aktive eigene Depot und optional eine zusätzliche Anzeigewährung für den aktuellen Gesamtwert. Jahresberichte und historische Reihen bleiben in Depotwährung.
 
-**Bewertung.** `POST /catalog/fx-rates` akzeptiert bis zu 5.000 verschiedene Tage je Anfrage, zum Beispiel `{"currency":"USD","source":"MANUAL","rates":[{"date":"2025-01-06","eurPerUnit":"0.92"}]}`. GET liefert maximal 500 Zeilen mit optionalen Filtern `currency` und `to`. Ab V32 gilt der jüngste Wechselkurs vom Handelstag oder einem beliebigen früheren Tag. Ist er am Handelstag älter als vier Kalendertage, melden Stichtagsansicht und Verlauf `STALE_FX_RATE`. Der Verlauf meldet pro Instrument nur den ersten betroffenen Tag. Die Berechnung läuft weiter. Im Jahresvergleich kennzeichnet `staleFx` die betroffenen Jahre. Bei gleichem Datum hat MANUAL Vorrang, danach entscheidet der Quellenname. GBP und GBX benötigen eigene Reihen. Spätere Kurstage sind ausgeschlossen. Ein direkter EUR-Kurs hat am selben Tag Vorrang. Bei Umrechnung enthält `valuation.fx` den Originalkurs, die Währung, den Wechselkurs, seinen Tag und seine Quelle. Die Stichtagsansicht kann auf den letzten Buchungskurs zurückgreifen. Die Zeitreihe markiert Tage ohne verwendbaren Marktkurs als unvollständig.
+**Abrechnung.** `POST /portfolios/{portfolioId}/foreign-transactions` erwartet einen Abrechnungskurs in Depotwährung je Einheit der Originalwährung. Für ein EUR-Depot ergibt `{"booking":{"type":"DEPOSIT","date":"2025-01-06","currency":"USD","amount":"100"},"exchangeRate":"0.92"}` eine Gutschrift von 92 EUR. Die Originaldaten stehen in `settlement`. Betrag und Gebühr werden separat auf zwei Nachkommastellen gerundet, der Stückpreis auf bis zu 18. Spätere Marktdaten ändern den gebuchten Kurs nicht.
+
+**Bewertung.** `POST /catalog/fx-rates` akzeptiert bis zu 5.000 verschiedene Tage je Anfrage, etwa `{"baseCurrency":"USD","quoteCurrency":"EUR","source":"MANUAL","rates":[{"date":"2025-01-06","rate":"0.92"}]}`. GET liefert maximal 500 Zeilen mit optionalen Filtern `baseCurrency`, `quoteCurrency` und `to`. Clients mit dem früheren Feld `eurPerUnit` müssen für Abrechnungen `exchangeRate` und für Marktwechselkurse `rate` verwenden.
+
+Die Funktion `fx_conversion` vergleicht direkte Kurse, Kehrwerte und Kreuzkurse über EUR oder USD bis einschließlich Handelstag. Der ältere Teilkurs bestimmt das Datum eines Kreuzkurses. Das aktuellste Datum gewinnt, bei Gleichstand die direkte Verbindung. Innerhalb eines Paars hat MANUAL am selben Tag Vorrang. GBP und GBX benötigen eigene Reihen. Für mehr als vier Kalendertage alte Wechselkurse melden Stichtag und Verlauf `STALE_FX_RATE`, der Jahresvergleich `staleFx`. Die Berechnung läuft weiter. Bei Umrechnung enthält `valuation.fx` Originalkurs, Währung, Wechselkurs, Datum und Quelle. Die Stichtagsansicht kann auf den letzten Buchungskurs zurückgreifen. Die Zeitreihe markiert Tage ohne verwendbaren Marktkurs als unvollständig.
 
 ### Stammdaten und Kurswahl
 
@@ -126,7 +133,9 @@ Die API verwendet `issuerId` für die öffentliche UUID. So bleibt ein umbenannt
 
 Neue Länder und Währungen müssen im jeweiligen Stamm vorhanden sein. Bereits erfasste freie Ländernamen bleiben gültig. `SELECT * FROM catalog_review ORDER BY category,name` zeigt Länder ohne Code, Branchen ohne Sektor und individuelle Sektoren zur Nachpflege.
 
-Kurse folgen der Kette `instrument → market_listing → market_price_feed → market_price`. Jeder Feed verweist auf eine Quelle. Katalog, Research, Depot und Jahres-KGV verwenden die Priorität aus `instrument_price`. Für die benötigte Währung zählt zuerst der jüngste zulässige Handelstag, am gleichen Tag zuerst MANUAL, danach der konfigurierte Feed, danach die kleinste Feed-ID. `preferred_instrument_price` liefert je Instrument, Währung und Tag einen solchen Schlusskurs. Für einen Zweitagesvergleich kommen nur Feeds mit beiden Beobachtungen infrage.
+Kurse folgen der Kette `instrument → market_listing → market_price_feed → market_price`. Jeder Feed verweist auf eine Quelle. Katalog, Research, Depot und Jahres-KGV verwenden die Priorität aus `instrument_price`. Für die benötigte Währung zählt zuerst der jüngste zulässige Handelstag, am gleichen Tag zuerst MANUAL, danach die bevorzugte Kursreihe, danach die kleinste Feed-ID. `preferred_instrument_price` liefert je Instrument, Währung und Tag einen solchen Schlusskurs. Für einen Zweitagesvergleich kommen nur Feeds mit beiden Beobachtungen infrage.
+
+V35 übernimmt die bisherige EODHD-Zuordnung einmalig als Kurspräferenz, auch bei deaktiviertem Zeitplan. Spätere Änderungen an `api_eodhd_feed` haben keinen Einfluss auf die Auswahl. Die Präferenz ist lokal und wird beim CSV- oder ZIP-Austausch nicht übertragen. Der Direktabruf verwendet für dasselbe Instrument, Anbietersymbol und dieselbe Währung eine bereits zugeordnete oder eindeutig vorhandene Kursreihe. Ein Kürzel wie `.US` allein bestimmt keinen Handelsplatz.
 
 ### Berichte schreiben und lesen
 
@@ -173,12 +182,30 @@ Der API-Endpunkt `GET /portfolios/{portfolioId}/stock-comparison` verwendet dies
 
 Unter **Einstellungen → Admin → Instrumentenkatalog → Unternehmensberichte** die Datenquelle wählen, **Berichte per API laden** anklicken und die angezeigten Berichte auswählen. Erst **Berichte speichern** übernimmt die Auswahl. Fehlende Anbieterwerte bleiben leer oder behalten bereits gespeicherte Werte derselben Quelle. Manuelle Berichte haben eine eigene Quelle. Die Vorschau gilt 15 Minuten.
 
-- **SEC EDGAR** liefert verfügbare Jahres- und Quartalskennzahlen der letzten fünf Jahre aus strukturierten SEC-Berichten. Setze `STOCKIFY_MARKET_SEC_CONTACT` in der lokalen `.env` auf eine Kontakt-E-Mail und starte das Backend neu. Stockify sendet diese Adresse im von der SEC verlangten `User-Agent`. Ein API-Key ist nicht erforderlich. US-ISIN und Ticker ermöglichen die automatische Zuordnung. Alternativ lässt sich die SEC-CIK eingeben. Die Vorschau zeigt den Namen des SEC-Emittenten zur Kontrolle. [SEC API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) · [SEC-Zugangsregeln](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
+- **SEC EDGAR** liefert verfügbare Jahres- und Quartalskennzahlen der letzten fünf Jahre aus strukturierten SEC-Berichten. Für den Direktabruf setze `STOCKIFY_MARKET_SEC_CONTACT` in der `.env` im Hauptverzeichnis auf eine Kontakt-E-Mail und [übernimm die Änderung](../docs/configuration.md#prüfen-und-übernehmen). Stockify sendet diese Adresse im von der SEC verlangten `User-Agent`. Ein API-Key ist nicht erforderlich. US-ISIN und Ticker ermöglichen die automatische Zuordnung. Alternativ lässt sich die SEC-CIK eingeben. Die Vorschau zeigt den Namen des SEC-Emittenten zur Kontrolle. [SEC API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) · [SEC-Zugangsregeln](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
 - **EODHD** verwendet `STOCKIFY_MARKET_EODHD_API_TOKEN` und das im Instrument gespeicherte EODHD-Symbol. Der manuelle Berichtsimport lädt Jahreszahlen ohne zusätzlichen Kursabruf. Der Token muss zum Abruf von Fundamentaldaten berechtigen. [EODHD-Fundamentaldaten](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds)
 
 SEC-Quartale folgen dem Geschäftsjahr des Emittenten. Wenn das einzelne Quartal fehlt, leitet Stockify additive Werte wie Umsatz oder Cashflow aus zusammenpassenden kumulierten Perioden ab. Gewinn je Aktie wird aus dem berichteten Zeitraum übernommen und bleibt bei fehlenden Einzelquartalswerten leer. Deutsche und andere ausländische Aktien können über SEC EDGAR weniger Berichte liefern.
 
 SEC-Berichte können den Buchwert je Aktie aus Eigenkapital und ausstehenden Stammaktien zum gleichen Stichtag ergänzen. Unter **Bewertung, Wachstum und Margen** zeigt die Berichtsmaske berechnete Kennzahlen an. Gespeicherte Eingaben haben in Research Vorrang. Wer wieder die Berechnung verwenden möchte, leert das Feld und speichert den Bericht.
+
+## Abruf über Market Data
+
+Ohne `STOCKIFY_MARKET_DATA_URL` und `STOCKIFY_MARKET_DATA_API_KEY` bleiben die direkten Anbieter aktiv. Mit [beiden Werten](../docs/installation.md#core-mit-market-data-verbinden) liest Core die gespeicherten Kurse und Berichte einschließlich Vorschau über die REST-API. Bei Wertpapieren verwendet Core die ISIN, bei nativen Coins ohne ISIN das Kürzel in `assetCode`. Auch bei Ausfällen bleiben Direktaufrufe und das lokale EODHD-Kontingent deaktiviert.
+
+Admins starten über `POST /api/v1/admin/market-data/pull` einen Katalogabgleich (202). Mit `?full=true` liest Core die gesamte verfügbare Historie erneut. Bei deaktivierter Anbindung oder laufendem Abgleich antwortet Core mit 409. `GET /api/v1/admin/market-data/pull` liefert den aktuellen Schritt, den letzten erfolgreichen Datenstand, die Zahl der Änderungen, mögliche Fehler und den nächsten geplanten Start. Die Übersicht unter `GET /api/v1/admin/market-data` enthält dieselben Angaben im Feld `marketData`. Im Direktbetrieb ist dieses Feld leer.
+
+Jeder konfigurierte Zeitplan startet denselben Abgleich. Der erste Lauf pro Dienstadresse importiert den gesamten Katalog mit Kursen, Berichten und Wechselkursen. Folgeläufe verwenden standardmäßig `updatedSince` mit einer Stunde Überlappung. Mit `STOCKIFY_MARKET_DATA_FULL_SYNC=true` importiert jeder geplante Lauf die vollständige Historie. Core schreibt den Datenstand zusammen mit dem Import in einer Transaktion. Bei einem Abbruch kann ein Worker den Auftrag nach Ablauf der Reservierung wieder aufnehmen.
+
+Für einen gezielten Kursabruf sendest du `{"mode":"PRICES","instrumentIds":["<Instrument-ID>"]}` an `POST /api/v1/admin/market-data/runs`. Mit `SEC_REPORTS` oder `EODHD_REPORTS` rufst du Berichte ab. Für die Kursauswahl gelten folgende Regeln.
+
+- Bei Wertpapieren mit lokaler EODHD-Zuordnung gilt die konfigurierte Reihe. Ohne Zuordnung muss im Abrufzeitraum genau eine Anbieterreihe zur ISIN passen.
+- Bei nativen Coins berücksichtigt der Einzelabruf standardmäßig 365 Tage. Die lokale Zuordnung hat Vorrang, wenn Market Data dazu Kurse liefert. Andernfalls kann Core genau eine andere EODHD-Reihe desselben Coins übernehmen. So ergänzt etwa `BTC-USD.CC` eine vorhandene `BTC-EUR.CC`-Historie. Jede Reihe behält ihre eigene Währung, Quelle und Kursdaten. Die bevorzugte Reihe für die Depotbewertung bleibt unverändert.
+- Bei mehreren passenden Reihen fordert Core zum Katalogabgleich auf. Der Einzelabruf kombiniert keine Kurse verschiedener Notierungen.
+
+Der gemeinsame Katalogzeitstempel bleibt bei Einzelabrufen unverändert. `NO_DATA` steht für fehlende Anbieterwerte, `SAVED` mit `saved: 0` für bereits vorhandene Daten ohne Änderungen.
+
+Der automatische Import übernimmt keine Löschungen und überspringt Messwerte und Berichte der Quelle `MANUAL`. Dafür bleibt der [manuelle ZIP-Import](../market-data/README.md#manueller-import-in-stockify) verfügbar. Neuere Anbieterstände korrigieren nur versionierte Kurse und Wechselkurse. Eigene Berichtskorrekturen bleiben erhalten.
 
 ## Datenabrufe im Admin-Bereich
 
@@ -194,32 +221,21 @@ Ein EODHD-Symbol genügt für den manuellen Kursabruf. Der Zeitplan wird in den 
 
 ### EODHD-Kontingent
 
-Setze die Werte passend zu deinem Tarif in der lokalen `.env` und starte das Backend mit der aktualisierten Konfiguration. Einzelabrufe, Sammelabrufe und Zeitpläne teilen ein Tagesbudget für ein EODHD-Konto pro Datenbank. Die Reservierung erfolgt vor dem HTTP-Aufruf und zählt auch bei einem Übertragungsfehler. Alle Instanzen müssen denselben Tarif verwenden. Beim Schlüsselwechsel bleibt der bisherige Tagesverbrauch erhalten.
+Passe die [Limits für den Direktabruf](../docs/configuration.md#direkte-anbieter-in-core) in der `.env` im Hauptverzeichnis an deinen Tarif an. Einzelabrufe, Sammelabrufe und Zeitpläne teilen ein Tagesbudget für ein EODHD-Konto pro Datenbank. Die Reservierung erfolgt vor dem HTTP-Aufruf und zählt auch bei einem Übertragungsfehler. Alle Instanzen müssen denselben Tarif verwenden. Beim Schlüsselwechsel bleibt der bisherige Tagesverbrauch erhalten.
 
 Flyway V33 übernimmt den Tagesverbrauch und die Sperrfrist aus `api_eodhd_quota` und entfernt die alte Tabelle. Die neue Tabelle enthält weder Schlüssel noch Tarifwerte oder einzelne Anfragezeitpunkte. Das gleitende Minutenlimit gilt pro Backend-Prozess und beginnt nach einem Neustart mit einem leeren Zeitfenster. Bei mehreren Instanzen das Minutenbudget auf die Instanzen aufteilen. V34 ergänzt Laufhistorie und Fortschritt. Beende vor dem Upgrade alte Backend-Instanzen und lasse laufende Abrufe abschließen.
 
 Andere Anwendungen mit demselben API-Konto sind in diesem Zähler nicht enthalten. Bei einer Tarifgrenze von EODHD pausiert Stockify weitere Abrufe. [EODHD-Tarifgrenzen und Kosten](https://eodhd.com/financial-apis/api-limits)
 
-| Variable | Standard | Bedeutung |
-|---|---:|---|
-| `STOCKIFY_MARKET_EODHD_DAILY_CALLS` | 20 | Credits pro UTC-Tag. Stockify reserviert 1 für Tageskurse und 10 für Berichte. |
-| `STOCKIFY_MARKET_EODHD_REQUESTS_PER_MINUTE` | 20 | HTTP-Anfragen pro Prozess im gleitenden 60-Sekunden-Fenster (1 bis 1.000). |
-
 Der Sammelabruf wartet am lokalen Minutenlimit und setzt seine Arbeit fort. Am Tageslimit endet der Lauf mit den bis dahin gespeicherten Ergebnissen. Offene Instrumente lassen sich für einen neuen Abruf auswählen. SEC EDGAR arbeitet mit einem eigenen Mindestabstand zwischen Anfragen. [SEC-Zugangsregeln](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
 
 ## Optionaler EODHD-Abgleich
 
-Hinterlege den API-Schlüssel lokal in der nicht versionierten `.env` oder stelle ihn dem Backend über die Laufzeitumgebung bereit. Der Instrumentenkatalog ist die einzige Quelle für Symbole, Handelswährungen, SEC-CIK und Feed-Aktivierung. `STOCKIFY_MARKET_SYNC_MAPPINGS` entfällt. Schon angelegte Feeds bleiben erhalten. Nur in der alten ENV-Datei vorhandene Zuordnungen müssen einmalig in den Katalog übernommen werden.
+Für den Direktbetrieb hinterlege [Anbieterzugänge](../docs/configuration.md#direkte-anbieter-in-core) und [Zeitpläne](../docs/configuration.md#zeitpläne-in-core) in der `.env` im Hauptverzeichnis oder in der Laufzeitumgebung von Core. Symbole, Handelswährungen, SEC-CIK und aktive Feeds pflegst du im Instrumentenkatalog. Übertrage noch benötigte Zuordnungen aus einer früheren `STOCKIFY_MARKET_SYNC_MAPPINGS` einmalig dorthin. Schon angelegte Feeds bleiben erhalten.
 
 Depotbuchungen bleiben in PostgreSQL. EODHD erhält die konfigurierten Anbietersymbole und Datumsbereiche zur Abfrage von Tageskursen und Finanzberichten.
 
-| Variable | Wert |
-|---|---|
-| `STOCKIFY_MARKET_EODHD_API_TOKEN` | API-Token des gewählten EODHD-Zugangs |
-| `STOCKIFY_MARKET_SEC_REPORT_CRON` | Optionaler SEC-Zeitplan in UTC (Standard `off`). Verwendet die CIK aus den Unternehmensstammdaten, auch ohne Kursfeed. Erfolgreich gespeicherte Berichte werden frühestens nach sieben Tagen erneut angefordert. Der letzte Import je Instrument und Quelle steht in `api_report_sync`. |
-| `STOCKIFY_MARKET_SYNC_CRON` | Quarkus-Cron-Ausdruck in UTC, beispielsweise `0 30 22 * * ?`. Standard ist täglich 22:30 UTC. `off` deaktiviert automatische Abfragen. |
-
-Verwende die tatsächliche Handelswährung der Anbieterreihe. Für Pence ist `GBX` möglich. Der Abgleich speichert die gehandelten Kurse im Original. Fremdwährungskurse erscheinen in Research. Für Depotwerte in EUR kann Stockify ab V19 einen passenden Wechselkurs verwenden. Wechselkurse werden manuell oder über die API gepflegt.
+Verwende die tatsächliche Handelswährung der Anbieterreihe. Für Pence ist `GBX` möglich. Der Abgleich speichert die gehandelten Kurse im Original. Fremdwährungskurse erscheinen in Research. Für Depotwerte rechnet Stockify mit dem zum Handelstag verfügbaren Wechselkurs um. Wechselkurse werden manuell oder über die API gepflegt.
 
 Der manuelle Abgleich verwendet eine Admin-Sitzung oder ein persönliches `ADMIN`-Token. Über `POST /catalog/instruments/{id}/sync-runs` kannst du einen Zeitraum von bis zu 730 Tagen über `from` und `to` anfordern. Ohne `fundamentals` gilt die Einstellung des aktivierten Feeds. Bei `"fundamentals": true` und passender Zuordnung werden zusätzlich verfügbare Jahreswerte geladen. Ohne Zeitraum lädt der erste Lauf bis zu ein Jahr, spätere Läufe aktualisieren ab dem letzten gespeicherten Datum mit Überlappung. Der letzte Abgleichstatus übersteht einen Neustart. Ein abgebrochener synchroner Einzelabruf wird nach zwei Minuten beim nächsten Prüfzyklus als fehlgeschlagen markiert. Geplante Berichte sind sieben Tage nach dem letzten erfolgreichen Import für die Quelle wieder fällig. Zugriff auf einzelne Datensätze hängt vom Anbieterzugang ab. [EODHD-Tageskurse](https://eodhd.com/financial-apis/api-for-historical-data-and-volumes) · [EODHD-Fundamentaldaten](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds)
 
@@ -242,6 +258,10 @@ HTTP-Zähler starten nach einem Neustart bei null. Die Datenbankwerte zu Jobs un
 
 Einzelne CSVs sind unabhängig vom Dateinamen verwendbar. Das ZIP bündelt dieselben CSVs unter `stockify-data/` oder direkt im Archiv. Alte Pakete mit `catalog.csv` oder ID-Spalten bitte neu exportieren.
 
+### EODHD-Anschluss in instruments.csv
+
+Die optionalen Spalten `eodhd_symbol` und `eodhd_currency` übertragen den Anschluss für manuelle Abrufe auch ohne Kursdaten. Beispielsweise steht `AAPL.US` für das Anbietersymbol und `USD` für die Kurswährung. Bei fehlender Kurswährung gilt `currency`. Ein vorhandener Anschluss bleibt erhalten. Der Import aktiviert weder geplante Abrufe noch Fundamentaldaten. Zugangsdaten, Zeitpläne und Kurspräferenzen bleiben lokal. Das Börsenkürzel des Anbieters ersetzt keinen MIC.
+
 ### Tageskurse
 
 Für ein bekanntes Wertpapier reichen vier Spalten. Die Beispiele verwenden fiktive Daten.
@@ -262,7 +282,13 @@ DE0000000001,EX,2025-01-03,EUR,101.375,EXAMPLE,XETRA,EX,5042
 - `symbol` bezeichnet das Wertpapier. `listing_symbol` ist sein Kürzel am jeweiligen Handelsplatz. Ohne `venue` und `listing_symbol` verwendet Stockify die Standardnotierung. Der Export lässt ihre internen Ersatzwerte leer.
 - Die optionale `source` unterscheidet Kursreihen. Sie besteht aus bis zu 64 Großbuchstaben, Ziffern, Punkten, Binde- und Unterstrichen und beginnt alphanumerisch. Der Teil vor dem ersten Punkt kennzeichnet den Anbieter. Fehlt die Quelle, gilt `CSV`.
 - `open_price,high_price,low_price` gemeinsam befüllen oder leer lassen. `volume` und `adjusted_close` sind optional. `recorded_at` ist für manuelle Kurse mit Quelle `MANUAL` reserviert.
-- Ein Kurs ist über Instrument, Handelsplatz, Börsensymbol, Währung, Quelle und Datum bestimmt. Vorhandene Werte bleiben erhalten. Widersprüchliche Kurse für denselben Schlüssel innerhalb einer Lieferung führen zum Abbruch.
+- Ein Kurs ist über Instrument, Handelsplatz, Börsensymbol, Währung, Quelle und Datum bestimmt. Ohne Versionsangabe bleiben vorhandene Werte erhalten. Widersprüchliche Kurse für denselben Schlüssel innerhalb einer Lieferung führen zum Abbruch.
+
+### Korrekturen aus Market Data
+
+Ab V36 können `prices.csv` für `EODHD.<Symbol>` und `fx_rates.csv` für `ECB` die optionale Spalte `source_updated_at` enthalten. Das kombinierte Market-Data-ZIP liefert den Änderungszeitpunkt in UTC. Ein späterer Stand aktualisiert dieselbe Kursreihe am selben Tag, wenn der bisherige Wert ebenfalls einen solchen Zeitstempel hat. Die Vorschau zählt diese Änderungen unter `updated`. Wiederholungen und ältere Versionen werden übersprungen.
+
+Bei lokalen Änderungen über die Kurs- und Wechselkurs-API entfällt die importierte Versionsangabe. Damit bleiben diese Werte ebenso wie frühere Importe ohne Zeitstempel geschützt. Manuelle Kurse verwenden weiterhin `recorded_at`.
 
 ### Instrumente und Berichte
 
@@ -291,7 +317,7 @@ UTF-8 mit optionalem BOM, Komma oder Semikolon als Trennzeichen, Dezimalpunkt un
 | `reports.csv` | `isin`, `symbol` oder `organization_name` sowie `fiscal_year,fiscal_period,period_end,currency` | Kennzahlen je nach Eigentümer, Perioden `FY`, `Q1` bis `Q4` |
 | `valuations.csv` | `isin` oder `symbol`, `as_of_date,pe_ttm` | Historisches KGV |
 | `splits.csv` | `isin` oder `symbol`, `ex_date,new_units,old_units` | Abweichende Splitverhältnisse werden abgewiesen. |
-| `fx_rates.csv` | `currency,rate_date,eur_per_unit` | Wechselkurse gelten global. |
+| `fx_rates.csv` | `base_currency,quote_currency,rate_date,rate` | Wechselkurse gelten global. Der Import liest auch ältere Dateien mit `currency,rate_date,eur_per_unit`. |
 | `organizations.csv` | `organization_name` | Optional `sec_cik,country_code,industry_code,description` |
 | `countries.csv` | `country_code,country_name` | Zweistelliger Code, bei historischen Freitexten ggf. leer |
 | `currencies.csv` | `currency_code,currency_name` | Dreistelliger Code, optional `symbol` |

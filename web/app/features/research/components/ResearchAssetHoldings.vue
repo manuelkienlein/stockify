@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { EChartsOption } from 'echarts'
 import { buildQuantityTimeline } from '~/features/research/utils/asset-holdings'
-import { longDate, money } from '~/shared/utils/format'
+import { longDate } from '~/shared/utils/format'
 import type { Asset, PricePoint, Transaction } from '~/shared/domain/portfolio-data'
 import { periodStartDate, researchColors as colors } from '~/features/research/utils/research'
 import type { Period } from '~/features/research/utils/research'
+
+const { money } = usePortfolioCurrency()
 
 const props = defineProps<{
   asset: Asset

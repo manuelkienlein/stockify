@@ -8,11 +8,11 @@ import java.util.*;
 import static de.stockify.exchange.CatalogExchangeData.*;
 import static de.stockify.shared.Jdbc.query;
 
-/** Merge in dependency order, regardless of ZIP order. Never overwrite an existing observation. */
+/** Merge in dependency order, regardless of ZIP order. Only newer provider revisions can correct observations. */
 final class CatalogExchangeMerge {
     private CatalogExchangeMerge() {}
 
-    static List<CatalogExchange.DatasetSummary> apply(Statement st, Set<CatalogExchangeData> parts, UUID actor)
+    static List<CatalogExchange.DatasetSummary> apply(Statement st, Set<CatalogExchangeData> parts, UUID actor, boolean remote)
             throws SQLException {
         var summary = new ArrayList<CatalogExchange.DatasetSummary>();
         var db = st.getConnection();
@@ -23,7 +23,7 @@ final class CatalogExchangeMerge {
             st.execute("LOCK TABLE instrument IN SHARE ROW EXCLUSIVE MODE");
         }
         for (var part : EnumSet.copyOf(parts)) {
-            if (part.columns.contains("currency")) validateCurrencies(st,part);
+            if (part == FX_RATES || part.columns.contains("currency")) validateCurrencies(st,part);
             if (part.isMasterData()) {
                 summary.add(ExchangeRows.merge(db,part));
                 continue;
@@ -33,13 +33,19 @@ final class CatalogExchangeMerge {
             if (part != PRICES) st.executeUpdate("UPDATE " + part.table + " SET source='CSV' WHERE source IS NULL");
             reject(st, "SELECT 1 FROM " + part.table + " WHERE source !~ '^[A-Z0-9][A-Z0-9._-]{0,63}$'",
                     "Ungültige Quelle in " + part.filename + ". Bitte einen Anbietercode wie EODHD oder CSV verwenden.");
-            if (part != FX_RATES) MarketIdentity.resolve(st,part);
+            if (part != FX_RATES) MarketIdentity.resolve(st,part,remote);
+            if (part == PRICES) {
+                summary.add(PriceMerge.apply(st,parts.contains(EXCHANGES),rows));
+                continue;
+            }
+            if (part == FX_RATES) {
+                summary.add(mergeRates(st,actor,rows));
+                continue;
+            }
             int added = switch (part) {
-                case PRICES -> PriceMerge.apply(st,parts.contains(EXCHANGES));
                 case VALUATIONS -> mergeValuations(st);
-                case FX_RATES -> mergeRates(st,actor);
                 case SPLITS -> mergeSplits(st,actor);
-                case REPORTS -> ReportMerge.apply(st);
+                case REPORTS -> ReportMerge.apply(st, remote);
                 default -> throw new IllegalStateException(part.name());
             };
             summary.add(new CatalogExchange.DatasetSummary(part,added,0,rows-added));
@@ -48,10 +54,16 @@ final class CatalogExchangeMerge {
     }
 
     private static void validateCurrencies(Statement st, CatalogExchangeData part) throws SQLException {
-        try (var rows = st.executeQuery("SELECT x.currency FROM " + part.table
-                + " x LEFT JOIN currency c ON c.code=x.currency WHERE c.id IS NULL LIMIT 1")) {
-            if (rows.next()) throw ApiProblem.badRequest("Unbekannte oder fehlende Währung in " + part.filename
-                    + ": " + rows.getString(1) + ". Bitte currencies.csv mitliefern.");
+        String codes = part == FX_RATES
+                ? "SELECT base_currency FROM exchange_fx_rates UNION ALL SELECT quote_currency FROM exchange_fx_rates"
+                : "SELECT currency FROM " + part.table;
+        try (var rows = st.executeQuery("SELECT x.code FROM (" + codes + ") x(code) "
+                + "WHERE NOT EXISTS (SELECT FROM currency c WHERE c.code=x.code) LIMIT 1")) {
+            if (rows.next()) {
+                String code = rows.getString(1);
+                throw ApiProblem.badRequest("Unbekannte oder fehlende Währung in " + part.filename
+                        + (code == null || code.isBlank() ? "" : ": " + code) + ". Bitte currencies.csv mitliefern.");
+            }
         }
     }
 
@@ -84,16 +96,31 @@ final class CatalogExchangeMerge {
         }
     }
 
-    private static int mergeRates(Statement st, UUID actor) throws SQLException {
+    private static CatalogExchange.DatasetSummary mergeRates(Statement st, UUID actor, int rows) throws SQLException {
         reject(st, """
-                SELECT 1 FROM exchange_fx_rates GROUP BY currency,rate_date,source HAVING count(DISTINCT eur_per_unit)>1
-                """, "Die Datei enthält widersprüchliche Wechselkurse.");
-        try (var insert = query(st.getConnection(), """
-                INSERT INTO fx_rate(currency_id,rate_date,eur_per_unit,source_id,recorded_by)
-                SELECT resolve_currency(currency),rate_date,eur_per_unit,resolve_source(source),?
+                SELECT 1 FROM exchange_fx_rates
+                WHERE base_currency=quote_currency OR base_currency !~ '^[A-Z]{3}$' OR quote_currency !~ '^[A-Z]{3}$'
+                UNION ALL SELECT 1 FROM exchange_fx_rates WHERE source_updated_at IS NOT NULL
+                    AND (source<>'ECB' OR NOT isfinite(source_updated_at))
+                UNION ALL SELECT 1 FROM exchange_fx_rates GROUP BY base_currency,quote_currency,rate_date,source
+                    HAVING count(DISTINCT (rate,source_updated_at))>1
+                """, "Die Datei enthält ungültige oder widersprüchliche Wechselkurse.");
+        try (var update = query(st.getConnection(), """
+                UPDATE fx_rate r SET rate=x.rate,source_updated_at=x.source_updated_at,
+                    recorded_by=?,recorded_at=now()
+                FROM exchange_fx_rates x JOIN source_catalog s ON s.source=x.source JOIN currency c ON c.code=x.base_currency
+                JOIN currency q ON q.code=x.quote_currency
+                WHERE r.base_currency_id=c.id AND r.quote_currency_id=q.id AND r.rate_date=x.rate_date AND r.source_id=s.id
+                    AND x.source_updated_at > r.source_updated_at
+                """,actor);
+             var insert = query(st.getConnection(), """
+                INSERT INTO fx_rate(base_currency_id,quote_currency_id,rate_date,rate,source_id,recorded_by,source_updated_at)
+                SELECT resolve_currency(base_currency),resolve_currency(quote_currency),rate_date,rate,resolve_source(source),?,source_updated_at
                 FROM exchange_fx_rates ON CONFLICT DO NOTHING
                 """,actor)) {
-            return insert.executeUpdate();
+            int updated = update.executeUpdate();
+            int added = insert.executeUpdate();
+            return new CatalogExchange.DatasetSummary(FX_RATES,added,updated,rows-added-updated);
         }
     }
 

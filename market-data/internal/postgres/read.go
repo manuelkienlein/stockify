@@ -1,0 +1,303 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"log/slog"
+	"time"
+
+	"stockify/market-data/internal/market"
+)
+
+const organizationColumns = `
+ coalesce(o.id,0),coalesce(o.name,''),coalesce(o.sec_cik,''),coalesce(o.country_code,''),
+ coalesce(o.industry_name,''),coalesce(o.description,''),coalesce(o.website,'')`
+
+func organizationFields(o *market.Organization) []any {
+	return []any{&o.ID, &o.Name, &o.SECCIK, &o.CountryCode, &o.IndustryName, &o.Description, &o.Website}
+}
+
+func (s *Store) Organizations(ctx context.Context, filter market.CatalogFilter) ([]market.Organization, error) {
+	rows, err := s.QueryContext(ctx, `
+ SELECT `+organizationColumns+` FROM organization_details o
+ WHERE ($2::bigint=0 OR o.id=$2) AND ($3='' OR strpos(lower(o.name),lower($3))>0)
+ AND (($1='' AND $4='' AND $5::boolean IS NULL) OR EXISTS (
+    SELECT FROM instrument i WHERE i.organization_id=o.id AND ($1='' OR i.isin=$1)
+    AND ($4='' OR i.kind=$4)
+    AND ($5 IS NULL OR $5=EXISTS(SELECT FROM listing l JOIN price_feed f ON f.listing_id=l.id
+        WHERE l.instrument_id=i.id AND f.provider='EODHD' AND f.enabled))))
+ ORDER BY o.name,o.id LIMIT nullif($6::bigint,0) OFFSET $7`, filter.Key, filter.ID, filter.Search, filter.Kind, filter.Enabled, filter.Limit, filter.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []market.Organization{}
+	for rows.Next() {
+		var o market.Organization
+		if err := rows.Scan(organizationFields(&o)...); err != nil {
+			return nil, err
+		}
+		items = append(items, o)
+	}
+	return items, rows.Err()
+}
+
+const profileColumns = `
+ coalesce(i.country_code,''),coalesce(i.sector_code,''),coalesce(i.description,''),
+ coalesce(i.benchmark,''),coalesce(i.expense_ratio_pct::text,''),coalesce(i.distribution,''),
+ coalesce(i.replication,''),` + organizationColumns
+
+func scanProfile(rows *sql.Rows, m *market.Metadata, fields ...any) error {
+	fields = append(fields, &m.CountryCode, &m.SectorCode, &m.Description, &m.Benchmark,
+		&m.ExpenseRatioPct, &m.Distribution, &m.Replication)
+	return rows.Scan(append(fields, organizationFields(&m.Organization)...)...)
+}
+
+func (s *Store) Instruments(ctx context.Context, filter market.CatalogFilter) ([]market.Instrument, error) {
+	rows, err := s.QueryContext(ctx, `
+ SELECT i.id,coalesce(i.isin,''),coalesce(master.asset_code,''),coalesce(i.name,master.asset_code),i.kind,coalesce(fs.provider,''),coalesce(fs.provider_symbol,''),coalesce(fs.enabled,false),`+profileColumns+`
+ FROM (
+   SELECT d.* FROM instrument_details d JOIN instrument m ON m.id=d.id
+   WHERE ($1='' OR instrument_key(m.isin,m.asset_code)=$1) AND ($2::bigint=0 OR d.id=$2)
+   AND ($3='' OR strpos(lower(d.name),lower($3))>0 OR strpos(m.asset_code,upper($3))>0
+     OR EXISTS(SELECT FROM listing l LEFT JOIN price_feed p ON p.listing_id=l.id
+       WHERE l.instrument_id=d.id AND (strpos(l.symbol,upper($3))>0 OR
+        (p.provider='EODHD' AND strpos(p.provider_symbol,upper($3))>0))))
+   AND ($4='' OR d.kind=$4)
+   AND ($5::boolean IS NULL OR $5=EXISTS(SELECT FROM listing l JOIN price_feed f ON f.listing_id=l.id
+        WHERE l.instrument_id=d.id AND f.provider='EODHD' AND f.enabled))
+   ORDER BY d.id LIMIT nullif($6::bigint,0) OFFSET $7
+ ) i JOIN instrument master ON master.id=i.id LEFT JOIN organization_details o ON o.id=i.organization_id
+ LEFT JOIN fundamentals_source fs ON fs.instrument_id=i.id ORDER BY i.id,fs.provider`, filter.Key, filter.ID, filter.Search, filter.Kind, filter.Enabled, filter.Limit, filter.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []market.Instrument{}
+	for rows.Next() {
+		var i market.Instrument
+		var f market.ProviderMapping
+		if err := scanProfile(rows, &i.Metadata, &i.ID, &i.ISIN, &i.AssetCode, &i.Name, &i.Kind, &f.Provider, &f.ProviderSymbol, &f.Enabled); err != nil {
+			return nil, err
+		}
+		if len(items) == 0 || items[len(items)-1].ID != i.ID {
+			i.Fundamentals = []market.ProviderMapping{}
+			items = append(items, i)
+		}
+		if f.Provider != "" {
+			last := &items[len(items)-1]
+			last.Fundamentals = append(last.Fundamentals, f)
+		}
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) Listings(ctx context.Context, filter market.CatalogFilter) ([]market.Listing, error) {
+	rows, err := s.QueryContext(ctx, `
+ SELECT l.id,i.id,coalesce(i.isin,''),coalesce(i.asset_code,''),l.symbol,l.exchange_mic,l.currency,coalesce(f.provider,''),CASE WHEN f.provider='MANUAL' THEN '' ELSE coalesce(f.provider_symbol,'') END,coalesce(f.enabled,false),
+ CASE WHEN f.provider='EODHD' THEN CASE WHEN f.enabled THEN f.sync_interval ELSE 'DISABLED' END ELSE '' END,
+ f.last_attempt_at,f.last_success_at,f.next_sync_at,coalesce(f.consecutive_failures,0)
+ FROM (
+    SELECT l.* FROM listing l JOIN instrument m ON m.id=l.instrument_id JOIN instrument_details d ON d.id=m.id
+    WHERE ($1='' OR instrument_key(m.isin,m.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2)
+      AND ($3='' OR strpos(lower(d.name),lower($3))>0 OR strpos(l.symbol,upper($3))>0 OR
+        EXISTS(SELECT FROM price_feed p WHERE p.listing_id=l.id AND p.provider='EODHD' AND strpos(p.provider_symbol,upper($3))>0))
+      AND ($4='' OR m.kind=$4)
+      AND ($5::boolean IS NULL OR $5=EXISTS(SELECT FROM price_feed p WHERE p.listing_id=l.id AND p.provider='EODHD' AND p.enabled))
+    ORDER BY l.id LIMIT nullif($6::bigint,0) OFFSET $7
+ ) l JOIN instrument i ON i.id=l.instrument_id LEFT JOIN price_feed f ON f.listing_id=l.id
+ ORDER BY l.id,f.enabled DESC,(f.provider='EODHD') DESC,f.id DESC`, filter.Key, filter.ID, filter.Search, filter.Kind, filter.Enabled, filter.Limit, filter.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []market.Listing{}
+	for rows.Next() {
+		var l market.Listing
+		var f market.ProviderMapping
+		if err := rows.Scan(&l.ID, &l.InstrumentID, &l.ISIN, &l.AssetCode, &l.Symbol, &l.Exchange, &l.Currency, &f.Provider, &f.ProviderSymbol, &f.Enabled, &f.Interval, &f.LastAttempt, &f.LastSuccess, &f.NextSync, &f.Failures); err != nil {
+			return nil, err
+		}
+		if len(items) == 0 || items[len(items)-1].ID != l.ID {
+			l.Feeds = []market.ProviderMapping{}
+			items = append(items, l)
+		}
+		if f.Provider != "" {
+			last := &items[len(items)-1]
+			last.Feeds = append(last.Feeds, f)
+		}
+	}
+	return items, rows.Err()
+}
+
+const priceWindow = `
+ p.trading_date>=coalesce(nullif($4,'')::date,'-infinity'::date)
+ AND p.trading_date<=coalesce(nullif($5,'')::date,'infinity'::date)
+ AND ($6::timestamptz IS NULL OR p.updated_at >= $6)`
+
+// Catalog emits one stable listing per ISIN. For an issuer-only stock,
+// Core can use the ISIN and the most recent report denomination until a
+// listing exists. Never invent a trading currency or an external symbol.
+func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.Subscription) error) error {
+	rows, err := s.db.QueryContext(ctx, `
+ SELECT DISTINCT ON (instrument_key(master.isin,master.asset_code)) coalesce(i.isin,''),i.name,i.kind,coalesce(master.asset_code,l.symbol,i.isin),coalesce(l.currency,report.currency),
+ CASE WHEN f.enabled AND f.provider='EODHD' THEN f.provider_symbol ELSE '' END,`+profileColumns+`
+ FROM instrument_details i LEFT JOIN organization_details o ON o.id=i.organization_id
+ JOIN instrument master ON master.id=i.id
+ LEFT JOIN organization issuer ON issuer.id=i.organization_id
+ LEFT JOIN listing l ON l.instrument_id=i.id
+ LEFT JOIN price_feed f ON f.listing_id=l.id
+ LEFT JOIN LATERAL (
+     SELECT currency FROM financial_report
+     WHERE instrument_id=i.id AND l.id IS NULL
+     ORDER BY period_end DESC,source,currency LIMIT 1
+ ) report ON true
+ JOIN currency c ON c.code=coalesce(l.currency,report.currency)
+ WHERE ($1='' OR instrument_key(master.isin,master.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
+ AND (($4='' AND $5=''
+         AND ($6::timestamptz IS NULL OR greatest(master.catalog_updated_at,issuer.catalog_updated_at,c.catalog_updated_at)>=$6))
+      OR EXISTS (SELECT FROM daily_price p WHERE p.feed_id=f.id AND `+priceWindow+`)
+      OR EXISTS (SELECT FROM financial_report r WHERE r.instrument_id=i.id AND `+reportWindow+`))
+ ORDER BY instrument_key(master.isin,master.asset_code),f.enabled DESC NULLS LAST,(f.provider='EODHD') DESC,l.id,f.id`, f.InstrumentKey(), f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item market.Subscription
+		if err := scanProfile(rows, &item.Metadata, &item.ISIN, &item.Name, &item.Kind, &item.Symbol, &item.Currency, &item.ProviderSymbol); err != nil {
+			return err
+		}
+		if err := visit(item); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// Quotes reads one consistent result set without buffering a full export in RAM.
+func (s reader) Quotes(ctx context.Context, f market.Filter, visit func(market.Quote) error) error {
+	query := `
+ SELECT l.id,coalesce(i.isin,''),coalesce(i.asset_code,''),l.symbol,l.exchange_mic,l.currency,CASE WHEN f.provider='MANUAL' THEN 'MANUAL' ELSE f.provider||'.'||f.provider_symbol END,
+ to_char(p.trading_date,'YYYY-MM-DD'),coalesce(p.open::text,''),coalesce(p.high::text,''),coalesce(p.low::text,''),
+ p.close::text,coalesce(p.adjusted_close::text,''),coalesce(p.volume::text,''),p.updated_at
+ FROM daily_price p JOIN price_feed f ON p.feed_id=f.id
+ JOIN listing l ON f.listing_id=l.id JOIN instrument i ON l.instrument_id=i.id
+ WHERE ($1='' OR instrument_key(i.isin,i.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
+ AND ` + priceWindow
+	if f.Latest {
+		query += " ORDER BY p.trading_date DESC,f.enabled DESC,f.id"
+		f.Limit = 1
+	} else {
+		query += " ORDER BY p.feed_id,p.trading_date"
+	}
+	query += " LIMIT nullif($7::bigint,0) OFFSET $8"
+	rows, err := s.db.QueryContext(ctx, query, f.InstrumentKey(), f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var q market.Quote
+		if err := rows.Scan(&q.ListingID, &q.ISIN, &q.AssetCode, &q.Symbol, &q.Exchange, &q.Currency, &q.Source, &q.Date, &q.Open, &q.High, &q.Low, &q.Close, &q.AdjustedClose, &q.Volume, &q.Updated); err != nil {
+			return err
+		}
+		if err := visit(q); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+type Partition struct {
+	FeedID int64
+	Source string
+	Year   int
+}
+
+func (s *Store) Partitions(ctx context.Context, since *time.Time) ([]Partition, error) {
+	rows, err := s.QueryContext(ctx, `
+ SELECT DISTINCT f.id,f.provider||'.'||f.provider_symbol,extract(year from p.trading_date)::int
+ FROM daily_price p JOIN price_feed f ON f.id=p.feed_id WHERE $1::timestamptz IS NULL OR p.updated_at >= $1 ORDER BY 1,3`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var parts []Partition
+	for rows.Next() {
+		var p Partition
+		if err := rows.Scan(&p.FeedID, &p.Source, &p.Year); err != nil {
+			return nil, err
+		}
+		parts = append(parts, p)
+	}
+	return parts, rows.Err()
+}
+
+// Do not reduce local usage for a stale remote reading or an in-flight call.
+func (s *Store) ReconcileUsage(ctx context.Context, date string, used, limit int) error {
+	_, err := s.ExecContext(ctx, `UPDATE provider_usage SET
+   remote_daily=$3,remote_checked_at=now(),
+   usage_date=CURRENT_DATE,
+   calls=greatest(CASE WHEN usage_date=CURRENT_DATE THEN calls ELSE 0 END,
+                  CASE WHEN $1::date=CURRENT_DATE THEN $2::integer ELSE 0 END),
+   price_units=CASE WHEN usage_date=CURRENT_DATE THEN price_units ELSE 0 END,
+   fundamental_units=CASE WHEN usage_date=CURRENT_DATE THEN fundamental_units ELSE 0 END
+   WHERE provider='EODHD'`, date, used, limit)
+	return err
+}
+
+// Reserve counts every attempt including retries. The rolling minute is kept
+// across restarts. A nonzero delay tells the caller to wait outside the DB.
+func (s *Store) Reserve(ctx context.Context, daily, minute, cost int) (time.Duration, error) {
+	tx, err := s.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var calls, count, ceiling int
+	var now time.Time
+	var blocked, expires sql.NullTime
+	err = tx.QueryRowContext(ctx, `
+ SELECT now(),blocked_until,CASE WHEN usage_date=CURRENT_DATE THEN calls ELSE 0 END,
+ CASE WHEN remote_checked_at::date=CURRENT_DATE THEN least(remote_daily,$1::integer) ELSE $1 END,
+ (SELECT count(*) FROM unnest(requests) t WHERE t>now()-interval '1 minute'),
+ (SELECT min(t)+interval '1 minute' FROM unnest(requests) t WHERE t>now()-interval '1 minute')
+ FROM provider_usage WHERE provider='EODHD' FOR UPDATE`, daily).Scan(&now, &blocked, &calls, &ceiling, &count, &expires)
+	if err != nil {
+		return 0, err
+	}
+	ceiling -= s.ReserveUnits
+	if cost < 0 || (cost > 0 && calls > ceiling-cost) {
+		return 0, market.ErrDailyLimit
+	}
+	if blocked.Valid && blocked.Time.After(now) {
+		return 0, market.ErrBlocked
+	}
+	if count >= minute {
+		return expires.Time.Sub(now), nil
+	}
+	_, err = tx.ExecContext(ctx, `
+ UPDATE provider_usage SET usage_date=CURRENT_DATE,calls=$1,
+ price_units=(CASE WHEN usage_date=CURRENT_DATE THEN price_units ELSE 0 END)+CASE WHEN $2::integer=1 THEN 1 ELSE 0 END,
+ fundamental_units=(CASE WHEN usage_date=CURRENT_DATE THEN fundamental_units ELSE 0 END)+CASE WHEN $2=10 THEN 10 ELSE 0 END,
+ requests=array_append(ARRAY(SELECT t FROM unnest(requests) t WHERE t>now()-interval '1 minute'),now())
+ WHERE provider='EODHD'`, calls+cost, cost)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	for _, pct := range []int64{80, 95} {
+		if int64(calls)*100 < int64(ceiling)*pct && int64(calls+cost)*100 >= int64(ceiling)*pct {
+			slog.Warn("EODHD budget threshold reached", "percent", pct, "units", calls+cost, "availableBudget", ceiling)
+		}
+	}
+	return 0, nil
+}
+
+func (s *Store) Block(ctx context.Context, until time.Time) error {
+	_, err := s.ExecContext(ctx, "UPDATE provider_usage SET blocked_until=greatest(blocked_until,$1) WHERE provider='EODHD'", until)
+	return err
+}

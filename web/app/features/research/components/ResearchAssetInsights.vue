@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { longDate, money, percent, tone } from '~/shared/utils/format'
+import { longDate, percent, tone } from '~/shared/utils/format'
 import { cashMovement, compareTransactions, transactionLabels } from '~/shared/domain/portfolio-data'
 import type { Asset, PricePoint, Transaction } from '~/shared/domain/portfolio-data'
 import type { Period } from '~/features/research/utils/research'
 import { fetchFinancialSeries, type FinancialSeries } from '~/features/research/api/research-backend'
+
+const { money } = usePortfolioCurrency()
 
 const props = defineProps<{
   transactions: Transaction[]

@@ -1,5 +1,6 @@
 package de.stockify.exchange;
 
+import de.stockify.marketdata.MarketValidation;
 import de.stockify.shared.ApiProblem;
 import java.sql.*;
 import java.util.UUID;
@@ -33,10 +34,13 @@ final class InstrumentMerge {
         String isin = upper(text(row,"isin"));
         if (isin != null && !isin.matches("[A-Z]{2}[A-Z0-9]{9}[0-9]"))
             throw ApiProblem.badRequest("Ungültige ISIN für " + symbol + ".");
-        Asset old = isin == null ? find(db,"upper(trim(symbol))",upper(symbol)) : find(db,"isin",isin);
-        if (old == null && isin != null)
-            old = find(db,"isin IS NULL AND upper(trim(symbol))",upper(symbol));
-        if (old != null && (!old.kind.equals(kind) || (isin == null || old.isin == null)
+        boolean crypto = isin == null && kind.equals("CRYPTO");
+        String bySymbol = crypto ? "kind='CRYPTO' AND isin IS NULL AND upper(trim(symbol))"
+                : "kind<>'CRYPTO' AND upper(trim(symbol))";
+        Asset old = isin == null ? find(db, bySymbol, upper(symbol)) : find(db, "isin", isin);
+        if (old == null && isin != null && !kind.equals("CRYPTO"))
+            old = find(db,"kind<>'CRYPTO' AND isin IS NULL AND upper(trim(symbol))",upper(symbol));
+        if (old != null && (!old.kind.equals(kind) || !crypto && (isin == null || old.isin == null)
                 && (!old.name.equalsIgnoreCase(name) || !old.currency.equals(currency))))
             throw ApiProblem.conflict("Die Stammdaten für " + symbol + " sind nicht eindeutig. Bitte ISIN und Typ prüfen.");
 
@@ -66,8 +70,30 @@ final class InstrumentMerge {
                 change = UPDATED;
             }
         }
+        if (addEodhdFeed(db,id,row,currency) && change == SKIPPED) change = UPDATED;
         if (saveFund(db,id,row) && change == SKIPPED) change = UPDATED;
         return change;
+    }
+
+    // A catalog may supply a manual connection. Scheduling and existing mappings stay local.
+    private static boolean addEodhdFeed(Connection db, String id, ResultSet row, String currency) throws SQLException {
+        String symbol = text(row,"eodhd_symbol");
+        String quote = text(row,"eodhd_currency");
+        if (symbol == null) {
+            if (quote != null) throw ApiProblem.badRequest("eodhd_currency benötigt eodhd_symbol in instruments.csv.");
+            return false;
+        }
+        String source = "EODHD." + MarketValidation.eodhdSymbol(symbol);
+        String denomination = quote == null ? currency : MarketValidation.currency(quote);
+        try (var ps = query(db,"""
+                INSERT INTO api_eodhd_feed(instrument_id,feed_id,enabled,fundamentals)
+                SELECT ?,ensure_price_feed(?,?,?),false,false
+                WHERE NOT EXISTS (SELECT FROM api_eodhd_feed WHERE instrument_id=? AND feed_id IS NOT NULL)
+                ON CONFLICT(instrument_id) DO UPDATE SET feed_id=excluded.feed_id
+                WHERE api_eodhd_feed.feed_id IS NULL
+                """,id,id,source,denomination,id)) {
+            return ps.executeUpdate() > 0;
+        }
     }
 
     private static boolean saveFund(Connection db, String id, ResultSet row) throws SQLException {

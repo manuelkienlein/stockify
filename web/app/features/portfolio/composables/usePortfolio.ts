@@ -10,7 +10,12 @@ import { authErrorStatus } from '~/features/auth/composables/useAuth'
 export function usePortfolio() {
   const auth = useAuth()
   const apiBase = useApiBase()
-  const api = stockifyApi(apiBase, () => auth.user.value?.portfolioId)
+  const { baseCurrency } = usePortfolioCurrency()
+  const api = stockifyApi(
+    apiBase,
+    () => auth.user.value?.portfolioId,
+    () => baseCurrency.value,
+  )
   const toast = useToast()
   const { catalog, invalidateCatalog, lookup } = useInstrumentCatalog()
   const pendingWatchlist = useState<string[]>('watchlist-pending', () => [])
@@ -24,8 +29,10 @@ export function usePortfolio() {
   const checking = useState('portfolio-backend-checking', () => false)
   const backendRevision = useState('portfolio-backend-revision', () => 0)
 
-  const activeBook = computed(() => (snapshotOwner.value === auth.user.value?.id ? serverBook.value : null))
-  const activeSummary = computed(() => (snapshotOwner.value === auth.user.value?.id ? serverSummary.value : null))
+  const activeBook = computed(() => (snapshotOwner.value === auth.user.value?.portfolioId ? serverBook.value : null))
+  const activeSummary = computed(() =>
+    snapshotOwner.value === auth.user.value?.portfolioId ? serverSummary.value : null,
+  )
   const serverPortfolio = computed(() =>
     activeSummary.value && activeBook.value ? readPortfolioSummary(activeSummary.value, activeBook.value.assets) : null,
   )
@@ -70,7 +77,8 @@ export function usePortfolio() {
 
   async function refreshPortfolio(reload = false) {
     const userId = auth.user.value?.id
-    if (!userId) return resetPortfolio()
+    const portfolioId = auth.user.value?.portfolioId
+    if (!userId || !portfolioId) return resetPortfolio()
     const request = ++syncGeneration.value
     refreshing.value = true
     if (backendStatus.value !== 'ready') backendStatus.value = 'loading'
@@ -79,19 +87,29 @@ export function usePortfolio() {
       const previous = activeBook.value
       const originalWatchlist = previous?.watchlist
       const { book, summary } = await loadPortfolio(api, lookup, reload ? null : previous)
-      if (request !== syncGeneration.value || userId !== auth.user.value?.id) return
+      if (
+        request !== syncGeneration.value ||
+        userId !== auth.user.value?.id ||
+        portfolioId !== auth.user.value?.portfolioId
+      )
+        return
       // An acknowledged watchlist mutation can finish while the other reads are running.
       if (activeBook.value && originalWatchlist !== activeBook.value.watchlist) {
         book.watchlist = activeBook.value.watchlist
       }
       serverBook.value = book
       serverSummary.value = summary
-      snapshotOwner.value = userId
+      snapshotOwner.value = portfolioId
       stale.value = false
       backendStatus.value = 'ready'
       backendRevision.value++
     } catch (error) {
-      if (request !== syncGeneration.value || userId !== auth.user.value?.id) return
+      if (
+        request !== syncGeneration.value ||
+        userId !== auth.user.value?.id ||
+        portfolioId !== auth.user.value?.portfolioId
+      )
+        return
       if (authErrorStatus(error) === 401) {
         resetPortfolio()
         auth.invalidate()

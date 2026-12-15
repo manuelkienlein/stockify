@@ -121,7 +121,7 @@ test('dashboard reads four recent bookings and only missing instruments after a 
 })
 
 test('incomplete catalogue responses keep all holdings, valuation gaps and FX details from the summary', () => {
-  const fx = { currency: 'USD', originalPrice: '10', eurPerUnit: '0.92', rateDate: '2025-01-02', source: 'MANUAL' }
+  const fx = { currency: 'USD', originalPrice: '10', exchangeRate: '0.92', rateDate: '2025-01-02', source: 'MANUAL' }
   const position = {
     instrumentId: 'missing',
     name: 'Test stock',

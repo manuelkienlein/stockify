@@ -48,20 +48,25 @@ public enum CatalogExchangeData {
                dom.code country_code,CASE WHEN left(sct.code,7)<>'CUSTOM_' THEN sct.code END sector_code,
                i.description,f.benchmark,f.expense_ratio_pct,f.distribution,f.replication,
                CASE WHEN dom.code IS NULL THEN dom.name END country_name,
-               CASE WHEN left(sct.code,7)='CUSTOM_' THEN sct.name END sector_name
+               CASE WHEN left(sct.code,7)='CUSTOM_' THEN sct.name END sector_name,
+               src.external_key eodhd_symbol,currency_code(l.currency_id) eodhd_currency
         FROM instrument i JOIN currency c ON c.id=i.currency_id JOIN exchange_selection s ON s.id=i.id
         LEFT JOIN organization_profile o ON o.id=i.issuer_id LEFT JOIN country dom ON dom.id=i.country_id
         LEFT JOIN sector sct ON sct.id=i.sector_id LEFT JOIN fund_profile f ON f.instrument_id=i.id
-        """, "isin,symbol,name,kind,currency,organization_name,sec_cik,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication,country_name,sector_name"),
+        LEFT JOIN api_eodhd_feed cfg ON cfg.instrument_id=i.id
+        LEFT JOIN market_price_feed feed ON feed.id=cfg.feed_id
+        LEFT JOIN source_catalog src ON src.id=feed.source_id
+        LEFT JOIN market_listing l ON l.id=feed.listing_id
+        """, "isin,symbol,name,kind,currency,organization_name,sec_cik,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication,country_name,sector_name,eodhd_symbol,eodhd_currency"),
     PRICES("prices", "quote_date,currency,close_price", """
         SELECT i.isin,i.symbol,p.quote_date,c.code currency,p.close_price,d.source,
                nullif(e.code,'UNSPECIFIED') venue, nullif(l.symbol,i.id) listing_symbol,
-               p.open_price,p.high_price,p.low_price,p.adjusted_close,p.volume,p.recorded_at
+               p.open_price,p.high_price,p.low_price,p.adjusted_close,p.volume,p.recorded_at,p.source_updated_at
         FROM market_listing l JOIN exchange e ON e.id=l.exchange_id JOIN currency c ON c.id=l.currency_id
         JOIN exchange_selection s ON s.id=l.instrument_id JOIN instrument i ON i.id=s.id
         JOIN market_price_feed f ON f.listing_id=l.id JOIN source_catalog d ON d.id=f.source_id
         JOIN market_price p ON p.feed_id=f.id
-        """, "isin,symbol,quote_date,currency,close_price,source,venue,listing_symbol,open_price,high_price,low_price,adjusted_close,volume,recorded_at"),
+        """, "isin,symbol,quote_date,currency,close_price,source,venue,listing_symbol,open_price,high_price,low_price,adjusted_close,volume,recorded_at,source_updated_at"),
     REPORTS("reports", "fiscal_year,fiscal_period,currency,period_end", """
         WITH reports AS (
             SELECT r.instrument_id,r.organization_id,r.period_id,r.source,r.currency,r.published_on,r.data
@@ -94,10 +99,11 @@ public enum CatalogExchangeData {
         FROM corporate_action a JOIN source_catalog d ON d.id=a.source_id
         JOIN exchange_selection s ON s.id=a.instrument_id JOIN instrument i ON i.id=s.id
         """, "isin,symbol,ex_date,new_units,old_units,source"),
-    FX_RATES("fx_rates", "currency,rate_date,eur_per_unit", """
-        SELECT c.code AS currency,r.rate_date,r.eur_per_unit,d.source
-        FROM fx_rate r JOIN currency c ON c.id=r.currency_id JOIN source_catalog d ON d.id=r.source_id
-        """, "currency,rate_date,eur_per_unit,source");
+    FX_RATES("fx_rates", "base_currency,quote_currency,rate_date,rate", """
+        SELECT b.code AS base_currency,q.code AS quote_currency,r.rate_date,r.rate,d.source,r.source_updated_at
+        FROM fx_rate r JOIN currency b ON b.id=r.base_currency_id JOIN currency q ON q.id=r.quote_currency_id
+        JOIN source_catalog d ON d.id=r.source_id
+        """, "base_currency,quote_currency,rate_date,rate,source,source_updated_at");
 
     static final String DIRECTORY = "stockify-data/";
     final String key;
@@ -136,12 +142,26 @@ public enum CatalogExchangeData {
     }
 
     static CatalogExchangeData detect(List<String> fields) {
+        if (legacyRates(fields)) return FX_RATES;
         for (var part : values())
             if (fields.containsAll(part.required) && part.columns.containsAll(fields)) return part;
         throw ApiProblem.badRequest("Unbekannte CSV-Spalten. Bitte die Vorlage prüfen. Brokerdaten unter Transaktionen importieren.");
     }
 
+    private static boolean legacyRates(List<String> fields) {
+        return fields.containsAll(List.of("currency","rate_date","eur_per_unit"))
+                && List.of("currency","rate_date","eur_per_unit","source","source_updated_at").containsAll(fields);
+    }
+
     String importColumns(List<String> fields) {
+        if (this == FX_RATES && legacyRates(fields)) {
+            fields = fields.stream().map(field -> switch (field) {
+                case "currency" -> "base_currency";
+                case "eur_per_unit" -> "rate";
+                default -> field;
+            }).toList();
+            if (Set.copyOf(fields).size()==fields.size()) return String.join(",",fields);
+        }
         if (!columns.containsAll(fields) || !fields.containsAll(required) || Set.copyOf(fields).size() != fields.size())
             throw ApiProblem.badRequest("Ungültige Spalten in " + filename + ". Pflichtspalten: " + String.join(", ", required));
         if (columns.contains("isin") && !fields.contains("isin") && !fields.contains("symbol")

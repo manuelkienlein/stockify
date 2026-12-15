@@ -56,26 +56,26 @@ const ranking = computed(() => [
   },
 ])
 
-const signedEuros = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', signDisplay: 'exceptZero' })
-function euroResult(value: number | null) {
-  return value === null ? '–' : signedEuros.format(Math.abs(value) < 0.005 ? 0 : value)
+const { baseCurrency, signedMoney } = usePortfolioCurrency()
+function tradeAmount(value: number | null) {
+  return value === null ? '–' : signedMoney(Math.abs(value) < 0.005 ? 0 : value)
 }
 
 function tradeResult(trade: (typeof trades.value)[number]) {
   return rankBy.value === 'return' && trade.returnPct !== null
     ? percent(trade.returnPct, 2, true)
-    : euroResult(trade.profit)
+    : tradeAmount(trade.profit)
 }
 
 function tradeComparison(trade: (typeof trades.value)[number]) {
-  if (rankBy.value === 'return') return euroResult(trade.profit)
+  if (rankBy.value === 'return') return tradeAmount(trade.profit)
   return trade.returnPct === null ? '–' : percent(trade.returnPct, 2, true)
 }
 
 const insights = computed(() => [
   {
     label: 'Realisiertes Ergebnis',
-    value: euroResult(realized.value),
+    value: tradeAmount(realized.value),
     detail: props.report.realizedProfitComplete ? 'Handelsergebnis vor Steuern' : 'Belegter Anteil vor Steuern',
     tone: tone(realized.value),
   },
@@ -86,13 +86,13 @@ const insights = computed(() => [
   },
   {
     label: 'Ø Gewinntrade',
-    value: euroResult(average(winners.value)),
+    value: tradeAmount(average(winners.value)),
     detail: `${winners.value.length} mit Gewinn`,
     tone: 'text-positive',
   },
   {
     label: 'Ø Verlusttrade',
-    value: euroResult(average(losers.value)),
+    value: tradeAmount(average(losers.value)),
     detail: `${losers.value.length} mit Verlust`,
     tone: 'text-negative',
   },
@@ -112,7 +112,9 @@ const insights = computed(() => [
         role="group"
         aria-label="Trade-Rangliste sortieren"
       >
-        <button type="button" :aria-pressed="rankBy === 'profit'" @click="rankBy = 'profit'">Ergebnis in €</button>
+        <button type="button" :aria-pressed="rankBy === 'profit'" @click="rankBy = 'profit'">
+          Ergebnis in {{ baseCurrency }}
+        </button>
         <button type="button" :aria-pressed="rankBy === 'return'" @click="rankBy = 'return'">Rendite in %</button>
       </div>
     </header>

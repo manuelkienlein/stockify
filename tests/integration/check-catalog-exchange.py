@@ -128,7 +128,15 @@ files = {
     "currencies": csv_bytes(dict(currency_code="ZZZ", currency_name="Test currency", symbol="Z")),
 }
 assert set(files) == types
-upload(files["fx_rates"], 400, fmt="csv")
+# The legacy EUR format and both sides of an explicit pair need known currencies.
+pair = dict(base_currency="ZZZ", quote_currency="EUR", rate_date="2024-12-30", rate="0.97", source=provider)
+for data in (files["fx_rates"], csv_bytes(pair), csv_bytes(dict(pair, base_currency="EUR", quote_currency="ZZZ"))):
+    detail = upload(data, 400, fmt="csv")["detail"]
+    assert "ZZZ" in detail and "currencies.csv" in detail, detail
+for field in ("base_currency", "quote_currency"):
+    missing = dict(pair, base_currency="USD")
+    missing[field] = ""
+    assert "currencies.csv" in upload(csv_bytes(missing), 400, fmt="csv")["detail"]
 upload(files["organizations"], 400, fmt="csv")
 body = pack(files, finder=True)
 preview = upload(body, preview="true")
@@ -136,6 +144,8 @@ assert counts(preview, "instruments")["updated"] == 1 and counts(preview, "instr
 assert not lookup(ticker)
 assert upload(body) == preview
 assert all(not r["added"] and not r["updated"] for r in upload(body))
+assert counts(upload(csv_bytes(pair), fmt="csv"), "fx_rates")["skipped"] == 1
+upload(csv_bytes(pair, dict(pair, rate="0.98")), 409, fmt="csv")
 stock = lookup(ticker)[0]["id"]
 result = export([local, stock])
 assert set(result) == types
@@ -169,6 +179,20 @@ assert set(export([local], ["prices"])) == types - {"reports", "valuations", "sp
 assert set(export([stock], ["industries"])) == {"industries", "sectors"}
 assert export([local], ["prices"], False) == {"prices": result["prices"]}
 
+# Manual EODHD connections can be added without prices or a schedule. Keep local mappings.
+mapping = dict(asset, eodhd_symbol=ticker + ".US", eodhd_currency="USD")
+package = pack({"instruments": csv_bytes(mapping)})
+assert counts(upload(package, preview="true"), "instruments")["updated"] == 1
+assert counts(upload(package), "instruments")["updated"] == 1
+assert counts(upload(package), "instruments")["skipped"] == 1
+assert counts(upload(csv_bytes(dict(mapping, eodhd_symbol="OTHER.US")), fmt="csv"), "instruments")["skipped"] == 1
+mapped = export([stock], ["instruments"])
+mapped_stock, = rows(mapped, "instruments")
+assert mapped_stock["eodhd_symbol"] == ticker + ".US" and mapped_stock["eodhd_currency"] == "USD"
+assert {"EUR", "USD"} <= {r["currency_code"] for r in rows(mapped, "currencies")}
+upload(csv_bytes(dict(mapping, eodhd_symbol="")), 400, fmt="csv")
+upload(csv_bytes(dict(mapping, eodhd_symbol="INVALID")), 400, fmt="csv")
+
 # A single industries.csv is readable and sufficient even without a separate sector file.
 custom = dict(industry_name="New industry " + tag, sector_name="New sector " + tag)
 named = dict(industry_name="Named " + tag, sector_name="Named sector " + tag,
@@ -196,6 +220,32 @@ split = dict(rows(result, "splits")[0], new_units="3")
 upload(csv_bytes(split), 409, fmt="csv")
 upload(csv_bytes(dict(company, sec_cik="111111")), 409, fmt="csv")
 upload(csv_bytes(dict(report, organization_name="Other company")), 409, fmt="csv")
+
+# Provider revisions correct only the same series. Test preview, duplicate
+# import and reverse order for both daily prices and exchange rates.
+first_revision = "2026-01-02T10:00:00.123456Z"
+correction = "2026-01-02T10:00:00.123457Z"
+versioned = dict(quote, source="EODHD.WET.DE", source_updated_at=first_revision)
+rate = dict(currency="ZZZ", rate_date="2024-12-30", eur_per_unit="0.82", source="ECB", source_updated_at=first_revision)
+original = pack({"prices": csv_bytes(versioned), "fx_rates": csv_bytes(rate)})
+revised = pack({"prices": csv_bytes(dict(versioned, close_price="20.5", volume="2345", source_updated_at=correction)),
+                "fx_rates": csv_bytes(dict(rate, eur_per_unit="0.83", source_updated_at=correction))})
+for data, options, action in [(original, {}, "added"), (revised, {"preview": "true"}, "updated"),
+                              (revised, {}, "updated"), (revised, {}, "skipped"), (original, {}, "skipped")]:
+    response = upload(data, **options)
+    for dataset in ("prices", "fx_rates"):
+        assert counts(response, dataset)[action] == 1, response
+assert counts(upload(csv_bytes(dict(versioned, source_updated_at="", close_price="18")), fmt="csv"), "prices")["skipped"] == 1
+corrected = next(r for r in rows(export([local], ["prices"], False), "prices") if r["source"] == versioned["source"])
+assert float(corrected["close_price"]) == 20.5 and float(corrected["volume"]) == 2345
+corrected_fx = next(r for r in rows(export([], ["fx_rates"], False), "fx_rates")
+                    if r["source"] == "ECB" and r["base_currency"] == "ZZZ" and r["quote_currency"] == "EUR" and r["rate_date"] == rate["rate_date"])
+assert float(corrected_fx["rate"]) == 0.83
+upload(csv_bytes(dict(versioned, source="MANUAL")), 409, fmt="csv")
+upload(csv_bytes(dict(rate, source="MANUAL")), 409, fmt="csv")
+legacy = dict(versioned, quote_date="2024-12-20", source_updated_at="")
+assert counts(upload(csv_bytes(legacy), fmt="csv"), "prices")["added"] == 1
+assert counts(upload(csv_bytes(dict(legacy, source_updated_at=correction, close_price="19")), fmt="csv"), "prices")["skipped"] == 1
 
 # Roll back a new instrument on a later error. Do not silently fall back to a symbol when a supplied ISIN is unknown.
 extra = "ROLLBACK" + tag

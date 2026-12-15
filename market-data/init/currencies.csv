@@ -1,0 +1,5 @@
+code,name,fx_enabled
+EUR,Euro,false
+USD,US-Dollar,true
+GBP,Britisches Pfund,true
+CHF,Schweizer Franken,true

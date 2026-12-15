@@ -34,25 +34,31 @@ class PortfolioRepository {
             """;
 
     private static final String PRICE_SCOPE = """
-              FROM eur_instrument_price p
-             WHERE p.quote_date <= ?
+            SELECT p.instrument_id, p.quote_date, p.source,
+                   p.close_price * coalesce(f.rate,1) AS close_price,
+                   p.currency AS original_currency, p.close_price AS original_price,
+                   f.rate AS exchange_rate, f.rate_date, f.source AS fx_source,
+                   p.feed_id, p.priority, c.code AS base_currency, choice.feed_id AS preferred
+              FROM instrument_price p
+              JOIN portfolio book ON book.id=?
+              JOIN currency c ON c.id=book.base_currency_id
+              LEFT JOIN instrument_price_preference choice ON choice.instrument_id=p.instrument_id
+              LEFT JOIN LATERAL fx_conversion(nullif(p.currency,c.code),c.code,p.quote_date) f ON true
+             WHERE p.quote_date <= ? AND (p.currency=c.code OR f.rate IS NOT NULL)
                AND EXISTS (
                    SELECT 1 FROM ledger_entry l
-                    WHERE l.portfolio_id = ? AND l.instrument_id = p.instrument_id
+                    WHERE l.portfolio_id=book.id AND l.instrument_id=p.instrument_id
                       AND l.booking_date <= ? AND l.voided_at IS NULL
                )
             """;
     private static final String PRICE_PREFERENCE = """
-            (p.original_currency = 'EUR') DESC, p.priority, p.feed_id
+            CASE WHEN preferred IS NOT NULL THEN priority END,
+            (original_currency=base_currency) DESC, priority, feed_id
             """;
-    private static final String PRICES = """
-            SELECT DISTINCT ON (p.instrument_id) p.instrument_id, p.quote_date, p.source, p.close_price,
-                   p.original_currency, p.original_price, p.eur_per_unit, p.rate_date, p.fx_source
-            """ + PRICE_SCOPE + "ORDER BY p.instrument_id, p.quote_date DESC, " + PRICE_PREFERENCE;
-    private static final String DAILY_PRICES = """
-            SELECT DISTINCT ON (p.instrument_id, p.quote_date) p.instrument_id, p.quote_date, p.source, p.close_price,
-                   p.original_currency, p.original_price, p.eur_per_unit, p.rate_date, p.fx_source
-            """ + PRICE_SCOPE + "AND p.quote_date >= ? ORDER BY p.instrument_id, p.quote_date, " + PRICE_PREFERENCE;
+    private static final String PRICES = "SELECT DISTINCT ON (instrument_id) * FROM (" + PRICE_SCOPE
+            + ") quotes ORDER BY instrument_id, quote_date DESC, " + PRICE_PREFERENCE;
+    private static final String DAILY_PRICES = "SELECT DISTINCT ON (instrument_id,quote_date) * FROM (" + PRICE_SCOPE
+            + "AND p.quote_date >= ?) quotes ORDER BY instrument_id, quote_date, " + PRICE_PREFERENCE;
 
     @Inject DataSource dataSource;
 
@@ -171,13 +177,13 @@ class PortfolioRepository {
 
     private static void bindPrices(PreparedStatement statement, String portfolioId, LocalDate quoteThrough,
                                    LocalDate ledgerThrough) throws SQLException {
-        statement.setObject(1, quoteThrough);
-        statement.setString(2, portfolioId);
+        statement.setString(1, portfolioId);
+        statement.setObject(2, quoteThrough);
         statement.setObject(3, ledgerThrough);
     }
 
     private static Valuation marketPrice(ResultSet result) throws SQLException {
-        var rate = result.getBigDecimal("eur_per_unit");
+        var rate = result.getBigDecimal("exchange_rate");
         var fx = rate == null ? null : new PortfolioViews.FxConversion(result.getString("original_currency"),
                 result.getBigDecimal("original_price"), rate, result.getObject("rate_date", LocalDate.class),
                 result.getString("fx_source"));

@@ -1,4 +1,5 @@
 import { checkApi } from './check-api.mjs'
+import { checkPriceFeeds } from './check-price-feeds.mjs'
 import { checkMarketEvents } from './check-market-events.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -661,6 +662,7 @@ console.log('Issuer identity, class isolation, revision checks and consistent qu
 console.log('Roles, private ledger and watchlist, shared prices and portfolio P/E comparison passed')
 
 await checkMarketEvents(request, assertDecimals, memberSession)
+await checkPriceFeeds(request, memberSession, instrumentId)
 await checkApi(request, { adminSession, memberSession, member, portfolioPath, instrumentId })
 
 await request('/api/v1/sessions/current', { method: 'DELETE', status: 204, session: memberSession })

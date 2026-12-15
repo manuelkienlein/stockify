@@ -4,39 +4,69 @@ Verwende Docker Compose v2, Node.js 24 LTS ab 24.15 sowie für lokale Core-Build
 
 ## Lokaler Stack
 
-Die Entwicklungsdatei ergänzt die [Release-Konfiguration](../compose.yaml) um lokale Build-Kontexte und Ports. Beide Images tragen das lokale Tag `dev`. Du brauchst keinen Zugriff auf die Stockify-Registry.
+Die Entwicklungsdatei ergänzt die [Release-Konfiguration](../compose.yaml) um lokale Build-Kontexte und Ports. Die lokal gebauten Images tragen das Tag `dev`. Du brauchst keinen Zugriff auf die Stockify-Registry. Mit [`COMPOSE_FILE` in der `.env`](configuration.md#startart-und-ports) kannst du dir die beiden `-f`-Angaben sparen.
 
 ```sh
 docker compose -f compose.yaml -f compose.dev.yaml up --build --wait
 docker compose -f compose.yaml -f compose.dev.yaml down
 ```
 
-Für die Webentwicklung mit Hot Reload starte nur PostgreSQL und Core. Falls Web bereits im Container läuft, gib den Port zuerst mit `docker compose -f compose.yaml -f compose.dev.yaml stop web` frei.
+Für [Market Data](../market-data/README.md) setze zusätzlich `MARKET_DATA_API_KEY` in der `.env` im Hauptverzeichnis. Für den [Abruf aus Core](installation.md#core-mit-market-data-verbinden) ergänze die beiden Core-Variablen. Mit `compose.dev.yaml` verwenden Core und Market Data denselben PostgreSQL-Benutzer `stockify` und dasselbe `STOCKIFY_DB_PASSWORD`. In deinem Datenbank-Client erreichst du beide Datenbanken über `localhost:5432` oder den konfigurierten `STOCKIFY_DB_PORT`. Wähle als Datenbank `stockify` für Core und `marketdata` für den Go-Dienst.
+
+```sh
+docker compose -f compose.yaml -f compose.dev.yaml --profile market-data up --build --wait
+docker compose -f compose.yaml -f compose.dev.yaml --profile market-data down
+```
+
+Der Start legt die Datenbank `marketdata` bei Bedarf an. Vorhandene Datenbanken und Rollen bleiben erhalten. Die gemeinsame Rolle hat Administratorrechte auf dem PostgreSQL-Server. Verwende für das [Self-Hosting](installation.md#market-data-aktivieren) ein eigenes Volume mit der dort vorgesehenen separaten Rolle. Eine in der Entwicklung neu angelegte Datenbank gehört `stockify` und wird beim Wechsel zur Release-Konfiguration nicht automatisch umgeschrieben.
+
+Mit dem zusätzlichen Argument `market-data` am Ende des Startbefehls laufen nur der Go-Dienst und seine Abhängigkeiten. Den eigenständigen Stack unter `market-data/` kannst du unabhängig davon starten. Bei gleichzeitigem Betrieb braucht einer der beiden Dienste einen anderen `MARKET_DATA_PORT`.
+
+## Einzelne Dienste ohne Compose
+
+Die `.env` im Hauptverzeichnis konfiguriert Compose. Gib direkt gestarteten Prozessen nur die jeweils benötigten Werte mit. Hostports gelten für Zugriffe vom Rechner aus, Dienstnamen wie `core` oder `db` nur im Compose-Netz.
+
+| Verbindung | Lokal | Im gemeinsamen Compose-Netz |
+| --- | --- | --- |
+| Nuxt → Core (`NUXT_BACKEND_BASE`) | `http://127.0.0.1:8080` | `http://core:8080` |
+| Core → PostgreSQL (`STOCKIFY_JDBC_URL`) | `jdbc:postgresql://127.0.0.1:5432/stockify` | `jdbc:postgresql://db:5432/stockify` |
+| Core → Market Data (`STOCKIFY_MARKET_DATA_URL`, optional) | `http://127.0.0.1:8081` | `http://market-data:8080` |
+
+**Web.** Für Hot Reload starte nur PostgreSQL und Core. Falls Web bereits im Container läuft, gib den Port zuerst mit `docker compose -f compose.yaml -f compose.dev.yaml stop web` frei.
 
 ```sh
 docker compose -f compose.yaml -f compose.dev.yaml up --build --wait db core
 cd web
 npm ci
-npm --prefix web run dev
+npm run dev
 ```
 
-Bei geändertem API-Port setze `NUXT_BACKEND_BASE` für den Nuxt-Prozess. Für die separate Core-Entwicklung starte nur `db` und führe in `core/` den Befehl `mvn quarkus:dev` mit der passenden Umgebungsvariable `STOCKIFY_DB_PASSWORD` aus. Bei abweichendem Datenbankport setze auch `STOCKIFY_JDBC_URL`. Die Compose-Datei `.env` im Hauptverzeichnis ist keine Shell-Konfiguration für lokal gestartete Programme.
+Bei `STOCKIFY_API_PORT=9080` starte Nuxt mit `NUXT_BACKEND_BASE=http://127.0.0.1:9080 npm run dev`. Der Browser verwendet weiterhin `/backend`. [Nuxt-Konfiguration](../web/nuxt.config.ts)
+
+**Core.** Starte in Compose nur `db`. Setze in der Prozessumgebung `STOCKIFY_DB_PASSWORD` auf das vorhandene Passwort und bei abweichendem Port auch `STOCKIFY_JDBC_URL`. Core verwendet kein eingebautes Datenbankpasswort mehr. Starte dann `mvn quarkus:dev` in `core/`. Die [Anwendungseinstellungen](../core/src/main/resources/application.properties) verwenden lokal `STOCKIFY_HTTP_HOST=127.0.0.1`, `STOCKIFY_HTTP_PORT=8080` und `STOCKIFY_DB_USER=stockify`. Bei einer Verbindung zu Market Data gib auch den Leseschlüssel `STOCKIFY_MARKET_DATA_API_KEY` mit.
+
+**Market Data.** Das [Go-Programm](../market-data/README.md#entwicklung-und-tests) erwartet `DATABASE_URL` und die Prozessvariablen aus dem [eigenständigen Betrieb](configuration.md#zugänge-und-dateien-des-go-dienstes). Mit `--config` wählst du die YAML-Datei. Der Startordner `init/` liegt beim direkten Aufruf neben dieser Datei.
 
 ## Prüfungen
 
-Die Befehle in dieser Tabelle laufen im Hauptverzeichnis nach `npm --prefix web ci`.
+Die Befehle laufen im Hauptverzeichnis. Für die Webprüfungen zuerst `npm --prefix web ci` ausführen.
 
 | Prüfung | Befehl |
 | --- | --- |
+| Compose-Vorlagen und Standardeinstellungen mit Testwerten, ohne laufende Container | `python3 tests/integration/test_configuration.py -v` |
 | ESLint und Vue-Regeln | `npm --prefix web run lint` |
 | Prettier prüfen oder anwenden | `npm --prefix web run format:check` oder `npm --prefix web run format` |
 | Frontend-Tests | `npm --prefix web test` |
 | TypeScript und Vue | `npm --prefix web run typecheck` |
 | Produktionsbuild der Weboberfläche | `npm --prefix web run build` |
 | Backend-Tests und Build (JDK 25 und Maven) | `mvn -Pquality -f core/pom.xml verify` |
+| Market Data (Go ab 1.26.12) | `(cd market-data && go vet ./... && go test -race ./... && go run ./cmd/market-data validate-config)` |
+| Market Data als eigenständiger Dienst mit PostgreSQL 17, CLI und HTTP-API | `python3 tests/integration/test_deployment.py -v Standalone` |
 | Generierten API-Client prüfen | `npm --prefix web run api:check` |
 
-Die GitHub-Prüfungen bauen zusätzlich den Compose-Stack und testen unter anderem die Verbindung von der Weboberfläche zur API, den Katalogaustausch und die Wiederherstellung einer Datenbanksicherung. [CI-Workflow](../.github/workflows/ci.yml)
+Der [CI-Workflow](../.github/workflows/ci.yml) übergibt das mit `mvn verify` gebaute Verzeichnis `core/target/quarkus-app` als Artefakt an den Integrationsjob. Dieser baut das Core-Image über das Docker-Ziel `prebuilt` ohne weiteren Zugriff auf Maven Central. Der lokale Compose-Build kompiliert Core weiterhin aus dem Quellcode. Beide Wege verwenden dieselbe Java-Laufzeit.
+
+Die Integrationstests prüfen unter anderem die Verbindung von der Weboberfläche zur API, den Katalogaustausch und die Wiederherstellung einer Datenbanksicherung.
 
 ESLint und Prettier sind Entwicklungsabhängigkeiten von Web. Die optional integrierte ESLint-Prüfung von Vite ist deaktiviert. Die Versionsvorgabe für `vite-plugin-checker` in [package.json](../web/package.json) lässt den eigenständigen ESLint-Lauf mit dem Vue- und TypeScript-Parser zu.
 
@@ -88,24 +118,28 @@ Das Transaktionsbuch lädt zehn Zeilen je Seite. Der CSV-Export läuft in urspr�
 
 ## Integrationstests
 
-Die Unit-Tests benötigen Java 25 und Maven. Verwende für den API-Test eine separate Docker-Testdatenbank und synthetische Anmeldedaten.
+Für die [Go-Integrationstests](../market-data/README.md#entwicklung-und-tests) setzt die CI `TEST_DATABASE_URL` auf eine eigene PostgreSQL-Instanz. Der separate Test `Standalone` aus der Tabelle startet die Container selbst. Er braucht nur Docker Compose und Python 3 mit der Standardbibliothek.
+
+Für die folgenden Core-Integrationstests muss ein lokales Backend mit einer **ausschließlich für Tests vorgesehenen Datenbank** laufen. Lege dafür eine leere Datenbank wie `stockify_test_integration` an. Richte `STOCKIFY_JDBC_URL` und die Verbindungsparameter von `psql` auf dieselbe Datenbank aus. Die HTTP-Tests verwenden standardmäßig `http://127.0.0.1:8080`. Bei einem anderen Port setze zusätzlich `STOCKIFY_API_URL`.
 
 ```bash
-mvn -f core/pom.xml verify
-sh tests/integration/check-catalog-migration.sh
+export PGDATABASE=stockify_test_integration
+psql -X -f tests/integration/catalog-migration.sql -f tests/integration/sync-recovery.sql
 export STOCKIFY_SMOKE_EMAIL=ci-admin@example.test STOCKIFY_SMOKE_PASSWORD=stockify-smoke-password
 node tests/integration/smoke-test.mjs
 python3 tests/integration/check-catalog-exchange.py
 ```
 
-Für einen direkten Lauf ohne Docker kann `STOCKIFY_TEST_DB=stockify_test_migration` auf eine bereits angelegte isolierte PostgreSQL-Datenbank zeigen. Der Migrationstest baut darin ein eigenes Schema mit befüllten Altversionen auf und rollt die Transaktion zurück. Die HTTP-Tests akzeptieren `STOCKIFY_API_URL` für einen lokalen Quarkus-Server, etwa `http://127.0.0.1:18086`. Dafür eine eigene leere Testdatenbank mit `STOCKIFY_JDBC_URL` konfigurieren. Die HTTP-Tests ändern auch gemeinsame Katalogdaten.
+Der [Migrationstest](../tests/integration/catalog-migration.sql) lädt die originalen Migrationen in einem eigenen Schema, prüft das Upgrade befüllter Altversionen und rollt die Transaktion zurück. Er lässt sich auch ohne laufendes Backend einzeln ausführen.
 
-Der [Wiederaufnahmetest](../tests/integration/check-sync-recovery.sh) benötigt ein laufendes Backend und dieselbe isolierte `STOCKIFY_TEST_DB`. Er legt einen unterbrochenen Testlauf an und prüft, dass der Worker nur die offenen Instrumente bearbeitet. Die Test-IDs haben keine Zuordnung und lösen keine Anbieteranfragen aus. Der Lauf bleibt für den anschließenden API-Test in der Testdatenbank.
+Der [Wiederaufnahmetest](../tests/integration/sync-recovery.sql) akzeptiert lokal nur Datenbanknamen mit dem Präfix `stockify_test_`. Er speichert einen unterbrochenen Testlauf und prüft, ob der Worker nur die offenen Instrumente bearbeitet. Die Test-IDs lösen keine Anbieteranfragen aus. Der Lauf bleibt für den anschließenden API-Test erhalten. Die HTTP-Tests ändern auch gemeinsame Katalogdaten.
 
 Der [Verwaltungstest](../tests/integration/check-administration.mjs) prüft Nutzer- und Katalogpflege, abgewiesene Löschungen und den Widerruf von Zugängen. Der API-Test vergleicht den veröffentlichten OpenAPI-Vertrag mit der Projektdatei und prüft Ausstellung, Berechtigungen und Widerruf von Tokens. Er legt separate Depots mit synthetischen Testbuchungen an und ruft `check-market-events.mjs` für Fremdwährungsabrechnung, Stichtagsbewertung, Splitkonkurrenz, Reverse Splits und Brokerduplikate auf. Der enthaltene GitHub-Actions-Workflow führt Frontend- und Backend-Prüfungen, Docker-Smoke-Test und Wiederherstellungsprobe in einer temporären Umgebung aus.
 
-Der [Installationstest](../tests/integration/check-installation.sh) startet in der CI ein separates Compose-Projekt mit einem frischen Volume und den lokal als `local/stockify-web:ci` und `local/stockify-core:ci` markierten Images. Er prüft die Portfreigaben, Weboberfläche, Bereitschaft und erste Registrierung und entfernt nur sein eigenes Testprojekt.
+Die [Deployment-Tests](../tests/integration/test_deployment.py) prüfen in der CI auch zwei Varianten des Gesamtprojekts. `Development` testet die ZIP-Vorschau in Core mit dem temporären Testkonto. `Installation` startet die Release-Images mit einem frischen Volume und prüft die erste Registrierung vor der Aktivierung von Market Data. Anschließend prüft der Test den ersten Katalogabgleich, einen wiederholten Einzelabruf per ISIN, inkrementelle Änderungen und einen erneuten Vollimport mit historischen Daten und lokalen Korrekturen. Beide Varianten prüfen die wiederholte Datenbankeinrichtung, die Trennung der Daten und die Zugriffsrechte. Externe Anbieterabrufe sind deaktiviert.
 
 ## Release
 
-Ein Git-Tag im Format `v1.2.3` startet den [Release-Workflow](../.github/workflows/release.yml). Nach den [CI-Prüfungen](../.github/workflows/ci.yml) überträgt er die getesteten Linux-Images für AMD64 unter der Versionsnummer und `latest` nach `ghcr.io/<owner>/stockify-core` und `ghcr.io/<owner>/stockify-web`. Prüfe vor öffentlichem Self-Hosting die Sichtbarkeit beider Pakete. Für eine andere Organisation oder einen Fork setze `STOCKIFY_REGISTRY` auf den zugehörigen Namespace.
+Ein Git-Tag im Format `v1.2.3` startet den [Release-Workflow](../.github/workflows/release.yml). Nach den [CI-Prüfungen](../.github/workflows/ci.yml) überträgt er die getesteten Linux-Images für AMD64 unter der Versionsnummer und `latest` nach `ghcr.io/<owner>/stockify-core`, `ghcr.io/<owner>/stockify-web` und `ghcr.io/<owner>/stockify-market-data`. Im getesteten Market-Data-Image stehen die Versionsnummer und die Git-Revision unter `GET /api/v1/version` mit Leseschlüssel zur Verfügung. Der Deployment-Test vergleicht beide Werte mit dem Build. Der Go-Job prüft erreichbare Schwachstellen mit `govulncheck`. Trivy prüft das getestete Market-Data-Image vor dem Veröffentlichen und blockiert behebbare Befunde der Stufen `HIGH` und `CRITICAL`.
+
+Prüfe vor öffentlichem Self-Hosting die Sichtbarkeit aller drei Pakete. Für eine andere Organisation oder einen Fork setze `STOCKIFY_REGISTRY` auf den zugehörigen Namespace.

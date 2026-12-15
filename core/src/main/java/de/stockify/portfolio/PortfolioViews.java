@@ -67,7 +67,7 @@ public final class PortfolioViews {
             BigDecimal unrealizedProfit,
             BigDecimal returnPct) {}
 
-    public record FxConversion(String currency, BigDecimal originalPrice, BigDecimal eurPerUnit,
+    public record FxConversion(String currency, BigDecimal originalPrice, BigDecimal exchangeRate,
                                LocalDate rateDate, String source) {}
 
     public record Valuation(

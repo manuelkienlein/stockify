@@ -37,13 +37,13 @@ public final class LedgerModels {
         }
     }
 
-    public record ForeignBooking(EntryInput booking, BigDecimal eurPerUnit) {}
+    public record ForeignBooking(EntryInput booking, BigDecimal exchangeRate) {}
     public record Settlement(
             String currency,
             BigDecimal amount,
             BigDecimal fee,
             BigDecimal unitPrice,
-            BigDecimal eurPerUnit) {}
+            BigDecimal exchangeRate) {}
     public record Split(
             UUID actionId,
             String instrumentId,

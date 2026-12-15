@@ -2,15 +2,16 @@ package de.stockify.synchronization;
 
 import de.stockify.auth.AccountContext;
 import de.stockify.auth.TokenAccess;
+import de.stockify.shared.ApiProblem;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
-import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.UriInfo;
@@ -21,14 +22,15 @@ import org.jboss.resteasy.reactive.RestResponse;
 @TokenAccess
 @Path("/api/v1/admin/market-data")
 @Produces(MediaType.APPLICATION_JSON)
-@Consumes(MediaType.APPLICATION_JSON)
 public class MarketDataAdminResource {
     private final AccountContext account;
     private final MarketDataBatch batches;
     private final SyncJobs jobs;
+    private final MarketDataPull pull;
 
     @Inject
-    public MarketDataAdminResource(AccountContext account, MarketDataBatch batches, SyncJobs jobs) {
+    public MarketDataAdminResource(AccountContext account, MarketDataBatch batches, SyncJobs jobs, MarketDataPull pull) {
+        this.pull = pull;
         this.jobs = jobs;
         this.account = account;
         this.batches = batches;
@@ -38,6 +40,19 @@ public class MarketDataAdminResource {
     public MarketDataBatch.Overview overview() {
         account.requireAdmin();
         return batches.overview();
+    }
+
+    @GET @Path("/pull")
+    public MarketDataPull.PullStatus pullStatus() {
+        account.requireAdmin();
+        if (!pull.enabled()) throw ApiProblem.conflict("Market Data ist nicht konfiguriert.");
+        return pull.status();
+    }
+
+    @POST @Path("/pull")
+    public RestResponse<MarketDataPull.PullStatus> pull(@QueryParam("full") @DefaultValue("false") boolean full) {
+        account.requireAdmin();
+        return RestResponse.ResponseBuilder.accepted(pull.start(full)).build();
     }
 
     @GET @Path("/runs")
@@ -53,6 +68,7 @@ public class MarketDataAdminResource {
     }
 
     @POST @Path("/runs")
+    @Consumes(MediaType.APPLICATION_JSON)
     public RestResponse<MarketDataBatch.Run> createRun(MarketDataBatch.Request request, @Context UriInfo uri) {
         account.requireAdmin();
         var run = batches.start(request);

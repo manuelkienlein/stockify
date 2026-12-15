@@ -1,0 +1,30 @@
+{
+  "General": {
+    "Code": "AMZN", "Name": "Example Commerce", "ISIN": "US0231351067",
+    "CountryISO": "US", "FiscalYearEnd": "September", "CIK": "0001018724",
+    "Industry": "Retail", "Sector": "Consumer Cyclical", "WebURL": "https://example.test/",
+    "Description": "Synthetic example."
+  },
+  "Financials": {
+    "Income_Statement": {
+      "currency_symbol": "USD",
+      "yearly": {
+        "2025-09-27": {"date":"2025-09-27","totalRevenue":"123456789012345678.12345","operatingIncome":-30,"netIncome":"0","filing_date":"2025-11-02"},
+        "2003-09-30": {"totalRevenue":"500"}
+      },
+      "quarterly": {
+        "2024-12-28": {"totalRevenue":100,"netIncome":"-12.5"},
+        "2025-09-27": {"totalRevenue":"33","netIncome":null},
+        "2026-03-31": {"totalRevenue":"77"}
+      }
+    },
+    "Balance_Sheet": {
+      "yearly": {"2025-09-27": {"currency_symbol":"USD","totalAssets":"1000"}},
+      "quarterly": []
+    },
+    "Cash_Flow": {
+      "currency_symbol": "USD",
+      "yearly": {"2025-09-27":{"freeCashFlow":"-104"}}
+    }
+  }
+}

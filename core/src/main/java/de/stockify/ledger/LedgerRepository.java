@@ -29,12 +29,12 @@ class LedgerRepository {
         id, sequence, portfolio_id, instrument_id, booking_date, booked_at, type, amount,
         fee, quantity, unit_price, currency_code(currency_id) AS currency, source, external_reference, note, import_batch_id,
         corporate_action_id, currency_code(original_currency_id) AS original_currency, original_amount,
-        original_fee, original_unit_price, eur_per_unit
+        original_fee, original_unit_price, exchange_rate
         """;
     private static final String INSERT_ENTRY = """
         INSERT INTO ledger_entry (id, portfolio_id, instrument_id, booking_date, booked_at, type, amount,
                                   fee, quantity, unit_price, currency_id, source, external_reference, note, import_batch_id,
-                                  original_currency_id,original_amount,original_fee,original_unit_price,eur_per_unit,corporate_action_id)
+                                  original_currency_id,original_amount,original_fee,original_unit_price,exchange_rate,corporate_action_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, resolve_currency(?), ?, ?, ?, ?, resolve_currency(?), ?, ?, ?, ?, ?)
         """;
     private final DataSource dataSource;
@@ -335,18 +335,26 @@ class LedgerRepository {
 
     Map<String, InstrumentInput> instruments(Connection connection, Collection<String> ids, Collection<String> isins)
         throws SQLException {
-        if (ids.isEmpty() && isins.isEmpty()) {
+        return instruments(connection, ids, isins, List.of());
+    }
+
+    Map<String, InstrumentInput> instruments(Connection connection, Collection<String> ids, Collection<String> isins,
+                                             Collection<String> coins) throws SQLException {
+        if (ids.isEmpty() && isins.isEmpty() && coins.isEmpty()) {
             return Map.of();
         }
         var idArray = connection.createArrayOf("varchar", ids.toArray());
         var isinArray = connection.createArrayOf("varchar", isins.toArray());
+        var coinArray = connection.createArrayOf("varchar", coins.toArray());
         try (var statement = connection.prepareStatement("""
             SELECT id, isin, symbol, name, kind, currency_code(currency_id) AS currency, (SELECT name FROM sector WHERE id=instrument.sector_id) sector,
                    (SELECT name FROM country WHERE id=instrument.country_id) country FROM instrument
             WHERE id = ANY (?) OR isin = ANY (?)
+               OR (kind='CRYPTO' AND isin IS NULL AND upper(symbol) = ANY (?))
             """)) {
             statement.setArray(1, idArray);
             statement.setArray(2, isinArray);
+            statement.setArray(3, coinArray);
             try (var rows = statement.executeQuery()) {
                 Map<String, InstrumentInput> results = new HashMap<>();
                 while (rows.next()) {
@@ -360,6 +368,7 @@ class LedgerRepository {
         } finally {
             idArray.free();
             isinArray.free();
+            coinArray.free();
         }
     }
 
@@ -392,7 +401,7 @@ class LedgerRepository {
         statement.setBigDecimal(17, original == null ? null : original.amount());
         statement.setBigDecimal(18, original == null ? null : original.fee());
         statement.setBigDecimal(19, original == null ? null : original.unitPrice());
-        statement.setBigDecimal(20, original == null ? null : original.eurPerUnit());
+        statement.setBigDecimal(20, original == null ? null : original.exchangeRate());
         statement.setObject(21, actionId);
     }
 
@@ -404,7 +413,7 @@ class LedgerRepository {
     private static Entry entry(ResultSet row) throws SQLException {
         String currency = row.getString("original_currency");
         var settlement = currency == null ? null : new Settlement(currency, row.getBigDecimal("original_amount"),
-            row.getBigDecimal("original_fee"),row.getBigDecimal("original_unit_price"),row.getBigDecimal("eur_per_unit"));
+            row.getBigDecimal("original_fee"),row.getBigDecimal("original_unit_price"),row.getBigDecimal("exchange_rate"));
         return new Entry(row.getObject("id", UUID.class), row.getLong("sequence"), row.getString("portfolio_id"),
             row.getString("instrument_id"), row.getObject("booking_date", LocalDate.class),
             row.getObject("booked_at", OffsetDateTime.class), BookingType.valueOf(row.getString("type")),

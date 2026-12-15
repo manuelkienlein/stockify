@@ -25,6 +25,42 @@
         }
       }
     },
+    "/api/v1/admin/market-data/pull": {
+      "get": {
+        "operationId": "getMarketDataPull",
+        "tags": ["Market data runs"],
+        "summary": "Check catalogue import progress and the next scheduled run",
+        "description": "Administrator access required.",
+        "security": [{"session": []}, {"accessToken": []}],
+        "responses": {
+          "200": {"description": "Current status", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PullStatus"}}}},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "409": {"$ref": "#/components/responses/Problem409"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      },
+      "post": {
+        "operationId": "pullMarketData",
+        "tags": ["Market data runs"],
+        "summary": "Synchronize the catalogue from stored Market Data observations",
+        "description": "Administrator access required. The initial import is always complete. Later imports resume from the last successful checkpoint unless full is set. Poll getMarketDataPull for progress.",
+        "parameters": [
+          {"name": "full", "in": "query", "schema": {"type": "boolean", "default": false}, "description": "Read the entire available history, preserving local corrections."}
+        ],
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "responses": {
+          "202": {
+            "description": "Queued",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PullStatus"}}}
+          },
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "409": {"$ref": "#/components/responses/Problem409"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
     "/api/v1/admin/market-data/runs": {
       "get": {
         "operationId": "listMarketDataRuns",
@@ -50,7 +86,7 @@
         "operationId": "createMarketDataRun",
         "tags": ["Market data runs"],
         "summary": "Start an asynchronous market data run",
-        "description": "Administrator access required.",
+        "description": "Administrator access required. Pass one instrument ID for a single lookup or several for a batch. When Market Data is configured, Core only reads stored observations and never starts a provider job.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
         "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/BatchRequest"}}}, "required": true},
         "responses": {
@@ -589,7 +625,8 @@
         "summary": "Read the latest 500 matching exchange rates",
         "security": [{"session": []}, {"accessToken": []}],
         "parameters": [
-          {"name": "currency", "in": "query", "schema": {"type": "string"}},
+          {"name": "baseCurrency", "in": "query", "schema": {"type": "string"}},
+          {"name": "quoteCurrency", "in": "query", "schema": {"type": "string"}},
           {"name": "to", "in": "query", "schema": {"type": "string", "format": "date"}}
         ],
         "responses": {
@@ -607,7 +644,7 @@
       "post": {
         "operationId": "upsertFxRates",
         "tags": ["Catalog"],
-        "summary": "Save exchange rates in EUR per unit",
+        "summary": "Save quote units per one base currency unit",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
         "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/RatesInput"}}}, "required": true},
@@ -908,6 +945,88 @@
           "409": {"$ref": "#/components/responses/Problem409"},
           "413": {"$ref": "#/components/responses/Problem413"},
           "415": {"$ref": "#/components/responses/Problem415"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
+    "/api/v1/catalog/instruments/{id}/preferred-price-feed": {
+      "put": {
+        "operationId": "setPreferredPriceFeed",
+        "tags": ["Catalog"],
+        "summary": "Set the preferred price series for this instrument",
+        "description": "Administrator access required. Applies to all users. Among prices on the latest eligible date, manual prices take precedence, followed by the chosen series. Provider sync settings are independent.",
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,95}$"}
+          }
+        ],
+        "requestBody": {
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PriceFeedPreference"}}},
+          "required": true
+        },
+        "responses": {
+          "204": {"description": "No Content"},
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "413": {"$ref": "#/components/responses/Problem413"},
+          "415": {"$ref": "#/components/responses/Problem415"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      },
+      "delete": {
+        "operationId": "resetPreferredPriceFeed",
+        "tags": ["Catalog"],
+        "summary": "Restore automatic price selection",
+        "description": "Administrator access required. Only the valuation preference is cleared. All prices and sync settings are retained.",
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,95}$"}
+          }
+        ],
+        "responses": {
+          "204": {"description": "No content"},
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
+    "/api/v1/catalog/instruments/{id}/price-feeds": {
+      "get": {
+        "operationId": "listInstrumentPriceFeeds",
+        "tags": ["Catalog"],
+        "summary": "List local listings and price sources",
+        "description": "Includes configured series with no prices. Feed IDs are local to this installation. A venue code is not necessarily a verified MIC.",
+        "security": [{"session": []}, {"accessToken": []}],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,95}$"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/PriceFeed"}}}}
+          },
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
           "default": {"$ref": "#/components/responses/UnexpectedProblem"}
         }
       }
@@ -1943,7 +2062,7 @@
       "get": {
         "operationId": "getPortfolioHistory",
         "tags": ["Portfolio analytics"],
-        "summary": "Calculate a daily portfolio history from stored EUR closing prices and ledger bookings",
+        "summary": "Calculate a daily portfolio history from closing prices converted to the portfolio currency and ledger bookings",
         "description": "Dates are inclusive. The last security quote on or before each day and the last FX rate on or before that quote remain usable regardless of age. Missing days stay null. The return index bridges a gap without external flows when a baseline exists. Otherwise RETURN_RESTART marks a new segment and full-period return and drawdown are null. Volatility uses complete months only.",
         "security": [{"session": []}, {"accessToken": []}],
         "parameters": [
@@ -2820,6 +2939,34 @@
         }
       }
     },
+    "/api/v1/users/me/portfolio": {
+      "get": {
+        "operationId": "getPortfolioPreferences",
+        "tags": ["Accounts"],
+        "summary": "Read the active portfolio and supplementary display rate",
+        "security": [{"session": []}],
+        "responses": {
+          "200": {"description": "Preferences", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PortfolioPreferences"}}}},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      },
+      "put": {
+        "operationId": "selectPortfolio",
+        "tags": ["Accounts"],
+        "summary": "Choose an owned portfolio and an optional display currency",
+        "security": [{"session": [], "requestHeader": []}],
+        "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/PortfolioSelection"}}}, "required": true},
+        "responses": {
+          "204": {"description": "Selection saved"},
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
     "/api/v1/users/me/password": {
       "put": {
         "operationId": "changePassword",
@@ -3344,7 +3491,7 @@
       "EntryPage": {
         "type": "object",
         "properties": {
-          "netAmount": {"$ref": "#/components/schemas/Decimal", "description": "Signed cash flow in EUR over all filtered entries, before pagination."},
+          "netAmount": {"$ref": "#/components/schemas/Decimal", "description": "Signed cash flow in the portfolio currency over all filtered entries, before pagination."},
           "items": {"type": "array", "items": {"$ref": "#/components/schemas/Entry"}},
           "total": {"type": "integer", "format": "int64"},
           "limit": {"type": "integer", "format": "int32"},
@@ -3371,9 +3518,9 @@
         "type": "object",
         "properties": {
           "booking": {"$ref": "#/components/schemas/EntryInput"},
-          "eurPerUnit": {"$ref": "#/components/schemas/Decimal"}
+          "exchangeRate": {"$ref": "#/components/schemas/Decimal"}
         },
-        "required": ["booking", "eurPerUnit"]
+        "required": ["booking", "exchangeRate"]
       },
       "Fundamentals": {
         "type": "object",
@@ -3494,11 +3641,11 @@
         "properties": {
           "currency": {"type": "string"},
           "originalPrice": {"$ref": "#/components/schemas/Decimal"},
-          "eurPerUnit": {"$ref": "#/components/schemas/Decimal"},
+          "exchangeRate": {"$ref": "#/components/schemas/Decimal"},
           "rateDate": {"$ref": "#/components/schemas/LocalDate"},
           "source": {"type": "string"}
         },
-        "required": ["currency", "originalPrice", "eurPerUnit", "rateDate", "source"]
+        "required": ["currency", "originalPrice", "exchangeRate", "rateDate", "source"]
       },
       "History": {
         "type": "object",
@@ -3845,21 +3992,40 @@
         "properties": {
           "instrumentId": {"type": "string"},
           "state": {"$ref": "#/components/schemas/ItemState"},
-          "saved": {"type": "integer", "format": "int32"},
+          "saved": {"type": "integer", "format": "int32", "description": "Number of changed rows. SAVED with zero means the data was already current. NO_DATA means no matching observations were returned."},
           "message": {"type": ["string", "null"]}
         },
         "required": ["instrumentId", "state", "saved", "message"]
+      },
+      "PullState": {"type": "string", "enum": ["IDLE", "QUEUED", "RUNNING", "SUCCEEDED", "FAILED"]},
+      "PullStage": {"type": "string", "enum": ["DOWNLOADING", "IMPORTING"]},
+      "PullStatus": {
+        "type": "object",
+        "properties": {
+          "state": {"$ref": "#/components/schemas/PullState"},
+          "stage": {"anyOf": [{"$ref": "#/components/schemas/PullStage"}, {"type": "null"}]},
+          "full": {"type": "boolean"},
+          "nextScheduledAt": {"type": ["string", "null"], "format": "date-time"},
+          "scheduledFull": {"type": "boolean"},
+          "startedAt": {"type": ["string", "null"], "format": "date-time"},
+          "finishedAt": {"type": ["string", "null"], "format": "date-time"},
+          "watermark": {"type": ["string", "null"], "format": "date-time"},
+          "changed": {"type": "integer", "format": "int64"},
+          "error": {"type": ["string", "null"]}
+        },
+        "required": ["state", "stage", "full", "nextScheduledAt", "scheduledFull", "startedAt", "finishedAt", "watermark", "changed", "error"]
       },
       "Overview": {
         "type": "object",
         "properties": {
           "instruments": {"type": "array", "items": {"$ref": "#/components/schemas/InstrumentStatus"}},
+          "marketData": {"anyOf": [{"$ref": "#/components/schemas/PullStatus"}, {"type": "null"}]},
           "eodhdConfigured": {"type": "boolean"},
           "secConfigured": {"type": "boolean"},
           "eodhd": {"$ref": "#/components/schemas/Snapshot"},
           "latest": {"anyOf": [{"$ref": "#/components/schemas/BatchRun"}, {"type": "null"}]}
         },
-        "required": ["instruments", "eodhdConfigured", "secConfigured", "eodhd", "latest"]
+        "required": ["instruments", "marketData", "eodhdConfigured", "secConfigured", "eodhd", "latest"]
       },
       "PageFundamentals": {
         "type": "object",
@@ -3938,12 +4104,33 @@
         },
         "required": ["id", "name", "baseCurrency", "createdAt"]
       },
+      "PortfolioSelection": {
+        "type": "object",
+        "properties": {
+          "portfolioId": {"type": "string"},
+          "displayCurrency": {"type": ["string", "null"]}
+        },
+        "required": ["portfolioId", "displayCurrency"]
+      },
+      "PortfolioPreferences": {
+        "type": "object",
+        "properties": {
+          "portfolioId": {"type": "string"},
+          "name": {"type": "string"},
+          "baseCurrency": {"type": "string"},
+          "displayCurrency": {"type": ["string", "null"]},
+          "exchangeRate": {"anyOf": [{"$ref": "#/components/schemas/Decimal"}, {"type": "null"}]},
+          "rateDate": {"anyOf": [{"$ref": "#/components/schemas/LocalDate"}, {"type": "null"}]},
+          "source": {"type": ["string", "null"]}
+        },
+        "required": ["portfolioId", "name", "baseCurrency", "displayCurrency", "exchangeRate", "rateDate", "source"]
+      },
       "PortfolioInput": {
         "type": "object",
         "properties": {
           "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
           "name": {"type": "string", "minLength": 1, "maxLength": 160},
-          "baseCurrency": {"type": "string", "enum": ["EUR"]}
+          "baseCurrency": {"type": "string", "pattern": "^[A-Z]{3}$"}
         },
         "required": ["id", "name", "baseCurrency"]
       },
@@ -4027,6 +4214,26 @@
         },
         "required": ["type", "title", "status", "detail", "instance"]
       },
+      "PriceFeed": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
+          "venue": {"type": ["string", "null"]},
+          "mic": {"type": ["string", "null"]},
+          "symbol": {"type": ["string", "null"]},
+          "currency": {"type": "string"},
+          "provider": {"type": "string"},
+          "providerSymbol": {"type": ["string", "null"]},
+          "latestQuoteDate": {"type": ["string", "null"], "format": "date"},
+          "preferred": {"type": "boolean"}
+        },
+        "required": ["id", "currency", "provider", "preferred"]
+      },
+      "PriceFeedPreference": {
+        "type": "object",
+        "properties": {"feedId": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"}},
+        "required": ["feedId"]
+      },
       "Profile": {
         "type": "object",
         "properties": {
@@ -4063,26 +4270,28 @@
       "Rate": {
         "type": "object",
         "properties": {
-          "currency": {"type": "string"},
+          "baseCurrency": {"type": "string"},
+          "quoteCurrency": {"type": "string"},
           "date": {"$ref": "#/components/schemas/LocalDate"},
-          "eurPerUnit": {"type": "string"},
+          "rate": {"type": "string"},
           "source": {"type": "string"}
         },
-        "required": ["currency", "date", "eurPerUnit", "source"]
+        "required": ["baseCurrency", "quoteCurrency", "date", "rate", "source"]
       },
       "RateInput": {
         "type": "object",
-        "properties": {"date": {"$ref": "#/components/schemas/LocalDate"}, "eurPerUnit": {"$ref": "#/components/schemas/Decimal"}},
-        "required": ["date", "eurPerUnit"]
+        "properties": {"date": {"$ref": "#/components/schemas/LocalDate"}, "rate": {"$ref": "#/components/schemas/Decimal"}},
+        "required": ["date", "rate"]
       },
       "RatesInput": {
         "type": "object",
         "properties": {
-          "currency": {"type": "string"},
+          "baseCurrency": {"type": "string"},
+          "quoteCurrency": {"type": "string"},
           "source": {"type": "string"},
           "rates": {"type": "array", "items": {"$ref": "#/components/schemas/RateInput"}, "minItems": 1, "maxItems": 5000}
         },
-        "required": ["currency", "source", "rates"]
+        "required": ["baseCurrency", "quoteCurrency", "source", "rates"]
       },
       "RealizedTrade": {
         "type": "object",
@@ -4175,9 +4384,9 @@
           "amount": {"$ref": "#/components/schemas/Decimal"},
           "fee": {"$ref": "#/components/schemas/Decimal"},
           "unitPrice": {"anyOf": [{"$ref": "#/components/schemas/Decimal"}, {"type": "null"}]},
-          "eurPerUnit": {"$ref": "#/components/schemas/Decimal"}
+          "exchangeRate": {"$ref": "#/components/schemas/Decimal"}
         },
-        "required": ["currency", "amount", "fee", "unitPrice", "eurPerUnit"]
+        "required": ["currency", "amount", "fee", "unitPrice", "exchangeRate"]
       },
       "Snapshot": {
         "type": "object",

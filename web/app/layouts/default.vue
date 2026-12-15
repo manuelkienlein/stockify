@@ -192,7 +192,7 @@ const accountItems = computed<DropdownMenuItem[][]>(() => [
 
 if (import.meta.client) {
   watch(
-    [() => auth.user.value?.id, () => auth.user.value?.role, settingsPage],
+    [() => auth.user.value?.id, () => auth.user.value?.role, settingsPage, () => auth.user.value?.portfolioId],
     ([id, role, settings], [previousId]) => {
       if (!id) {
         resetPortfolio()
@@ -344,14 +344,19 @@ watch(backendStatus, (status) => {
           >
             <UIcon name="i-lucide-search" /><span>Wertpapier suchen</span><kbd>⌘ K</kbd>
           </button>
-          <div v-if="serverSummary" class="market-date" title="Stand der Depotbewertung in EUR">
-            <UIcon name="i-lucide-calendar-days" aria-hidden="true" /> {{ longDate(serverSummary.asOf) }}
+          <div
+            v-if="serverSummary"
+            class="market-date"
+            :title="`Stand der Depotbewertung in ${serverSummary.currency}`"
+          >
+            <UIcon name="i-lucide-calendar-days" aria-hidden="true" /> {{ longDate(serverSummary.asOf) }} ·
+            {{ serverSummary.currency }}
           </div>
         </div>
       </header>
 
       <main
-        :key="`${auth.user.value?.id}-${auth.user.value?.role}`"
+        :key="`${auth.user.value?.id}-${auth.user.value?.role}-${auth.user.value?.portfolioId}`"
         class="main-content"
         id="main-content"
         tabindex="-1"

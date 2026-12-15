@@ -30,6 +30,19 @@ class CatalogExchangeTest {
         }
     }
 
+    @Test void marketDataRevisionsAreOptionalAndSeparateFromManualTimestamps() {
+        for (String legacy : List.of(
+                "isin,symbol,quote_date,currency,close_price,source,venue,listing_symbol,open_price,high_price,low_price,adjusted_close,volume,recorded_at",
+                "currency,rate_date,eur_per_unit,source")) {
+            var part = legacy.startsWith("isin") ? PRICES : FX_RATES;
+            for (String header : List.of(legacy,legacy + ",source_updated_at")) {
+                var columns = fields(header,',');
+                assertEquals(part,detect(columns));
+                assertEquals(header.replace("currency,rate_date,eur_per_unit","base_currency,rate_date,rate"),part.importColumns(columns));
+            }
+        }
+    }
+
     @Test void allInstrumentFilesUseTheSameExternalKeys() {
         for (var part : List.of(INSTRUMENTS,PRICES,SPLITS,VALUATIONS,REPORTS))
             assertEquals(List.of("isin","symbol"),part.columns.subList(0,2));
@@ -51,6 +64,7 @@ class CatalogExchangeTest {
 
     @Test void instrumentsAndReportsAllowReorderedFieldsAndOptionalCompanyInformation() {
         for (var header : List.of("symbol,name,kind,currency","isin,name,kind,symbol,currency,organization_name,sec_cik",
+                "isin,symbol,name,kind,currency,eodhd_symbol,eodhd_currency", "symbol,name,kind,currency,eodhd_symbol",
                 "symbol,period_end,currency,fiscal_year,fiscal_period,revenue,eps",
                 "organization_name,sec_cik,fiscal_period,fiscal_year,period_end,currency,revenue")) {
             var columns = fields(header,',');

@@ -34,7 +34,7 @@ class ReferenceCatalog {
     record Table<T extends Named>(String table, String pattern, int maxName, String extra, Jdbc.Read<T> read) {
         String select() {
             String column = switch (table) {
-                case "industry" -> ", (SELECT s.code FROM sector s WHERE s.id = industry.sector_id)";
+                case "industry" -> ", (SELECT s.code FROM sector s WHERE s.id = industry.sector_id) AS sector_code";
                 default -> extra == null ? "" : ", " + extra;
             };
             return "SELECT code, name" + column + " FROM " + table;

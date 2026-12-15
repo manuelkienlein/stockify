@@ -9,7 +9,7 @@ import static de.stockify.exchange.CatalogExchangeMerge.*;
 final class ReportMerge {
     private ReportMerge() {}
 
-    static int apply(Statement st) throws SQLException {
+    static int apply(Statement st, boolean remote) throws SQLException {
         reject(st, """
                 SELECT 1 FROM exchange_reports WHERE NOT isfinite(published_on) OR NOT isfinite(period_start)
                     OR (sec_cik IS NOT NULL AND (sec_cik !~ '^[0-9]{1,10}$' OR sec_cik ~ '^0+$'))
@@ -42,7 +42,7 @@ final class ReportMerge {
         return count(st,"""
                 SELECT count(*) FROM incoming_reports r WHERE
                     record_report(instrument_id,CASE WHEN instrument_id IS NULL THEN organization_id END,
-                        fiscal_year::integer,fiscal_period,period_end,published_on,source,currency,to_jsonb(r),'ZIP')
-                """);
+                        fiscal_year::integer,fiscal_period,period_end,published_on,source,currency,to_jsonb(r),'%s')
+                """.formatted(remote ? "PROVIDER" : "ZIP"));
     }
 }

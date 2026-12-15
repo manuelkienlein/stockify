@@ -47,6 +47,7 @@ function selectIssuer(event: Event) {
   })
   issuerBaseline = issuerSnapshot()
 }
+const priceFeeds = useTemplateRef('priceFeeds')
 const manualPriceOpen = ref(false)
 const loading = ref(false)
 const issuerError = ref('')
@@ -117,6 +118,7 @@ async function submit(kind: 'profile' | 'sync') {
       const result = await api('createInstrumentSyncRun', { path: { id: profile.value.instrument.id }, body: {} })
       saved.value = result.pricesUpserted + ' Kursbeobachtungen übernommen.'
       issue.value = result.failure?.message || ''
+      await priceFeeds.value?.refresh()
       return
     }
     if (kind === 'profile') {
@@ -128,7 +130,7 @@ async function submit(kind: 'profile' | 'sync') {
       if (props.id) await api('replaceInstrumentProfile', { path: { id: props.id }, body })
       else await api('createInstrumentProfile', { body })
     }
-    if (props.id) await Promise.all([loadProfile(), loadOrganizations()])
+    if (props.id) await Promise.all([loadProfile(), loadOrganizations(), priceFeeds.value?.refresh()])
     saved.value = 'Gespeichert.'
     if (fromMapping) await navigateTo(pagePaths.instrumentMappings)
     else if (!props.id) await navigateTo(pagePaths.editInstrument(profile.value.instrument.id))
@@ -292,10 +294,15 @@ async function submit(kind: 'profile' | 'sync') {
           <label>Replikationsmethode<input v-model.trim="profile.replication" /></label>
         </fieldset>
       </template>
-      <h3>Kursversorgung</h3>
+      <h3>Direktabruf über EODHD</h3>
+      <p v-if="id">
+        Importierte Kurse findest du unter
+        <a href="#price-feed-title" class="underline">Notierungen und Kursquellen</a>. Für sie kann das EODHD-Feld leer
+        bleiben.
+      </p>
       <fieldset :disabled="busy">
         <label
-          >EODHD-Symbol mit Handelsplatz<input
+          >EODHD-Anbietersymbol<input
             v-model.trim="profile.providerSymbol"
             placeholder="AAPL.US"
             :required="profile.syncEnabled"
@@ -325,10 +332,16 @@ async function submit(kind: 'profile' | 'sync') {
         >Gespeicherten Feed jetzt abrufen</UButton
       >
     </form>
+    <CatalogPriceFeeds v-if="ready && id" :key="id" ref="priceFeeds" :id="id" />
     <section v-if="ready && id" class="surface">
       <h2>Manueller Kurs</h2>
       <UButton class="mt-2" variant="outline" @click="manualPriceOpen = true">Kurs eintragen</UButton>
-      <ResearchManualPrice v-model:open="manualPriceOpen" :asset="profile.instrument" :api-base="apiBase" />
+      <ResearchManualPrice
+        v-model:open="manualPriceOpen"
+        :asset="profile.instrument"
+        :api-base="apiBase"
+        @saved="priceFeeds?.refresh()"
+      />
     </section>
     <CatalogReports
       v-if="ready && id && profile.instrument.kind === 'STOCK'"

@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { longDate, money, percent, tone } from '~/shared/utils/format'
+import { longDate, percent, tone } from '~/shared/utils/format'
 import { formatPercentagePoints, relativeReturn, selectPeriod, type Period } from '~/features/research/utils/research'
 import { fetchMarketQuotes, type MarketQuotes } from '~/features/research/api/research-backend'
 import { comparePricePerformance } from '~/features/research/utils/research-comparison'
 import { priceChartOptions } from '~/features/research/utils/research-chart'
 import type { Asset, Transaction } from '~/shared/domain/portfolio-data'
+
+const { baseCurrency, money } = usePortfolioCurrency()
 
 const props = defineProps<{
   asset: Asset
@@ -78,7 +80,7 @@ watch(comparisonAsset, async (instrument, _, onCleanup) => {
       controller.signal,
       instrument.currency,
       instrument.valuationSource,
-      instrument.priceCurrency || 'EUR',
+      instrument.priceCurrency || baseCurrency.value,
     )
     if (controller.signal.aborted) return
     comparisonQuotes.value = result
@@ -176,7 +178,7 @@ watch([period, marketInstrument], clearSelection)
 
 const inChart = computed(() => new Set(chartDates.value))
 const trades = computed(() =>
-  !comparisonVisible.value && quoteCurrency.value === 'EUR'
+  !comparisonVisible.value && quoteCurrency.value === baseCurrency.value
     ? assetTransactions.value.filter(
         (item) => (item.type === 'buy' || item.type === 'sell') && inChart.value.has(item.date),
       )

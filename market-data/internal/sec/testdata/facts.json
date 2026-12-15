@@ -1,0 +1,19 @@
+{
+  "cik":1018724,
+  "facts":{"us-gaap":{
+    "Revenues":{"units":{"USD":[
+      {"accn":"a","fy":2025,"fp":"Q1","start":"2025-01-01","end":"2025-03-31","val":10},
+      {"accn":"b","fy":2025,"fp":"Q2","start":"2025-01-01","end":"2025-06-30","val":25},
+      {"accn":"c","fy":2025,"fp":"Q3","start":"2025-01-01","end":"2025-09-30","val":45},
+      {"accn":"d","fy":2025,"fp":"FY","start":"2025-01-01","end":"2025-12-31","val":74},
+      {"accn":"d","fy":2025,"fp":"FY","start":"2024-01-01","end":"2024-12-31","val":9999},
+      {"accn":"e","fy":2025,"fp":"FY","start":"2025-01-01","end":"2025-12-31","val":75},
+      {"accn":"f","fy":2025,"fp":"FY","start":"2025-01-01","end":"2025-12-31","val":9999},
+      {"accn":"g","fy":2026,"fp":"Q1","start":"2026-01-01","end":"2026-03-31","val":50}
+    ]}},
+    "Assets":{"units":{"USD":[{"accn":"d","fy":2025,"fp":"FY","end":"2025-12-31","val":1200}]}},
+    "EarningsPerShareDiluted":{"units":{"USD/shares":[{"accn":"d","fy":2025,"fp":"FY","start":"2025-01-01","end":"2025-12-31","val":1.001}]}},
+    "NetCashProvidedByUsedInOperatingActivities":{"units":{"USD":[{"accn":"d","fy":2025,"fp":"FY","start":"2025-01-01","end":"2025-12-31","val":56}]}},
+    "PaymentsToAcquirePropertyPlantAndEquipment":{"units":{"USD":[{"accn":"d","fy":2025,"fp":"FY","start":"2025-01-01","end":"2025-12-31","val":12}]}}
+  }}
+}

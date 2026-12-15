@@ -1,12 +1,47 @@
 <script setup lang="ts">
+import { createApiClient } from '~/shared/api/http'
+import type { PortfolioPreferences } from '~/shared/api/generated/stockify'
 import { pagePaths } from '~/shared/utils/page-paths'
 import type { EChartsOption } from 'echarts'
 import { bookingAmount } from '~/features/portfolio/utils/display'
 import { transactionLabels } from '~/shared/domain/portfolio-data'
-import { longDate, money, numberFormat, percent, tone } from '~/shared/utils/format'
+import { longDate, numberFormat, percent, tone } from '~/shared/utils/format'
+
+const { baseCurrency, money } = usePortfolioCurrency()
 
 const { assets, overview, recentTransactions, positions, totalValue, cash, invested, totalProfit, serverSummary } =
   usePortfolio()
+const preferences = shallowRef<PortfolioPreferences>()
+const api = createApiClient(useApiBase())
+watch(
+  serverSummary,
+  async (summary, _, onCleanup) => {
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    preferences.value = undefined
+    if (!summary) return
+    try {
+      const prefs = await api('getPortfolioPreferences', { signal: controller.signal })
+      if (
+        !controller.signal.aborted &&
+        prefs.portfolioId === summary.portfolioId &&
+        prefs.baseCurrency === summary.currency
+      )
+        preferences.value = prefs
+    } catch {
+      // Portfolio values remain available even if the secondary display fails.
+    }
+  },
+  { immediate: true },
+)
+const secondaryValue = computed(() => {
+  const prefs = preferences.value
+  if (!prefs?.displayCurrency || prefs.displayCurrency === prefs.baseCurrency || totalValue.value === null) return ''
+  if (!prefs.exchangeRate || !prefs.rateDate)
+    return `Kein Wechselkurs für ${prefs.baseCurrency}/${prefs.displayCurrency}`
+  const value = money(totalValue.value * Number(prefs.exchangeRate), 2, prefs.displayCurrency)
+  return `≈ ${value} · Wechselkurs vom ${longDate(prefs.rateDate)}`
+})
 const rateOfReturn = computed(() =>
   invested.value && invested.value > 0 && totalProfit.value !== null
     ? (totalProfit.value / invested.value) * 100
@@ -25,7 +60,7 @@ const metrics = computed(() => [
   {
     label: 'Depotwert',
     value: money(totalValue.value),
-    caption: valuationCaption.value,
+    caption: secondaryValue.value ? valuationCaption.value + ' · ' + secondaryValue.value : valuationCaption.value,
     icon: 'i-lucide-wallet',
     color: 'violet',
   },
@@ -111,7 +146,7 @@ function signedMoney(value: number | null) {
   <div class="overview">
     <header class="view-heading overview-heading">
       <div>
-        <h1>Portfolio-Übersicht</h1>
+        <h1>{{ preferences?.name || 'Portfolio-Übersicht' }}</h1>
         <p class="view-subtitle">
           {{
             overview?.total
@@ -141,8 +176,9 @@ function signedMoney(value: number | null) {
       <details class="mt-4">
         <summary class="cursor-pointer font-medium text-primary">Beispiel ohne Buchung ansehen</summary>
         <p class="mt-2">
-          Nach 1.250,00 € Einzahlung und einem Kauf von zwei Aktien für je 209,25 € mit 1,00 € Gebühr verbleiben 830,50
-          € auf dem Verrechnungskonto. Eine Dividende von 0,46 € erhöht den Saldo auf 830,96 €.
+          Nach {{ money(1250) }} Einzahlung und einem Kauf von zwei Aktien für je {{ money(209.25) }} mit
+          {{ money(1) }} Gebühr verbleiben {{ money(830.5) }} auf dem Verrechnungskonto. Eine Dividende von
+          {{ money(0.46) }} erhöht den Saldo auf {{ money(830.96) }}.
         </p>
         <p class="mt-2 text-muted">
           Die <a href="/demo-transaktionen.csv" class="underline" download>Beispiel-CSV</a> setzt Apple (US0378331005)
@@ -289,7 +325,7 @@ function signedMoney(value: number | null) {
               }}</strong>
               <small>{{ transactionLabels[transaction.type] }} · {{ longDate(transaction.date) }}</small>
             </span>
-            <strong>{{ bookingAmount(transaction) }}</strong>
+            <strong>{{ bookingAmount(transaction, baseCurrency) }}</strong>
           </li>
         </ul>
         <div v-else class="empty-state chart-empty">Hier erscheinen deine letzten Buchungen.</div>

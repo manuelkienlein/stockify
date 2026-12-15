@@ -25,7 +25,7 @@ class SecImportTest {
             }
         };
         var imports = new FundamentalsImport(catalog, null, new ReportProviders(List.of(
-            new SecEdgarClient(new com.fasterxml.jackson.databind.ObjectMapper(), null, Optional.empty()))));
+            new SecEdgarClient(new com.fasterxml.jackson.databind.ObjectMapper(), null, Optional.empty()))), MarketDataClientTest.direct());
         var request = new FundamentalsImport.ImportRequest(ProviderId.SEC, "789");
         var error = assertThrows(ApiProblem.class, () -> imports.preview("test", request));
         assertEquals(409, error.status());

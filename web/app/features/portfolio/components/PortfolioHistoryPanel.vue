@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { pagePaths } from '~/shared/utils/page-paths'
 import type { EChartsOption } from 'echarts'
-import { longDate, money, percent, shortDate, tone } from '~/shared/utils/format'
+import { longDate, percent, shortDate, tone } from '~/shared/utils/format'
 import { decimalNumber, type ApiPortfolioHistory } from '~/features/portfolio/api/portfolio-api-model'
 import { isStaleFxWarning, isStaleMarketWarning } from '~/features/portfolio/utils/display'
 import { historyRange } from '~/features/portfolio/utils/portfolio-history'
+
+const { baseCurrency, money } = usePortfolioCurrency()
 
 const props = defineProps<{ year?: number; compact?: boolean }>()
 const { assets, backendRevision, backendStatus, readHistory, refreshBackend, serverSummary, overview } = usePortfolio()
@@ -314,7 +316,9 @@ const chart = computed<EChartsOption>(() => {
     <header class="surface-heading">
       <div>
         <h2>Vermögensentwicklung</h2>
-        <p v-if="range">{{ longDate(history?.from ?? range.from) }} – {{ longDate(history?.to ?? range.to) }} · EUR</p>
+        <p v-if="range">
+          {{ longDate(history?.from ?? range.from) }} – {{ longDate(history?.to ?? range.to) }} · {{ baseCurrency }}
+        </p>
       </div>
       <div
         v-if="!year && firstBookingDate"
@@ -374,8 +378,8 @@ const chart = computed<EChartsOption>(() => {
           {{ longDate(gaps[0]!.date) }}
         </summary>
         <p class="mt-2">
-          Für diese Tage fehlt eine Kursnotierung in EUR oder der Bestand ist unklar. Die Kurve setzt wieder ein, sobald
-          eine Bewertung möglich ist.
+          Für diese Tage fehlt eine Bewertung in {{ baseCurrency }} oder der Bestand ist unklar. Die Kurve setzt wieder
+          ein, sobald eine Bewertung möglich ist.
         </p>
         <ul class="mt-2 flex max-h-32 flex-wrap gap-3 overflow-auto" tabindex="0" aria-label="Tage ohne Bewertung">
           <li v-for="gap in gaps" :key="gap.date">{{ longDate(gap.date) }}</li>
@@ -476,7 +480,7 @@ const chart = computed<EChartsOption>(() => {
         Die zeitgewichtete Rendite rechnet Ein- und Auszahlungen heraus.
       </p>
       <p v-if="metric === 'value' && !hasInvestedMark" class="history-caption">
-        Depotwerte erscheinen, sobald EUR-Kurse für die gehaltenen Positionen vorliegen.
+        Depotwerte erscheinen, sobald Kurse in {{ baseCurrency }} für die gehaltenen Positionen vorliegen.
       </p>
       <NuxtLink
         v-if="compact"

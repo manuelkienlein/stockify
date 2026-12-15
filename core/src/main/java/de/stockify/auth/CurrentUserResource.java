@@ -19,6 +19,16 @@ public class CurrentUserResource {
     @Inject AccountContext account;
     @Inject SessionCookies cookies;
 
+    @GET @Path("portfolio")
+    public Accounts.PortfolioPreferences portfolio() {
+        return accounts.portfolio(account.ownerId());
+    }
+
+    @PUT @Path("portfolio")
+    public void selectPortfolio(Accounts.PortfolioSelection selection) {
+        accounts.selectPortfolio(account.ownerId(), selection);
+    }
+
     public record PasswordChange(String currentPassword, String newPassword) {}
 
     @TokenAccess

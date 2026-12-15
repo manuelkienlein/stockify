@@ -12,7 +12,20 @@ sh scripts/restore-check.sh "$dump" "stockify_restore_$stamp"
 
 Die Wiederherstellungsprobe legt eine neue Datenbank an, lädt den Dump transaktional und zählt Depots, Buchungen und Kurse. Ab V18 prüft sie zusätzlich die Kurszuordnung, die Eigentümer der Berichtsreihen und die Zuordnung jeder Revision zum richtigen Kennzahlensatz. Wähle pro Probe einen frischen Namen mit Präfix `stockify_restore_`. Das Volume und die Dumps enthalten echte Finanzdaten. Bewahre die Sicherung getrennt vom Docker-Volume auf. Die Probe lässt die neue Datenbank für eine manuelle Prüfung bestehen. Sie überschreibt die aktive Datenbank nicht.
 
-Ab V19 prüft die Wiederherstellungsprobe auch die Stückzahl gebuchter Splits und den Ausschluss zukünftiger Wechselkurse. Mit `STOCKIFY_NATIVE_PG=1` verwenden Sicherung und Wiederherstellung lokale PostgreSQL-Programme und die üblichen PG-Verbindungsvariablen. Für die Sicherung ist `PGDATABASE` erforderlich. Das Restore-Ziel muss ein neuer Name mit dem Präfix `stockify_restore_` sein.
+Ab V19 prüft die Wiederherstellungsprobe auch die Stückzahl gebuchter Splits und das Datum der verwendeten Wechselkurse. Bis V38 ist die Zielwährung immer EUR. Ab V39 prüft sie die Umrechnung für jede im Backup vorhandene Depotwährung. Fehlt für einen Kurstag ein passender Wechselkurs, überspringt die Prüfung diese Umrechnung. Liefert die Umrechnung einen Wechselkurs ohne Datum oder mit einem Datum nach dem Kurstag, schlägt die Prüfung fehl.
+
+Mit `STOCKIFY_NATIVE_PG=1` verwenden Sicherung und Wiederherstellung lokale PostgreSQL-Programme und die üblichen PG-Verbindungsvariablen. Für die Sicherung ist `PGDATABASE` erforderlich. Das Restore-Ziel muss ein neuer Name mit dem Präfix `stockify_restore_` sein.
+
+## Market Data sichern
+
+Im gemeinsamen Compose-Stack liegen `stockify` und `marketdata` im selben Volume. Das Stockify-Skript sichert ausschließlich die Datenbank von Core. Für Market Data erstelle zusätzlich einen eigenen Dump.
+
+```sh
+mkdir -p backups
+docker compose exec -T db pg_dump -U stockify -d marketdata -Fc > "backups/marketdata-$(date +%Y%m%d_%H%M%S).dump"
+```
+
+Sichere auch die verwendeten Konfigurationsdateien, die Zugangsdaten und bei aktiviertem Archiv das Volume `market_data_archive` oder die S3-Objekte. Die Wiederherstellungsprobe für Core setzt dessen Tabellenschema voraus. Prüfe den Market-Data-Dump separat in einer leeren Testdatenbank. Eigentümer neuer Datenbanken ist beim Self-Hosting `marketdata` und in der Entwicklung `stockify`.
 
 ## Eine Wiederherstellung übernehmen
 

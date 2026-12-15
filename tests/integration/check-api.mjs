@@ -107,6 +107,8 @@ export async function checkApi(request, { adminSession, memberSession, member, p
   assert.deepEqual(await request('/api/v1/users/me', standard.auth), { ...admin, role: 'USER' })
   assert.deepEqual(await request('/api/v1/users/me', adminKey.auth), admin)
   await problem('/api/v1/admin/market-data', 403, { ...standard.auth, session: adminSession })
+  await problem('/api/v1/admin/market-data/pull', 403, standard.auth)
+  await problem('/api/v1/admin/market-data/pull', 403, { ...standard.auth, method: 'POST' })
   await problem('/api/v1/catalog/instruments', 403, { ...standard.auth, method: 'POST', body: {} })
   await problem('/api/v1/catalog/instruments', 403, { ...memberKey.auth, method: 'POST', body: {} })
   const sync = '/api/v1/catalog/instruments/' + instrumentId + '/sync-runs'

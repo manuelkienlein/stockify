@@ -42,7 +42,9 @@ class SyncJobs {
         String[] fields = switch (mode) {
             case SEC_REPORTS -> new String[]{instrument.isin(), instrument.symbol(), instrument.secCik(),
                 SecIdentifier.usTicker(instrument.isin(), instrument.symbol(), instrument.providerSymbol())};
-            case PRICES, EODHD_REPORTS -> new String[]{instrument.isin(), instrument.providerSymbol(),
+            case PRICES, EODHD_REPORTS -> new String[]{
+                instrument.isin() == null && instrument.kind() == de.stockify.marketdata.MarketModels.InstrumentKind.CRYPTO
+                        ? "crypto:" + instrument.symbol() : instrument.isin(), instrument.providerSymbol(),
                 instrument.providerCurrency()};
         };
         try {
@@ -92,6 +94,7 @@ class SyncJobs {
                 SELECT id, mode, scheduled, lease_id FROM market_sync_run
                 WHERE state = 'RUNNING' AND (waiting_until IS NULL OR waiting_until <= now())
                   AND (lease_until IS NULL OR lease_until <= now())
+                  AND NOT EXISTS (SELECT FROM market_data_pull WHERE state = 'RUNNING' AND lease_until > now())
                 FOR UPDATE SKIP LOCKED
                 """); var row = query.executeQuery()) {
             if (!row.next()) return null;

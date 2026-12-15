@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { pagePaths } from '~/shared/utils/page-paths'
-import { money, numberFormat, percent, tone, longDate } from '~/shared/utils/format'
+import { numberFormat, percent, tone, longDate } from '~/shared/utils/format'
 import { selectPeriod, type Period } from '~/features/research/utils/research'
 import { fetchMarketQuotes, type MarketQuotes } from '~/features/research/api/research-backend'
+
+const { baseCurrency, money } = usePortfolioCurrency()
 
 const route = useRoute()
 const { catalogAssets: assets, positions, watchlist, toggleWatchlist, apiBase } = usePortfolio()
@@ -32,7 +34,7 @@ watch(
         controller.signal,
         asset.value?.currency,
         valuationSource,
-        asset.value?.priceCurrency || 'EUR',
+        asset.value?.priceCurrency || baseCurrency.value,
       )
       if (controller.signal.aborted) return
       marketQuotes.value = result
@@ -46,7 +48,7 @@ watch(
 
 const allQuotes = computed(() => marketQuotes.value?.points ?? [])
 const marketSource = computed(() => marketQuotes.value?.source)
-const quoteCurrency = computed(() => marketQuotes.value?.currency ?? asset.value?.priceCurrency ?? 'EUR')
+const quoteCurrency = computed(() => marketQuotes.value?.currency ?? asset.value?.priceCurrency ?? baseCurrency.value)
 const {
   transactions: assetTransactions,
   status: ledgerStatus,

@@ -4,6 +4,8 @@ node_modules/
 .output/
 .data/
 /core/target/
+/market-data/market-data
+__pycache__/
 
 # Local tools
 .DS_Store
@@ -20,9 +22,17 @@ node_modules/
 *.jks
 /private/
 /backups/
+/market-data/archive/
+/market-data/config/
+/market-data/config.local.yaml
+/market-data/exports/
+/market-data/**/*.zip
+/market-data/**/*.gz
 *.dump
 /[Pp]ublic/
 *.[Cc][Ss][Vv]
+!/market-data/init/instruments.csv
+!/market-data/init/currencies.csv
 !/web/public/prices.csv
 !/web/public/demo-transaktionen.csv
 !/web/tests/fixtures/trade-republic-synthetic.csv

@@ -27,15 +27,18 @@ public class CatalogResource {
     private final CatalogService store;
 
     private final ValuationRepository valuations;
+    private final FeedRepository feeds;
     private final ReferenceDataRepository references;
     private final InstrumentMappingService mappings;
 
     private final AccountContext account;
 
     @Inject
-    public CatalogResource(CatalogService store, ValuationRepository valuations, ReferenceDataRepository references, InstrumentMappingService mappings, AccountContext account) {
+    public CatalogResource(CatalogService store, ValuationRepository valuations, ReferenceDataRepository references,
+                           InstrumentMappingService mappings, FeedRepository feeds, AccountContext account) {
         this.store = store;
         this.valuations = valuations;
+        this.feeds = feeds;
         this.references = references;
         this.mappings = mappings;
         this.account = account;
@@ -75,6 +78,31 @@ public class CatalogResource {
     public void edit(@PathParam("id") String id, Profile input) {
         account.requireAdmin();
         store.save(id, input, false);
+    }
+
+    @GET @Path("instruments/{id}/price-feeds")
+    public List<FeedRepository.PriceFeed> priceFeeds(@PathParam("id") String id) {
+        return feeds.priceFeeds(MarketValidation.instrumentId(id));
+    }
+
+    public record PriceFeedPreference(String feedId) {}
+
+    @PUT @Path("instruments/{id}/preferred-price-feed")
+    public void prefer(@PathParam("id") String id, PriceFeedPreference input) {
+        account.requireAdmin();
+        if (input == null || input.feedId() == null || !input.feedId().matches("[1-9][0-9]{0,18}"))
+            throw ApiProblem.badRequest("Invalid price feed ID.");
+        try {
+            feeds.prefer(MarketValidation.instrumentId(id), Long.parseLong(input.feedId()));
+        } catch (NumberFormatException e) {
+            throw ApiProblem.badRequest("Invalid price feed ID.");
+        }
+    }
+
+    @DELETE @Path("instruments/{id}/preferred-price-feed")
+    public void resetPreference(@PathParam("id") String id) {
+        account.requireAdmin();
+        feeds.prefer(MarketValidation.instrumentId(id), null);
     }
 
     @GET

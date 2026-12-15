@@ -42,8 +42,8 @@ public class MarketEventsResource {
     }
 
     @GET @Path("fx-rates")
-    public List<Rate> rates(@QueryParam("currency") String code, @QueryParam("to") String through) {
-        return events.rates(code, through);
+    public List<Rate> rates(@QueryParam("baseCurrency") String code, @QueryParam("quoteCurrency") String quote, @QueryParam("to") String through) {
+        return events.rates(code, quote, through);
     }
 
     @POST @Path("fx-rates")

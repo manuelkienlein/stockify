@@ -1,0 +1,10 @@
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+**/*_test.go
+
+!config.yaml
+!init/instruments.csv
+!init/currencies.csv

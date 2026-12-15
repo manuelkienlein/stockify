@@ -11,6 +11,7 @@ import jakarta.inject.Inject;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.OptionalInt;
 import org.jboss.logging.Logger;
 
 import static de.stockify.marketdata.MarketModels.InstrumentKind;
@@ -25,6 +26,7 @@ public class MarketSync {
     private static final int OVERLAP_DAYS = 14;
 
     private final PriceProvider provider;
+    private final MarketDataClient remote;
     private final InstrumentRepository market;
     private final FeedRepository feeds;
     private final PriceRepository prices;
@@ -33,7 +35,8 @@ public class MarketSync {
 
     @Inject
     MarketSync(FeedRepository feeds, PriceRepository prices, PriceProvider provider, InstrumentRepository market,
-               FundamentalsImport fundamentals, InstrumentSyncStatus status) {
+               FundamentalsImport fundamentals, InstrumentSyncStatus status, MarketDataClient remote) {
+        this.remote = remote;
         this.status = status;
         this.provider = provider;
         this.market = market;
@@ -43,7 +46,7 @@ public class MarketSync {
     }
 
     boolean pricesEnabled() {
-        return provider.enabled();
+        return remote.enabled() || provider.enabled();
     }
 
     Status status(String id) {
@@ -54,7 +57,9 @@ public class MarketSync {
     Run runConfigured(String id, Request request) {
         requirePrices();
         var mapping = mapping(id);
-        return run(id, request == null ? new Request(null, null, null) : request, mapping, market.instrument(id).kind(), null);
+        var instrument = market.instrument(id);
+        var key = MarketDataClient.Key.forInstrument(instrument.kind(), instrument.isin(), instrument.symbol());
+        return run(id, request == null ? new Request(null, null, null) : request, mapping, instrument.kind(), key, null);
     }
 
     private void requirePrices() {
@@ -64,37 +69,45 @@ public class MarketSync {
     Run runPrices(FeedRepository.MarketData instrument, boolean scheduled, Integer pricesCheckpoint) {
         requirePrices();
         String id = instrument.id();
+        var key = MarketDataClient.Key.forInstrument(instrument.kind(), instrument.isin(), instrument.symbol());
+        if (remote.enabled() && !scheduled && instrument.providerSymbol() == null) {
+            LocalDate today = LocalDate.now(ZoneOffset.UTC);
+            return fetchAndSave(id, null, range(new Request(null, null, false), null, today),
+                    false, today, key, pricesCheckpoint);
+        }
         var mapping = scheduled ? mapping(id)
                 : FeedMapping.of(instrument.providerSymbol(), instrument.providerCurrency(), false);
         if (!mapping.symbol().equals(instrument.providerSymbol()) || !mapping.currency().equals(instrument.providerCurrency())) {
             throw ApiProblem.conflict("Die Anbieterzuordnung wurde seit dem Start geändert.");
         }
         boolean reportsDue = mapping.fundamentals() && feeds.reportsDue(id, mapping.source());
-        return run(id, new Request(null, null, reportsDue), mapping, instrument.kind(), pricesCheckpoint);
+        return run(id, new Request(null, null, reportsDue), mapping, instrument.kind(), key, pricesCheckpoint);
     }
 
-    private Run run(String id, Request request, FeedMapping mapping, InstrumentKind kind, Integer pricesCheckpoint) {
+    private Run run(String id, Request request, FeedMapping mapping, InstrumentKind kind, MarketDataClient.Key key, Integer pricesCheckpoint) {
         boolean includeFundamentals = request.includeFundamentals(mapping, kind);
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        LocalDate lastPrice = request.from() == null && request.to() == null
+        // A local BTC/EUR quote says nothing about the coverage of BTC/USD in Market Data.
+        boolean remoteCoin = remote.enabled() && key.assetCode() != null;
+        LocalDate lastPrice = !remoteCoin && request.from() == null && request.to() == null
                 ? prices.latestPriceDate(id, mapping.source(), mapping.currency(), today) : null;
-        return fetchAndSave(id, mapping, range(request, lastPrice, today), includeFundamentals, today, pricesCheckpoint);
+        return fetchAndSave(id, mapping, range(request, lastPrice, today), includeFundamentals, today, key, pricesCheckpoint);
     }
 
     private Run fetchAndSave(String id, FeedMapping mapping, Range range, boolean includeFundamentals,
-                             LocalDate today, Integer pricesCheckpoint) {
+                             LocalDate today, MarketDataClient.Key key, Integer pricesCheckpoint) {
         Instant startedAt = Instant.now();
         var execution = status.start(id, range, startedAt);
         int prices = pricesCheckpoint == null ? 0 : pricesCheckpoint;
+        boolean received = prices > 0;
         int periods = 0;
         Failure failure = null;
         String stage = "PRICES";
         try {
             if (pricesCheckpoint == null) {
-                var priceRows = provider.prices(mapping, range.from(), range.to());
-                if (!priceRows.isEmpty()) {
-                    prices = this.prices.upsertPrices(id, new PriceBatchInput(mapping.source(), mapping.currency(), priceRows)).upserted();
-                }
+                var result = fetchPrices(id, key, mapping, range);
+                received = result.isPresent();
+                prices = result.orElse(0);
             }
             if (includeFundamentals) {
                 stage = "FUNDAMENTALS";
@@ -103,18 +116,31 @@ public class MarketSync {
         } catch (ProviderError error) {
             failure = new Failure(stage, error.code(), error.getMessage());
         } catch (ApiProblem exception) {
-            failure = new Failure(stage, "INVALID_UPSTREAM_DATA", "EODHD returned data that could not be stored.");
+            failure = new Failure(stage, "INVALID_UPSTREAM_DATA", "Die abgerufenen Daten konnten nicht gespeichert werden.");
         } catch (RuntimeException exception) {
             LOG.errorf(exception, "Could not store %s during market sync for instrument %s", stage, id);
             failure = new Failure(stage, "STORAGE_ERROR", "Could not store market data.");
         }
         int upserted = prices + periods;
         State state = failure == null
-                ? (upserted == 0 ? State.NO_DATA : State.SUCCESS)
+                ? (received || periods > 0 ? State.SUCCESS : State.NO_DATA)
                 : (upserted == 0 ? State.FAILED : State.PARTIAL);
         var result = new Run(state, range.from(), range.to(), startedAt, Instant.now(), prices, periods, failure);
         status.finish(id, execution, result);
         return result;
+    }
+
+    // Empty means no quotes. A count of zero means the revisions were already present.
+    private OptionalInt fetchPrices(String id, MarketDataClient.Key key, FeedMapping mapping, Range range) {
+        if (remote.enabled()) {
+            var data = MarketDataReader.prices(remote, key, mapping, range.from(), range.to());
+            if (data.isEmpty()) return OptionalInt.empty();
+            var quotes = data.get();
+            return OptionalInt.of(prices.importRevisions(id, quotes.batch(), quotes.revisions()).upserted());
+        }
+        var rows = provider.prices(mapping, range.from(), range.to());
+        if (rows.isEmpty()) return OptionalInt.empty();
+        return OptionalInt.of(prices.upsertPrices(id, new PriceBatchInput(mapping.source(), mapping.currency(), rows)).upserted());
     }
 
     private FeedMapping mapping(String id) {

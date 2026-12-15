@@ -59,12 +59,12 @@ func saveRates(ctx context.Context, s executor, rates []market.Rate) (int, error
 func (s reader) Rates(ctx context.Context, f market.Filter, visit func(market.Rate) error) error {
 	rows, err := s.db.QueryContext(ctx, `
  SELECT base_currency,quote_currency,to_char(rate_date,'YYYY-MM-DD'),source,rate::text,updated_at,coalesce(trim_scale(manual_eur_per_unit)::text,'')
- FROM exchange_rate WHERE base_currency='EUR' AND ($1='' OR quote_currency=$1)
+ FROM exchange_rate WHERE ($8='' OR base_currency=$8) AND ($1='' OR quote_currency=$1)
  AND rate_date>=coalesce(nullif($2,'')::date,'-infinity'::date)
  AND rate_date<=coalesce(nullif($3,'')::date,'infinity'::date)
  AND ($4::timestamptz IS NULL OR updated_at >= $4)
- AND ($7='' OR source=$7) ORDER BY quote_currency,rate_date,source LIMIT nullif($5::bigint,0) OFFSET $6`,
-		f.Currency, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset, f.Source)
+ AND ($7='' OR source=$7) ORDER BY base_currency,quote_currency,rate_date,source LIMIT nullif($5::bigint,0) OFFSET $6`,
+		f.Currency, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset, f.Source, f.BaseCurrency)
 	if err != nil {
 		return err
 	}

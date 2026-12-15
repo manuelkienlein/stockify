@@ -87,3 +87,24 @@ func TestNullIsNotACSVNumber(t *testing.T) {
 		}
 	}
 }
+
+func TestPairRatesAndNativeCoins(t *testing.T) {
+	const header = "base_currency,quote_currency,rate_date,rate\n"
+	rates, err := Read("fx_rates", strings.NewReader(header+"CHF,USD,2025-01-03,1.123456789012345678\n"))
+	if err != nil || len(rates.Rates) != 1 {
+		t.Fatal(rates, err)
+	}
+	rate := rates.Rates[0]
+	if rate.Base != "CHF" || rate.Quote != "USD" || rate.Rate != "1.123456789012345678" || rate.EURPerUnit != "" {
+		t.Fatal(rate)
+	}
+	for _, row := range []string{"USD,USD,2025-01-03,1", "USD,EUR,2025-01-03,0", "CHF,,2025-01-03,1"} {
+		if _, err := Read("fx_rates", strings.NewReader(header+row)); err == nil {
+			t.Errorf("accepted %s", row)
+		}
+	}
+	prices, err := Read("prices", strings.NewReader("isin,symbol,quote_date,currency,close_price\n,BTC,2025-01-03,USD,90000\n,ETH,2025-01-03,USD,3000\nUS0231351067,AMZN,2025-01-03,USD,220\n"))
+	if err != nil || len(prices.Prices) != 3 || prices.Prices[0].AssetCode != "BTC" || prices.Prices[1].AssetCode != "ETH" || prices.Prices[2].AssetCode != "" {
+		t.Fatal(prices, err)
+	}
+}

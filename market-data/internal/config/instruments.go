@@ -47,7 +47,7 @@ func ReadInstruments(f io.Reader, path string, limit int) ([]market.Subscription
 		}
 	}
 	for _, optional := range []string{
-		"name", "kind", "organization_name", "sec_cik", "organization_country_code", "industry_name",
+		"name", "kind", "price_enabled", "organization_name", "sec_cik", "organization_country_code", "industry_name",
 		"organization_description", "website", "country_code", "sector_code", "description",
 		"benchmark", "expense_ratio_pct", "distribution", "replication",
 	} {
@@ -82,8 +82,13 @@ func ReadInstruments(f io.Reader, path string, limit int) ([]market.Subscription
 			}
 			return ""
 		}
+		enabled := get("price_enabled")
+		if enabled != "" && (get("provider_symbol") == "" || enabled != "false" && enabled != "true") {
+			return nil, fmt.Errorf("%s: price_enabled requires true or false and a provider symbol", path)
+		}
 		item := market.Subscription{
-			ISIN: get("isin"), Name: get("name"), Kind: get("kind"), Symbol: get("symbol"),
+			PriceDisabled: enabled == "false",
+			ISIN:          get("isin"), Name: get("name"), Kind: get("kind"), Symbol: get("symbol"),
 			Exchange: get("exchange"), Currency: get("currency"),
 			Provider: get("provider"), ProviderSymbol: get("provider_symbol"),
 			Metadata: market.Metadata{
@@ -107,16 +112,20 @@ func validateInstruments(items []market.Subscription) error {
 	instruments := map[string]identity{}
 	for n := range items {
 		i := &items[n]
-		input := market.InstrumentInput{ISIN: i.ISIN, Name: i.Name, Kind: i.Kind, InstrumentFields: i.InstrumentFields}
+		if i.Kind == "CRYPTO" && i.ISIN == "" {
+			i.AssetCode = i.Symbol
+		}
+		key := market.InstrumentKey(i.ISIN, i.AssetCode)
+		input := market.InstrumentInput{AssetCode: i.AssetCode, ISIN: i.ISIN, Name: i.Name, Kind: i.Kind, InstrumentFields: i.InstrumentFields}
 		if err := input.Normalize(); err != nil {
 			return fmt.Errorf("instruments.csv record %d: %w", n+2, err)
 		}
 		i.Kind = input.Kind
 		current := identity{i.Name, i.Kind}
-		if previous, ok := instruments[i.ISIN]; ok && previous != current {
-			return fmt.Errorf("conflicting names or kinds for %s", i.ISIN)
+		if previous, ok := instruments[key]; ok && previous != current {
+			return fmt.Errorf("conflicting names or kinds for %s", key)
 		}
-		instruments[i.ISIN] = current
+		instruments[key] = current
 		source := market.SourceInput{ProviderSymbol: i.ProviderSymbol}
 		if (i.Provider != "" || i.ProviderSymbol != "") && !source.Valid(i.Provider) {
 			return fmt.Errorf("invalid price mapping at instruments.csv record %d", n+2)
@@ -125,11 +134,11 @@ func validateInstruments(items []market.Subscription) error {
 		if (listing != (market.ListingInput{}) || i.Provider != "") && listing.Validate() != nil {
 			return fmt.Errorf("invalid listing at instruments.csv record %d", n+2)
 		}
-		key := i.ISIN + "/" + i.Exchange + "/" + i.Symbol + "/" + i.Currency
-		if seen[key] || (i.ProviderSymbol != "" && seen[i.ProviderSymbol]) {
+		listingKey := key + "/" + i.Exchange + "/" + i.Symbol + "/" + i.Currency
+		if seen[listingKey] || (i.ProviderSymbol != "" && seen[i.ProviderSymbol]) {
 			return fmt.Errorf("duplicate listing or provider symbol at instruments.csv record %d", n+2)
 		}
-		seen[key] = true
+		seen[listingKey] = true
 		if i.ProviderSymbol != "" {
 			seen[i.ProviderSymbol] = true
 		}

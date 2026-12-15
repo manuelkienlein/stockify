@@ -38,7 +38,11 @@ func revision(t time.Time) string {
 var header = []string{"isin", "symbol", "quote_date", "currency", "close_price", "source", "venue", "listing_symbol", "open_price", "high_price", "low_price", "adjusted_close", "volume", "recorded_at"}
 
 func fields(q market.Quote) []string {
-	return []string{q.ISIN, q.Symbol, q.Date, q.Currency, q.Close, q.Source, q.Exchange, q.Symbol, q.Open, q.High, q.Low, q.AdjustedClose, q.Volume, ""}
+	symbol := q.Symbol
+	if q.AssetCode != "" {
+		symbol = q.AssetCode
+	}
+	return []string{q.ISIN, symbol, q.Date, q.Currency, q.Close, q.Source, q.Exchange, q.Symbol, q.Open, q.High, q.Low, q.AdjustedClose, q.Volume, ""}
 }
 
 var ErrSize = errors.New("Stockify export exceeds size limit, narrow the date range or select an ISIN")

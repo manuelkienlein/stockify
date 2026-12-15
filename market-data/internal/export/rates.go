@@ -12,7 +12,7 @@ import (
 
 func writeRates(ctx context.Context, w io.Writer, db Source, f market.Filter, refs *references) error {
 	out := csv.NewWriter(w)
-	columns := []string{"currency", "rate_date", "eur_per_unit", "source"}
+	columns := []string{"base_currency", "quote_currency", "rate_date", "rate", "source"}
 	if refs != nil {
 		columns = append(columns, "source_updated_at")
 	}
@@ -21,21 +21,26 @@ func writeRates(ctx context.Context, w io.Writer, db Source, f market.Filter, re
 	}
 	err := db.Rates(ctx, f, func(row market.Rate) error {
 		rate, err := decimal.NewFromString(row.Rate)
-		if err != nil || !rate.IsPositive() || row.Base != "EUR" || !market.ValidForeignCurrency(row.Quote) {
+		if err != nil || !rate.IsPositive() || !market.ValidCurrency(row.Base) || !market.ValidCurrency(row.Quote) || row.Base == row.Quote {
 			return errors.New("invalid exchange rate for Stockify")
 		}
-		// ECB publishes foreign units per EUR. Stockify needs EUR per foreign unit.
-		perUnit := decimal.NewFromInt(1).DivRound(rate, 18)
-		if perUnit.IsZero() {
-			return errors.New("exchange rate outside Stockify precision")
+		base, quote, value := row.Base, row.Quote, rate.String()
+		// Preserve the key and exact amount of previously imported ECB and manual EUR rates.
+		if row.Base == "EUR" && (row.Source == "ECB" || row.EURPerUnit != "") {
+			base, quote = row.Quote, row.Base
+			value = row.EURPerUnit
+			if value == "" {
+				inverse := decimal.NewFromInt(1).DivRound(rate, 18)
+				if !inverse.IsPositive() {
+					return errors.New("rate outside Stockify precision")
+				}
+				value = inverse.String()
+			}
 		}
-		exact := perUnit.String()
-		if row.EURPerUnit != "" {
-			exact = row.EURPerUnit
-		}
-		values := []string{row.Quote, row.Date, exact, row.Source}
+		values := []string{base, quote, row.Date, value, row.Source}
 		if refs != nil {
-			refs.currencies[row.Quote] = true
+			refs.currencies[base] = true
+			refs.currencies[quote] = true
 			stamp := ""
 			if row.Source == "ECB" {
 				stamp = revision(row.Updated)

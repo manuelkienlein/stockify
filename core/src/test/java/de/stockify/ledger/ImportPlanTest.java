@@ -98,7 +98,8 @@ class ImportPlanTest {
         assertEquals(OffsetDateTime.parse("2026-03-01T09:00:00.123456Z"), valid.timestamp());
         assertEquals("EUR", valid.currency());
         assertEquals(new BigDecimal("42"), valid.amount());
-        assertThrows(ApiProblem.class, () -> LedgerValidation.portfolio(new PortfolioInput("broker", "Broker", "USD")));
+        assertEquals("USD", LedgerValidation.portfolio(new PortfolioInput("broker", "Broker", "usd")).baseCurrency());
+        assertThrows(ApiProblem.class, () -> LedgerValidation.portfolio(new PortfolioInput("broker", "Broker", "US")));
         assertThrows(ApiProblem.class, () -> LedgerValidation.portfolio(new PortfolioInput("Upper", "Broker", "EUR")));
         assertThrows(ApiProblem.class, () -> LedgerValidation.entry(deposit("imp", "1E-19"), "EUR", true));
     }

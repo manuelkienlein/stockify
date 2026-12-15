@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
+import de.stockify.marketdata.MarketModels.InstrumentKind;
 import io.quarkus.runtime.Startup;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -16,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Consumer;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -100,15 +102,30 @@ class MarketDataClient {
         }
     }
 
-    void rows(String dataset, String isin, String range, Consumer<JsonNode> accept) {
-        if (isin == null || !isin.matches("[A-Z]{2}[A-Z0-9]{9}[0-9]")) {
-            throw new ProviderError("MISSING_ISIN", "Für Market Data wird eine gültige ISIN benötigt.");
+    record Key(String isin, String assetCode) {
+        static Key forInstrument(InstrumentKind kind, String isin, String symbol) {
+            String asset = kind == InstrumentKind.CRYPTO && isin == null && symbol != null
+                    ? symbol.strip().toUpperCase(Locale.ROOT) : null;
+            return new Key(isin, asset);
         }
+
+        boolean valid() {
+            return assetCode != null ? isin == null && assetCode.matches("[A-Z0-9][A-Z0-9.-]{0,15}")
+                    : isin != null && isin.matches("[A-Z]{2}[A-Z0-9]{9}[0-9]");
+        }
+    }
+
+    void rows(String dataset, Key key, String range, Consumer<JsonNode> accept) {
+        if (!key.valid()) throw new ProviderError("MISSING_IDENTIFIER", "ISIN oder Kryptokürzel fehlt.");
+        String field = key.assetCode() == null ? "isin" : "assetCode";
+        String value = key.assetCode() == null ? key.isin() : key.assetCode();
+        String other = key.assetCode() == null ? "assetCode" : "isin";
         for (int page = 0; page < MAX_PAGES; page++) {
-            JsonNode rows = json(dataset + "?isin=" + isin + range + "&limit=" + PAGE_SIZE + "&offset=" + (page * PAGE_SIZE));
+            JsonNode rows = json(dataset + "?" + field + "=" + value + range + "&limit=" + PAGE_SIZE + "&offset=" + (page * PAGE_SIZE));
             if (!rows.isArray() || rows.size() > PAGE_SIZE) throw invalid();
             for (var row : rows) {
-                if (!isin.equals(row.path("isin").asText()) || !row.path("source").isTextual()) throw invalid();
+                if (!value.equals(row.path(field).textValue()) || !row.path(other).asText("").isEmpty()
+                        || !row.path("source").isTextual()) throw invalid();
                 accept.accept(row);
             }
             if (rows.size() < PAGE_SIZE) return;

@@ -111,7 +111,7 @@ class MarketDataBatch {
 
     private boolean available(Mode mode, FeedRepository.MarketData instrument) {
         if (!pull.enabled()) return eligible(mode, instrument);
-        if (instrument.isin() == null || instrument.isin().isBlank()) return false;
+        if (!MarketDataClient.Key.forInstrument(instrument.kind(), instrument.isin(), instrument.symbol()).valid()) return false;
         return switch (mode) {
             case PRICES -> true;
             case SEC_REPORTS -> instrument.kind() == MarketModels.InstrumentKind.STOCK && !instrument.ambiguousSecCik();

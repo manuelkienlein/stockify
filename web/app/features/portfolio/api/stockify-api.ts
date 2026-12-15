@@ -46,7 +46,11 @@ function fromEntry(entry: ApiEntry): Transaction {
   }
 }
 
-export function stockifyApi(baseURL: string, activePortfolio?: () => string | undefined) {
+export function stockifyApi(
+  baseURL: string,
+  activePortfolio?: () => string | undefined,
+  activeCurrency: () => string = () => 'EUR',
+) {
   const request = createApiClient(baseURL)
 
   function portfolioPath() {
@@ -56,12 +60,13 @@ export function stockifyApi(baseURL: string, activePortfolio?: () => string | un
   }
 
   async function submitImport(preview: CsvPreview, filename: string, previewOnly = false, uploadId?: string) {
-    const rows = await withImportReferences(preview)
+    const path = portfolioPath()
+    const rows = await withImportReferences(preview, activeCurrency())
     const native =
       preview.format === 'trade-republic' ||
       (rows.length > 0 && rows.every((row) => row.externalReference?.startsWith('tr:')))
     return request(previewOnly ? 'previewImport' : 'createImport', {
-      path: portfolioPath(),
+      path,
       body: {
         filename,
         uploadId,
@@ -116,10 +121,10 @@ export function stockifyApi(baseURL: string, activePortfolio?: () => string | un
     submitImport,
     async add(row: TransactionDraft) {
       const path = portfolioPath()
-      const booking = toEntry(row)
+      const booking = toEntry(row, activeCurrency())
       if (row.foreign) {
         booking.currency = row.foreign.currency
-        return request('createForeignTransaction', { path, body: { booking, eurPerUnit: row.foreign.eurPerUnit } })
+        return request('createForeignTransaction', { path, body: { booking, exchangeRate: row.foreign.exchangeRate } })
       }
       return request('createTransaction', { path, body: booking })
     },

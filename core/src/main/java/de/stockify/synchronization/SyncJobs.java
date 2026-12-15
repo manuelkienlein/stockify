@@ -42,7 +42,9 @@ class SyncJobs {
         String[] fields = switch (mode) {
             case SEC_REPORTS -> new String[]{instrument.isin(), instrument.symbol(), instrument.secCik(),
                 SecIdentifier.usTicker(instrument.isin(), instrument.symbol(), instrument.providerSymbol())};
-            case PRICES, EODHD_REPORTS -> new String[]{instrument.isin(), instrument.providerSymbol(),
+            case PRICES, EODHD_REPORTS -> new String[]{
+                instrument.isin() == null && instrument.kind() == de.stockify.marketdata.MarketModels.InstrumentKind.CRYPTO
+                        ? "crypto:" + instrument.symbol() : instrument.isin(), instrument.providerSymbol(),
                 instrument.providerCurrency()};
         };
         try {

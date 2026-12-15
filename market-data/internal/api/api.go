@@ -165,11 +165,18 @@ func identifier(r *http.Request) (int64, error) {
 
 func (h handler) catalog(w http.ResponseWriter, r *http.Request) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(q) > 1 || len(q) == 1 && len(q["isin"]) != 1 {
-		http.Error(w, "expected a single ISIN filter", 400)
+	if err != nil || len(q) > 1 || len(q) == 1 && len(q["isin"])+len(q["assetCode"]) != 1 {
+		http.Error(w, "expected one isin or assetCode filter", 400)
 		return
 	}
 	isin := q.Get("isin")
+	if q.Has("assetCode") {
+		if !market.ValidAssetCode(q.Get("assetCode")) || strings.Contains(r.URL.Path, "/organizations") {
+			http.Error(w, "invalid assetCode", 400)
+			return
+		}
+		isin = market.InstrumentKey("", q.Get("assetCode"))
+	}
 	id, err := identifier(r)
 	if err != nil || q.Has("isin") && !market.ValidISIN(isin) {
 		http.Error(w, "invalid id or ISIN", 400)
@@ -215,10 +222,20 @@ func filter(r *http.Request, file bool) (market.Filter, error) {
 	}
 	fx := strings.HasPrefix(path.Base(r.URL.Path), "fx-rates")
 	combined := path.Base(r.URL.Path) == "market-data.zip"
-	if !combined && (fx && q.Has("isin") || !fx && q.Has("currency")) {
+	if q.Has("assetCode") && (!market.ValidAssetCode(q.Get("assetCode")) || q.Has("isin") || fx || strings.Contains(r.URL.Path, "/reports")) {
+		return market.Filter{}, errors.New("invalid assetCode filter")
+	}
+	if !combined && (fx && q.Has("isin") || !fx && (q.Has("currency") || q.Has("baseCurrency") || q.Has("quoteCurrency"))) {
 		return market.Filter{}, errors.New("invalid filter for this dataset")
 	}
-	f := market.Filter{Currency: q.Get("currency"), ListingID: id, ISIN: q.Get("isin"), From: q.Get("from"), To: q.Get("to"), Latest: strings.HasSuffix(r.URL.Path, "/latest")}
+	quote := q.Get("quoteCurrency")
+	if q.Has("currency") {
+		if q.Has("quoteCurrency") {
+			return market.Filter{}, errors.New("duplicate quote currency")
+		}
+		quote = q.Get("currency")
+	}
+	f := market.Filter{BaseCurrency: q.Get("baseCurrency"), Currency: quote, AssetCode: q.Get("assetCode"), ListingID: id, ISIN: q.Get("isin"), From: q.Get("from"), To: q.Get("to"), Latest: strings.HasSuffix(r.URL.Path, "/latest")}
 	if t := q.Get("updatedSince"); t != "" {
 		since, err := time.Parse(time.RFC3339, t)
 		if err != nil {
@@ -246,7 +263,7 @@ func filter(r *http.Request, file bool) (market.Filter, error) {
 			return f, fmt.Errorf("duplicate query parameter %s", name)
 		}
 		switch name {
-		case "isin", "currency", "from", "to", "updatedSince":
+		case "isin", "assetCode", "currency", "baseCurrency", "quoteCurrency", "from", "to", "updatedSince":
 		case "limit", "offset":
 			if file || f.Latest {
 				return f, errors.New("pagination is only available for data lists")

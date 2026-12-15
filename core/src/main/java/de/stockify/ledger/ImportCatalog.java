@@ -8,11 +8,13 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import static de.stockify.marketdata.MarketModels.InstrumentKind.CRYPTO;
 import static de.stockify.ledger.LedgerModels.EntryInput;
 import static de.stockify.ledger.LedgerModels.Source;
 
@@ -34,7 +36,11 @@ record ImportCatalog(Map<String, String> aliases, Set<String> unresolved) {
             }
         }
         entries.stream().map(EntryInput::instrumentId).filter(Objects::nonNull).forEach(ids::add);
-        Map<String, InstrumentInput> existing = repository.instruments(connection, ids, isins);
+        var coins = declared.values().stream().filter(ImportCatalog::isCoin)
+                .map(item -> item.symbol().toUpperCase(Locale.ROOT)).toList();
+        Map<String, InstrumentInput> existing = repository.instruments(connection, ids, isins, coins);
+        var byCoin = existing.values().stream().filter(ImportCatalog::isCoin)
+                .collect(Collectors.groupingBy(item -> item.symbol().toUpperCase(Locale.ROOT)));
         Map<String, InstrumentInput> byIsin = existing.values().stream().filter(instrument -> instrument.isin() != null)
             .collect(Collectors.toMap(InstrumentInput::isin, Function.identity()));
         Map<String, String> aliases = new LinkedHashMap<>();
@@ -49,6 +55,10 @@ record ImportCatalog(Map<String, String> aliases, Set<String> unresolved) {
                 continue;
             }
             InstrumentInput known = match(instrument, existing.get(instrument.id()), byIsin);
+            if (known == null && isCoin(instrument)) {
+                var candidates = byCoin.getOrDefault(instrument.symbol().toUpperCase(Locale.ROOT), List.of());
+                if (candidates.size() == 1) known = candidates.getFirst();
+            }
             if (known == null) {
                 unresolved.add(instrument.id());
                 known = instrument;
@@ -85,12 +95,16 @@ record ImportCatalog(Map<String, String> aliases, Set<String> unresolved) {
         return canonical == null || unresolved.contains(canonical);
     }
 
+    private static boolean isCoin(InstrumentInput item) {
+        return item.kind() == CRYPTO && item.isin() == null;
+    }
+
     private static boolean sameInstrument(InstrumentInput first, InstrumentInput second) {
         if (first.isin() != null || second.isin() != null) {
             // Catalog metadata may be more precise than a broker's broad asset class or settlement currency.
             return Objects.equals(first.isin(), second.isin());
         }
-        return first.kind() == second.kind() && first.currency().equals(second.currency())
+        return first.kind() == second.kind() && (isCoin(first) || first.currency().equals(second.currency()))
             && first.symbol().equalsIgnoreCase(second.symbol());
     }
 

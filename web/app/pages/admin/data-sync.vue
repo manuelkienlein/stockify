@@ -253,7 +253,7 @@ function resumeSelection() {
 }
 
 function reason(row: Instrument) {
-  if (remote.value && !row.isin) return 'ISIN fehlt'
+  if (remote.value && !row.isin && row.kind !== 'CRYPTO') return 'ISIN fehlt'
   if (mode.value !== 'PRICES' && row.kind !== 'STOCK') return 'Berichte nur für Aktien'
   if (mode.value === 'SEC_REPORTS') return row.ambiguousSecCik ? 'Mehrere SEC-Zuordnungen' : 'SEC-Zuordnung fehlt'
   return 'EODHD-Symbol fehlt'
@@ -551,7 +551,8 @@ onBeforeUnmount(() => {
                 </td>
                 <td>
                   <template v-if="remote">
-                    {{ row.isin || 'ISIN fehlt' }}
+                    {{ row.isin || (row.kind === 'CRYPTO' ? row.symbol : 'ISIN fehlt') }}
+                    <small v-if="row.kind === 'CRYPTO' && !row.isin">Kryptokürzel</small>
                     <small v-if="mode === 'PRICES' && row.isin">{{ row.providerSymbol || 'Suche per ISIN' }}</small>
                   </template>
                   <template v-else-if="row.providerSymbol">

@@ -2,8 +2,10 @@
 import { pagePaths } from '~/shared/utils/page-paths'
 import { cashMovement, transactionLabels, type Transaction } from '~/shared/domain/portfolio-data'
 import { bookingAmount } from '~/features/portfolio/utils/display'
-import { longDate, money, numberFormat } from '~/shared/utils/format'
+import { longDate, numberFormat } from '~/shared/utils/format'
 import { apiError } from '~/shared/api/http'
+
+const { baseCurrency, money } = usePortfolioCurrency()
 
 const { assets, overview, removeTransaction } = usePortfolio()
 const route = useRoute()
@@ -112,7 +114,7 @@ function describe(row: Transaction) {
     assetFor(row)?.name ?? 'Verrechnungskonto',
     longDate(row.date),
     ...(row.quantity != null && row.type !== 'split' ? [shares.format(row.quantity) + ' Stück'] : []),
-    bookingAmount(row),
+    bookingAmount(row, baseCurrency.value),
     row.reference?.startsWith('manual:') || !row.reference ? row.id.slice(0, 8) : row.reference,
   ].join(' · ')
 }
@@ -215,7 +217,7 @@ async function deleteEntry() {
                 · Netto über alle Treffer <strong>{{ money(netAmount) }}</strong></template
               >
             </span>
-            <span v-else>Nettobeträge in EUR</span>
+            <span v-else>Nettobeträge in {{ baseCurrency }}</span>
           </p>
         </div>
         <UButton
@@ -291,7 +293,7 @@ async function deleteEntry() {
                         · Kurs {{ transaction.settlement.unitPrice }} {{ transaction.settlement.currency }}</template
                       >
                       · Gebühr {{ transaction.settlement.fee }} {{ transaction.settlement.currency }}<br />
-                      {{ transaction.settlement.eurPerUnit }} EUR je Einheit
+                      {{ transaction.settlement.exchangeRate }} {{ baseCurrency }} je Einheit
                     </small>
                     <small v-if="assetFor(transaction) || transaction.note" :title="transaction.note"
                       >{{ assetFor(transaction)?.symbol }}{{ assetFor(transaction) && transaction.note ? ' · ' : ''
@@ -319,7 +321,7 @@ async function deleteEntry() {
                 class="transaction-number transaction-amount"
                 :class="{ 'transaction-inflow': cashMovement(transaction) > 0 }"
               >
-                {{ transaction.type === 'split' ? 'Kein Geldfluss' : bookingAmount(transaction) }}
+                {{ transaction.type === 'split' ? 'Kein Geldfluss' : bookingAmount(transaction, baseCurrency) }}
               </td>
               <td data-label="Quelle" class="transaction-source">{{ transactionSource(transaction) }}</td>
               <td>

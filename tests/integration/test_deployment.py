@@ -110,6 +110,13 @@ class MarketDataChecks:
 
     def test_seed_and_export(self):
         self.assertEqual(self.read("/listings?isin=US0231351067")[0]["feeds"][0]["providerSymbol"], "AMZN.US")
+        for code in ("BTC", "ETH"):
+            coin, = self.read("/instruments?assetCode=" + code)
+            self.assertEqual((coin["kind"], coin["isin"], coin["assetCode"]), ("CRYPTO", "", code))
+            listing, = self.read("/listings?assetCode=" + code)
+            self.assertEqual(listing["currency"], "USD")
+            self.assertEqual(listing["feeds"][0]["providerSymbol"], code + "-USD.CC")
+            self.assertTrue(listing["feeds"][0]["enabled"])
         organizations = self.read("/organizations?isin=US0231351067")
         self.assertEqual([o["secCik"] for o in organizations], ["0001018724"])
         self.assertEqual([c["code"] for c in self.read("/currencies") if c["fxEnabled"]], ["CHF", "GBP", "USD"])
@@ -127,8 +134,13 @@ class MarketDataChecks:
                 "sector_code", "description", "benchmark", "expense_ratio_pct", "distribution", "replication",
                 "eodhd_symbol", "eodhd_currency",
             ])
-            amazon = next(row for row in instruments if row["isin"] == "US0231351067")
+            rows = list(instruments)
+            amazon = next(row for row in rows if row["isin"] == "US0231351067")
             self.assertEqual((amazon["eodhd_symbol"], amazon["eodhd_currency"]), ("AMZN.US", "USD"))
+            for code in ("BTC", "ETH"):
+                coin, = (r for r in rows if r["kind"] == "CRYPTO" and r["symbol"] == code)
+                self.assertEqual((coin["isin"], coin["eodhd_symbol"], coin["eodhd_currency"]),
+                                 ("", code + "-USD.CC", "USD"))
             self.assertIn(b'"Amazon.com, Inc.",0001018724,US,', archive.read("stockify-data/organizations.csv"))
 
 
@@ -153,7 +165,7 @@ class Standalone(MarketDataChecks, unittest.TestCase):
         self.assertEqual(json.loads(self.cli(*command, data=data))["changes"], 0)
         with zipfile.ZipFile(io.BytesIO(self.read("/exports/market-data.zip"))) as archive:
             rows = list(csv.DictReader(io.StringIO(archive.read("stockify-data/fx_rates.csv").decode())))
-            self.assertEqual(rows, [{"currency": "USD", "rate_date": "2025-01-03", "eur_per_unit": amount,
+            self.assertEqual(rows, [{"base_currency": "USD", "quote_currency": "EUR", "rate_date": "2025-01-03", "rate": amount,
                                      "source": "MANUAL", "source_updated_at": ""}])
 
 
@@ -304,17 +316,40 @@ class Installation(StockifyChecks, unittest.TestCase):
                 VALUES ('EUR','USD','2025-01-03','ECB',1.25);
             INSERT INTO financial_report(instrument_id,source,fiscal_year,fiscal_period,currency,period_end,revenue)
                 SELECT id,'SEC.0001018724',2024,'FY','USD','2024-12-31',1000 FROM instrument WHERE isin='US0231351067'""")
+        # A broker holding with a preferred EUR series predates the Market Data connection.
+        sql("stockify", """
+            INSERT INTO instrument(id,name,kind,symbol,currency_id)
+                VALUES ('tr-btc','Bitcoin','CRYPTO','BTC',resolve_currency('EUR'));
+            INSERT INTO api_eodhd_feed(instrument_id,feed_id,enabled,fundamentals)
+                VALUES ('tr-btc',ensure_price_feed('tr-btc','EODHD.BTC-EUR.CC','EUR'),false,false);
+            INSERT INTO instrument_price_preference(instrument_id,feed_id)
+                SELECT instrument_id,feed_id FROM api_eodhd_feed WHERE instrument_id='tr-btc';
+            INSERT INTO market_price(feed_id,quote_date,close_price)
+                SELECT feed_id,CURRENT_DATE-2,87000 FROM api_eodhd_feed WHERE instrument_id='tr-btc'""")
         first = pull()
         self.assertTrue(first["full"])
         self.assertGreater(first["changed"], 0)
         price = "SELECT trim_scale(close_price) FROM market_price WHERE quote_date='2025-01-03'"
         self.assertEqual(sql("stockify", price), b"150")
-        self.assertEqual(sql("stockify", "SELECT trim_scale(eur_per_unit) FROM fx_rate WHERE rate_date='2025-01-03'"), b"0.8")
+        self.assertEqual(sql("stockify", "SELECT trim_scale(rate) FROM fx_rate WHERE rate_date='2025-01-03'"), b"0.8")
         self.assertEqual(sql("stockify", "SELECT count(*) FROM company_figures WHERE revenue=1000"), b"1")
         instrument = sql("stockify", "SELECT id FROM instrument WHERE isin='US0231351067'").decode()
         # A targeted read can reuse an imported series without a direct provider account.
         sql("marketdata", """INSERT INTO daily_price(feed_id,trading_date,close)
                              SELECT id,CURRENT_DATE-1,165 FROM price_feed WHERE provider_symbol='AMZN.US'""")
+        crypto = sql("stockify", "SELECT id FROM instrument WHERE kind='CRYPTO' AND symbol='BTC' AND isin IS NULL").decode()
+        self.assertEqual(crypto, "tr-btc")
+        self.addCleanup(sql, "marketdata", """DELETE FROM daily_price WHERE feed_id IN
+                           (SELECT id FROM price_feed WHERE provider_symbol='BTC-USD.CC')""")
+        sql("marketdata", """INSERT INTO daily_price(feed_id,trading_date,close)
+                             SELECT id,CURRENT_DATE-age,98765 FROM price_feed CROSS JOIN (VALUES (180),(1)) d(age)
+                             WHERE provider_symbol='BTC-USD.CC'""")
+        single(crypto, "PRICES", "SAVED", 2)
+        single(crypto, "PRICES", "SAVED", 0)
+        btc_series = """SELECT source,currency,count(*),count(DISTINCT feed_id) FROM instrument_price
+                        WHERE instrument_id='tr-btc' GROUP BY source,currency ORDER BY source"""
+        expected_btc = b"EODHD.BTC-EUR.CC|EUR|1|1\nEODHD.BTC-USD.CC|USD|2|1"
+        self.assertEqual(sql("stockify", btc_series), expected_btc)
         single(instrument, "PRICES", "SAVED", 1)
         single(instrument, "PRICES", "SAVED", 0)
         single(instrument, "EODHD_REPORTS", "NO_DATA", 0)
@@ -351,6 +386,10 @@ class Installation(StockifyChecks, unittest.TestCase):
         self.assertTrue(pull(full=True)["full"])
         self.assertEqual(sql("stockify", historical), b"145")
         self.assertEqual(sql("stockify", price), b"155")
+        self.assertEqual(sql("stockify", btc_series), expected_btc)
+        self.assertEqual(sql("stockify", """SELECT p.source FROM instrument_price_preference pref
+                        JOIN instrument_price p USING (instrument_id,feed_id) WHERE pref.instrument_id='tr-btc'"""),
+                         b"EODHD.BTC-EUR.CC")
 
     def test_catalog_crud_survives_reinitialization(self):
         currency = {"code": "CAD", "name": "Dollar", "fxEnabled": True}

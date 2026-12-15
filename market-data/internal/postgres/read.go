@@ -50,10 +50,10 @@ func scanProfile(rows *sql.Rows, m *market.Metadata, fields ...any) error {
 
 func (s *Store) Instruments(ctx context.Context, isin string, id int64) ([]market.Instrument, error) {
 	rows, err := s.QueryContext(ctx, `
- SELECT i.id,i.isin,i.name,i.kind,coalesce(fs.provider,''),coalesce(fs.provider_symbol,''),coalesce(fs.enabled,false),`+profileColumns+`
- FROM instrument_details i LEFT JOIN organization_details o ON o.id=i.organization_id
+ SELECT i.id,coalesce(i.isin,''),coalesce(master.asset_code,''),coalesce(i.name,master.asset_code),i.kind,coalesce(fs.provider,''),coalesce(fs.provider_symbol,''),coalesce(fs.enabled,false),`+profileColumns+`
+ FROM instrument_details i JOIN instrument master ON master.id=i.id LEFT JOIN organization_details o ON o.id=i.organization_id
  LEFT JOIN fundamentals_source fs ON fs.instrument_id=i.id
- WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR i.id=$2) ORDER BY i.id,fs.provider`, isin, id)
+ WHERE ($1='' OR instrument_key(master.isin,master.asset_code)=$1) AND ($2::bigint=0 OR i.id=$2) ORDER BY i.id,fs.provider`, isin, id)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func (s *Store) Instruments(ctx context.Context, isin string, id int64) ([]marke
 	for rows.Next() {
 		var i market.Instrument
 		var f market.ProviderMapping
-		if err := scanProfile(rows, &i.Metadata, &i.ID, &i.ISIN, &i.Name, &i.Kind, &f.Provider, &f.ProviderSymbol, &f.Enabled); err != nil {
+		if err := scanProfile(rows, &i.Metadata, &i.ID, &i.ISIN, &i.AssetCode, &i.Name, &i.Kind, &f.Provider, &f.ProviderSymbol, &f.Enabled); err != nil {
 			return nil, err
 		}
 		if len(items) == 0 || items[len(items)-1].ID != i.ID {
@@ -79,9 +79,9 @@ func (s *Store) Instruments(ctx context.Context, isin string, id int64) ([]marke
 
 func (s *Store) Listings(ctx context.Context, isin string, id int64) ([]market.Listing, error) {
 	rows, err := s.QueryContext(ctx, `
- SELECT l.id,i.id,i.isin,l.symbol,l.exchange_mic,l.currency,coalesce(f.provider,''),CASE WHEN f.provider='MANUAL' THEN '' ELSE coalesce(f.provider_symbol,'') END,coalesce(f.enabled,false)
+ SELECT l.id,i.id,coalesce(i.isin,''),coalesce(i.asset_code,''),l.symbol,l.exchange_mic,l.currency,coalesce(f.provider,''),CASE WHEN f.provider='MANUAL' THEN '' ELSE coalesce(f.provider_symbol,'') END,coalesce(f.enabled,false)
  FROM listing l JOIN instrument i ON i.id=l.instrument_id LEFT JOIN price_feed f ON f.listing_id=l.id
- WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR l.id=$2) ORDER BY l.id,f.enabled DESC,(f.provider='EODHD') DESC,f.id DESC`, isin, id)
+ WHERE ($1='' OR instrument_key(i.isin,i.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2) ORDER BY l.id,f.enabled DESC,(f.provider='EODHD') DESC,f.id DESC`, isin, id)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (s *Store) Listings(ctx context.Context, isin string, id int64) ([]market.L
 	for rows.Next() {
 		var l market.Listing
 		var f market.ProviderMapping
-		if err := rows.Scan(&l.ID, &l.InstrumentID, &l.ISIN, &l.Symbol, &l.Exchange, &l.Currency, &f.Provider, &f.ProviderSymbol, &f.Enabled); err != nil {
+		if err := rows.Scan(&l.ID, &l.InstrumentID, &l.ISIN, &l.AssetCode, &l.Symbol, &l.Exchange, &l.Currency, &f.Provider, &f.ProviderSymbol, &f.Enabled); err != nil {
 			return nil, err
 		}
 		if len(items) == 0 || items[len(items)-1].ID != l.ID {
@@ -115,7 +115,7 @@ const priceWindow = `
 // listing exists. Never invent a trading currency or an external symbol.
 func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.Subscription) error) error {
 	rows, err := s.db.QueryContext(ctx, `
- SELECT DISTINCT ON (i.isin) i.isin,i.name,i.kind,coalesce(l.symbol,i.isin),coalesce(l.currency,report.currency),
+ SELECT DISTINCT ON (instrument_key(master.isin,master.asset_code)) coalesce(i.isin,''),i.name,i.kind,coalesce(master.asset_code,l.symbol,i.isin),coalesce(l.currency,report.currency),
  CASE WHEN f.enabled AND f.provider='EODHD' THEN f.provider_symbol ELSE '' END,`+profileColumns+`
  FROM instrument_details i LEFT JOIN organization_details o ON o.id=i.organization_id
  JOIN instrument master ON master.id=i.id
@@ -128,14 +128,14 @@ func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.
      ORDER BY period_end DESC,source,currency LIMIT 1
  ) report ON true
  JOIN currency c ON c.code=coalesce(l.currency,report.currency)
- WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
- AND (($4='' AND $5='' AND (f.enabled OR f.id IS NULL
+ WHERE ($1='' OR instrument_key(master.isin,master.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
+ AND (($4='' AND $5='' AND (f.enabled OR f.id IS NULL OR master.asset_code IS NOT NULL
               OR EXISTS (SELECT FROM daily_price p WHERE p.feed_id=f.id)
               OR EXISTS (SELECT FROM financial_report r WHERE r.instrument_id=i.id))
          AND ($6::timestamptz IS NULL OR greatest(master.catalog_updated_at,issuer.catalog_updated_at,c.catalog_updated_at)>=$6))
       OR EXISTS (SELECT FROM daily_price p WHERE p.feed_id=f.id AND `+priceWindow+`)
       OR EXISTS (SELECT FROM financial_report r WHERE r.instrument_id=i.id AND `+reportWindow+`))
- ORDER BY i.isin,f.enabled DESC NULLS LAST,(f.provider='EODHD') DESC,l.id,f.id`, f.ISIN, f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince)
+ ORDER BY instrument_key(master.isin,master.asset_code),f.enabled DESC NULLS LAST,(f.provider='EODHD') DESC,l.id,f.id`, f.InstrumentKey(), f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince)
 	if err != nil {
 		return err
 	}
@@ -155,12 +155,12 @@ func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.
 // Quotes reads one consistent result set without buffering a full export in RAM.
 func (s reader) Quotes(ctx context.Context, f market.Filter, visit func(market.Quote) error) error {
 	query := `
- SELECT l.id,i.isin,l.symbol,l.exchange_mic,l.currency,CASE WHEN f.provider='MANUAL' THEN 'MANUAL' ELSE f.provider||'.'||f.provider_symbol END,
+ SELECT l.id,coalesce(i.isin,''),coalesce(i.asset_code,''),l.symbol,l.exchange_mic,l.currency,CASE WHEN f.provider='MANUAL' THEN 'MANUAL' ELSE f.provider||'.'||f.provider_symbol END,
  to_char(p.trading_date,'YYYY-MM-DD'),coalesce(p.open::text,''),coalesce(p.high::text,''),coalesce(p.low::text,''),
  p.close::text,coalesce(p.adjusted_close::text,''),coalesce(p.volume::text,''),p.updated_at
  FROM daily_price p JOIN price_feed f ON p.feed_id=f.id
  JOIN listing l ON f.listing_id=l.id JOIN instrument i ON l.instrument_id=i.id
- WHERE ($1='' OR i.isin=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
+ WHERE ($1='' OR instrument_key(i.isin,i.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
  AND ` + priceWindow
 	if f.Latest {
 		query += " ORDER BY p.trading_date DESC,f.enabled DESC,f.id"
@@ -169,14 +169,14 @@ func (s reader) Quotes(ctx context.Context, f market.Filter, visit func(market.Q
 		query += " ORDER BY p.feed_id,p.trading_date"
 	}
 	query += " LIMIT nullif($7::bigint,0) OFFSET $8"
-	rows, err := s.db.QueryContext(ctx, query, f.ISIN, f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset)
+	rows, err := s.db.QueryContext(ctx, query, f.InstrumentKey(), f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var q market.Quote
-		if err := rows.Scan(&q.ListingID, &q.ISIN, &q.Symbol, &q.Exchange, &q.Currency, &q.Source, &q.Date, &q.Open, &q.High, &q.Low, &q.Close, &q.AdjustedClose, &q.Volume, &q.Updated); err != nil {
+		if err := rows.Scan(&q.ListingID, &q.ISIN, &q.AssetCode, &q.Symbol, &q.Exchange, &q.Currency, &q.Source, &q.Date, &q.Open, &q.High, &q.Low, &q.Close, &q.AdjustedClose, &q.Volume, &q.Updated); err != nil {
 			return err
 		}
 		if err := visit(q); err != nil {

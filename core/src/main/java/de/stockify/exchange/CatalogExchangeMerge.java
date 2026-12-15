@@ -33,7 +33,7 @@ final class CatalogExchangeMerge {
             if (part != PRICES) st.executeUpdate("UPDATE " + part.table + " SET source='CSV' WHERE source IS NULL");
             reject(st, "SELECT 1 FROM " + part.table + " WHERE source !~ '^[A-Z0-9][A-Z0-9._-]{0,63}$'",
                     "Ungültige Quelle in " + part.filename + ". Bitte einen Anbietercode wie EODHD oder CSV verwenden.");
-            if (part != FX_RATES) MarketIdentity.resolve(st,part);
+            if (part != FX_RATES) MarketIdentity.resolve(st,part,remote);
             if (part == PRICES) {
                 summary.add(PriceMerge.apply(st,parts.contains(EXCHANGES),rows));
                 continue;
@@ -92,21 +92,26 @@ final class CatalogExchangeMerge {
 
     private static CatalogExchange.DatasetSummary mergeRates(Statement st, UUID actor, int rows) throws SQLException {
         reject(st, """
-                SELECT 1 FROM exchange_fx_rates WHERE source_updated_at IS NOT NULL
+                SELECT 1 FROM exchange_fx_rates x
+                WHERE base_currency=quote_currency OR base_currency !~ '^[A-Z]{3}$' OR quote_currency !~ '^[A-Z]{3}$'
+                   OR NOT EXISTS (SELECT FROM currency WHERE code=x.base_currency)
+                   OR NOT EXISTS (SELECT FROM currency WHERE code=x.quote_currency)
+                UNION ALL SELECT 1 FROM exchange_fx_rates WHERE source_updated_at IS NOT NULL
                     AND (source<>'ECB' OR NOT isfinite(source_updated_at))
-                UNION ALL SELECT 1 FROM exchange_fx_rates GROUP BY currency,rate_date,source
-                    HAVING count(DISTINCT (eur_per_unit,source_updated_at))>1
+                UNION ALL SELECT 1 FROM exchange_fx_rates GROUP BY base_currency,quote_currency,rate_date,source
+                    HAVING count(DISTINCT (rate,source_updated_at))>1
                 """, "Die Datei enthält ungültige oder widersprüchliche Wechselkurse.");
         try (var update = query(st.getConnection(), """
-                UPDATE fx_rate r SET eur_per_unit=x.eur_per_unit,source_updated_at=x.source_updated_at,
+                UPDATE fx_rate r SET rate=x.rate,source_updated_at=x.source_updated_at,
                     recorded_by=?,recorded_at=now()
-                FROM exchange_fx_rates x JOIN source_catalog s ON s.source=x.source JOIN currency c ON c.code=x.currency
-                WHERE r.currency_id=c.id AND r.rate_date=x.rate_date AND r.source_id=s.id
+                FROM exchange_fx_rates x JOIN source_catalog s ON s.source=x.source JOIN currency c ON c.code=x.base_currency
+                JOIN currency q ON q.code=x.quote_currency
+                WHERE r.base_currency_id=c.id AND r.quote_currency_id=q.id AND r.rate_date=x.rate_date AND r.source_id=s.id
                     AND x.source_updated_at > r.source_updated_at
                 """,actor);
              var insert = query(st.getConnection(), """
-                INSERT INTO fx_rate(currency_id,rate_date,eur_per_unit,source_id,recorded_by,source_updated_at)
-                SELECT resolve_currency(currency),rate_date,eur_per_unit,resolve_source(source),?,source_updated_at
+                INSERT INTO fx_rate(base_currency_id,quote_currency_id,rate_date,rate,source_id,recorded_by,source_updated_at)
+                SELECT resolve_currency(base_currency),resolve_currency(quote_currency),rate_date,rate,resolve_source(source),?,source_updated_at
                 FROM exchange_fx_rates ON CONFLICT DO NOTHING
                 """,actor)) {
             int updated = update.executeUpdate();

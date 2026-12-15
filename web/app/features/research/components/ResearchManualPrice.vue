@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { longDate, money } from '~/shared/utils/format'
+import { longDate } from '~/shared/utils/format'
 import type { Asset } from '~/shared/domain/portfolio-data'
 import { instrumentApi } from '~/features/catalog/api/instruments'
 import { transactionDate, transactionDecimal } from '~/features/transactions/utils/transaction-csv'
+
+const { baseCurrency, money } = usePortfolioCurrency()
 
 const props = defineProps<{ asset: Pick<Asset, 'id' | 'name'>; apiBase: string }>()
 const emit = defineEmits<{ saved: [] }>()
 const open = defineModel<boolean>('open', { required: true })
 const toast = useToast()
 const today = () => new Date().toLocaleDateString('sv-SE')
-const draft = reactive({ date: '', time: '', currency: 'EUR', price: '' })
+const draft = reactive({ date: '', time: '', currency: baseCurrency.value, price: '' })
 const saving = ref(false)
 const issue = ref('')
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -26,7 +28,7 @@ watch(
     Object.assign(draft, {
       date: now.toLocaleDateString('sv-SE'),
       time: localClockTime(now),
-      currency: 'EUR',
+      currency: baseCurrency.value,
       price: '',
     })
     issue.value = ''
@@ -124,7 +126,7 @@ async function save() {
         </div>
         <p class="price-help">
           Dieser Kurs gilt für alle Benutzer. Pro Datum und Währung gilt der zuletzt gespeicherte manuelle Kurs. Die
-          Depotbewertung verwendet EUR-Kurse.
+          Depotbewertung erfolgt in {{ baseCurrency }}.
         </p>
         <UAlert
           v-if="issue"

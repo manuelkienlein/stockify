@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { transactionLabels, type TransactionDraft } from '~/shared/domain/portfolio-data'
 import { bookingAmount } from '~/features/portfolio/utils/display'
-import { money } from '~/shared/utils/format'
+
 import { apiError } from '~/shared/api/http'
 import {
   tradeAmount,
@@ -9,6 +9,8 @@ import {
   transactionDecimal,
   transactionNumber,
 } from '~/features/transactions/utils/transaction-csv'
+
+const { baseCurrency, money } = usePortfolioCurrency()
 
 const open = defineModel<boolean>('open', { required: true })
 const { catalogAssets: assets, addTransactions } = usePortfolio()
@@ -33,7 +35,7 @@ const draft = reactive({
   assetId: '',
   quantity: '',
   price: '',
-  currency: 'EUR',
+  currency: baseCurrency.value,
   rate: '',
   amount: '',
   fee: '',
@@ -74,7 +76,7 @@ watch(
       issue.value = 'Der Instrumentenkatalog ist nicht verfügbar.'
     })
     loadCurrencies().catch(() => {
-      issue.value = 'Währungsliste nicht verfügbar. EUR bleibt auswählbar.'
+      issue.value = 'Die Währungsliste ist nicht verfügbar.'
     })
     Object.assign(draft, {
       type: 'buy',
@@ -82,7 +84,7 @@ watch(
       assetId: '',
       quantity: '',
       price: '',
-      currency: 'EUR',
+      currency: baseCurrency.value,
       rate: '',
       amount: '',
       fee: '',
@@ -106,16 +108,19 @@ const preview = computed(() => {
   )
     return ''
   const original = bookingAmount({ type: draft.type, amount: Number(amount), fee: Number(fee) }, draft.currency)
-  if (draft.currency === 'EUR') return original
+  if (draft.currency === baseCurrency.value) return original
   const rate = transactionDecimal(draft.rate)
   if (!rate || !(Number(rate) > 0)) return ''
-  // The ledger rounds principal and fee separately before calculating the EUR cash movement.
-  const eur = bookingAmount({
-    type: draft.type,
-    amount: Number(tradeAmount(amount, rate)),
-    fee: Number(tradeAmount(fee, rate)),
-  })
-  return `${eur} · ${original}`
+  // The ledger rounds principal and fee separately before calculating the settled cash movement.
+  const converted = bookingAmount(
+    {
+      type: draft.type,
+      amount: Number(tradeAmount(amount, rate)),
+      fee: Number(tradeAmount(fee, rate)),
+    },
+    baseCurrency.value,
+  )
+  return `${converted} · ${original}`
 })
 
 async function save() {
@@ -133,8 +138,8 @@ async function save() {
         ? 'Wähle ein Wertpapier aus dem Katalog.'
         : 'Bitte die Verwaltung, das Wertpapier im Katalog anzulegen.',
     )
-  if (draft.currency !== 'EUR' && (!rate || !(Number(rate) > 0)))
-    return invalid('rate', 'Gib den Abrechnungskurs in EUR je Einheit ein.')
+  if (draft.currency !== baseCurrency.value && (!rate || !(Number(rate) > 0)))
+    return invalid('rate', `Gib den Abrechnungskurs in ${baseCurrency.value} je Einheit ein.`)
   if (isTrade.value && !(Number(transactionNumber(draft.quantity)) > 0))
     return invalid('quantity', 'Gib eine positive Stückzahl ein.')
   if (isTrade.value && !(Number(transactionNumber(draft.price)) > 0))
@@ -163,7 +168,7 @@ async function save() {
           quantity: isTrade.value ? transactionDecimal(draft.quantity) : undefined,
           unitPrice: isTrade.value ? transactionDecimal(draft.price) : undefined,
         },
-        foreign: draft.currency === 'EUR' ? undefined : { currency: draft.currency, eurPerUnit: rate! },
+        foreign: draft.currency === baseCurrency.value ? undefined : { currency: draft.currency, exchangeRate: rate! },
         note: draft.note.trim() || undefined,
         source: 'Manuell',
       },
@@ -195,7 +200,7 @@ async function save() {
   <UModal
     v-model:open="open"
     title="Transaktion erfassen"
-    description="Beträge und Gebühren werden in derselben Währung erfasst. Das Depot rechnet in EUR."
+    :description="`Beträge und Gebühren werden in derselben Währung erfasst. Das Depot rechnet in ${baseCurrency}.`"
     :dismissible="!saving"
     :close="!saving"
     :ui="{ content: 'sm:max-w-lg' }"
@@ -260,10 +265,10 @@ async function save() {
             />
           </UFormField>
           <UFormField
-            v-if="draft.currency !== 'EUR'"
+            v-if="draft.currency !== baseCurrency"
             data-field="rate"
             :error="field === 'rate' ? issue : undefined"
-            :label="`EUR je 1 ${draft.currency}`"
+            :label="`${baseCurrency} je 1 ${draft.currency}`"
             required
           >
             <UInput

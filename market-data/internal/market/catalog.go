@@ -66,6 +66,7 @@ func (m InstrumentFields) Validate(kind string) error {
 }
 
 type InstrumentInput struct {
+	AssetCode string `json:"assetCode,omitempty"`
 	InstrumentFields
 	ISIN           string `json:"isin"`
 	Name           string `json:"name"`
@@ -74,7 +75,11 @@ type InstrumentInput struct {
 }
 
 func (i *InstrumentInput) Normalize() error {
-	if !ValidISIN(i.ISIN) || i.OrganizationID < 0 {
+	if i.Kind == "CRYPTO" && i.ISIN == "" {
+		if !ValidAssetCode(i.AssetCode) || i.OrganizationID != 0 {
+			return errors.New("crypto requires an assetCode and no issuer")
+		}
+	} else if !ValidISIN(i.ISIN) || i.AssetCode != "" || i.OrganizationID < 0 {
 		return errors.New("invalid ISIN or organizationId")
 	}
 	i.Name = strings.TrimSpace(i.Name)

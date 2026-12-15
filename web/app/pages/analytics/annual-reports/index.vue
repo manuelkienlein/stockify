@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { pagePaths } from '~/shared/utils/page-paths'
-import { longDate, money, percent, signedMoney, tone } from '~/shared/utils/format'
+import { longDate, percent, tone } from '~/shared/utils/format'
 import { decimalNumber, type ApiAnnualComparison } from '~/features/portfolio/api/portfolio-api-model'
+
+const { money, signedMoney } = usePortfolioCurrency()
 
 defineProps<{ comparison: ApiAnnualComparison[] }>()
 useSeoMeta({ title: 'Jahresberichte | Stockify' })

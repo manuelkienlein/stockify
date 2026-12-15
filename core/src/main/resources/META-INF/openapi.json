@@ -625,7 +625,8 @@
         "summary": "Read the latest 500 matching exchange rates",
         "security": [{"session": []}, {"accessToken": []}],
         "parameters": [
-          {"name": "currency", "in": "query", "schema": {"type": "string"}},
+          {"name": "baseCurrency", "in": "query", "schema": {"type": "string"}},
+          {"name": "quoteCurrency", "in": "query", "schema": {"type": "string"}},
           {"name": "to", "in": "query", "schema": {"type": "string", "format": "date"}}
         ],
         "responses": {
@@ -643,7 +644,7 @@
       "post": {
         "operationId": "upsertFxRates",
         "tags": ["Catalog"],
-        "summary": "Save exchange rates in EUR per unit",
+        "summary": "Save quote units per one base currency unit",
         "description": "Administrator access required.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
         "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/RatesInput"}}}, "required": true},
@@ -2061,7 +2062,7 @@
       "get": {
         "operationId": "getPortfolioHistory",
         "tags": ["Portfolio analytics"],
-        "summary": "Calculate a daily portfolio history from stored EUR closing prices and ledger bookings",
+        "summary": "Calculate a daily portfolio history from closing prices converted to the portfolio currency and ledger bookings",
         "description": "Dates are inclusive. The last security quote on or before each day and the last FX rate on or before that quote remain usable regardless of age. Missing days stay null. The return index bridges a gap without external flows when a baseline exists. Otherwise RETURN_RESTART marks a new segment and full-period return and drawdown are null. Volatility uses complete months only.",
         "security": [{"session": []}, {"accessToken": []}],
         "parameters": [
@@ -2938,6 +2939,34 @@
         }
       }
     },
+    "/api/v1/users/me/portfolio": {
+      "get": {
+        "operationId": "getPortfolioPreferences",
+        "tags": ["Accounts"],
+        "summary": "Read the active portfolio and supplementary display rate",
+        "security": [{"session": []}],
+        "responses": {
+          "200": {"description": "Preferences", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PortfolioPreferences"}}}},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      },
+      "put": {
+        "operationId": "selectPortfolio",
+        "tags": ["Accounts"],
+        "summary": "Choose an owned portfolio and an optional display currency",
+        "security": [{"session": [], "requestHeader": []}],
+        "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/PortfolioSelection"}}}, "required": true},
+        "responses": {
+          "204": {"description": "Selection saved"},
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
     "/api/v1/users/me/password": {
       "put": {
         "operationId": "changePassword",
@@ -3462,7 +3491,7 @@
       "EntryPage": {
         "type": "object",
         "properties": {
-          "netAmount": {"$ref": "#/components/schemas/Decimal", "description": "Signed cash flow in EUR over all filtered entries, before pagination."},
+          "netAmount": {"$ref": "#/components/schemas/Decimal", "description": "Signed cash flow in the portfolio currency over all filtered entries, before pagination."},
           "items": {"type": "array", "items": {"$ref": "#/components/schemas/Entry"}},
           "total": {"type": "integer", "format": "int64"},
           "limit": {"type": "integer", "format": "int32"},
@@ -3489,9 +3518,9 @@
         "type": "object",
         "properties": {
           "booking": {"$ref": "#/components/schemas/EntryInput"},
-          "eurPerUnit": {"$ref": "#/components/schemas/Decimal"}
+          "exchangeRate": {"$ref": "#/components/schemas/Decimal"}
         },
-        "required": ["booking", "eurPerUnit"]
+        "required": ["booking", "exchangeRate"]
       },
       "Fundamentals": {
         "type": "object",
@@ -3612,11 +3641,11 @@
         "properties": {
           "currency": {"type": "string"},
           "originalPrice": {"$ref": "#/components/schemas/Decimal"},
-          "eurPerUnit": {"$ref": "#/components/schemas/Decimal"},
+          "exchangeRate": {"$ref": "#/components/schemas/Decimal"},
           "rateDate": {"$ref": "#/components/schemas/LocalDate"},
           "source": {"type": "string"}
         },
-        "required": ["currency", "originalPrice", "eurPerUnit", "rateDate", "source"]
+        "required": ["currency", "originalPrice", "exchangeRate", "rateDate", "source"]
       },
       "History": {
         "type": "object",
@@ -4075,12 +4104,33 @@
         },
         "required": ["id", "name", "baseCurrency", "createdAt"]
       },
+      "PortfolioSelection": {
+        "type": "object",
+        "properties": {
+          "portfolioId": {"type": "string"},
+          "displayCurrency": {"type": ["string", "null"]}
+        },
+        "required": ["portfolioId", "displayCurrency"]
+      },
+      "PortfolioPreferences": {
+        "type": "object",
+        "properties": {
+          "portfolioId": {"type": "string"},
+          "name": {"type": "string"},
+          "baseCurrency": {"type": "string"},
+          "displayCurrency": {"type": ["string", "null"]},
+          "exchangeRate": {"anyOf": [{"$ref": "#/components/schemas/Decimal"}, {"type": "null"}]},
+          "rateDate": {"anyOf": [{"$ref": "#/components/schemas/LocalDate"}, {"type": "null"}]},
+          "source": {"type": ["string", "null"]}
+        },
+        "required": ["portfolioId", "name", "baseCurrency", "displayCurrency", "exchangeRate", "rateDate", "source"]
+      },
       "PortfolioInput": {
         "type": "object",
         "properties": {
           "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
           "name": {"type": "string", "minLength": 1, "maxLength": 160},
-          "baseCurrency": {"type": "string", "enum": ["EUR"]}
+          "baseCurrency": {"type": "string", "pattern": "^[A-Z]{3}$"}
         },
         "required": ["id", "name", "baseCurrency"]
       },
@@ -4220,26 +4270,28 @@
       "Rate": {
         "type": "object",
         "properties": {
-          "currency": {"type": "string"},
+          "baseCurrency": {"type": "string"},
+          "quoteCurrency": {"type": "string"},
           "date": {"$ref": "#/components/schemas/LocalDate"},
-          "eurPerUnit": {"type": "string"},
+          "rate": {"type": "string"},
           "source": {"type": "string"}
         },
-        "required": ["currency", "date", "eurPerUnit", "source"]
+        "required": ["baseCurrency", "quoteCurrency", "date", "rate", "source"]
       },
       "RateInput": {
         "type": "object",
-        "properties": {"date": {"$ref": "#/components/schemas/LocalDate"}, "eurPerUnit": {"$ref": "#/components/schemas/Decimal"}},
-        "required": ["date", "eurPerUnit"]
+        "properties": {"date": {"$ref": "#/components/schemas/LocalDate"}, "rate": {"$ref": "#/components/schemas/Decimal"}},
+        "required": ["date", "rate"]
       },
       "RatesInput": {
         "type": "object",
         "properties": {
-          "currency": {"type": "string"},
+          "baseCurrency": {"type": "string"},
+          "quoteCurrency": {"type": "string"},
           "source": {"type": "string"},
           "rates": {"type": "array", "items": {"$ref": "#/components/schemas/RateInput"}, "minItems": 1, "maxItems": 5000}
         },
-        "required": ["currency", "source", "rates"]
+        "required": ["baseCurrency", "quoteCurrency", "source", "rates"]
       },
       "RealizedTrade": {
         "type": "object",
@@ -4332,9 +4384,9 @@
           "amount": {"$ref": "#/components/schemas/Decimal"},
           "fee": {"$ref": "#/components/schemas/Decimal"},
           "unitPrice": {"anyOf": [{"$ref": "#/components/schemas/Decimal"}, {"type": "null"}]},
-          "eurPerUnit": {"$ref": "#/components/schemas/Decimal"}
+          "exchangeRate": {"$ref": "#/components/schemas/Decimal"}
         },
-        "required": ["currency", "amount", "fee", "unitPrice", "eurPerUnit"]
+        "required": ["currency", "amount", "fee", "unitPrice", "exchangeRate"]
       },
       "Snapshot": {
         "type": "object",

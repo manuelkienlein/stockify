@@ -56,6 +56,38 @@ func TestSeedOnce(t *testing.T) {
 	}
 }
 
+func TestScheduledPricesIncludeSeededCoins(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	if err := db.Initialize(ctx, func(include bool) (market.Seed, error) {
+		return config.LoadSeed("../../init", include)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	app := application{
+		store: db,
+		collector: collector.Collector{
+			Provider: &fakeProvider{close: "93"},
+			Schedule: config.Schedule{Concurrency: 1},
+		},
+	}
+	day, _ := market.Date("2026-01-02")
+	job := app.requests(jobs{prices: true}, collector.Request{From: day, To: day}, "cron")[0]
+	if err := app.execute(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []string{"BTC", "ETH"} {
+		var quotes []market.Quote
+		err := db.Quotes(ctx, market.Filter{AssetCode: code}, func(q market.Quote) error {
+			quotes = append(quotes, q)
+			return nil
+		})
+		if err != nil || len(quotes) != 1 || quotes[0].Source != "EODHD."+code+"-USD.CC" || quotes[0].Currency != "USD" {
+			t.Fatal(code, quotes, err)
+		}
+	}
+}
+
 func TestExistingCatalogUpgrade(t *testing.T) {
 	ctx := t.Context()
 	db := isolated(t)

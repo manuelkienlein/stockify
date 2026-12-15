@@ -12,7 +12,7 @@ const api = catalogClient(apiBase)
 const toast = useToast()
 const today = new Date().toLocaleDateString('sv-SE')
 const split = reactive({ instrumentId: '', exDate: today, newUnits: 2, oldUnits: 1 })
-const rate = reactive({ currency: 'USD', date: today, value: '' })
+const rate = reactive({ currency: 'USD', target: 'EUR', date: today, value: '' })
 const rates = ref<Rate[]>([])
 const rateStatus = ref<'loading' | 'ready' | 'error'>('loading')
 const currentRate = computed(() => rates.value.find((r) => r.date === rate.date && r.source === 'MANUAL'))
@@ -27,7 +27,7 @@ const issue = ref('')
 const instruments = computed(() =>
   assets.value.map((asset) => ({ label: asset.name + ' · ' + asset.symbol, value: asset.id })),
 )
-const foreign = computed(() => currencies.value.filter((code) => code !== 'EUR'))
+const foreign = computed(() => currencies.value.filter((code) => code !== rate.currency))
 
 async function readRates() {
   const current = ++ratesRequest
@@ -35,7 +35,9 @@ async function readRates() {
   rates.value = []
   if (!rate.date) return
   try {
-    const rows = await api('listFxRates', { query: { currency: rate.currency, to: rate.date } })
+    const rows = await api('listFxRates', {
+      query: { baseCurrency: rate.currency, quoteCurrency: rate.target, to: rate.date },
+    })
     if (current !== ratesRequest) return
     rates.value = rows
     rateStatus.value = 'ready'
@@ -59,14 +61,17 @@ async function run(work: () => Promise<unknown>) {
   }
 }
 onMounted(() => run(() => Promise.all([loadCurrencies(), readActions(), readRates()])))
-watch(
-  [() => rate.currency, () => rate.date],
-  () => {
-    rate.value = ''
-    void readRates()
-  },
-  { flush: 'sync' },
-)
+watch([() => rate.currency, () => rate.target, () => rate.date], () => {
+  rate.value = ''
+  void readRates()
+})
+
+function swapCurrencies() {
+  const previous = rate.currency
+  rate.currency = rate.target
+  rate.target = previous
+}
+
 async function saveSplit() {
   const { changed } = await api('createCorporateAction', {
     body: { ...split, source: 'MANUAL' },
@@ -83,13 +88,18 @@ function remove(action: Action) {
 }
 async function saveRate() {
   if (rateStatus.value !== 'ready') return
-  const eurPerUnit = transactionDecimal(rate.value)
-  if (!eurPerUnit || !Number.isFinite(Number(eurPerUnit)) || Number(eurPerUnit) <= 0) {
-    issue.value = 'Gib einen positiven Wechselkurs in EUR je Einheit an.'
+  const value = transactionDecimal(rate.value)
+  if (!value || !Number.isFinite(Number(value)) || Number(value) <= 0) {
+    issue.value = 'Gib einen positiven Wechselkurs an.'
     return
   }
   const { changed } = await api('upsertFxRates', {
-    body: { currency: rate.currency, source: 'MANUAL', rates: [{ date: rate.date, eurPerUnit }] },
+    body: {
+      baseCurrency: rate.currency,
+      quoteCurrency: rate.target,
+      source: 'MANUAL',
+      rates: [{ date: rate.date, rate: value }],
+    },
   })
   toast.add({ title: changed ? 'Wechselkurs gespeichert' : 'Wechselkurs unverändert' })
   await readRates()
@@ -198,9 +208,25 @@ async function saveRate() {
           unverändert.
         </p>
         <form @submit.prevent="run(saveRate)">
-          <UFormField label="Währung" required>
-            <USelectMenu v-model="rate.currency" :items="foreign" :disabled="busy" class="w-full" />
+          <UFormField label="Ausgangswährung" required>
+            <USelectMenu
+              v-model="rate.currency"
+              :items="currencies.filter((c) => c !== rate.target)"
+              :disabled="busy"
+              class="w-full"
+            />
           </UFormField>
+          <UFormField label="Zielwährung" required>
+            <USelectMenu v-model="rate.target" :items="foreign" :disabled="busy" class="w-full" />
+          </UFormField>
+          <UButton
+            type="button"
+            label="Währungen tauschen"
+            icon="i-lucide-arrow-left-right"
+            variant="outline"
+            :disabled="busy"
+            @click="swapCurrencies"
+          />
           <UFormField label="Kurstag" required>
             <UInput
               v-model="rate.date"
@@ -212,7 +238,7 @@ async function saveRate() {
               class="w-full"
             />
           </UFormField>
-          <UFormField class="wide" :label="`EUR je 1 ${rate.currency}`" required>
+          <UFormField class="wide" :label="`${rate.target} je 1 ${rate.currency}`" required>
             <UInput
               v-model="rate.value"
               :disabled="busy"
@@ -223,8 +249,9 @@ async function saveRate() {
             />
           </UFormField>
           <p v-if="currentRate" role="status" class="wide rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
-            Manueller Kurs am {{ longDate(currentRate.date) }} · Bisher {{ currentRate.eurPerUnit }} EUR je 1
-            {{ currentRate.currency }}<template v-if="rate.value"> · Neu {{ rate.value }} EUR</template>
+            Manueller Kurs am {{ longDate(currentRate.date) }} · Bisher {{ currentRate.rate }} {{ rate.target }} je 1
+            {{ currentRate.baseCurrency
+            }}<template v-if="rate.value"> · Neu {{ rate.value }} {{ rate.target }}</template>
           </p>
           <UButton
             class="wide"
@@ -235,7 +262,8 @@ async function saveRate() {
           />
         </form>
         <h3>
-          Kurse für {{ rate.currency }} <template v-if="rate.date">bis {{ longDate(rate.date) }}</template>
+          Kurse für {{ rate.currency }} → {{ rate.target }}
+          <template v-if="rate.date">bis {{ longDate(rate.date) }}</template>
         </h3>
         <p v-if="!rate.date">Wähle einen Kurstag.</p>
         <p v-else-if="rateStatus === 'loading'" role="status">Kurse werden geladen …</p>
@@ -248,7 +276,7 @@ async function saveRate() {
             {{ longDate(item.date) }}
             <p>{{ item.source }}</p>
           </div>
-          <strong>{{ item.eurPerUnit.replace('.', ',') }} EUR</strong>
+          <strong>{{ item.rate.replace('.', ',') }} {{ item.quoteCurrency }}</strong>
         </div>
       </section>
     </div>

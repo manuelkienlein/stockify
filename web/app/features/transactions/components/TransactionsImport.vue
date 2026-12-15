@@ -4,6 +4,7 @@ import { changedFields } from '~/features/transactions/utils/import-conflicts'
 import { numberFormat } from '~/shared/utils/format'
 import { parseTransactionCsv, type CsvPreview } from '~/features/transactions/utils/transaction-csv'
 
+const { baseCurrency } = usePortfolioCurrency()
 const open = defineModel<boolean>('open', { required: true })
 const { loadCatalog } = useInstrumentCatalog()
 const { archiveUpload, previewImport, importTransactions, importStatus, refreshBackend } = usePortfolio()
@@ -66,7 +67,7 @@ async function load(file?: File) {
     } catch {
       throw new Error('Die Datei ist nicht in UTF-8 kodiert. Bitte erneut als UTF-8 exportieren.')
     }
-    const parsed = parseTransactionCsv(raw, assets)
+    const parsed = parseTransactionCsv(raw, assets, baseCurrency.value)
     const checked = await previewImport(parsed, file.name)
     if (request !== fileRead) return
     original.value = file

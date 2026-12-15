@@ -56,14 +56,16 @@ func stageInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscripti
 	}
 	_, err = tx.ExecContext(ctx, `
  CREATE TEMP TABLE requested_feeds ON COMMIT DROP AS
- SELECT isin,name,kind,symbol,mic,currency,upper(provider) AS provider,provider_symbol,
+ SELECT nullif(isin,'') AS isin, "assetCode" AS asset_code,
+        instrument_key(nullif(isin,''),"assetCode") AS instrument_key,
+        name,kind,symbol,mic,currency,NOT "priceDisabled" AS enabled,upper(provider) AS provider,provider_symbol,
         organization->>'name' AS issuer,organization->>'secCik' AS cik,
         organization->>'countryCode' AS issuer_country,organization->>'industryName' AS industry,
         organization->>'description' AS issuer_description,organization->>'website' AS website,
         "countryCode" AS country_code,"sectorCode" AS sector_code,description,
         benchmark,"expenseRatioPct" AS expense_ratio_pct,distribution,replication
  FROM jsonb_to_recordset($1::jsonb) AS t(
-    isin text,name text,kind text,symbol text,mic text,currency text,provider text,provider_symbol text,
+    isin text,"assetCode" text,"priceDisabled" boolean,name text,kind text,symbol text,mic text,currency text,provider text,provider_symbol text,
     organization jsonb,"countryCode" text,"sectorCode" text,description text,
     benchmark text,"expenseRatioPct" numeric,distribution text,replication text)`, string(data))
 	return err
@@ -81,7 +83,7 @@ func mergeInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscripti
 	var conflict bool
 	if err := tx.QueryRowContext(ctx, `
         SELECT EXISTS (
-            SELECT FROM requested_feeds r JOIN instrument i USING(isin)
+            SELECT FROM requested_feeds r JOIN instrument i ON instrument_key(i.isin,i.asset_code)=r.instrument_key
             LEFT JOIN organization o ON o.id=i.organization_id
             WHERE i.kind<>r.kind OR r.issuer<>o.name
             UNION ALL
@@ -89,9 +91,9 @@ func mergeInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscripti
             UNION ALL
             SELECT FROM requested_feeds r JOIN price_feed f ON f.provider=r.provider AND f.provider_symbol=r.provider_symbol
             JOIN listing l ON l.id=f.listing_id JOIN instrument i ON i.id=l.instrument_id
-            WHERE (i.isin,l.symbol,l.exchange_mic,l.currency)<>(r.isin,r.symbol,r.mic,r.currency)
+            WHERE (instrument_key(i.isin,i.asset_code),l.symbol,l.exchange_mic,l.currency)<>(r.instrument_key,r.symbol,r.mic,r.currency)
             UNION ALL
-            SELECT FROM requested_feeds r JOIN instrument i USING(isin)
+            SELECT FROM requested_feeds r JOIN instrument i ON instrument_key(i.isin,i.asset_code)=r.instrument_key
             JOIN listing l ON (l.instrument_id,l.symbol,l.exchange_mic,l.currency)=(i.id,r.symbol,r.mic,r.currency)
             JOIN price_feed f ON f.listing_id=l.id AND f.provider=r.provider AND f.enabled
             WHERE f.provider_symbol<>r.provider_symbol
@@ -107,12 +109,12 @@ func mergeInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscripti
 		`INSERT INTO organization AS o(name,sec_cik,country_code,industry_name,description,website)
          SELECT DISTINCT issuer,cik,issuer_country,industry,issuer_description,website
          FROM requested_feeds WHERE issuer IS NOT NULL ` + fillIssuer,
-		`INSERT INTO instrument AS i(isin,name,kind,organization_id,country_code,sector_code,description,
+		`INSERT INTO instrument AS i(isin,asset_code,name,kind,organization_id,country_code,sector_code,description,
                                 benchmark,expense_ratio_pct,distribution,replication)
-         SELECT DISTINCT r.isin,r.name,r.kind,o.id,r.country_code,r.sector_code,r.description,
+         SELECT DISTINCT r.isin,r.asset_code,r.name,r.kind,o.id,r.country_code,r.sector_code,r.description,
                          r.benchmark,r.expense_ratio_pct,r.distribution,r.replication
          FROM requested_feeds r LEFT JOIN organization o ON o.name=r.issuer
-         ON CONFLICT(isin) DO UPDATE SET
+         ON CONFLICT(instrument_key(isin,asset_code)) DO UPDATE SET
             name=coalesce(nullif(i.name,''),excluded.name),organization_id=coalesce(i.organization_id,excluded.organization_id),
             country_code=coalesce(i.country_code,excluded.country_code),sector_code=coalesce(i.sector_code,excluded.sector_code),
             description=coalesce(i.description,excluded.description),benchmark=coalesce(i.benchmark,excluded.benchmark),
@@ -124,10 +126,10 @@ func mergeInstruments(ctx context.Context, tx *sql.Tx, items []market.Subscripti
             OR (i.expense_ratio_pct IS NULL AND excluded.expense_ratio_pct IS NOT NULL)
             OR (i.distribution IS NULL AND excluded.distribution IS NOT NULL) OR (i.replication IS NULL AND excluded.replication IS NOT NULL)`,
 		`INSERT INTO listing(instrument_id,symbol,exchange_mic,currency)
-         SELECT i.id,r.symbol,r.mic,r.currency FROM requested_feeds r JOIN instrument i USING(isin) WHERE r.symbol <> ''
+         SELECT i.id,r.symbol,r.mic,r.currency FROM requested_feeds r JOIN instrument i ON instrument_key(i.isin,i.asset_code)=r.instrument_key WHERE r.symbol <> ''
          ON CONFLICT DO NOTHING`,
-		`INSERT INTO price_feed(listing_id,provider,provider_symbol)
-         SELECT l.id,r.provider,r.provider_symbol FROM requested_feeds r JOIN instrument i USING(isin)
+		`INSERT INTO price_feed(listing_id,provider,provider_symbol,enabled)
+         SELECT l.id,r.provider,r.provider_symbol,r.enabled FROM requested_feeds r JOIN instrument i ON instrument_key(i.isin,i.asset_code)=r.instrument_key
          JOIN listing l ON (l.instrument_id,l.symbol,l.exchange_mic,l.currency)=(i.id,r.symbol,r.mic,r.currency)
          WHERE r.provider <> '' ON CONFLICT DO NOTHING`,
 	} {

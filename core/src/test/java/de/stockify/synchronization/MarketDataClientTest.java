@@ -35,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MarketDataClientTest {
     private static final String ISIN = "US0231351067";
+    private static final MarketDataClient.Key KEY = new MarketDataClient.Key(ISIN, null);
     private static final String ENDPOINT = "http://market-data:8080";
     private static final FeedMapping MAPPING = new FeedMapping("AMZN.US","USD",false);
     private static final LocalDate DATE = LocalDate.parse("2026-01-02");
@@ -42,6 +43,9 @@ class MarketDataClientTest {
             {"isin":"US0231351067","listingId":12,"currency":"USD","source":"EODHD.AMZN.US","date":"2026-01-02",
              "close":"12.123456789012345678","volume":"0","updatedAt":"2026-01-02T18:00:00Z"}
             """;
+    private static final String BITCOIN = PRICE.replace("\"isin\":\"US0231351067\"", "\"isin\":\"\",\"assetCode\":\"BTC\"")
+            .replace("AMZN.US", "BTC-USD.CC");
+    private static final FeedMapping BTC_EUR = FeedMapping.of("BTC-EUR.CC", "EUR", false);
     private final Transport http = new Transport();
     private final MarketDataClient client = configured(ENDPOINT, "test-key");
 
@@ -141,9 +145,72 @@ class MarketDataClientTest {
                 next.replace("\"listingId\":12", "\"listingId\":13"))) {
             http.json("[" + PRICE + "," + other + "]");
             var failure = assertThrows(ProviderError.class,
-                    () -> MarketDataReader.prices(client, ISIN, null, DATE, DATE.plusDays(1)));
+                    () -> MarketDataReader.prices(client, KEY, null, DATE, DATE.plusDays(1)));
             assertEquals("MARKET_DATA_AMBIGUOUS", failure.code());
         }
+    }
+
+    @Test
+    void cryptoLookupUsesTheAssetCodeAndRejectsMismatchedAssets() {
+        var key = MarketDataClient.Key.forInstrument(InstrumentKind.CRYPTO, null, "btc");
+        assertFalse(MarketDataClient.Key.forInstrument(InstrumentKind.STOCK, null, "BTC").valid());
+        http.json("[" + BITCOIN + "]");
+        var quotes = MarketDataReader.prices(client, key, null, DATE, DATE).orElseThrow();
+        assertEquals("EODHD.BTC-USD.CC", quotes.batch().source());
+        assertTrue(http.paths.getFirst().startsWith("/api/v1/prices?assetCode=BTC&"));
+        http.json("[" + BITCOIN.replace("BTC", "ETH") + "]");
+        assertThrows(ProviderError.class, () -> MarketDataReader.prices(client, key, null, DATE, DATE));
+    }
+
+    @Test
+    void aRecentEuroQuoteDoesNotShortenTheFirstDollarImportForBitcoin() {
+        var today = LocalDate.now(java.time.ZoneOffset.UTC);
+        var older = today.minusDays(300);
+        http.json("[" + BITCOIN.replace(DATE.toString(), older.toString()) + "," + BITCOIN.replace(DATE.toString(), today.toString()) + "]");
+        var prices = new PriceRepository(null) {
+            @Override public LocalDate latestPriceDate(String id, String source, String currency, LocalDate through) {
+                return today.minusDays(2);
+            }
+            @Override public PriceBatchResult importRevisions(String id, PriceBatchInput batch, Map<LocalDate,Instant> times) {
+                assertEquals("tr-btc", id);
+                assertEquals("EODHD.BTC-USD.CC", batch.source());
+                assertEquals("USD", batch.currency());
+                assertEquals(List.of(older, today), batch.prices().stream().map(PriceInput::date).toList());
+                assertEquals(2, times.size());
+                return new PriceBatchResult(2);
+            }
+        };
+        var status = new InstrumentSyncStatus(null) {
+            @Override UUID start(String id, MarketSync.Range range, Instant started) { return UUID.randomUUID(); }
+            @Override void finish(String id, UUID key, MarketSync.Run run) {}
+        };
+        var instrument = new FeedRepository.MarketData("tr-btc", "Bitcoin", "BTC", null, InstrumentKind.CRYPTO,
+                BTC_EUR.symbol(), BTC_EUR.currency(), false, null, today.minusDays(2), null, null, null, false, null);
+        var result = new MarketSync(null, prices, null, null, null, status, client).runPrices(instrument, false, null);
+        assertEquals(MarketSync.State.SUCCESS, result.state());
+        assertEquals(2, result.pricesUpserted());
+        assertEquals(today.minusDays(364), result.from());
+        assertEquals(1, http.paths.size());
+    }
+
+    @Test
+    void coinSelectionPrefersTheConfiguredSeriesAndNeverMixesListings() {
+        var key = MarketDataClient.Key.forInstrument(InstrumentKind.CRYPTO, null, "BTC");
+        var euro = BITCOIN.replace("USD", "EUR").replace("\"listingId\":12", "\"listingId\":13");
+        var pound = BITCOIN.replace("USD", "GBP").replace("\"listingId\":12", "\"listingId\":14");
+        http.json("[" + BITCOIN + "," + pound + "," + euro + "]");
+        var selected = MarketDataReader.prices(client, key, BTC_EUR, DATE, DATE).orElseThrow().batch();
+        assertEquals(BTC_EUR.source(), selected.source());
+        assertEquals("EUR", selected.currency());
+        assertEquals(1, selected.prices().size());
+
+        http.json("[" + BITCOIN + "," + pound + "]");
+        var error = assertThrows(ProviderError.class, () -> MarketDataReader.prices(client, key, BTC_EUR, DATE, DATE));
+        assertEquals("MARKET_DATA_AMBIGUOUS", error.code());
+        http.json("[" + BITCOIN.replace("EODHD.BTC-USD.CC", "MANUAL") + "]");
+        assertTrue(MarketDataReader.prices(client, key, BTC_EUR, DATE, DATE).isEmpty());
+        http.json("[" + PRICE.replace("AMZN.US", "AMZN.F") + "]");
+        assertTrue(MarketDataReader.prices(client, KEY, MAPPING, DATE, DATE).isEmpty());
     }
 
     @Test
@@ -151,7 +218,7 @@ class MarketDataClientTest {
         for (String data : List.of(PRICE.replace(ISIN,"US0378331005"), PRICE.replace("USD","GBP"),
                 PRICE.replace("2026-01-02","2026-01-03"), PRICE + "," + PRICE)) {
             http.json("[" + data + "]");
-            assertThrows(ProviderError.class, () -> MarketDataReader.prices(client, ISIN, MAPPING, DATE, DATE));
+            assertThrows(ProviderError.class, () -> MarketDataReader.prices(client, KEY, MAPPING, DATE, DATE));
         }
     }
 
@@ -211,7 +278,7 @@ class MarketDataClientTest {
     void errorsAndRedirectsNeverExposeCredentialsOrUpstreamBody() {
         for (int code : List.of(301,401,403,429,503)) {
             http.replies.add(new Reply(code,"text/plain","private upstream body"));
-            var failure = assertThrows(ProviderError.class, () -> MarketDataReader.prices(client,ISIN,MAPPING,DATE,DATE));
+            var failure = assertThrows(ProviderError.class, () -> MarketDataReader.prices(client,KEY,MAPPING,DATE,DATE));
             assertFalse(failure.getMessage().contains("private"));
             assertFalse(failure.getMessage().contains("test-key"));
         }

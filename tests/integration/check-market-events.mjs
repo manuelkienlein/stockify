@@ -19,30 +19,63 @@ export async function checkMarketEvents(request, assertDecimals, memberSession) 
     amount: '100', fee: '1.05', currency: 'USD', externalReference: 'buy-' + id,
   }
   const foreign = portfolio + '/foreign-transactions'
-  const payload = { booking: buy, eurPerUnit: '0.9' }
-  await post(foreign, { ...payload, eurPerUnit: '0' }, 400)
+  const payload = { booking: buy, exchangeRate: '0.9' }
+  await post(foreign, { ...payload, exchangeRate: '0' }, 400)
   await post(foreign, { ...payload, booking: { ...buy, currency: 'EUR' } }, 400)
   await post(foreign, { ...payload, booking: { ...buy, currency: 'ZZZ' } }, 400)
   const saved = await post(foreign, payload, 201)
   assert.equal(saved.currency, 'EUR')
   assertDecimals(saved, { amount: '90', fee: '0.95', unitPrice: '22.5' })
   assert.equal(saved.settlement.currency, 'USD')
-  assertDecimals(saved.settlement, { amount: '100', fee: '1.05', eurPerUnit: '0.9', unitPrice: '25' })
+  assertDecimals(saved.settlement, { amount: '100', fee: '1.05', exchangeRate: '0.9', unitPrice: '25' })
   assert.equal((await post(foreign, payload, 201)).id, saved.id)
   await post(foreign, { ...payload, booking: { ...buy, currency: 'CHF' } }, 409)
 
-  const fx = (date, eurPerUnit) => ({ currency: 'USD', source: 'MANUAL', rates: [{ date, eurPerUnit }] })
+  const fx = (date, rate) => ({ baseCurrency: 'USD', quoteCurrency: 'EUR', source: 'MANUAL', rates: [{ date, rate }] })
   const rate = fx('2021-01-01', '0.8')
   await post(rates, rate, 403, memberSession)
-  await post(rates, { ...rate, currency: 'EUR' }, 400)
+  await post(rates, { ...rate, baseCurrency: 'EUR' }, 400)
   await post(rates, { ...rate, rates: [...rate.rates, ...rate.rates] }, 400)
   await post(rates, fx('2021-01-01', '0.1234567890123456789'), 400)
   await post(rates, fx('2020-12-30', '0.7'))
   await post(rates, fx('2021-01-06', '0.6'))
   const prices = '/api/v1/instruments/' + id + '/prices'
   await post(prices, { source: 'MANUAL', currency: 'USD', prices: [{ date: '2021-01-05', close: '30' }] })
+  const dollarId = 'usd-' + id
+  const dollar = '/api/v1/portfolios/' + dollarId
+  await post('/api/v1/portfolios', { id: dollarId, name: 'USD test', baseCurrency: 'USD' }, 201)
+  await post(dollar + '/transactions', { ...buy, currency: 'EUR' }, 400)
+  const direct = await post(dollar + '/transactions',
+    { type: 'DEPOSIT', date: '2021-01-03', currency: 'USD', amount: '250', fee: '0' }, 201)
+  assert.equal(direct.currency, 'USD')
+  assertDecimals(direct, { amount: '250' })
+  const booked = await post(dollar + '/foreign-transactions',
+    { booking: { ...buy, currency: 'EUR' }, exchangeRate: '1.2' }, 201)
+  assert.equal(booked.currency, 'USD')
+  assertDecimals(booked, { amount: '120', fee: '1.26' })
+  const dollarSummary = await request(dollar + '/summary?asOf=2021-01-05')
+  assert.equal(dollarSummary.currency, 'USD')
+  assertDecimals(dollarSummary.positions[0], { marketValue: '120' })
+  assert.equal(dollarSummary.positions[0].valuation.fx, null)
+  const preferences = '/api/v1/users/me/portfolio'
+  const previous = await request(preferences)
+  const select = { method: 'PUT', body: { portfolioId: dollarId, displayCurrency: 'EUR' } }
+  await request(preferences, { ...select, session: memberSession, status: 400 })
+  try {
+    await request(preferences, { ...select, status: 204 })
+    const active = await request(preferences)
+    assert.equal(active.portfolioId, dollarId)
+    assert.equal(active.baseCurrency, 'USD')
+    assert.equal(active.displayCurrency, 'EUR')
+  } finally {
+    await request(preferences, {
+      method: 'PUT', status: 204,
+      body: { portfolioId: previous.portfolioId, displayCurrency: previous.displayCurrency },
+    })
+  }
+
   const history = portfolio + '/history?from=2021-01-05&to=2021-01-05'
-  if (!(await request(rates + '?currency=USD&to=2021-01-05')).some(r => r.date >= '2021-01-01')) {
+  if (!(await request(rates + '?baseCurrency=USD&quoteCurrency=EUR&to=2021-01-05')).some(r => r.date >= '2021-01-01')) {
     const carried = await summary('2021-01-05')
     assert.equal(carried.valuationComplete, true)
     assert.equal(carried.positions[0].valuation.fx.rateDate, '2020-12-30')
@@ -59,7 +92,7 @@ export async function checkMarketEvents(request, assertDecimals, memberSession) 
   assert.ok(!fresh.warnings.some(w => w.code === 'STALE_FX_RATE'))
   const mark = fresh.positions[0].valuation
   assertDecimals(mark, { price: '24' })
-  assertDecimals(mark.fx, { originalPrice: '30', eurPerUnit: '0.8' })
+  assertDecimals(mark.fx, { originalPrice: '30', exchangeRate: '0.8' })
   assert.equal(mark.fx.rateDate, '2021-01-01')
   assertDecimals((await request(history)).points[0], { marketValue: '96' })
   await post(rates, fx('2021-01-01', '0.85'))

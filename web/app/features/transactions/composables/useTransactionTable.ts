@@ -81,13 +81,16 @@ export function useTransactionTable() {
 
   const download = new AbortController()
   onScopeDispose(() => download.abort())
+  const { baseCurrency } = usePortfolioCurrency()
   async function exportRows() {
     if (!total.value || exporting.value || loading.value || error.value) return
     exporting.value = true
     try {
       const rows = await readTransactions(filters.value, download.signal)
       if (download.signal.aborted) return
-      const blob = new Blob([exportTransactionCsv(rows, assets.value)], { type: 'text/csv;charset=utf-8' })
+      const blob = new Blob([exportTransactionCsv(rows, assets.value, baseCurrency.value)], {
+        type: 'text/csv;charset=utf-8',
+      })
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url

@@ -173,3 +173,38 @@ func TestSeedFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultCryptoPriceFeeds(t *testing.T) {
+	items, err := loadInstruments("../../init/instruments.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"BTC": "BTC-USD.CC", "ETH": "ETH-USD.CC"}
+	for _, item := range items {
+		if _, ok := want[item.AssetCode]; !ok {
+			continue
+		}
+		if item.ISIN != "" || item.Kind != "CRYPTO" || item.Symbol != item.AssetCode || item.Currency != "USD" ||
+			item.Exchange != "XOFF" || item.Provider != "eodhd" || item.PriceDisabled || item.ProviderSymbol != want[item.AssetCode] {
+			t.Fatalf("unexpected crypto listing: %+v", item)
+		}
+		delete(want, item.AssetCode)
+	}
+	if len(want) != 0 {
+		t.Fatal("missing", want)
+	}
+}
+
+func TestCryptoListingsCanDisablePrices(t *testing.T) {
+	const csv = "isin,name,kind,symbol,exchange,currency,provider,provider_symbol,price_enabled\n,Bitcoin,CRYPTO,BTC,XOFF,USD,eodhd,BTC-USD.CC,false\n"
+	items, err := ReadInstruments(strings.NewReader(csv), "test", 0)
+	if err != nil || len(items) != 1 || !items[0].PriceDisabled {
+		t.Fatal(items, err)
+	}
+}
+
+func TestStockRequiresISIN(t *testing.T) {
+	if _, err := ReadInstruments(strings.NewReader("isin,name,kind,symbol,exchange,currency\n,Share,STOCK,BTC,XNAS,USD\n"), "test", 0); err == nil {
+		t.Error("accepted a stock without an ISIN")
+	}
+}

@@ -71,21 +71,21 @@ func (s *Store) SaveOrganization(ctx context.Context, id int64, o market.Organiz
 
 func (s *Store) SaveInstrument(ctx context.Context, id int64, i market.InstrumentInput) (int64, error) {
 	err := s.edit(ctx, func(tx *sql.Tx) error {
-		args := []any{i.ISIN, i.Name, i.Kind, i.OrganizationID, i.CountryCode, i.SectorCode, i.Description, i.Benchmark, i.ExpenseRatioPct, i.Distribution, i.Replication}
-		query := `INSERT INTO instrument(isin,name,kind,organization_id,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication)
-            VALUES($1,$2,$3,nullif($4::bigint,0),nullif($5,''),nullif($6,''),nullif($7,''),nullif($8,''),nullif($9,'')::numeric,nullif($10,''),nullif($11,'')) RETURNING id`
+		args := []any{i.ISIN, i.Name, i.Kind, i.OrganizationID, i.CountryCode, i.SectorCode, i.Description, i.Benchmark, i.ExpenseRatioPct, i.Distribution, i.Replication, i.AssetCode}
+		query := `INSERT INTO instrument(isin,name,kind,organization_id,country_code,sector_code,description,benchmark,expense_ratio_pct,distribution,replication,asset_code)
+            VALUES(nullif($1,''),$2,$3,nullif($4::bigint,0),nullif($5,''),nullif($6,''),nullif($7,''),nullif($8,''),nullif($9,'')::numeric,nullif($10,''),nullif($11,''),nullif($12,'')) RETURNING id`
 		if id != 0 {
-			var isin string
-			if err := tx.QueryRowContext(ctx, "SELECT isin FROM instrument WHERE id=$1", id).Scan(&isin); err != nil {
+			var isin, assetCode string
+			if err := tx.QueryRowContext(ctx, "SELECT coalesce(isin,''),coalesce(asset_code,'') FROM instrument WHERE id=$1", id).Scan(&isin, &assetCode); err != nil {
 				return err
 			}
-			if isin != i.ISIN {
-				return fmt.Errorf("%w: ISIN is immutable", market.ErrConflict)
+			if isin != i.ISIN || assetCode != i.AssetCode {
+				return fmt.Errorf("%w: instrument identifier is immutable", market.ErrConflict)
 			}
-			query = `UPDATE instrument SET isin=$1,name=$2,kind=$3,organization_id=nullif($4::bigint,0),
+			query = `UPDATE instrument SET isin=nullif($1,''),asset_code=nullif($12,''),name=$2,kind=$3,organization_id=nullif($4::bigint,0),
                 country_code=nullif($5,''),sector_code=nullif($6,''),description=nullif($7,''),benchmark=nullif($8,''),
                 expense_ratio_pct=nullif($9,'')::numeric,distribution=nullif($10,''),replication=nullif($11,'')
-                WHERE id=$12 RETURNING id`
+                WHERE id=$13 RETURNING id`
 			args = append(args, id)
 		}
 		return tx.QueryRowContext(ctx, query, args...).Scan(&id)

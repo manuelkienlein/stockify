@@ -32,6 +32,7 @@ paths:
       operationId: listInstruments
       parameters:
         - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/AssetCode'
       responses:
         '200':
           description: Instruments
@@ -180,6 +181,7 @@ paths:
       operationId: listListings
       parameters:
         - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/AssetCode'
       responses:
         '200':
           description: Listings
@@ -393,6 +395,7 @@ paths:
       operationId: listPrices
       parameters:
         - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/AssetCode'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
@@ -408,6 +411,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ID'
         - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/AssetCode'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
@@ -423,6 +427,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ID'
         - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/AssetCode'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
@@ -440,6 +445,7 @@ paths:
       operationId: downloadZIP
       parameters:
         - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/AssetCode'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
@@ -457,6 +463,7 @@ paths:
       operationId: downloadCSV
       parameters:
         - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/AssetCode'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
@@ -491,6 +498,7 @@ paths:
       operationId: downloadInstrumentsCSV
       parameters:
         - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/AssetCode'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
@@ -525,6 +533,8 @@ paths:
       operationId: listRates
       parameters:
         - $ref: '#/components/parameters/Currency'
+        - $ref: '#/components/parameters/BaseCurrency'
+        - $ref: '#/components/parameters/QuoteCurrency'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
@@ -539,13 +549,16 @@ paths:
       operationId: downloadMarketData
       parameters:
         - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/AssetCode'
         - $ref: '#/components/parameters/Currency'
+        - $ref: '#/components/parameters/BaseCurrency'
+        - $ref: '#/components/parameters/QuoteCurrency'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
       responses:
         '200':
-          description: Stockify ZIP containing currencies.csv, instruments.csv, prices.csv, reports.csv and fx_rates.csv under stockify-data/. Prices and FX include source_updated_at for corrections. Includes organizations.csv for referenced issuers and exchanges.csv for venues with exported prices. One instrument per ISIN, including listings without a price source and stocks with only reports. Dates select prices by trading date and reports by period end. ISIN filters instruments, prices and reports. Currency filters FX only.
+          description: Stockify ZIP containing currencies.csv, instruments.csv, prices.csv, reports.csv and fx_rates.csv under stockify-data/. Prices and FX include source_updated_at for corrections. Includes organizations.csv for referenced issuers and exchanges.csv for venues with exported prices. One instrument per ISIN or native crypto asset code, including listings without a price source and stocks with only reports. Dates select prices by trading date and reports by period end. ISIN filters instruments, prices and reports. Currency filters FX only.
           content:
             application/zip:
               schema: {type: string, format: binary}
@@ -557,12 +570,14 @@ paths:
       operationId: downloadRates
       parameters:
         - $ref: '#/components/parameters/Currency'
+        - $ref: '#/components/parameters/BaseCurrency'
+        - $ref: '#/components/parameters/QuoteCurrency'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
       responses:
         '200':
-          description: Stockify FX CSV with EUR per foreign currency unit
+          description: Stockify FX CSV with base_currency, quote_currency, rate_date, rate and source
           content:
             text/csv:
               schema: {type: string, format: binary}
@@ -726,6 +741,19 @@ components:
       in: path
       required: true
       schema: {type: integer, format: int64, minimum: 1}
+    AssetCode:
+      name: assetCode
+      in: query
+      description: Crypto identifier such as BTC or ETH. Mutually exclusive with isin.
+      schema: {type: string, pattern: '^[A-Z0-9][A-Z0-9.-]{0,15}$'}
+    BaseCurrency:
+      name: baseCurrency
+      in: query
+      schema: {type: string, pattern: '^[A-Z]{3}$'}
+    QuoteCurrency:
+      name: quoteCurrency
+      in: query
+      schema: {type: string, pattern: '^[A-Z]{3}$'}
     ISIN:
       name: isin
       in: query
@@ -733,7 +761,7 @@ components:
     Currency:
       name: currency
       in: query
-      description: Quote currency, excluding EUR
+      description: Alias of quoteCurrency. Supply only one of these parameters.
       schema: {type: string, pattern: '^[A-Z]{3}$'}
     From:
       name: from
@@ -887,9 +915,17 @@ components:
     InstrumentInput:
       type: object
       additionalProperties: false
-      required: [isin, name]
+      required: [name]
+      description: Supply an ISIN for securities. Native crypto uses kind CRYPTO and assetCode without an ISIN.
+      oneOf:
+        - required: [isin]
+          not: {required: [assetCode]}
+        - required: [assetCode, kind]
+          properties: {kind: {enum: [CRYPTO]}}
+          not: {required: [isin]}
       properties:
         isin: {type: string, pattern: '^[A-Z]{2}[A-Z0-9]{9}[0-9]$', description: Immutable ISIN}
+        assetCode: {type: string, pattern: '^[A-Z0-9][A-Z0-9.-]{0,15}$', example: BTC}
         name: {type: string, minLength: 1, maxLength: 200}
         kind: {type: string, default: STOCK, enum: [STOCK, ETF, BOND_ETF, FUND, ETC, CRYPTO]}
         organizationId: {type: integer, format: int64, minimum: 1, description: ID of an existing issuer}
@@ -966,7 +1002,8 @@ components:
       required: [id, isin, name, kind, fundamentals]
       properties:
         id: {type: integer, format: int64}
-        isin: {type: string}
+        isin: {type: string, description: Empty for native crypto}
+        assetCode: {type: string, example: BTC}
         name: {type: string}
         kind: {type: string, enum: [STOCK, ETF, BOND_ETF, FUND, ETC, CRYPTO]}
         countryCode: {type: string, pattern: '^[A-Z]{2}$'}
@@ -1005,7 +1042,8 @@ components:
       properties:
         id: {type: integer, format: int64}
         instrumentId: {type: integer, format: int64}
-        isin: {type: string}
+        isin: {type: string, description: Empty for native crypto}
+        assetCode: {type: string, example: BTC}
         symbol: {type: string}
         exchange: {type: string}
         currency: {type: string}
@@ -1018,7 +1056,8 @@ components:
       required: [listingId, isin, symbol, exchange, currency, source, date, close, updatedAt]
       properties:
         listingId: {type: integer, format: int64}
-        isin: {type: string}
+        isin: {type: string, description: Empty for native crypto}
+        assetCode: {type: string, example: BTC}
         symbol: {type: string}
         exchange: {type: string}
         currency: {type: string}
@@ -1035,12 +1074,12 @@ components:
       type: object
       required: [base, quote, date, rate, source, updatedAt]
       properties:
-        base: {type: string, enum: [EUR]}
+        base: {type: string, pattern: '^[A-Z]{3}$'}
         quote: {type: string, example: USD}
         date: {type: string, format: date}
         rate:
           type: string
-          description: Units of quote currency per 1 EUR
+          description: Units of quote currency per one base unit
           example: '1.25'
         eurPerUnit: {type: string, description: Original unrounded EUR amount for manual rates}
         source: {type: string, enum: [ECB, MANUAL]}

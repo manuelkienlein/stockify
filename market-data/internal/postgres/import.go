@@ -88,11 +88,13 @@ func (s *Store) Import(ctx context.Context, b market.Import, preview bool) (mark
 				if r.Source != "MANUAL" {
 					return market.ErrInvalid
 				}
-				if !codes[r.Quote] {
-					if _, err := tx.ExecContext(ctx, "INSERT INTO currency(code) VALUES($1) ON CONFLICT DO NOTHING", r.Quote); err != nil {
-						return err
+				for _, code := range []string{r.Base, r.Quote} {
+					if !codes[code] {
+						if _, err := tx.ExecContext(ctx, "INSERT INTO currency(code) VALUES($1) ON CONFLICT DO NOTHING", code); err != nil {
+							return err
+						}
+						codes[code] = true
 					}
-					codes[r.Quote] = true
 				}
 			}
 			out.Changes, err = saveRates(ctx, tx, b.Rates)
@@ -136,22 +138,22 @@ func (s *Store) Import(ctx context.Context, b market.Import, preview bool) (mark
 }
 
 func importPrices(ctx context.Context, tx *sql.Tx, quotes []market.Quote) (int, error) {
-	type key struct{ isin, code, symbol, mic string }
+	type key struct{ instrument, code, symbol, mic string }
 	ids := map[key]int64{}
 	groups := map[int64][]market.Price{}
 	seen := map[int64]map[string]bool{}
 	for n, q := range quotes {
-		k := key{q.ISIN, q.Currency, q.Symbol, q.Exchange}
+		k := key{market.InstrumentKey(q.ISIN, q.AssetCode), q.Currency, q.Symbol, q.Exchange}
 		id, ok := ids[k]
 		if !ok {
 			var count int
 			if err := tx.QueryRowContext(ctx, `SELECT count(*),coalesce(min(l.id),0) FROM listing l JOIN instrument i ON i.id=l.instrument_id
-                WHERE i.isin=$1 AND l.currency=$2 AND ($3='' OR l.symbol=$3) AND ($4='' OR l.exchange_mic=$4)`,
-				k.isin, k.code, k.symbol, k.mic).Scan(&count, &id); err != nil {
+                WHERE instrument_key(i.isin,i.asset_code)=$1 AND l.currency=$2 AND ($3='' OR l.symbol=$3) AND ($4='' OR l.exchange_mic=$4)`,
+				k.instrument, k.code, k.symbol, k.mic).Scan(&count, &id); err != nil {
 				return 0, err
 			}
 			if count != 1 {
-				return 0, fmt.Errorf("%w: record %d requires exactly one existing listing for %s, check venue and listing_symbol", market.ErrConflict, n+2, k.isin)
+				return 0, fmt.Errorf("%w: record %d requires exactly one existing listing for %s, check venue and listing_symbol", market.ErrConflict, n+2, k.instrument)
 			}
 			ids[k] = id
 		}

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import type { EChartsOption } from 'echarts'
 import { calculateAssetDividends, type DividendGrouping } from '~/features/research/utils/asset-dividends'
-import { longDate, money } from '~/shared/utils/format'
+import { longDate } from '~/shared/utils/format'
 import type { Asset, Transaction } from '~/shared/domain/portfolio-data'
+
+const { baseCurrency, money } = usePortfolioCurrency()
 
 const props = defineProps<{ asset: Asset; transactions: Transaction[] }>()
 const grouping = ref<DividendGrouping>('month')
@@ -47,7 +49,7 @@ const chartOptions = computed<EChartsOption>(() => {
       type: 'value',
       min: 0,
       splitNumber: 4,
-      axisLabel: { color: '#627087', formatter: (value) => `${axisMoney.format(value)} €` },
+      axisLabel: { color: '#627087', formatter: (value) => `${axisMoney.format(value)} ${baseCurrency.value}` },
       splitLine: { lineStyle: { color: '#edf0f5', type: 'dashed' } },
     },
     series: showCumulative
@@ -81,7 +83,7 @@ const chartOptions = computed<EChartsOption>(() => {
     <header class="surface-heading dividend-heading">
       <div>
         <h2>Dividendenzahlungen</h2>
-        <p>Gebuchte Bruttobeträge für {{ asset.name }} in EUR.</p>
+        <p>Gebuchte Bruttobeträge für {{ asset.name }} in {{ baseCurrency }}.</p>
       </div>
       <span class="tag">Brutto</span>
     </header>

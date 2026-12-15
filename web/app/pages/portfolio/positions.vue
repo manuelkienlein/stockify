@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { pagePaths } from '~/shared/utils/page-paths'
 import { chartColors } from '~/shared/domain/portfolio-data'
-import { money, percent, tone } from '~/shared/utils/format'
+import { percent, tone } from '~/shared/utils/format'
 import { decimalNumber } from '~/features/portfolio/api/portfolio-api-model'
+
+const { money } = usePortfolioCurrency()
 
 const { positions, marketValue, serverSummary } = usePortfolio()
 const search = ref('')

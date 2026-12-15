@@ -48,6 +48,43 @@ func TestImportCommand(t *testing.T) {
 	}
 }
 
+func TestNativeCoinAndPairIntegration(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	initialize(t, db, nil)
+	for _, file := range []struct{ dataset, input string }{
+		{"instruments", "isin,name,kind,symbol,exchange,currency,provider,provider_symbol,price_enabled\n,Bitcoin,CRYPTO,BTC,XOFF,USD,eodhd,BTC-USD.CC,false\n,Ether,CRYPTO,ETH,XOFF,USD,eodhd,ETH-USD.CC,false"},
+		{"prices", "asset_code,quote_date,currency,close_price\nBTC,2025-01-02,USD,90000\nETH,2025-01-02,USD,3000"},
+		{"fx_rates", "base_currency,quote_currency,rate_date,rate\nCHF,USD,2025-01-02,1.123456789012345678"},
+	} {
+		batch, err := importcsv.Read(file.dataset, strings.NewReader(file.input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, replay := range []bool{false, true} {
+			result, err := db.Import(ctx, batch, false)
+			if err != nil || (result.Changes == 0) != replay {
+				t.Fatal(file.dataset, result, err)
+			}
+		}
+	}
+	if feeds, err := db.Feeds(ctx, ""); err != nil || len(feeds) != 0 {
+		t.Fatal(feeds, err)
+	}
+	for code, close := range map[string]string{"BTC": "90000", "ETH": "3000"} {
+		var quotes []market.Quote
+		err := db.Quotes(ctx, market.Filter{AssetCode: code}, func(q market.Quote) error { quotes = append(quotes, q); return nil })
+		if err != nil || len(quotes) != 1 || quotes[0].AssetCode != code || quotes[0].ISIN != "" || quotes[0].Close != close {
+			t.Fatal(quotes, err)
+		}
+	}
+	var rates []market.Rate
+	err := db.Rates(ctx, market.Filter{BaseCurrency: "CHF", Currency: "USD"}, func(r market.Rate) error { rates = append(rates, r); return nil })
+	if err != nil || len(rates) != 1 || rates[0].Rate != "1.123456789012345678" {
+		t.Fatal(rates, err)
+	}
+}
+
 func TestManualImportIntegration(t *testing.T) {
 	ctx := t.Context()
 	db := isolated(t)

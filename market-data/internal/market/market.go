@@ -37,6 +37,7 @@ type InstrumentFields struct {
 }
 
 type Instrument struct {
+	AssetCode string `json:"assetCode,omitempty"`
 	Metadata
 	Fundamentals []ProviderMapping `json:"fundamentals"`
 	ID           int64             `json:"id"`
@@ -52,6 +53,7 @@ type ProviderMapping struct {
 }
 
 type Listing struct {
+	AssetCode    string            `json:"assetCode,omitempty"`
 	Feeds        []ProviderMapping `json:"feeds"`
 	ID           int64             `json:"id"`
 	InstrumentID int64             `json:"instrumentId"`
@@ -63,6 +65,8 @@ type Listing struct {
 
 // Subscription describes an instrument with an optional listing and provider.
 type Subscription struct {
+	PriceDisabled bool   `json:"priceDisabled"`
+	AssetCode     string `json:"assetCode,omitempty"`
 	Metadata
 	ISIN           string `json:"isin"`
 	Name           string `json:"name"`
@@ -115,6 +119,7 @@ func (p Price) ValidRange() bool {
 }
 
 type Quote struct {
+	AssetCode string `json:"assetCode,omitempty"`
 	ListingID int64  `json:"listingId"`
 	ISIN      string `json:"isin"`
 	Symbol    string `json:"symbol"`
@@ -126,17 +131,31 @@ type Quote struct {
 }
 
 type Filter struct {
-	Source            string
-	Currency          string
-	ISIN              string
-	ListingID, FeedID int64
-	From, To          string
-	UpdatedSince      *time.Time
-	Limit, Offset     int
-	Latest            bool
+	AssetCode, BaseCurrency string
+	Source                  string
+	Currency                string
+	ISIN                    string
+	ListingID, FeedID       int64
+	From, To                string
+	UpdatedSince            *time.Time
+	Limit, Offset           int
+	Latest                  bool
 }
 
 var isinFormat = regexp.MustCompile("^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
+
+var assetCodeFormat = regexp.MustCompile("^[A-Z0-9][A-Z0-9.-]{0,15}$")
+
+func InstrumentKey(isin, assetCode string) string {
+	if assetCode != "" {
+		return "crypto:" + assetCode
+	}
+	return isin
+}
+
+func (f Filter) InstrumentKey() string { return InstrumentKey(f.ISIN, f.AssetCode) }
+
+func ValidAssetCode(code string) bool { return assetCodeFormat.MatchString(code) }
 
 func ValidISIN(s string) bool { return isinFormat.MatchString(s) }
 
@@ -149,7 +168,13 @@ func Date(s string) (time.Time, error) {
 }
 
 func (f Filter) Validate() error {
-	if f.Currency != "" && !ValidForeignCurrency(f.Currency) {
+	if f.AssetCode != "" && (!ValidAssetCode(f.AssetCode) || f.ISIN != "") {
+		return errors.New("expected either a crypto asset code or ISIN")
+	}
+	if f.BaseCurrency != "" && (!ValidCurrency(f.BaseCurrency) || f.BaseCurrency == f.Currency) {
+		return errors.New("invalid base currency")
+	}
+	if f.Currency != "" && !ValidCurrency(f.Currency) {
 		return errors.New("invalid quote currency")
 	}
 	if f.ISIN != "" && !ValidISIN(f.ISIN) {

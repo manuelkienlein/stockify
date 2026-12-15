@@ -678,4 +678,34 @@ BEGIN
     EXCEPTION WHEN check_violation THEN NULL;
     END;
 END $$;
+\ir ../../core/src/main/resources/db/migration/V38__market_data_pull_progress.sql
+\ir ../../core/src/main/resources/db/migration/V39__portfolio_currencies.sql
+DO $$
+DECLARE
+    owner_uuid uuid := '00000000-0000-0000-0000-000000000001';
+    usd bigint := resolve_currency('USD');
+    eur bigint := resolve_currency('EUR');
+    chf bigint := resolve_currency('CHF');
+    manual bigint := resolve_source('MANUAL');
+BEGIN
+    ASSERT (SELECT rate=0.83 AND rate_date=DATE '2026-02-02' FROM fx_conversion('USD','EUR','2026-02-03'));
+    ASSERT (SELECT rate=0.8 AND source='MANUAL' FROM fx_conversion('USD','EUR','2023-01-01'));
+    ASSERT NOT EXISTS (SELECT FROM fx_conversion('USD','EUR','1900-01-01'));
+    INSERT INTO fx_rate(base_currency_id,quote_currency_id,rate_date,source_id,rate,recorded_by) VALUES
+        (usd,eur,'2030-01-01',manual,0.8,owner_uuid),
+        (chf,eur,'2030-01-02',manual,1.2,owner_uuid),
+        (chf,usd,'2030-01-03',manual,1.4,owner_uuid);
+    ASSERT (SELECT rate=1.25 FROM fx_conversion('EUR','USD','2030-01-01'));
+    ASSERT (SELECT rate=1.5 AND rate_date=DATE '2030-01-01' FROM fx_conversion('CHF','USD','2030-01-02'));
+    ASSERT (SELECT rate=1.4 FROM fx_conversion('CHF','USD','2030-01-03'));
+    INSERT INTO portfolio(id,name,base_currency_id,owner_id) VALUES('usd-test','USD',usd,owner_uuid);
+    INSERT INTO ledger_entry(id,portfolio_id,booking_date,type,amount,fee,currency_id,source)
+        VALUES(gen_random_uuid(),'usd-test','2030-01-01','DEPOSIT',1,0,usd,'MANUAL');
+    BEGIN
+        INSERT INTO ledger_entry(id,portfolio_id,booking_date,type,amount,fee,currency_id,source)
+            VALUES(gen_random_uuid(),'usd-test','2030-01-02','DEPOSIT',1,0,eur,'MANUAL');
+        RAISE EXCEPTION 'Accepted a mismatched settlement currency';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+END $$;
 ROLLBACK;

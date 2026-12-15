@@ -11,7 +11,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,26 +24,38 @@ final class MarketDataReader {
     record Quotes(PriceBatchInput batch, Map<LocalDate, Instant> revisions) {}
     private record Series(String source, String currency, long listingId) {}
 
-    static Optional<Quotes> prices(MarketDataClient client, String isin, FeedMapping mapping, LocalDate from, LocalDate to) {
-        var revisions = new HashMap<LocalDate, Instant>();
-        var prices = new ArrayList<PriceInput>();
-        var series = new HashSet<Series>();
+    static Optional<Quotes> prices(MarketDataClient client, MarketDataClient.Key key, FeedMapping mapping, LocalDate from, LocalDate to) {
+        var matches = new HashMap<Series, List<JsonNode>>();
+        var alternatives = new HashMap<Series, List<JsonNode>>();
         try {
-            client.rows("prices", isin, "&from=" + from + "&to=" + to, row -> {
+            client.rows("prices", key, "&from=" + from + "&to=" + to, row -> {
                 String source = row.path("source").asText();
-                if (!source.startsWith("EODHD.") || (mapping != null && !mapping.source().equals(source))) return;
+                if (!source.startsWith("EODHD.")) return;
+                boolean matchesSource = mapping == null || mapping.source().equals(source);
+                if (!matchesSource && key.assetCode() == null) return;
                 String currency = row.path("currency").asText();
-                if (mapping != null && !mapping.currency().equals(currency)) throw MarketDataClient.invalid();
-                // An imported instrument may have no direct EODHD mapping. Never mix listings.
+                if (matchesSource && mapping != null && !mapping.currency().equals(currency)) throw MarketDataClient.invalid();
                 var listing = row.path("listingId");
                 if (!listing.isIntegralNumber() || !listing.canConvertToLong() || listing.longValue() <= 0) {
                     throw MarketDataClient.invalid();
                 }
-                series.add(new Series(source, currency, listing.longValue()));
-                if (series.size() > 1) {
-                    throw new ProviderError("MARKET_DATA_AMBIGUOUS",
-                            "Mehrere Kursreihen gefunden. Bitte den gesamten Katalog synchronisieren.");
-                }
+                var candidates = matchesSource ? matches : alternatives;
+                var series = new Series(source, currency, listing.longValue());
+                candidates.computeIfAbsent(series, _ -> new ArrayList<>()).add(row);
+            });
+
+            // A coin may be quoted in another currency by the service. Decide once across all
+            // pages so a later exact match wins and no series ever borrows another's prices.
+            var candidates = matches.isEmpty() ? alternatives : matches;
+            if (candidates.isEmpty()) return Optional.empty();
+            if (candidates.size() > 1) {
+                throw new ProviderError("MARKET_DATA_AMBIGUOUS",
+                        "Mehrere Kursreihen gefunden. Bitte den gesamten Katalog synchronisieren.");
+            }
+            var selected = candidates.keySet().iterator().next();
+            var revisions = new HashMap<LocalDate, Instant>();
+            var prices = new ArrayList<PriceInput>();
+            for (var row : candidates.get(selected)) {
                 LocalDate date = LocalDate.parse(row.path("date").asText());
                 if (date.isBefore(from) || date.isAfter(to)
                         || revisions.put(date, Instant.parse(row.path("updatedAt").asText())) != null) {
@@ -52,9 +63,7 @@ final class MarketDataReader {
                 }
                 prices.add(new PriceInput(date, amount(row,"open"), amount(row,"high"), amount(row,"low"),
                         amount(row,"close"), amount(row,"volume"), null, amount(row,"adjustedClose")));
-            });
-            if (prices.isEmpty()) return Optional.empty();
-            var selected = series.iterator().next();
+            }
             var feed = FeedMapping.of(selected.source().substring("EODHD.".length()), selected.currency(), false);
             if (!selected.source().equals(feed.source()) || !selected.currency().equals(feed.currency())) throw MarketDataClient.invalid();
             var batch = new PriceBatchInput(feed.source(), feed.currency(), List.copyOf(prices));
@@ -79,7 +88,7 @@ final class MarketDataReader {
         String source = expected == null ? null : provider.name() + "." + expected;
         Map<String, List<FundamentalsInput>> series = new HashMap<>();
         try {
-            client.rows("reports", instrument.isin(), "&to=" + through, row -> {
+            client.rows("reports", new MarketDataClient.Key(instrument.isin(), null), "&to=" + through, row -> {
                 String actual = row.path("source").asText();
                 if (!actual.startsWith(provider.name() + ".") || source != null && !actual.equals(source)) return;
                 if (!actual.matches("SEC\\.[0-9]{10}|EODHD\\.[A-Z0-9._-]+")) throw MarketDataClient.invalid();

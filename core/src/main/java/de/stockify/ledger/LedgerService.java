@@ -10,6 +10,7 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Function;
 
 import static de.stockify.ledger.LedgerModels.*;
 
@@ -66,19 +67,20 @@ class LedgerService {
 
     @Transactional
     public Entry createEntry(String portfolioId, EntryInput body) {
-        return createEntry(portfolioId,body,null);
+        return createEntry(portfolioId, currency -> new LedgerValidation.Conversion(body, null));
     }
 
     @Transactional
     public Entry createForeign(String portfolioId, ForeignBooking request) {
-        var conversion = LedgerValidation.foreign(request);
-        return createEntry(portfolioId,conversion.booked(),conversion.original());
+        return createEntry(portfolioId, currency -> LedgerValidation.foreign(currency, request));
     }
 
-    private Entry createEntry(String portfolioId, EntryInput body, Settlement settlement) {
+    private Entry createEntry(String portfolioId, Function<String, LedgerValidation.Conversion> settle) {
         return repository.withConnection(connection -> {
             Portfolio portfolio = requirePortfolio(connection, portfolioId, true);
-            EntryInput input = LedgerValidation.entry(body, portfolio.baseCurrency(), false);
+            var conversion = settle.apply(portfolio.baseCurrency());
+            var settlement = conversion.original();
+            EntryInput input = LedgerValidation.entry(conversion.booked(), portfolio.baseCurrency(), false);
             if (input.instrumentId() != null
                 && !repository.instruments(connection, List.of(input.instrumentId()), List.of()).containsKey(input.instrumentId())) {
                 throw ApiProblem.badRequest("Transaction references an unknown instrument.");

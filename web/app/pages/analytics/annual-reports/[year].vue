@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { pagePaths } from '~/shared/utils/page-paths'
-import { money, numberFormat, signedMoney, tone } from '~/shared/utils/format'
+import { numberFormat, tone } from '~/shared/utils/format'
 import { decimalNumber, type ApiAnnualComparison } from '~/features/portfolio/api/portfolio-api-model'
+
+const { baseCurrency, money, signedMoney } = usePortfolioCurrency()
 
 const props = defineProps<{ comparison: ApiAnnualComparison[] }>()
 const route = useRoute()
@@ -114,7 +116,7 @@ function printReport() {
         <header class="surface-heading">
           <div>
             <h2 id="broker-bookings-heading">Buchungen und Kursergebnis {{ selectedYear }}</h2>
-            <p>Trade-Republic-Depot · Beträge in EUR</p>
+            <p>Beträge in {{ baseCurrency }}</p>
           </div>
         </header>
         <dl class="year-insights">

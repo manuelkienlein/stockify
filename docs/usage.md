@@ -35,7 +35,7 @@ Unter **Einstellungen → Admin → Benutzer** können Admins Konten anlegen, E-
 
 ## Depotdaten und Bewertungen
 
-Quarkus liefert Depotwerte, Positionen, FIFO-Ergebnisse und Kauflose aus PostgreSQL. Fehlende Anfangsbestände werden bei der Bewertung und im Steuerbereich kenntlich gemacht. Research zeigt gespeicherte Kursreihen in ihrer Währung sowie historische Unternehmenskennzahlen. Die Depotbewertung verwendet direkte oder umgerechnete EUR-Kurse und weist Quelle und Stichtag je Position aus.
+Quarkus liefert Depotwerte, Positionen, FIFO-Ergebnisse und Kauflose aus PostgreSQL. Fehlende Anfangsbestände werden bei der Bewertung und im Steuerbereich kenntlich gemacht. Research zeigt gespeicherte Kursreihen in ihrer Währung sowie historische Unternehmenskennzahlen. Die Depotbewertung verwendet direkte oder umgerechnete Kurse in der Depotwährung und weist Quelle und Stichtag je Position aus.
 
 In Research und der Watchlist vergleicht **Zum Vorkurs** den angezeigten Schlusskurs mit dem vorherigen verfügbaren Schlusskurs derselben Währung. Das Kursdatum steht direkt unter dem Preis. Ein Strich bedeutet, dass der Vergleichskurs fehlt oder ein Aktiensplit zwischen den Kursdaten liegt.
 
@@ -57,12 +57,21 @@ Unter **Einstellungen → Admin → Splits & Wechselkurse** erfasst ein Admin da
 
 Unter **Transaktionen** siehst du den Bestand vor und nach dem Split. Prüfe den Vorschlag und wähle **Split buchen**. Die Buchung gilt zu Tagesbeginn und erhält die gesamten Anschaffungskosten. Wenn dein Broker den Split bereits für diesen Tag gemeldet hat, entfällt der Vorschlag. Bei unklaren Beständen oder Bruchstücken verwende den tatsächlichen Brokerimport. Muss eine ältere Buchung korrigiert werden, storniere zuerst die betroffenen Katalogsplits vom jüngsten zum ältesten. Buche sie danach in zeitlicher Reihenfolge neu.
 
-## Fremdwährungen
+## Depots und Währungen
 
-- Bei der manuellen Buchung wählst du die Abrechnungswährung. Gib Betrag, Stückpreis und Gebühren in dieser Währung ein. Den Kurs übernimmst du aus der Abrechnung. Bei 0,92 EUR je USD ergeben 100 USD einen Bruttobetrag von 92 EUR. Das Verrechnungskonto bleibt in EUR.
-- Für die Depotbewertung erfasst ein Admin unter **Splits & Wechselkurse** die Anzahl EUR je Einheit der Fremdwährung. Für britische Pence wählst du GBX. Für jede Wertpapiernotierung gilt der letzte Wechselkurs vom selben Tag oder davor. Ist er älter als vier Kalendertage, zeigt Stockify einen Hinweis und berechnet den Depotwert weiter. Ein späterer Wechselkurs wird nie rückwirkend für frühere Handelstage verwendet. Bei gleichem Kurstag hat die direkte EUR-Notierung Vorrang.
-- Unter **Positionen** siehst du zur Umrechnung den Originalkurs und die Quelle des Wechselkurses. Eine Marktkurskorrektur kann historische Depotwerte ändern. Die abgerechneten EUR-Beträge bleiben erhalten.
-- Der CSV-Import und -Export verwendet EUR-Buchungen. Für eine vollständige Sicherung einschließlich Originalbeträgen, Abrechnungskursen und Splitverknüpfungen verwende das [PostgreSQL-Backup](backup.md).
+Unter **Einstellungen → Konto → Depot & Währung** kannst du ein Depot anlegen und zwischen deinen Depots wechseln. Das erste Depot bleibt in EUR. Bei weiteren Depots wählst du die Währung beim Anlegen, etwa USD oder CHF. Sie gilt dauerhaft für Verrechnungskonto, Buchungen, Gewinn und Verlust sowie Jahresberichte.
+
+Optional zeigt die Übersicht den aktuellen Depotwert in einer zweiten Währung an. Der Wechselkurs gilt für die gesamte Summe. Du siehst den Kursstand oder einen Hinweis auf den fehlenden Kurs. Diese persönliche Einstellung lässt Buchungen und historische Berichte unverändert.
+
+### Fremdwährungen
+
+- Bei manuellen Buchungen gibst du Betrag, Stückpreis und Gebühren in der Originalwährung ein. Übernimm den Kurs aus der Abrechnung in Einheiten der Depotwährung je Originaleinheit. In einem USD-Depot ergeben 100 EUR bei 1,20 USD je EUR einen Bruttobetrag von 120 USD. Die Abrechnung behält diesen Kurs auch nach einer Marktkorrektur.
+- Unter **Splits & Wechselkurse** erfasst ein Admin ein Währungspaar und den Betrag in der Zielwährung für eine Einheit der Ausgangswährung. Für britische Pence gibt es GBX. Stockify verwendet den letzten verfügbaren Kurs bis einschließlich Handelstag und kann Gegenkurse sowie Kombinationen über EUR oder USD berechnen. Ist der Kurs älter als vier Kalendertage, erscheint ein Hinweis. Unter **Positionen** siehst du Originalkurs und Wechselkursquelle.
+- Transaktions-CSV-Dateien verwenden die Depotwährung. Bei einem USD-Depot müssen Geldbeträge ausdrücklich in USD vorliegen. Für eine vollständige Sicherung einschließlich Originalbeträgen, Abrechnungskursen und Splitverknüpfungen verwende das [PostgreSQL-Backup](backup.md).
+
+### Bitcoin und Ether
+
+Die [Startdaten von Market Data](../market-data/README.md#bitcoin-und-ether) enthalten BTC und ETH mit aktiven USD-Kursquellen. Bei konfiguriertem EODHD-Zugang ruft Market Data die Tageskurse standardmäßig täglich um 22:30 Uhr UTC ab. Für die Bewertung in einem EUR-Depot benötigt Stockify zusätzlich einen zum Handelstag passenden Wechselkurs. **Katalog abgleichen** übernimmt die Instrumente und vorhandene Anbieterkurse. **Abrufen** übernimmt für ein einzelnes Instrument gespeicherte Anbieterdaten aus dem verbundenen Dienst. Liegen dort keine Kurse vor, kann ein Admin den Anbieterabruf in Market Data aktivieren. Kurse der Quelle `MANUAL` übernimmst du über den ZIP-Import mit Vorschau.
 
 ## Buchung stornieren
 
@@ -87,7 +96,7 @@ Unter **Einstellungen → Admin → Datenabrufe** siehst du die zuletzt gespeich
 Bei [angebundener Market-Data-API](installation.md#core-mit-market-data-verbinden) beziehen alle folgenden Aktionen ausschließlich bereits gespeicherte Anbieterdaten. Wenn Werte fehlen, kannst du neue Anbieterabfragen [in Market Data](../market-data/README.md#synchronisierungen-starten-und-prüfen) starten.
 
 - **Mit Market Data synchronisieren** übernimmt Stammdaten, Kurse, Wechselkurse und Berichte des gesamten Katalogs. Der erste Lauf liest die volle Historie ein. Später kannst du **Gesamte Historie erneut einlesen** wählen, um auch ältere Lücken zu schließen. Andernfalls übernimmt Core die Änderungen seit dem letzten erfolgreichen Abgleich. Manuelle Korrekturen bleiben erhalten. Die Seite zeigt den Fortschritt und den nächsten [geplanten Abgleich](configuration.md#zeitpläne-in-core) in deiner lokalen Zeitzone.
-- **Abrufen** in einer Zeile übernimmt ausschließlich die ausgewählte Datenart für dieses Instrument. Andere gesetzte Häkchen spielen dabei keine Rolle. Ohne lokale EODHD-Zuordnung muss die ISIN im Abrufzeitraum eine eindeutige Kursreihe liefern. Gibt es mehrere Reihen, nutze den Katalogabgleich.
+- **Abrufen** in einer Zeile übernimmt ausschließlich die ausgewählte Datenart für dieses Instrument. Andere gesetzte Häkchen spielen dabei keine Rolle. Bei Wertpapieren ohne lokale EODHD-Zuordnung muss die ISIN im Abrufzeitraum eine eindeutige Kursreihe liefern. Bei Coins sucht Stockify nach dem Kürzel. Ist etwa nur BTC in USD verfügbar, ergänzt der Abruf die USD-Reihe und behält bisherige EUR-Kurse und die bevorzugte Notierung bei. Bei mehreren möglichen Reihen hilft der Katalogabgleich.
 - **Auswahl abrufen** verarbeitet die markierten Instrumente. Liegen einzelne davon außerhalb des Filters, kannst du nur die sichtbare Auswahl abrufen. Der Fortschrittsbalken zählt die bearbeiteten Instrumente.
 
 **Bereits aktuell** bedeutet, dass es keine Änderungen zu speichern gab. **Keine passenden Daten in Market Data** bedeutet, dass für die Datenart und den abgefragten Zeitraum keine passenden Anbieterwerte vorliegen. Vorhandene Werte bleiben erhalten. Nach Abschluss aktualisiert sich die Tabelle automatisch.
@@ -110,7 +119,7 @@ Falls die Bestätigung nach dem Speichern der Originaldatei ausbleibt, wähle im
 
 Fehlt ein Instrument, speichert der Import die betroffenen Buchungen samt zugehöriger Steuerzeile zur Zuordnung. Bekannte Vorgänge werden direkt verarbeitet. Admins können das Instrument anlegen oder zuordnen. Anschließend lässt sich der vorgemerkte Teil unter **Transaktionen → Import fortsetzen** ohne erneuten Upload verbuchen.
 
-Quarkus prüft die Importvorschau und speichert die normalisierten Buchungen in PostgreSQL. Du kannst sowohl den Brokerexport als auch eine aus Stockify exportierte Transaktionsdatei einlesen. Unterstützt sind EUR-Zahlungen, Aktien-, Fonds- und Kryptohandel, Dividenden, Zinsen, Gebühren, Steuerabzüge, Steuererstattungen und Stückzahländerungen durch Splits.
+Quarkus prüft die Importvorschau und speichert die normalisierten Buchungen in PostgreSQL. Du kannst sowohl den Brokerexport als auch eine aus Stockify exportierte Transaktionsdatei einlesen. Unterstützt sind Zahlungen in Depotwährung, Aktien-, Fonds- und Kryptohandel, Dividenden, Zinsen, Gebühren, Steuerabzüge, Steuererstattungen und Stückzahländerungen durch Splits.
 
 Der Export im Transaktionsbuch erzeugt `stockify-transactions.csv` für alle Buchungen des aktuellen Filters. Trefferzahl und Nettosumme gelten ebenfalls über alle Seiten. Die Datei verwendet englische Spaltennamen, ein Komma als Trennzeichen und den Dezimalpunkt. Die Buchungs-IDs ermöglichen den Abgleich beim Reimport ins selbe Depot. Prüfe bei alten Exporten manuell erfasste Buchungen ohne Referenz in der Vorschau. Deren Identität lässt sich nur mit einer ursprünglichen Buchungs-ID eindeutig feststellen.
 

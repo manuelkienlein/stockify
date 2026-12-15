@@ -27,9 +27,9 @@ public class MarketEventsService {
 
     public record ActionInput(String instrumentId, LocalDate exDate, BigDecimal newUnits, BigDecimal oldUnits, String source) {}
     public record Action(UUID id, String instrumentId, String name, LocalDate exDate, int newUnits, int oldUnits, String source) {}
-    public record RateInput(LocalDate date, BigDecimal eurPerUnit) {}
-    public record RatesInput(String currency, String source, List<RateInput> rates) {}
-    public record Rate(String currency, LocalDate date, String eurPerUnit, String source) {}
+    public record RateInput(LocalDate date, BigDecimal rate) {}
+    public record RatesInput(String baseCurrency, String quoteCurrency, String source, List<RateInput> rates) {}
+    public record Rate(String baseCurrency, String quoteCurrency, LocalDate date, String rate, String source) {}
     public record Changes(int changed) {}
 
     public List<Action> actions() {
@@ -88,18 +88,20 @@ public class MarketEventsService {
         }
     }
 
-    public List<Rate> rates(String code, String through) {
+    public List<Rate> rates(String code, String target, String through) {
         String currency=code==null ? null : MarketValidation.currency(code);
+        String quote=target==null ? null : MarketValidation.currency(target);
         var date=MarketValidation.queryDate(through,"To");
         try (var conn=db.getConnection(); var stmt=query(conn,"""
-                SELECT c.code,r.rate_date,r.eur_per_unit,d.source FROM fx_rate r
-                JOIN currency c ON c.id=r.currency_id JOIN source_catalog d ON d.id=r.source_id
-                WHERE c.code=coalesce(?,c.code) AND r.rate_date<=coalesce(?::date,'infinity'::date)
-                ORDER BY r.rate_date DESC,c.code,(d.source='MANUAL') DESC,d.source LIMIT 500
-                """,currency,date); var rows=stmt.executeQuery()) {
+                SELECT c.code,q.code,r.rate_date,r.rate,d.source FROM fx_rate r
+                JOIN currency c ON c.id=r.base_currency_id JOIN currency q ON q.id=r.quote_currency_id
+                JOIN source_catalog d ON d.id=r.source_id
+                WHERE c.code=coalesce(?,c.code) AND q.code=coalesce(?,q.code) AND r.rate_date<=coalesce(?::date,'infinity'::date)
+                ORDER BY r.rate_date DESC,c.code,q.code,(d.source='MANUAL') DESC,d.source LIMIT 500
+                """,currency,quote,date); var rows=stmt.executeQuery()) {
             var result=new ArrayList<Rate>();
-            while (rows.next()) result.add(new Rate(rows.getString(1),rows.getObject(2,LocalDate.class),
-                    decimalText(rows.getBigDecimal(3)),rows.getString(4)));
+            while (rows.next()) result.add(new Rate(rows.getString(1),rows.getString(2),rows.getObject(3,LocalDate.class),
+                    decimalText(rows.getBigDecimal(4)),rows.getString(5)));
             return result;
         } catch (SQLException ex) { throw databaseError(ex); }
     }
@@ -109,30 +111,32 @@ public class MarketEventsService {
 
         if (input==null || input.rates()==null || input.rates().isEmpty() || input.rates().size()>5000)
             throw ApiProblem.badRequest("Bitte 1 bis 5000 Wechselkurse angeben.");
-        String currency=MarketValidation.currency(input.currency());
+        String currency=MarketValidation.currency(input.baseCurrency());
+        String quote=MarketValidation.currency(input.quoteCurrency());
         String source=MarketValidation.source(input.source());
-        if (currency.equals("EUR")) throw ApiProblem.badRequest("Bitte eine Fremdwährung wählen.");
+        if (currency.equals(quote)) throw ApiProblem.badRequest("Wähle zwei verschiedene Währungen.");
         var dates=new HashSet<LocalDate>();
         for (var rate : input.rates()) {
-            if (rate==null || rate.eurPerUnit()==null || rate.eurPerUnit().signum()<=0 ||
+            if (rate==null || rate.rate()==null || rate.rate().signum()<=0 ||
                     !dates.add(MarketValidation.calendarDate(rate.date(),"Rate date")))
                 throw ApiProblem.badRequest("Pro Datum genau einen positiven Wechselkurs angeben.");
-            MarketValidation.numericPrecision(rate.eurPerUnit(),"EUR per unit");
+            MarketValidation.numericPrecision(rate.rate(),"Exchange rate");
         }
         try (var conn=db.getConnection(); var stmt=conn.prepareStatement("""
-                INSERT INTO fx_rate(currency_id,rate_date,eur_per_unit,source_id,recorded_by)
-                VALUES (resolve_currency(?),?,?,resolve_source(?),?)
-                ON CONFLICT(currency_id,rate_date,source_id) DO UPDATE SET
-                    eur_per_unit=excluded.eur_per_unit, recorded_by=excluded.recorded_by, recorded_at=now(),
+                INSERT INTO fx_rate(base_currency_id,quote_currency_id,rate_date,rate,source_id,recorded_by)
+                VALUES (resolve_currency(?),resolve_currency(?),?,?,resolve_source(?),?)
+                ON CONFLICT(base_currency_id,quote_currency_id,rate_date,source_id) DO UPDATE SET
+                    rate=excluded.rate, recorded_by=excluded.recorded_by, recorded_at=now(),
                     source_updated_at=NULL
-                WHERE fx_rate.eur_per_unit<>excluded.eur_per_unit
+                WHERE fx_rate.rate<>excluded.rate
                 """)) {
             for (var rate : input.rates().stream().sorted(java.util.Comparator.comparing(RateInput::date)).toList()) {
                 stmt.setString(1,currency);
-                stmt.setObject(2,rate.date());
-                stmt.setBigDecimal(3,rate.eurPerUnit());
-                stmt.setString(4,source);
-                stmt.setObject(5,userId);
+                stmt.setString(2,quote);
+                stmt.setObject(3,rate.date());
+                stmt.setBigDecimal(4,rate.rate());
+                stmt.setString(5,source);
+                stmt.setObject(6,userId);
                 stmt.addBatch();
             }
             return new Changes(java.util.Arrays.stream(stmt.executeBatch()).sum());

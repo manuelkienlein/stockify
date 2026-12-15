@@ -38,7 +38,7 @@ class CatalogExchangeTest {
             for (String header : List.of(legacy,legacy + ",source_updated_at")) {
                 var columns = fields(header,',');
                 assertEquals(part,detect(columns));
-                assertEquals(header,part.importColumns(columns));
+                assertEquals(header.replace("currency,rate_date,eur_per_unit","base_currency,rate_date,rate"),part.importColumns(columns));
             }
         }
     }

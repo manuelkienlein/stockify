@@ -193,6 +193,72 @@ func TestFXOnlyCurrencyInZIP(t *testing.T) {
 	}
 }
 
+type coins struct{ sample }
+
+func (coins) Catalog(_ context.Context, _ market.Filter, visit func(market.Subscription) error) error {
+	for _, code := range []string{"BTC", "ETH"} {
+		if err := visit(market.Subscription{Symbol: code, Kind: "CRYPTO", Name: code, Currency: "USD"}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (coins) Quotes(_ context.Context, _ market.Filter, visit func(market.Quote) error) error {
+	for _, code := range []string{"BTC", "ETH"} {
+		if err := visit(market.Quote{AssetCode: code, Symbol: code + "-USD", Exchange: "XOFF", Currency: "USD", Source: "MANUAL", Price: market.Price{Date: "2025-01-02", Close: "123"}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (coins) Rates(_ context.Context, _ market.Filter, visit func(market.Rate) error) error {
+	return visit(market.Rate{Date: "2025-01-02", Base: "GBP", Quote: "USD", Rate: "1.234567890123456789", Source: "MANUAL"})
+}
+
+func (coins) Reports(context.Context, market.Filter, func(market.Report) error) error { return nil }
+
+func TestCryptoAndPairZIP(t *testing.T) {
+	req := httptest.NewRequest("GET", "/api/v1/exports/market-data.zip", nil)
+	req.Header.Set("Authorization", "Bearer test")
+	w := httptest.NewRecorder()
+	New(coins{}, "test", "", Options{}).ServeHTTP(w, req)
+	z, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) [][]string {
+		t.Helper()
+		f, err := z.Open("stockify-data/" + name + ".csv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		rows, err := csv.NewReader(f).ReadAll()
+		if err != nil || len(rows) == 0 {
+			t.Fatal(name, rows, err)
+		}
+		return rows[1:]
+	}
+	instruments, prices := read("instruments"), read("prices")
+	if len(instruments) != 2 || len(prices) != 2 {
+		t.Fatal(instruments, prices)
+	}
+	for n, code := range []string{"BTC", "ETH"} {
+		if instruments[n][0] != "" || instruments[n][1] != code || prices[n][0] != "" || prices[n][1] != code || prices[n][7] != code+"-USD" {
+			t.Fatal(instruments[n], prices[n])
+		}
+	}
+	rates := read("fx_rates")
+	if len(rates) != 1 || rates[0][0] != "GBP" || rates[0][1] != "USD" || rates[0][3] != "1.234567890123456789" || rates[0][5] != "" {
+		t.Fatal(rates)
+	}
+	if currencies := read("currencies"); len(currencies) != 2 || currencies[0][0] != "GBP" || currencies[1][0] != "USD" {
+		t.Fatal(currencies)
+	}
+}
+
 func TestFXEndpoints(t *testing.T) {
 	h := New(sample{}, "test", "", Options{})
 	get := func(path string) *httptest.ResponseRecorder {
@@ -202,7 +268,7 @@ func TestFXEndpoints(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w
 	}
-	for _, path := range []string{"fx-rates?currency=EUR", "prices?currency=USD", "fx-rates?isin=US0378331005", "exports/market-data.zip?offset=1", "fx-rates?currency=XYZ&currency=ABC"} {
+	for _, path := range []string{"fx-rates?baseCurrency=EUR&quoteCurrency=EUR", "prices?currency=USD", "fx-rates?isin=US0378331005", "exports/market-data.zip?offset=1", "fx-rates?currency=XYZ&currency=ABC"} {
 		if get(path).Code != http.StatusBadRequest {
 			t.Error(path)
 		}
@@ -214,7 +280,7 @@ func TestFXEndpoints(t *testing.T) {
 	if get("fx-rates?currency=GBP").Body.String() != "[]\n" {
 		t.Error("wrong currency returned")
 	}
-	expected := "currency,rate_date,eur_per_unit,source\nUSD,2025-01-02,0.833333333333333333,ECB\n"
+	expected := "base_currency,quote_currency,rate_date,rate,source\nUSD,EUR,2025-01-02,0.833333333333333333,ECB\n"
 	if csv := get("exports/fx-rates.csv").Body.String(); csv != expected {
 		t.Fatal(csv)
 	}
@@ -261,7 +327,7 @@ func TestFXEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	expected = "currency,rate_date,eur_per_unit,source,source_updated_at\nUSD,2025-01-02,0.833333333333333333,ECB,2026-01-02T10:00:00.123Z\n"
+	expected = "base_currency,quote_currency,rate_date,rate,source,source_updated_at\nUSD,EUR,2025-01-02,0.833333333333333333,ECB,2026-01-02T10:00:00.123Z\n"
 	if contents, err := io.ReadAll(f); err != nil || string(contents) != expected {
 		t.Fatal(string(contents), err)
 	}
@@ -288,5 +354,24 @@ func TestCompleteDownload(t *testing.T) {
 	}
 	if _, err := zip.NewReader(bytes.NewReader(data), int64(len(data))); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAssetAndCurrencyFilters(t *testing.T) {
+	parse := func(path string) (market.Filter, error) {
+		return filter(httptest.NewRequest(http.MethodGet, "/api/v1/"+path, nil), false)
+	}
+	f, err := parse("prices?assetCode=BTC")
+	if err != nil || f.AssetCode != "BTC" || f.ISIN != "" {
+		t.Fatal(f, err)
+	}
+	f, err = parse("fx-rates?baseCurrency=CHF&quoteCurrency=USD")
+	if err != nil || f.BaseCurrency != "CHF" || f.Currency != "USD" {
+		t.Fatal(f, err)
+	}
+	for _, path := range []string{"prices?assetCode=BTC&isin=US0378331005", "prices?assetCode=btc", "fx-rates?assetCode=BTC", "reports?assetCode=ETH", "fx-rates?currency=USD&quoteCurrency=CHF"} {
+		if _, err := parse(path); err == nil {
+			t.Error("accepted", path)
+		}
 	}
 }

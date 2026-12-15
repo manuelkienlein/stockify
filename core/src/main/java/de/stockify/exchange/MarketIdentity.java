@@ -12,7 +12,7 @@ final class MarketIdentity {
 
     static final String KEY = "coalesce('I:' || upper(trim(p.isin)), 'S:' || upper(trim(p.symbol)))";
 
-    static void resolve(Statement st, CatalogExchangeData part) throws SQLException {
+    static void resolve(Statement st, CatalogExchangeData part, boolean remote) throws SQLException {
         String keys = part.table + "_keys";
         String filter = part == REPORTS ? " WHERE p.isin IS NOT NULL OR p.symbol IS NOT NULL" : "";
         st.execute("""
@@ -20,11 +20,11 @@ final class MarketIdentity {
                 WITH requested AS (SELECT DISTINCT %s ref FROM %s p %s),
                      available AS (
                         SELECT 'I:' || isin ref,id FROM instrument WHERE isin IS NOT NULL
-                        UNION ALL SELECT 'S:' || upper(trim(symbol)),id FROM instrument
+                        UNION ALL SELECT 'S:' || upper(trim(symbol)),id FROM instrument %s
                      )
                 SELECT r.ref,min(a.id) instrument_id,count(a.id) matches
                 FROM requested r LEFT JOIN available a ON a.ref=r.ref GROUP BY r.ref
-                """.formatted(keys,KEY,part.table,filter));
+                """.formatted(keys,KEY,part.table,filter,remote ? "WHERE kind='CRYPTO' AND isin IS NULL" : ""));
         try (var rows = st.executeQuery("SELECT substring(ref FROM 3),matches FROM " + keys + " WHERE matches<>1 LIMIT 1")) {
             if (rows.next()) {
                 String ref = rows.getString(1);

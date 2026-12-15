@@ -38,21 +38,26 @@ final class PriceMerge {
                 """.formatted(exchange));
         // A direct provider setup can precede the first import with an actual venue.
         // Fill only an unambiguous placeholder, preserving the feed ID and its price history.
+        // For native coins the provider pair (BTC-USD) can differ from the listing symbol (BTC).
         st.executeUpdate("""
                 WITH venues AS (
-                    SELECT instrument_id,currency_id,listing_symbol,source_id,min(exchange_id) exchange_id
+                    SELECT instrument_id,currency_id,source_id,min(listing_symbol) listing_symbol,min(exchange_id) exchange_id
                     FROM incoming_feeds WHERE source LIKE 'EODHD.%'
-                    GROUP BY instrument_id,currency_id,listing_symbol,source_id
-                    HAVING count(DISTINCT exchange_id)=1 AND bool_and(venue<>'')
+                    GROUP BY instrument_id,currency_id,source_id
+                    HAVING count(DISTINCT (exchange_id,listing_symbol))=1 AND bool_and(venue<>'')
                 )
-                UPDATE market_listing l SET exchange_id=v.exchange_id
+                UPDATE market_listing l SET exchange_id=v.exchange_id,symbol=v.listing_symbol
                 FROM venues v JOIN market_price_feed f ON f.source_id=v.source_id
                 WHERE f.listing_id=l.id AND l.exchange_id=(SELECT id FROM exchange WHERE code='UNSPECIFIED')
-                  AND (l.instrument_id,l.currency_id,l.symbol)=(v.instrument_id,v.currency_id,v.listing_symbol)
+                  AND (l.instrument_id,l.currency_id)=(v.instrument_id,v.currency_id)
+                  AND (l.symbol=v.listing_symbol OR (
+                      l.symbol=v.listing_symbol || '-' || currency_code(v.currency_id)
+                      AND EXISTS (SELECT FROM instrument i WHERE i.id=l.instrument_id
+                          AND i.kind='CRYPTO' AND i.isin IS NULL AND upper(i.symbol)=v.listing_symbol)))
                   AND NOT EXISTS (SELECT FROM market_price_feed other WHERE other.listing_id=l.id AND other.id<>f.id)
                   AND NOT EXISTS (SELECT FROM market_listing target WHERE
                       (target.instrument_id,target.exchange_id,target.symbol,target.currency_id)=
-                      (l.instrument_id,v.exchange_id,l.symbol,l.currency_id))
+                      (l.instrument_id,v.exchange_id,v.listing_symbol,l.currency_id))
                 """);
         st.executeUpdate("""
                 INSERT INTO market_listing(instrument_id,exchange_id,symbol,currency_id)

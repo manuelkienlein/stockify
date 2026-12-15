@@ -32,9 +32,6 @@ final class LedgerValidation {
             throw ApiProblem.badRequest("Portfolio ID may contain only lowercase letters, digits or hyphens.");
         }
         String baseCurrency = currency(input.baseCurrency());
-        if (!baseCurrency.equals("EUR")) {
-            throw ApiProblem.badRequest("Portfolio base currency must be EUR.");
-        }
         return new PortfolioInput(id, text(input.name(), 160, "Portfolio name", true), baseCurrency);
     }
 
@@ -124,19 +121,19 @@ final class LedgerValidation {
 
     record Conversion(EntryInput booked, Settlement original) {}
 
-    static Conversion foreign(ForeignBooking request) {
+    static Conversion foreign(String baseCurrency, ForeignBooking request) {
         if (request == null || request.booking() == null) throw ApiProblem.badRequest("Buchung fehlt.");
         String code = currency(request.booking().currency());
-        if (code.equals("EUR") || request.booking().type() == BookingType.SPLIT)
+        if (code.equals(baseCurrency) || request.booking().type() == BookingType.SPLIT)
             throw ApiProblem.badRequest("Eine Fremdwährungsbuchung benötigt einen Geldbetrag in Fremdwährung.");
-        BigDecimal rate = decimal(request.eurPerUnit(), "EUR per unit", true);
+        BigDecimal rate = decimal(request.exchangeRate(), "Exchange rate", true);
         if (rate.signum() <= 0) throw ApiProblem.badRequest("Der Abrechnungskurs muss positiv sein.");
         EntryInput row = entry(request.booking(), code, false);
         var original = new Settlement(code, row.amount(), row.fee(), row.unitPrice(), rate);
         var booked = new EntryInput(row.instrumentId(),row.date(),row.timestamp(),row.type(),
                 convert(row.amount(),rate,2),convert(row.fee(),rate,2),row.quantity(),
-                convert(row.unitPrice(),rate,18),"EUR",row.externalReference(),row.note());
-        return new Conversion(entry(booked,"EUR",false), original);
+                convert(row.unitPrice(),rate,18),baseCurrency,row.externalReference(),row.note());
+        return new Conversion(entry(booked,baseCurrency,false), original);
     }
 
     private static BigDecimal convert(BigDecimal amount, BigDecimal rate, int scale) {

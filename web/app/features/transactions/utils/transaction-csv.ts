@@ -262,7 +262,7 @@ function parseTimestamp(value: string) {
     : undefined
 }
 
-function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPreview {
+function parseTradeRepublicCsv(headings: string[], records: CsvRecord[], baseCurrency: string): CsvPreview {
   const indexes = new Map(headings.map((heading, index) => [heading, index]))
   if (indexes.size !== headings.length || brokerColumns.some((column) => !indexes.has(column))) {
     throw new Error(
@@ -303,8 +303,8 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
     }
 
     const currency = get('currency').toUpperCase()
-    if (currency !== 'EUR' && (currency || type !== 'split')) {
-      fail('Erwartet wird ein Buchungsbetrag in EUR.')
+    if (currency !== baseCurrency && (currency || type !== 'split')) {
+      fail(`Erwartet wird ein Buchungsbetrag in ${baseCurrency}.`)
       continue
     }
 
@@ -378,7 +378,7 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
         category,
         sector: '–',
         country: '–',
-        currency: 'EUR',
+        currency: baseCurrency,
         price: 0,
         dailyChangePct: null,
         color: '#6347eb',
@@ -446,7 +446,7 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[]): CsvPre
   }
 }
 
-export function parseTransactionCsv(text: string, assets: readonly CsvAsset[]): CsvPreview {
+export function parseTransactionCsv(text: string, assets: readonly CsvAsset[], baseCurrency = 'EUR'): CsvPreview {
   const cleaned = text.replace(/^\uFEFF/, '').trimStart()
   const separator = delimiterFor(cleaned)
   const [header, ...records] = readRecords(cleaned, separator)
@@ -454,7 +454,7 @@ export function parseTransactionCsv(text: string, assets: readonly CsvAsset[]): 
 
   const headings = header.fields.map(normalized)
   if (headings.includes('accounttype') && (headings.includes('assetclass') || headings.includes('datetime'))) {
-    return parseTradeRepublicCsv(headings, records)
+    return parseTradeRepublicCsv(headings, records, baseCurrency)
   }
   const indexFor = (column: keyof typeof columns) =>
     headings.findIndex((heading) => (columns[column] as readonly string[]).includes(heading))
@@ -498,8 +498,8 @@ export function parseTransactionCsv(text: string, assets: readonly CsvAsset[]): 
     }
 
     const currency = field('currency').toUpperCase()
-    if (currency && currency !== 'EUR') {
-      fail('Buchungen werden in EUR importiert.')
+    if ((currency && currency !== baseCurrency) || (!currency && baseCurrency !== 'EUR' && type !== 'split')) {
+      fail(`Buchungen für dieses Depot benötigen die Währung ${baseCurrency}.`)
       continue
     }
 
@@ -612,6 +612,7 @@ export function parseTransactionCsv(text: string, assets: readonly CsvAsset[]): 
 export function exportTransactionCsv(
   rows: readonly (TransactionDraft & Pick<Transaction, 'ledgerId'>)[],
   assets: readonly CsvAsset[],
+  baseCurrency = 'EUR',
 ) {
   const assetById = new Map(assets.map((asset) => [asset.id, asset]))
   const quote = (value: string | number | undefined) => `"${String(value ?? '').replaceAll('"', '""')}"`
@@ -633,7 +634,7 @@ export function exportTransactionCsv(
           number(row.price, row.exactAmounts?.unitPrice),
           number(row.amount, row.exactAmounts?.amount),
           number(row.fee, row.exactAmounts?.fee),
-          'EUR',
+          baseCurrency,
           escapeSpreadsheetText(row.note ?? ''),
           escapeSpreadsheetText(row.reference ?? ''),
           row.timestamp,

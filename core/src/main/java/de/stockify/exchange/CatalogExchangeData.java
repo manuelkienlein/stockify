@@ -99,10 +99,11 @@ public enum CatalogExchangeData {
         FROM corporate_action a JOIN source_catalog d ON d.id=a.source_id
         JOIN exchange_selection s ON s.id=a.instrument_id JOIN instrument i ON i.id=s.id
         """, "isin,symbol,ex_date,new_units,old_units,source"),
-    FX_RATES("fx_rates", "currency,rate_date,eur_per_unit", """
-        SELECT c.code AS currency,r.rate_date,r.eur_per_unit,d.source,r.source_updated_at
-        FROM fx_rate r JOIN currency c ON c.id=r.currency_id JOIN source_catalog d ON d.id=r.source_id
-        """, "currency,rate_date,eur_per_unit,source,source_updated_at");
+    FX_RATES("fx_rates", "base_currency,quote_currency,rate_date,rate", """
+        SELECT b.code AS base_currency,q.code AS quote_currency,r.rate_date,r.rate,d.source,r.source_updated_at
+        FROM fx_rate r JOIN currency b ON b.id=r.base_currency_id JOIN currency q ON q.id=r.quote_currency_id
+        JOIN source_catalog d ON d.id=r.source_id
+        """, "base_currency,quote_currency,rate_date,rate,source,source_updated_at");
 
     static final String DIRECTORY = "stockify-data/";
     final String key;
@@ -141,12 +142,26 @@ public enum CatalogExchangeData {
     }
 
     static CatalogExchangeData detect(List<String> fields) {
+        if (legacyRates(fields)) return FX_RATES;
         for (var part : values())
             if (fields.containsAll(part.required) && part.columns.containsAll(fields)) return part;
         throw ApiProblem.badRequest("Unbekannte CSV-Spalten. Bitte die Vorlage prüfen. Brokerdaten unter Transaktionen importieren.");
     }
 
+    private static boolean legacyRates(List<String> fields) {
+        return fields.containsAll(List.of("currency","rate_date","eur_per_unit"))
+                && List.of("currency","rate_date","eur_per_unit","source","source_updated_at").containsAll(fields);
+    }
+
     String importColumns(List<String> fields) {
+        if (this == FX_RATES && legacyRates(fields)) {
+            fields = fields.stream().map(field -> switch (field) {
+                case "currency" -> "base_currency";
+                case "eur_per_unit" -> "rate";
+                default -> field;
+            }).toList();
+            if (Set.copyOf(fields).size()==fields.size()) return String.join(",",fields);
+        }
         if (!columns.containsAll(fields) || !fields.containsAll(required) || Set.copyOf(fields).size() != fields.size())
             throw ApiProblem.badRequest("Ungültige Spalten in " + filename + ". Pflichtspalten: " + String.join(", ", required));
         if (columns.contains("isin") && !fields.contains("isin") && !fields.contains("symbol")

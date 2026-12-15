@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { longDate, money, percent, tone } from '~/shared/utils/format'
+import { longDate, percent, tone } from '~/shared/utils/format'
 import type { Lot } from '~/features/portfolio/utils/investment-performance'
 import type { Position } from '~/shared/domain/portfolio-data'
+
+const { money } = usePortfolioCurrency()
 
 const props = defineProps<{ position: Position; lots: Lot[] }>()
 const { refreshBackend } = usePortfolio()

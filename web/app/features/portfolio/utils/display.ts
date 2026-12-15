@@ -38,10 +38,10 @@ export function staleFxRates(summary: ApiSummary) {
   return [...rates].sort()
 }
 
-export function valuationDisplay(asset: Asset) {
+export function valuationDisplay(asset: Asset, baseCurrency = 'EUR') {
   const date = asset.priceDate ? longDate(asset.priceDate) : ''
   const digits = asset.price > 0 && asset.price < 0.01 ? 8 : 2
-  if (!asset.valuationKind || asset.priceCurrency !== 'EUR') {
+  if (!asset.valuationKind || asset.priceCurrency !== baseCurrency) {
     const original =
       asset.price > 0 && asset.priceCurrency
         ? `Katalog · ${numberFormat(asset.price, digits)} ${asset.priceCurrency}`
@@ -49,5 +49,5 @@ export function valuationDisplay(asset: Asset) {
     return { value: 'Bewertung fehlt', detail: original ? [original, date].filter(Boolean).join(' · ') : '' }
   }
   const source = asset.valuationKind === 'TRADE' ? 'Buchung' : asset.valuationSource || 'Marktkurs'
-  return { value: money(asset.price, digits), detail: [source, date].filter(Boolean).join(' · ') }
+  return { value: money(asset.price, digits, baseCurrency), detail: [source, date].filter(Boolean).join(' · ') }
 }

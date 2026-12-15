@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { pagePaths } from '~/shared/utils/page-paths'
 import type { EChartsOption } from 'echarts'
-import { longDate, money, numberFormat, tone } from '~/shared/utils/format'
+import { longDate, numberFormat, tone } from '~/shared/utils/format'
 import { decimalNumber } from '~/features/portfolio/api/portfolio-api-model'
 import { simulateTaxScenario } from '~/features/tax/utils/tax-scenario'
 import { transactionNumber } from '~/features/transactions/utils/transaction-csv'
+
+const { baseCurrency, money } = usePortfolioCurrency()
 
 useSeoMeta({ title: 'Steuern | Stockify' })
 
@@ -179,7 +181,7 @@ const candidates = computed(() =>
       const performance = investmentPerformance.value.get(asset.id)
       return asset.category === 'Aktie' &&
         asset.valuationKind &&
-        asset.priceCurrency === 'EUR' &&
+        asset.priceCurrency === baseCurrency.value &&
         asset.price > 0 &&
         performance &&
         performance.basisComplete !== false &&
@@ -424,21 +426,21 @@ function signedMoney(value: number | null) {
           <UFormField label="Steuersatz im Modell (%)" name="scenario-rate"
             ><UInput v-model="fields.rate" inputmode="decimal" class="w-full"
           /></UFormField>
-          <UFormField label="Verkaufskurs (EUR)" name="scenario-sell"
+          <UFormField :label="`Verkaufskurs (${baseCurrency})`" name="scenario-sell"
             ><UInput v-model="fields.sellPrice" inputmode="decimal" class="w-full"
           /></UFormField>
-          <UFormField label="Rückkaufkurs (EUR)" name="scenario-buy"
+          <UFormField :label="`Rückkaufkurs (${baseCurrency})`" name="scenario-buy"
             ><UInput v-model="fields.buyPrice" inputmode="decimal" class="w-full"
           /></UFormField>
-          <UFormField label="Verkaufsgebühr (EUR)" name="scenario-sell-fee"
+          <UFormField :label="`Verkaufsgebühr (${baseCurrency})`" name="scenario-sell-fee"
             ><UInput v-model="fields.sellFee" inputmode="decimal" class="w-full"
           /></UFormField>
-          <UFormField label="Rückkaufgebühr (EUR)" name="scenario-buy-fee"
+          <UFormField :label="`Rückkaufgebühr (${baseCurrency})`" name="scenario-buy-fee"
             ><UInput v-model="fields.buyFee" inputmode="decimal" class="w-full"
           /></UFormField>
           <UFormField
             class="tax-wide"
-            label="Noch verrechenbare Aktiengewinne (EUR)"
+            :label="`Noch verrechenbare Aktiengewinne (${baseCurrency})`"
             name="scenario-eligible"
             help="Aus der Brokerabrechnung übernehmen, nach bereits genutzten Verlusten und Freibeträgen."
           >

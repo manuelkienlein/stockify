@@ -58,7 +58,8 @@ public class MarketSync {
         requirePrices();
         var mapping = mapping(id);
         var instrument = market.instrument(id);
-        return run(id, request == null ? new Request(null, null, null) : request, mapping, instrument.kind(), instrument.isin(), null);
+        var key = MarketDataClient.Key.forInstrument(instrument.kind(), instrument.isin(), instrument.symbol());
+        return run(id, request == null ? new Request(null, null, null) : request, mapping, instrument.kind(), key, null);
     }
 
     private void requirePrices() {
@@ -68,10 +69,11 @@ public class MarketSync {
     Run runPrices(FeedRepository.MarketData instrument, boolean scheduled, Integer pricesCheckpoint) {
         requirePrices();
         String id = instrument.id();
+        var key = MarketDataClient.Key.forInstrument(instrument.kind(), instrument.isin(), instrument.symbol());
         if (remote.enabled() && !scheduled && instrument.providerSymbol() == null) {
             LocalDate today = LocalDate.now(ZoneOffset.UTC);
             return fetchAndSave(id, null, range(new Request(null, null, false), null, today),
-                    false, today, instrument.isin(), pricesCheckpoint);
+                    false, today, key, pricesCheckpoint);
         }
         var mapping = scheduled ? mapping(id)
                 : FeedMapping.of(instrument.providerSymbol(), instrument.providerCurrency(), false);
@@ -79,19 +81,21 @@ public class MarketSync {
             throw ApiProblem.conflict("Die Anbieterzuordnung wurde seit dem Start geändert.");
         }
         boolean reportsDue = mapping.fundamentals() && feeds.reportsDue(id, mapping.source());
-        return run(id, new Request(null, null, reportsDue), mapping, instrument.kind(), instrument.isin(), pricesCheckpoint);
+        return run(id, new Request(null, null, reportsDue), mapping, instrument.kind(), key, pricesCheckpoint);
     }
 
-    private Run run(String id, Request request, FeedMapping mapping, InstrumentKind kind, String isin, Integer pricesCheckpoint) {
+    private Run run(String id, Request request, FeedMapping mapping, InstrumentKind kind, MarketDataClient.Key key, Integer pricesCheckpoint) {
         boolean includeFundamentals = request.includeFundamentals(mapping, kind);
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        LocalDate lastPrice = request.from() == null && request.to() == null
+        // A local BTC/EUR quote says nothing about the coverage of BTC/USD in Market Data.
+        boolean remoteCoin = remote.enabled() && key.assetCode() != null;
+        LocalDate lastPrice = !remoteCoin && request.from() == null && request.to() == null
                 ? prices.latestPriceDate(id, mapping.source(), mapping.currency(), today) : null;
-        return fetchAndSave(id, mapping, range(request, lastPrice, today), includeFundamentals, today, isin, pricesCheckpoint);
+        return fetchAndSave(id, mapping, range(request, lastPrice, today), includeFundamentals, today, key, pricesCheckpoint);
     }
 
     private Run fetchAndSave(String id, FeedMapping mapping, Range range, boolean includeFundamentals,
-                             LocalDate today, String isin, Integer pricesCheckpoint) {
+                             LocalDate today, MarketDataClient.Key key, Integer pricesCheckpoint) {
         Instant startedAt = Instant.now();
         var execution = status.start(id, range, startedAt);
         int prices = pricesCheckpoint == null ? 0 : pricesCheckpoint;
@@ -101,7 +105,7 @@ public class MarketSync {
         String stage = "PRICES";
         try {
             if (pricesCheckpoint == null) {
-                var result = fetchPrices(id, isin, mapping, range);
+                var result = fetchPrices(id, key, mapping, range);
                 received = result.isPresent();
                 prices = result.orElse(0);
             }
@@ -127,9 +131,9 @@ public class MarketSync {
     }
 
     // Empty means no quotes. A count of zero means the revisions were already present.
-    private OptionalInt fetchPrices(String id, String isin, FeedMapping mapping, Range range) {
+    private OptionalInt fetchPrices(String id, MarketDataClient.Key key, FeedMapping mapping, Range range) {
         if (remote.enabled()) {
-            var data = MarketDataReader.prices(remote, isin, mapping, range.from(), range.to());
+            var data = MarketDataReader.prices(remote, key, mapping, range.from(), range.to());
             if (data.isEmpty()) return OptionalInt.empty();
             var quotes = data.get();
             return OptionalInt.of(prices.importRevisions(id, quotes.batch(), quotes.revisions()).upserted());

@@ -26,8 +26,8 @@ type schema struct{ required, optional string }
 
 var formats = map[string]schema{
 	"organizations": {"organization_name", "sec_cik country_code industry_name description website"},
-	"prices":        {"isin quote_date currency close_price", "venue listing_symbol symbol open_price high_price low_price adjusted_close volume source"},
-	"fx_rates":      {"currency rate_date eur_per_unit", "source"},
+	"prices":        {"quote_date currency close_price", "isin asset_code venue listing_symbol symbol open_price high_price low_price adjusted_close volume source"},
+	"fx_rates":      {"rate_date", "base_currency quote_currency rate currency eur_per_unit source"},
 	"reports":       {"isin fiscal_year fiscal_period period_end currency", "period_start published_on source revenue operating_income net_income total_assets free_cash_flow eps"},
 }
 
@@ -65,7 +65,6 @@ func Read(dataset string, src io.Reader) (market.Import, error) {
 	for _, k := range strings.Fields(spec.required + " " + spec.optional) {
 		allowed[k] = true
 	}
-	row := record{}
 	for n, key := range header {
 		key = strings.TrimSpace(key)
 		if !allowed[key] {
@@ -91,6 +90,7 @@ func Read(dataset string, src io.Reader) (market.Import, error) {
 		if n > maxRows+1 {
 			return b, fmt.Errorf("more than %d records", maxRows)
 		}
+		row := make(record, len(header))
 		for j, k := range header {
 			row[k] = strings.TrimSpace(values[j])
 		}
@@ -125,6 +125,19 @@ func (r record) add(b *market.Import) (string, error) {
 		return o.Name, nil
 	}
 	code := r["currency"]
+	if b.Dataset == "fx_rates" && (r["base_currency"] != "" || r["quote_currency"] != "" || r["rate"] != "") {
+		base, quote := r["base_currency"], r["quote_currency"]
+		value, err := market.Amount(r["rate"], true)
+		if err != nil || value == "" || value == "0" || !market.ValidCurrency(base) || !market.ValidCurrency(quote) || base == quote ||
+			code != "" || r["eur_per_unit"] != "" || decimal.RequireFromString(value).GreaterThanOrEqual(decimal.New(1, 18)) {
+			return "", errors.New("expected distinct currency codes and a positive rate")
+		}
+		if _, err := market.Date(r["rate_date"]); err != nil {
+			return "", err
+		}
+		b.Rates = append(b.Rates, market.Rate{Base: base, Quote: quote, Date: r["rate_date"], Source: "MANUAL", Rate: value})
+		return base + quote + r["rate_date"], nil
+	}
 	if !market.ValidCurrency(code) {
 		return "", errors.New("invalid currency")
 	}
@@ -147,7 +160,14 @@ func (r record) add(b *market.Import) (string, error) {
 		b.Rates = append(b.Rates, market.Rate{Base: "EUR", Quote: code, Source: "MANUAL", Date: r["rate_date"], Rate: inverse.String(), EURPerUnit: v})
 		return code + r["rate_date"], nil
 	}
-	if !market.ValidISIN(r["isin"]) {
+	if b.Dataset == "prices" && r["isin"] == "" {
+		if r["asset_code"] == "" {
+			r["asset_code"] = r["symbol"]
+		}
+		if !market.ValidAssetCode(r["asset_code"]) {
+			return "", errors.New("missing or invalid crypto asset_code")
+		}
+	} else if !market.ValidISIN(r["isin"]) || r["asset_code"] != "" {
 		return "", errors.New("invalid ISIN")
 	}
 	if b.Dataset == "prices" {
@@ -156,7 +176,7 @@ func (r record) add(b *market.Import) (string, error) {
 			return "", err
 		}
 		b.Prices = append(b.Prices, q)
-		return strings.Join([]string{q.ISIN, q.Currency, q.Exchange, q.Symbol, q.Date}, "/"), nil
+		return strings.Join([]string{market.InstrumentKey(q.ISIN, q.AssetCode), q.Currency, q.Exchange, q.Symbol, q.Date}, "/"), nil
 	}
 	year, err := strconv.Atoi(r["fiscal_year"])
 	if err != nil || year < 1900 || year > 2100 || len(r["fiscal_year"]) != 4 {
@@ -211,5 +231,5 @@ func (r record) quote() (market.Quote, error) {
 	if !market.ValidListingFilter(symbol, r["venue"]) {
 		return market.Quote{}, errors.New("invalid listing symbol or MIC")
 	}
-	return market.Quote{Price: p, Source: "MANUAL", ISIN: r["isin"], Exchange: r["venue"], Symbol: symbol, Currency: r["currency"]}, nil
+	return market.Quote{Price: p, Source: "MANUAL", ISIN: r["isin"], AssetCode: r["asset_code"], Exchange: r["venue"], Symbol: symbol, Currency: r["currency"]}, nil
 }

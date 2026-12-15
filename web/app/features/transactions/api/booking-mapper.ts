@@ -15,7 +15,7 @@ export const apiTypes = {
   split: 'SPLIT',
 } as const satisfies Record<TransactionDraft['type'], BookingType>
 
-export function toEntry(row: TransactionDraft) {
+export function toEntry(row: TransactionDraft, baseCurrency = 'EUR') {
   const exact = row.exactAmounts
   return {
     date: row.date,
@@ -26,7 +26,7 @@ export function toEntry(row: TransactionDraft) {
     fee: exact?.fee ?? String(row.fee),
     quantity: exact?.quantity ?? row.quantity?.toString(),
     unitPrice: exact?.unitPrice ?? row.price?.toString(),
-    currency: 'EUR',
+    currency: baseCurrency,
     externalReference: row.reference,
     note: row.note,
   } satisfies EntryInput
@@ -53,11 +53,11 @@ async function digest(key: string) {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export async function withImportReferences({ rows }: CsvPreview) {
+export async function withImportReferences({ rows }: CsvPreview, baseCurrency = 'EUR') {
   const counts = new Map<string, number>()
   return Promise.all(
     rows.map(async (row) => {
-      const entry = toEntry(row)
+      const entry = toEntry(row, baseCurrency)
       if (row.reference || row.existingEntryId) return { ...entry, existingEntryId: row.existingEntryId }
 
       const identity = [row.date, canonicalTimestamp(row.timestamp), row.type, row.assetId ?? '']

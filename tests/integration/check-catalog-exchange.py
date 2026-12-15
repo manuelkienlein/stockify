@@ -229,8 +229,8 @@ assert counts(upload(csv_bytes(dict(versioned, source_updated_at="", close_price
 corrected = next(r for r in rows(export([local], ["prices"], False), "prices") if r["source"] == versioned["source"])
 assert float(corrected["close_price"]) == 20.5 and float(corrected["volume"]) == 2345
 corrected_fx = next(r for r in rows(export([], ["fx_rates"], False), "fx_rates")
-                    if r["source"] == "ECB" and r["currency"] == "ZZZ" and r["rate_date"] == rate["rate_date"])
-assert float(corrected_fx["eur_per_unit"]) == 0.83
+                    if r["source"] == "ECB" and r["base_currency"] == "ZZZ" and r["quote_currency"] == "EUR" and r["rate_date"] == rate["rate_date"])
+assert float(corrected_fx["rate"]) == 0.83
 upload(csv_bytes(dict(versioned, source="MANUAL")), 409, fmt="csv")
 upload(csv_bytes(dict(rate, source="MANUAL")), 409, fmt="csv")
 legacy = dict(versioned, quote_date="2024-12-20", source_updated_at="")

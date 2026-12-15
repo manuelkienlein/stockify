@@ -13,14 +13,18 @@ func validateMetadata(items []market.Subscription) error {
 	issuers := map[string]market.Organization{}
 	names := map[string]string{}
 	for _, i := range items {
+		key := market.InstrumentKey(i.ISIN, i.AssetCode)
 		m := i.Metadata
 		if err := m.Organization.Normalize(); err != nil {
-			return fmt.Errorf("invalid metadata for %s: %w", i.ISIN, err)
+			return fmt.Errorf("invalid metadata for %s: %w", key, err)
 		}
 		if m == (market.Metadata{}) {
 			continue
 		}
 		o := m.Organization
+		if i.AssetCode != "" && o.Name != "" {
+			return fmt.Errorf("%s cannot have an issuer", key)
+		}
 		if o.Name != "" {
 			if o.SECCIK != "" {
 				if prev := names[o.SECCIK]; prev != "" && prev != o.Name {
@@ -38,13 +42,13 @@ func validateMetadata(items []market.Subscription) error {
 			issuers[o.Name] = o
 			m.Organization = market.Organization{Name: o.Name}
 		}
-		if prev, ok := profiles[i.ISIN]; ok && prev != m {
-			return fmt.Errorf("conflicting instrument metadata for %s", i.ISIN)
+		if prev, ok := profiles[key]; ok && prev != m {
+			return fmt.Errorf("conflicting instrument metadata for %s", key)
 		}
-		profiles[i.ISIN] = m
+		profiles[key] = m
 	}
 	for n := range items {
-		m := profiles[items[n].ISIN]
+		m := profiles[market.InstrumentKey(items[n].ISIN, items[n].AssetCode)]
 		m.Organization = issuers[m.Organization.Name]
 		items[n].Metadata = m
 	}

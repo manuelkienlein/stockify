@@ -33,11 +33,11 @@ export interface Transaction {
   exactAmounts?: BookingDecimals
   ledgerId?: string
   corporateActionId?: string
-  settlement?: { currency: string; eurPerUnit: string; amount: string; fee: string; unitPrice?: string | null }
+  settlement?: { currency: string; exchangeRate: string; amount: string; fee: string; unitPrice?: string | null }
 }
 
 export type TransactionDraft = Omit<Transaction, 'id' | 'ledgerId' | 'settlement' | 'corporateActionId'> & {
-  foreign?: { currency: string; eurPerUnit: string }
+  foreign?: { currency: string; exchangeRate: string }
 }
 
 export interface Asset {
@@ -54,7 +54,7 @@ export interface Asset {
   priceCurrency?: string
   valuationKind?: 'MARKET' | 'TRADE'
   valuationSource?: string
-  valuationFx?: { currency: string; originalPrice: string; eurPerUnit: string; rateDate: string; source: string }
+  valuationFx?: { currency: string; originalPrice: string; exchangeRate: string; rateDate: string; source: string }
   dailyChangePct: number | null
   color: string
   initials: string

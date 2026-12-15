@@ -45,6 +45,8 @@ test('instrument progress distinguishes up-to-date and empty data and retains pa
 })
 
 test('catalog prices never stand in for a missing EUR portfolio mark', () => {
+  const usd = valuationDisplay({ ...asset, price: 123, priceCurrency: 'USD', valuationKind: 'MARKET' }, 'USD')
+  assert.equal(usd.value, money(123, 2, 'USD'))
   const fallback = valuationDisplay(asset)
   assert.equal(fallback.value, 'Bewertung fehlt')
   assert.match(fallback.detail, /217,43 USD · 10.12.2026/)

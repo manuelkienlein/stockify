@@ -85,7 +85,7 @@ record ExportPlan(Set<CatalogExchangeData> requested, Set<CatalogExchangeData> f
             include(st, PROVIDERS, "SELECT d.provider_id " + reports);
         }
         if (files.contains(FX_RATES)) {
-            include(st, CURRENCIES, "SELECT DISTINCT currency_id FROM fx_rate");
+            include(st, CURRENCIES, "SELECT base_currency_id FROM fx_rate UNION SELECT quote_currency_id FROM fx_rate");
             include(st, PROVIDERS, "SELECT DISTINCT d.provider_id FROM fx_rate r JOIN data_source d ON d.id=r.source_id");
         }
         for (var part : EnumSet.of(VALUATIONS, SPLITS)) {

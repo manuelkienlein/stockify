@@ -34,10 +34,13 @@ final class InstrumentMerge {
         String isin = upper(text(row,"isin"));
         if (isin != null && !isin.matches("[A-Z]{2}[A-Z0-9]{9}[0-9]"))
             throw ApiProblem.badRequest("Ungültige ISIN für " + symbol + ".");
-        Asset old = isin == null ? find(db,"upper(trim(symbol))",upper(symbol)) : find(db,"isin",isin);
-        if (old == null && isin != null)
-            old = find(db,"isin IS NULL AND upper(trim(symbol))",upper(symbol));
-        if (old != null && (!old.kind.equals(kind) || (isin == null || old.isin == null)
+        boolean crypto = isin == null && kind.equals("CRYPTO");
+        String bySymbol = crypto ? "kind='CRYPTO' AND isin IS NULL AND upper(trim(symbol))"
+                : "kind<>'CRYPTO' AND upper(trim(symbol))";
+        Asset old = isin == null ? find(db, bySymbol, upper(symbol)) : find(db, "isin", isin);
+        if (old == null && isin != null && !kind.equals("CRYPTO"))
+            old = find(db,"kind<>'CRYPTO' AND isin IS NULL AND upper(trim(symbol))",upper(symbol));
+        if (old != null && (!old.kind.equals(kind) || !crypto && (isin == null || old.isin == null)
                 && (!old.name.equalsIgnoreCase(name) || !old.currency.equals(currency))))
             throw ApiProblem.conflict("Die Stammdaten für " + symbol + " sind nicht eindeutig. Bitte ISIN und Typ prüfen.");
 

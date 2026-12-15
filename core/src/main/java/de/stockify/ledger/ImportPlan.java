@@ -86,7 +86,7 @@ record ImportPlan(List<EntryInput> entries, int duplicates, int conflicts, List<
         if (a == null || b == null) return a == b;
         return a.currency().equals(b.currency()) && equalDecimal(a.amount(),b.amount())
                 && equalDecimal(a.fee(),b.fee()) && equalDecimal(a.unitPrice(),b.unitPrice())
-                && equalDecimal(a.eurPerUnit(),b.eurPerUnit());
+                && equalDecimal(a.exchangeRate(),b.exchangeRate());
     }
 
     private static boolean equalDecimal(BigDecimal first, BigDecimal second) {

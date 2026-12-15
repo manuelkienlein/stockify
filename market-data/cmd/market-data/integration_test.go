@@ -316,8 +316,14 @@ func TestFXIntegration(t *testing.T) {
 	}
 	defer rdr.Close()
 	b, err := io.ReadAll(rdr)
-	if err != nil || !strings.Contains(string(b), "USD,2026-01-02,0.666666666666666667,ECB") {
-		t.Fatal(string(b), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The archive exports the corrected ECB rate as EUR per USD.
+	const want = "base_currency,quote_currency,rate_date,rate,source\n" +
+		"USD,EUR,2026-01-02,0.666666666666666667,ECB\n"
+	if got := string(b); got != want {
+		t.Fatalf("unexpected FX archive CSV\ngot:  %q\nwant: %q", got, want)
 	}
 	id, err := db.StartFX(ctx)
 	if err != nil {

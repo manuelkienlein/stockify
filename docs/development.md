@@ -118,7 +118,7 @@ Das Transaktionsbuch lädt zehn Zeilen je Seite. Der CSV-Export läuft in urspr�
 
 ## Integrationstests
 
-Für die [Go-Integrationstests](../market-data/README.md#entwicklung-und-tests) setzt die CI `TEST_DATABASE_URL` auf eine eigene PostgreSQL-Instanz. Der separate Test `Standalone` aus der Tabelle startet die Container selbst. Er braucht nur Docker Compose und Python 3 mit der Standardbibliothek.
+Für die [Go-Integrationstests](../market-data/README.md#entwicklung-und-tests) setzt die CI `TEST_DATABASE_URL` auf eine eigene PostgreSQL-Instanz. Mit gesetzter Testverbindung vergleicht `(cd market-data && go test -run '^$' -bench=CatalogDelta -benchtime=1x ./cmd/market-data)` den gesamten Katalog mit einem Einzelupdate bei 10.000 Instrumenten und einer Million Kursen. Der separate Test `Standalone` aus der Tabelle startet die Container selbst. Er braucht nur Docker Compose und Python 3 mit der Standardbibliothek.
 
 Für die folgenden Core-Integrationstests muss ein lokales Backend mit einer **ausschließlich für Tests vorgesehenen Datenbank** laufen. Lege dafür eine leere Datenbank wie `stockify_test_integration` an. Richte `STOCKIFY_JDBC_URL` und die Verbindungsparameter von `psql` auf dieselbe Datenbank aus. Die HTTP-Tests verwenden standardmäßig `http://127.0.0.1:8080`. Bei einem anderen Port setze zusätzlich `STOCKIFY_API_URL`.
 
@@ -127,10 +127,13 @@ export PGDATABASE=stockify_test_integration
 psql -X -f tests/integration/catalog-migration.sql -f tests/integration/sync-recovery.sql
 export STOCKIFY_SMOKE_EMAIL=ci-admin@example.test STOCKIFY_SMOKE_PASSWORD=stockify-smoke-password
 node tests/integration/smoke-test.mjs
+psql -X -f tests/integration/portfolio-prices.sql
 python3 tests/integration/check-catalog-exchange.py
 ```
 
 Der [Migrationstest](../tests/integration/catalog-migration.sql) lädt die originalen Migrationen in einem eigenen Schema, prüft das Upgrade befüllter Altversionen und rollt die Transaktion zurück. Er lässt sich auch ohne laufendes Backend einzeln ausführen.
+
+Der [Kurstest](../tests/integration/portfolio-prices.sql) braucht ein migriertes Testschema mit einem Testnutzer. Er legt 2.000 Kurse an, prüft Stichtagswerte und Wochenverlauf und rollt die Transaktion zurück. Für eine Million Kurse verwende `psql -X -v instruments=500 -v days=2000 -f tests/integration/portfolio-prices.sql`. Die gemeldete Laufzeit betrifft nur die Stichtagsabfrage.
 
 Der [Wiederaufnahmetest](../tests/integration/sync-recovery.sql) akzeptiert lokal nur Datenbanknamen mit dem Präfix `stockify_test_`. Er speichert einen unterbrochenen Testlauf und prüft, ob der Worker nur die offenen Instrumente bearbeitet. Die Test-IDs lösen keine Anbieteranfragen aus. Der Lauf bleibt für den anschließenden API-Test erhalten. Die HTTP-Tests ändern auch gemeinsame Katalogdaten.
 

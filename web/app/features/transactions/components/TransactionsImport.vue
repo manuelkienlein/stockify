@@ -335,8 +335,9 @@ async function commit() {
           <div>
             <strong>Trade Republic und Stockify-CSV</strong>
             <p>
-              Für die Vorschau senden wir den Dateinamen, die erkannten Instrumente und Buchungsdaten an den Server.
-              Erst beim Bestätigen wird die Originaldatei in deinem Depot gespeichert.
+              Gib bei Geldbuchungen in der Spalte „Währung“ oder „currency“ {{ baseCurrency }} an. Für die Vorschau
+              senden wir den Dateinamen, die erkannten Instrumente und Buchungsdaten an den Server. Erst beim Bestätigen
+              wird die Originaldatei in deinem Depot gespeichert.
             </p>
           </div>
         </div>

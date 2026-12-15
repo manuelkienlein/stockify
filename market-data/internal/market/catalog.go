@@ -111,10 +111,6 @@ func ValidInterval(value string) bool {
 	return false
 }
 
-func validSchedule(interval string, enabled *bool) bool {
-	return interval == "" || ValidInterval(interval) && (enabled == nil || *enabled == (interval != "DISABLED"))
-}
-
 type CatalogFilter struct {
 	Key           string
 	ID            int64
@@ -124,13 +120,10 @@ type CatalogFilter struct {
 }
 
 type ListingInput struct {
-	Interval       string `json:"interval,omitempty"`
-	InstrumentID   int64  `json:"instrumentId"`
-	Symbol         string `json:"symbol"`
-	Exchange       string `json:"exchange"`
-	Currency       string `json:"currency"`
-	ProviderSymbol string `json:"providerSymbol"`
-	Enabled        *bool  `json:"enabled,omitempty"`
+	InstrumentID int64  `json:"instrumentId"`
+	Symbol       string `json:"symbol"`
+	Exchange     string `json:"exchange"`
+	Currency     string `json:"currency"`
 }
 
 var (
@@ -144,11 +137,8 @@ func ValidListingFilter(ticker, exchange string) bool {
 }
 
 func (l ListingInput) Validate() error {
-	if l.Interval != "" && (l.ProviderSymbol == "" || !validSchedule(l.Interval, l.Enabled)) {
-		return ErrInvalid
-	}
-	if !mic.MatchString(l.Exchange) || !ValidCurrency(l.Currency) || !symbol.MatchString(l.Symbol) || (l.ProviderSymbol != "" && !providerSymbol.MatchString(l.ProviderSymbol)) {
-		return errors.New("invalid symbol, MIC, currency or EODHD providerSymbol")
+	if !mic.MatchString(l.Exchange) || !ValidCurrency(l.Currency) || !symbol.MatchString(l.Symbol) {
+		return errors.New("invalid symbol, MIC or currency")
 	}
 	return nil
 }
@@ -161,7 +151,19 @@ type SourceInput struct {
 }
 
 func (s SourceInput) Valid(provider string) bool {
-	return validSchedule(s.Interval, s.Enabled) && provider == "eodhd" && providerSymbol.MatchString(s.ProviderSymbol)
+	return provider == "eodhd" && providerSymbol.MatchString(s.ProviderSymbol)
+}
+
+// An EODHD crypto pair identifies the asset and its quote currency explicitly.
+// A stock exchange suffix alone cannot establish the trading currency.
+func (s SourceInput) ValidPrice(provider, asset, currency string) bool {
+	if !s.Valid(provider) || s.Enabled != nil || (s.Interval != "" && !ValidInterval(s.Interval)) {
+		return false
+	}
+	if asset != "" || strings.HasSuffix(s.ProviderSymbol, ".CC") {
+		return asset != "" && s.ProviderSymbol == asset+"-"+currency+".CC"
+	}
+	return true
 }
 
 const MaxFXCurrencies = 50

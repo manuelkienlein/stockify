@@ -6,7 +6,21 @@ export function numberFormat(value: number | null, decimals = 2) {
   }).format(value)
 }
 
-export function money(value: number | null, decimals = 2, currency = 'EUR') {
+// Settlement precision matches LedgerValidation.cashScale. Browser defaults
+// differ from ledger precision for currencies such as IQD and HUF.
+const cashDigits = new Map<string, number>([
+  ...'BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX UYI VND VUV XAF XOF XPF'.split(' ').map((code) => [code, 0] as const),
+  ...'BHD IQD JOD KWD LYD OMR TND'.split(' ').map((code) => [code, 3] as const),
+  ['CLF', 4],
+  ['UYW', 4],
+])
+
+export function cashScale(currency: string) {
+  return cashDigits.get(currency) ?? 2
+}
+
+export function money(value: number | null, decimals?: number, currency = 'EUR') {
+  decimals ??= cashScale(currency)
   if (value === null) return '–'
   if (currency === 'GBX') return `${numberFormat(value, decimals)} GBp`
   return new Intl.NumberFormat('de-DE', {

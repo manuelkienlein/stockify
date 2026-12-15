@@ -10,9 +10,9 @@ sh scripts/backup.sh "$dump"
 sh scripts/restore-check.sh "$dump" "stockify_restore_$stamp"
 ```
 
-Die Wiederherstellungsprobe legt eine neue Datenbank an, lädt den Dump transaktional und zählt Depots, Buchungen und Kurse. Ab V18 prüft sie zusätzlich die Kurszuordnung, die Eigentümer der Berichtsreihen und die Zuordnung jeder Revision zum richtigen Kennzahlensatz. Wähle pro Probe einen frischen Namen mit Präfix `stockify_restore_`. Das Volume und die Dumps enthalten echte Finanzdaten. Bewahre die Sicherung getrennt vom Docker-Volume auf. Die Probe lässt die neue Datenbank für eine manuelle Prüfung bestehen. Sie überschreibt die aktive Datenbank nicht.
+Die Wiederherstellungsprobe legt eine neue Datenbank an, lädt den Dump transaktional und zählt Depots, Buchungen und Kurse. Sie prüft zusätzlich die Kurszuordnung, die Eigentümer der Berichtsreihen und die Zuordnung jeder Revision zum richtigen Kennzahlensatz. Wähle pro Probe einen frischen Namen mit Präfix `stockify_restore_`. Das Volume und die Dumps enthalten echte Finanzdaten. Bewahre die Sicherung getrennt vom Docker-Volume auf. Die Probe lässt die neue Datenbank für eine manuelle Prüfung bestehen. Sie überschreibt die aktive Datenbank nicht.
 
-Ab V19 prüft die Wiederherstellungsprobe auch die Stückzahl gebuchter Splits und das Datum der verwendeten Wechselkurse. Bis V38 ist die Zielwährung immer EUR. Ab V39 prüft sie die Umrechnung für jede im Backup vorhandene Depotwährung. Fehlt für einen Kurstag ein passender Wechselkurs, überspringt die Prüfung diese Umrechnung. Liefert die Umrechnung einen Wechselkurs ohne Datum oder mit einem Datum nach dem Kurstag, schlägt die Prüfung fehl.
+Die Probe setzt das aktuelle Core-Schema voraus. Sie prüft die Stückzahl gebuchter Splits und das Datum der Wechselkurse für jede im Backup enthaltene Depotwährung. Fehlt für einen Kurstag ein passender Wechselkurs, überspringt die Prüfung diese Umrechnung. Liefert die Umrechnung einen Wechselkurs ohne Datum oder mit einem Datum nach dem Kurstag, schlägt die Prüfung fehl.
 
 Mit `STOCKIFY_NATIVE_PG=1` verwenden Sicherung und Wiederherstellung lokale PostgreSQL-Programme und die üblichen PG-Verbindungsvariablen. Für die Sicherung ist `PGDATABASE` erforderlich. Das Restore-Ziel muss ein neuer Name mit dem Präfix `stockify_restore_` sein.
 

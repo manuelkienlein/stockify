@@ -51,7 +51,7 @@ func TestOperations(t *testing.T) {
 		}
 		return nil
 	}, Daily: 20, Minute: 5})
-	const csv = "currency,rate_date,eur_per_unit\nUSD,2025-01-02,0.95"
+	const csv = "base_currency,quote_currency,rate_date,rate\nUSD,EUR,2025-01-02,0.95"
 	const job = `{"dataset":"fundamentals","isin":"US0231351067"}`
 	for _, tc := range []struct {
 		method, path, key, body string
@@ -89,7 +89,7 @@ func TestOperations(t *testing.T) {
 		r := httptest.NewRequest(tc.method, "/api/v1/"+tc.path, strings.NewReader(tc.body))
 		r.Header.Set("Authorization", "Bearer "+tc.key)
 		r.Header.Set("Content-Type", "application/json")
-		if strings.HasPrefix(tc.body, "currency,") {
+		if strings.HasPrefix(tc.body, "base_currency,") {
 			r.Header.Set("Content-Type", "text/csv; charset=utf-8")
 		}
 		w := httptest.NewRecorder()

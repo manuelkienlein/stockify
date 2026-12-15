@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 
 	"stockify/market-data/internal/archive"
 	"stockify/market-data/internal/collector"
@@ -34,7 +35,7 @@ func (p *fakeProvider) Prices(ctx context.Context, symbol string, from, to time.
 }
 
 // Use an ephemeral schema and a dedicated test database, never DATABASE_URL.
-func isolated(t *testing.T) *postgres.Store {
+func emptySchema(t testing.TB) *postgres.Store {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
@@ -61,7 +62,13 @@ func isolated(t *testing.T) *postgres.Store {
 		return err
 	}))
 	t.Cleanup(func() { db.Close() })
-	s := postgres.NewStore(db)
+	return postgres.NewStore(db)
+}
+
+func isolated(t testing.TB) *postgres.Store {
+	t.Helper()
+	s := emptySchema(t)
+	ctx := t.Context()
 	if err := s.Exclusive(ctx, func() error { return s.Migrate(ctx) }); err != nil {
 		t.Fatal(err)
 	}
@@ -91,10 +98,6 @@ func initialize(t *testing.T, db *postgres.Store, items []market.Subscription) {
 	}
 }
 
-func listingInput(l market.Listing) market.ListingInput {
-	return market.ListingInput{InstrumentID: l.InstrumentID, Symbol: l.Symbol, Exchange: l.Exchange, Currency: l.Currency, ProviderSymbol: l.Feeds[0].ProviderSymbol, Enabled: new(l.Feeds[0].Enabled)}
-}
-
 func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
 	db := isolated(t)
 	ctx := t.Context()
@@ -104,10 +107,12 @@ func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
 	if err != nil || len(listings) != 2 {
 		t.Fatal(err, listings)
 	}
-	wrong := listingInput(listings[0])
-	wrong.Exchange = "XTST"
-	if _, err := db.SaveListing(ctx, 0, wrong); !errors.Is(err, market.ErrConflict) {
+	// A symbol assigned to a different listing cannot be moved.
+	if err := db.SavePriceSource(ctx, listings[1].ID, "eodhd", market.SourceInput{ProviderSymbol: listings[0].Feeds[0].ProviderSymbol}); !errors.Is(err, market.ErrConflict) {
 		t.Fatal("provider symbol moved between listings", err)
+	}
+	if targets, err := db.Targets(ctx, "eodhd", "", ""); err != nil || len(targets) != 0 {
+		t.Fatal("price mapping implicitly enabled fundamentals", targets, err)
 	}
 	feeds, err := db.Feeds(ctx, "")
 	if err != nil || len(feeds) != 2 {
@@ -144,9 +149,7 @@ func TestPriceSyncCorrectionsAndArchive(t *testing.T) {
 				t.Fatal("deleted used listing", err)
 			}
 		}
-		input := listingInput(l)
-		input.Enabled = new(false)
-		if _, err := db.SaveListing(ctx, l.ID, input); err != nil {
+		if err := db.SavePriceSource(ctx, l.ID, "eodhd", market.SourceInput{ProviderSymbol: l.Feeds[0].ProviderSymbol, Interval: "DISABLED"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -319,9 +322,9 @@ func TestFXIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The archive exports the corrected ECB rate as EUR per USD.
+	// The archive exports the corrected ECB rate as USD per EUR.
 	const want = "base_currency,quote_currency,rate_date,rate,source\n" +
-		"USD,EUR,2026-01-02,0.666666666666666667,ECB\n"
+		"EUR,USD,2026-01-02,1.5,ECB\n"
 	if got := string(b); got != want {
 		t.Fatalf("unexpected FX archive CSV\ngot:  %q\nwant: %q", got, want)
 	}
@@ -358,6 +361,27 @@ func TestSeveralListings(t *testing.T) {
 	})
 	if err != nil || len(catalog) != 1 || catalog[0].ISIN != items[0].ISIN || catalog[0].Kind != "ETF" || catalog[0].Symbol != listings[0].Symbol || catalog[0].Currency != listings[0].Currency {
 		t.Fatal(catalog, err)
+	}
+	// Only the other listing changes. A delta must keep the same reference
+	// currency and provider symbol as the full instrument catalog.
+	feeds, err := db.Feeds(ctx, listings[1].Feeds[0].ProviderSymbol)
+	if err != nil || len(feeds) != 1 {
+		t.Fatal(feeds, err)
+	}
+	var checkpoint time.Time
+	if err := db.QueryRow("SELECT clock_timestamp()").Scan(&checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	const day = "2026-01-02"
+	if _, err := db.Save(ctx, feeds[0].ID, []market.Price{{Date: day, Close: "101"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, filter := range []market.Filter{{From: day, To: day}, {UpdatedSince: &checkpoint}} {
+		var delta []market.Subscription
+		err = db.Catalog(ctx, filter, func(item market.Subscription) error { delta = append(delta, item); return nil })
+		if err != nil || len(delta) != 1 || delta[0].ProviderSymbol != catalog[0].ProviderSymbol || delta[0].Currency != catalog[0].Currency {
+			t.Fatal(filter, delta, err)
+		}
 	}
 }
 
@@ -406,10 +430,13 @@ func TestStoredProfiles(t *testing.T) {
 	if err != nil || len(list) != 1 {
 		t.Fatal(list, err)
 	}
-	input := listingInput(list[0])
-	input.ProviderSymbol = "NEW.US"
-	if _, err := db.SaveListing(ctx, list[0].ID, input); err != nil {
+	if err := db.SavePriceSource(ctx, list[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "NEW.US"}); err != nil {
 		t.Fatal(err)
+	}
+	for _, interval := range []string{"DISABLED", ""} {
+		if err := db.SavePriceSource(ctx, list[0].ID, "eodhd", market.SourceInput{ProviderSymbol: a.ProviderSymbol, Interval: interval}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	orgs, err := db.Organizations(ctx, market.CatalogFilter{Key: b.ISIN, ID: issuer.ID})
 	if err != nil || len(orgs) != 1 || orgs[0].Description != issuer.Description {
@@ -418,5 +445,40 @@ func TestStoredProfiles(t *testing.T) {
 	list, err = db.Listings(ctx, market.CatalogFilter{Key: a.ISIN})
 	if err != nil || len(list) != 1 || len(list[0].Feeds) != 2 || list[0].Feeds[0].ProviderSymbol != "NEW.US" || !list[0].Feeds[0].Enabled || list[0].Feeds[1].Enabled {
 		t.Fatal(list, err)
+	}
+}
+
+func TestUpgradePreservesOriginalManualRate(t *testing.T) {
+	ctx := t.Context()
+	db := emptySchema(t)
+	migrations, err := goose.NewProvider(goose.DialectPostgres, db.DB, os.DirFS("../../internal/postgres/migrations"), goose.WithTableName("market_data_migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrations.UpTo(ctx, 12); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `
+        INSERT INTO currency(code) VALUES('USD');
+        INSERT INTO exchange_rate(base_currency,quote_currency,rate_date,source,rate,manual_eur_per_unit) VALUES
+            ('EUR','USD','2025-01-03','MANUAL',1.231,0.812345678901234567),
+            ('EUR','USD','2025-01-03','ECB',1.25,NULL);
+        INSERT INTO archive_checkpoint VALUES ('test:prices',now()),('test:fx',now())`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var rates []market.Rate
+	if err := db.Rates(ctx, market.Filter{}, func(r market.Rate) error { rates = append(rates, r); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(rates) != 2 || rates[0].Base != "EUR" || rates[0].Quote != "USD" || rates[0].Source != "ECB" || rates[0].Rate != "1.25" ||
+		rates[1].Base != "USD" || rates[1].Quote != "EUR" || rates[1].Source != "MANUAL" || rates[1].Rate != "0.812345678901234567" {
+		t.Fatal(rates)
+	}
+	var pricesOnly bool
+	if err := db.QueryRowContext(ctx, `SELECT count(*)=1 AND min(destination)='test:prices' FROM archive_checkpoint`).Scan(&pricesOnly); err != nil || !pricesOnly {
+		t.Fatal("wrong archive checkpoints after upgrade", err)
 	}
 }

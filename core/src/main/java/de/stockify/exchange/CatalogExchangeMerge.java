@@ -102,8 +102,16 @@ final class CatalogExchangeMerge {
                 WHERE base_currency=quote_currency OR base_currency !~ '^[A-Z]{3}$' OR quote_currency !~ '^[A-Z]{3}$'
                 UNION ALL SELECT 1 FROM exchange_fx_rates WHERE source_updated_at IS NOT NULL
                     AND (source<>'ECB' OR NOT isfinite(source_updated_at))
-                UNION ALL SELECT 1 FROM exchange_fx_rates GROUP BY base_currency,quote_currency,rate_date,source
-                    HAVING count(DISTINCT (rate,source_updated_at))>1
+                UNION ALL SELECT 1 FROM exchange_fx_rates
+                    WHERE rate IS NULL OR rate<=0 OR rate>=1e18 OR (source='ECB' AND base_currency<>'EUR')
+                UNION ALL SELECT 1 FROM exchange_fx_rates
+                    GROUP BY least(base_currency,quote_currency),greatest(base_currency,quote_currency),rate_date,source
+                    HAVING count(DISTINCT (base_currency,rate,source_updated_at))>1
+                UNION ALL SELECT 1 FROM exchange_fx_rates x
+                    JOIN currency b ON b.code=x.quote_currency JOIN currency q ON q.code=x.base_currency
+                    JOIN source_catalog s ON s.source=x.source
+                    JOIN fx_rate r ON (r.base_currency_id,r.quote_currency_id,r.rate_date,r.source_id)
+                        =(b.id,q.id,x.rate_date,s.id)
                 """, "Die Datei enthält ungültige oder widersprüchliche Wechselkurse.");
         try (var update = query(st.getConnection(), """
                 UPDATE fx_rate r SET rate=x.rate,source_updated_at=x.source_updated_at,
@@ -116,7 +124,7 @@ final class CatalogExchangeMerge {
              var insert = query(st.getConnection(), """
                 INSERT INTO fx_rate(base_currency_id,quote_currency_id,rate_date,rate,source_id,recorded_by,source_updated_at)
                 SELECT resolve_currency(base_currency),resolve_currency(quote_currency),rate_date,rate,resolve_source(source),?,source_updated_at
-                FROM exchange_fx_rates ON CONFLICT DO NOTHING
+                FROM exchange_fx_rates ON CONFLICT(base_currency_id,quote_currency_id,rate_date,source_id) DO NOTHING
                 """,actor)) {
             int updated = update.executeUpdate();
             int added = insert.executeUpdate();

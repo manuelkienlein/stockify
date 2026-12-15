@@ -58,12 +58,12 @@ func TestOpenAPIResponses(t *testing.T) {
 	bodies := map[string]string{
 		"Instrument":            `{"name":"Apple","isin":"US0378331005","kind":"STOCK"}`,
 		"Organization":          `{"name":"Apple"}`,
-		"Listing":               `{"instrumentId":1,"symbol":"AAPL","currency":"USD","exchange":"XNAS","providerSymbol":"AAPL.US","interval":"MONTHLY"}`,
+		"Listing":               `{"instrumentId":1,"symbol":"AAPL","currency":"USD","exchange":"XNAS"}`,
 		"Currency":              `{"code":"USD"}`,
 		"setPriceSource":        `{"providerSymbol":"AAPL.US","interval":"WEEKLY"}`,
 		"setFundamentalsSource": `{"providerSymbol":"AAPL.US"}`,
 		"enqueueSync":           `{"dataset":"prices"}`,
-		"importCSV":             "currency,rate_date,eur_per_unit\nUSD,2025-01-02,0.95",
+		"importCSV":             "base_currency,quote_currency,rate_date,rate\nUSD,EUR,2025-01-02,0.95",
 	}
 	for path, item := range spec.Paths.Map() {
 		for method, op := range item.Operations() {

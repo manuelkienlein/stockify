@@ -164,7 +164,7 @@ func TestReconciledQuotaAndFXConflict(t *testing.T) {
 	if err != nil || state.EODHD.Used != 8 || state.EODHD.PriceUnits != 1 || state.EODHD.RemoteDaily != 10 {
 		t.Fatal(state, err)
 	}
-	for n, input := range []string{"currency,rate_date,eur_per_unit\nUSD,2025-01-03,0.91", "base_currency,quote_currency,rate_date,rate\nUSD,EUR,2025-01-03,0.92"} {
+	for n, input := range []string{"base_currency,quote_currency,rate_date,rate\nUSD,EUR,2025-01-03,0.91", "base_currency,quote_currency,rate_date,rate\nEUR,USD,2025-01-03,0.92"} {
 		b, err := importcsv.Read("fx_rates", strings.NewReader(input))
 		if err != nil {
 			t.Fatal(err)

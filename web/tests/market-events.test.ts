@@ -83,3 +83,24 @@ test('a USD portfolio requires unambiguous amounts on CSV import and preserves i
   assert.equal(parseTransactionCsv(csv, [], 'EUR').rows.length, 0)
   assert.equal(parseTransactionCsv('date,type,amount\n2025-01-03,deposit,200', [], 'USD').rows.length, 0)
 })
+
+test('amounts and fees must match the declared currency, quantities never have units', () => {
+  const csv = 'date;type;amount;fee;currency\n2026-01-03;deposit;'
+  for (const row of ['100 EUR;0;USD', '€100;0;USD', '100;1 CHF;USD', '100;0;']) {
+    assert.equal(parseTransactionCsv(csv + row, [], 'USD').rows.length, 0)
+  }
+  assert.equal(parseTransactionCsv(csv + '100;0;', [], 'EUR').rows.length, 0)
+  for (const amount of ['100 USD', 'USD 100', '100']) {
+    assert.equal(parseTransactionCsv(csv + amount + ';0;USD', [], 'USD').rows[0]?.amount, 100)
+  }
+  assert.equal(transactionDecimal('100 €', 'EUR'), '100')
+  assert.equal(transactionDecimal('1 EUR'), undefined)
+  assert.equal(transactionDecimal('1 EUR 2', 'EUR'), undefined)
+})
+
+test('cash rounding uses the actual currency and exact decimal products', () => {
+  assert.equal(tradeAmount('25.005', '100', 'JPY'), '2501')
+  assert.equal(tradeAmount('25.005', '0.9', 'KWD'), '22.505')
+  assert.equal(tradeAmount('25.005', '0.9', 'CLF'), '22.5045')
+  assert.equal(tradeAmount('1', '1.004999999999999999', 'USD'), '1.00')
+})

@@ -46,12 +46,22 @@ func TestCommandSelection(t *testing.T) {
 		{"sync", "--only", "catalog", "--from", "2020-01-01"},
 		{"export", "--format", "csv", "--dataset", "instruments", "--currency", "EUR"},
 		{"sync", "--only", "fx", "--symbol", "AAPL.US"},
+		{"export", "--format", "csv", "--dataset", "prices", "--quote-currency", "USD"},
+		{"export", "--format", "csv", "--dataset", "fx", "--asset-code", "BTC"},
+		{"export", "--base-currency", "USD", "--quote-currency", "USD"},
 		{"export", "--format", "csv", "--dataset", "all"},
 		{"sync", "--from", "2025-03-01", "--to", "2025-02-01"},
 	} {
 		if _, err := parseArgs(args); err == nil {
 			t.Error("accepted", args)
 		}
+	}
+}
+
+func TestExplicitExportFilters(t *testing.T) {
+	options, err := parseArgs([]string{"export", "--asset-code", "BTC", "--base-currency", "EUR", "--quote-currency", "USD"})
+	if err != nil || options.filter.BaseCurrency != "EUR" || options.filter.QuoteCurrency != "USD" || options.filter.AssetCode != "BTC" {
+		t.Fatal(options, err)
 	}
 }
 

@@ -142,26 +142,12 @@ public enum CatalogExchangeData {
     }
 
     static CatalogExchangeData detect(List<String> fields) {
-        if (legacyRates(fields)) return FX_RATES;
         for (var part : values())
             if (fields.containsAll(part.required) && part.columns.containsAll(fields)) return part;
         throw ApiProblem.badRequest("Unbekannte CSV-Spalten. Bitte die Vorlage prüfen. Brokerdaten unter Transaktionen importieren.");
     }
 
-    private static boolean legacyRates(List<String> fields) {
-        return fields.containsAll(List.of("currency","rate_date","eur_per_unit"))
-                && List.of("currency","rate_date","eur_per_unit","source","source_updated_at").containsAll(fields);
-    }
-
     String importColumns(List<String> fields) {
-        if (this == FX_RATES && legacyRates(fields)) {
-            fields = fields.stream().map(field -> switch (field) {
-                case "currency" -> "base_currency";
-                case "eur_per_unit" -> "rate";
-                default -> field;
-            }).toList();
-            if (Set.copyOf(fields).size()==fields.size()) return String.join(",",fields);
-        }
         if (!columns.containsAll(fields) || !fields.containsAll(required) || Set.copyOf(fields).size() != fields.size())
             throw ApiProblem.badRequest("Ungültige Spalten in " + filename + ". Pflichtspalten: " + String.join(", ", required));
         if (columns.contains("isin") && !fields.contains("isin") && !fields.contains("symbol")

@@ -11,8 +11,8 @@ import (
 )
 
 // Rotate by instrument, even when a listing changes or there is no feed.
-// SEC resolves a missing CIK via a US ticker. An explicit EODHD fundamentals
-// mapping (including a disabled one) supersedes the legacy price mapping.
+// SEC resolves a missing CIK via a US ticker. EODHD fundamentals always
+// require their own explicit, enabled mapping.
 func (s *Store) Targets(ctx context.Context, provider, symbol, isin string) ([]market.Target, error) {
 	rows, err := s.QueryContext(ctx, `
  SELECT i.id,i.isin,coalesce(o.sec_cik,''),coalesce(fs.provider_symbol,feed.provider_symbol,'')
@@ -23,13 +23,13 @@ func (s *Store) Targets(ctx context.Context, provider, symbol, isin string) ([]m
      SELECT f.provider_symbol FROM listing l JOIN price_feed f ON f.listing_id=l.id
      WHERE l.instrument_id=i.id AND f.provider='EODHD' AND f.enabled
        AND ($2='' OR f.provider_symbol=$2)
-       AND ($1='eodhd' OR o.sec_cik IS NOT NULL OR (i.isin LIKE 'US%' AND f.provider_symbol LIKE '%.US'))
+       AND (o.sec_cik IS NOT NULL OR (i.isin LIKE 'US%' AND f.provider_symbol LIKE '%.US'))
      ORDER BY l.id,f.id LIMIT 1
- ) feed ON fs.instrument_id IS NULL AND ($1='eodhd' OR o.sec_cik IS NULL OR $2<>'')
+ ) feed ON $1='sec' AND (o.sec_cik IS NULL OR $2<>'')
  WHERE i.kind='STOCK' AND ($3='' OR i.isin=$3)
    AND ($2='' OR coalesce(fs.provider_symbol,feed.provider_symbol)=$2)
    AND (($1='sec' AND (o.sec_cik IS NOT NULL OR feed.provider_symbol IS NOT NULL))
-        OR ($1='eodhd' AND coalesce(fs.enabled,feed.provider_symbol IS NOT NULL)))
+        OR ($1='eodhd' AND fs.enabled))
  ORDER BY (SELECT max(started_at) FROM sync_run r WHERE r.instrument_id=i.id
            AND r.dataset=$1 AND status<>'deferred') NULLS FIRST,i.id`, provider, symbol, isin)
 	if err != nil {

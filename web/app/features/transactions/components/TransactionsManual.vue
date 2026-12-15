@@ -62,8 +62,10 @@ const isTrade = computed(() => draft.type === 'buy' || draft.type === 'sell')
 const requiresAsset = computed(() => isTrade.value || draft.type === 'dividend')
 const gross = computed(() => {
   const quantity = transactionDecimal(draft.quantity)
-  const price = transactionDecimal(draft.price)
-  return quantity && price && Number(quantity) > 0 && Number(price) > 0 ? tradeAmount(quantity, price) : '0'
+  const price = transactionDecimal(draft.price, draft.currency)
+  return quantity && price && Number(quantity) > 0 && Number(price) > 0
+    ? tradeAmount(quantity, price, draft.currency)
+    : '0'
 })
 
 watch(
@@ -96,8 +98,8 @@ watch(
 )
 
 const preview = computed(() => {
-  const amount = isTrade.value ? gross.value : transactionDecimal(draft.amount)
-  const fee = isTrade.value ? transactionDecimal(draft.fee || '0') : '0'
+  const amount = isTrade.value ? gross.value : transactionDecimal(draft.amount, draft.currency)
+  const fee = isTrade.value ? transactionDecimal(draft.fee || '0', draft.currency) : '0'
   if (
     !amount ||
     !fee ||
@@ -115,8 +117,8 @@ const preview = computed(() => {
   const converted = bookingAmount(
     {
       type: draft.type,
-      amount: Number(tradeAmount(amount, rate)),
-      fee: Number(tradeAmount(fee, rate)),
+      amount: Number(tradeAmount(amount, rate, baseCurrency.value)),
+      fee: Number(tradeAmount(fee, rate, baseCurrency.value)),
     },
     baseCurrency.value,
   )
@@ -126,10 +128,10 @@ const preview = computed(() => {
 async function save() {
   if (saving.value) return
   const date = transactionDate(draft.date)
-  const exactAmount = isTrade.value ? gross.value : transactionDecimal(draft.amount)
+  const exactAmount = isTrade.value ? gross.value : transactionDecimal(draft.amount, draft.currency)
   const amount = Number(exactAmount)
   const rate = transactionDecimal(draft.rate)
-  const fee = isTrade.value ? transactionNumber(draft.fee || '0') : 0
+  const fee = isTrade.value ? transactionNumber(draft.fee || '0', draft.currency) : 0
   if (!date) return invalid('date', 'Gib ein gültiges Datum zwischen 1900 und 2100 ein.')
   if (requiresAsset.value && !assets.value.some((asset) => asset.id === draft.assetId))
     return invalid(
@@ -142,7 +144,7 @@ async function save() {
     return invalid('rate', `Gib den Abrechnungskurs in ${baseCurrency.value} je Einheit ein.`)
   if (isTrade.value && !(Number(transactionNumber(draft.quantity)) > 0))
     return invalid('quantity', 'Gib eine positive Stückzahl ein.')
-  if (isTrade.value && !(Number(transactionNumber(draft.price)) > 0))
+  if (isTrade.value && !(Number(transactionNumber(draft.price, draft.currency)) > 0))
     return invalid('price', 'Gib einen positiven Kurs ein.')
   if (fee === undefined || fee < 0) return invalid('fee', 'Gib eine Gebühr ab 0 ein.')
   if (!Number.isFinite(amount) || amount <= 0)
@@ -159,14 +161,14 @@ async function save() {
         date,
         assetId: requiresAsset.value ? draft.assetId : undefined,
         quantity: isTrade.value ? transactionNumber(draft.quantity) : undefined,
-        price: isTrade.value ? transactionNumber(draft.price) : undefined,
+        price: isTrade.value ? transactionNumber(draft.price, draft.currency) : undefined,
         amount,
         fee,
         exactAmounts: {
           amount: exactAmount!,
-          fee: isTrade.value ? transactionDecimal(draft.fee || '0')! : '0',
+          fee: isTrade.value ? transactionDecimal(draft.fee || '0', draft.currency)! : '0',
           quantity: isTrade.value ? transactionDecimal(draft.quantity) : undefined,
-          unitPrice: isTrade.value ? transactionDecimal(draft.price) : undefined,
+          unitPrice: isTrade.value ? transactionDecimal(draft.price, draft.currency) : undefined,
         },
         foreign: draft.currency === baseCurrency.value ? undefined : { currency: draft.currency, exchangeRate: rate! },
         note: draft.note.trim() || undefined,
@@ -323,7 +325,7 @@ async function save() {
             </UFormField>
             <div class="manual-gross">
               <span>Bruttobetrag</span>
-              <strong>{{ money(Number(gross), 2, draft.currency) }}</strong>
+              <strong>{{ money(Number(gross), undefined, draft.currency) }}</strong>
             </div>
           </template>
           <UFormField

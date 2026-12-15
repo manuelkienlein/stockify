@@ -1,5 +1,5 @@
-isin,name,kind,symbol,exchange,currency,provider,provider_symbol,price_enabled,price_interval,organization_name,sec_cik,organization_country_code,country_code,sector_code,industry_name,organization_description,website
-US0378331005,Apple Inc.,STOCK,AAPL,XNAS,USD,eodhd,AAPL.US,true,,Apple Inc.,0000320193,US,US,TECHNOLOGY,Unterhaltungselektronik,"Apple entwickelt und verkauft unter anderem Smartphones, Computer und digitale Dienste.",https://www.apple.com/
-US0231351067,Amazon.com Inc.,STOCK,AMZN,XNAS,USD,eodhd,AMZN.US,true,,"Amazon.com, Inc.",0001018724,US,US,CONSUMER_DISCRETIONARY,Onlinehandel,Amazon betreibt Onlinehandel und bietet über Amazon Web Services Cloud-Dienste an.,https://www.amazon.com/
-,Bitcoin,CRYPTO,BTC,XOFF,USD,eodhd,BTC-USD.CC,true,,,,,,,,,
-,Ether,CRYPTO,ETH,XOFF,USD,eodhd,ETH-USD.CC,true,,,,,,,,,
+isin,name,kind,symbol,exchange,currency,provider,provider_symbol,price_interval,organization_name,sec_cik,organization_country_code,country_code,sector_code,industry_name,organization_description,website
+US0378331005,Apple Inc.,STOCK,AAPL,XNAS,USD,eodhd,AAPL.US,,Apple Inc.,0000320193,US,US,TECHNOLOGY,Unterhaltungselektronik,"Apple entwickelt und verkauft unter anderem Smartphones, Computer und digitale Dienste.",https://www.apple.com/
+US0231351067,Amazon.com Inc.,STOCK,AMZN,XNAS,USD,eodhd,AMZN.US,,"Amazon.com, Inc.",0001018724,US,US,CONSUMER_DISCRETIONARY,Onlinehandel,Amazon betreibt Onlinehandel und bietet über Amazon Web Services Cloud-Dienste an.,https://www.amazon.com/
+,Bitcoin,CRYPTO,BTC,XOFF,USD,eodhd,BTC-USD.CC,,,,,,,,,
+,Ether,CRYPTO,ETH,XOFF,USD,eodhd,ETH-USD.CC,,,,,,,,,

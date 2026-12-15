@@ -44,6 +44,9 @@ func (s *Store) edit(ctx context.Context, fn func(*sql.Tx) error, scopes ...stri
 	if errors.As(err, &pg) {
 		switch pg.Code {
 		case "23505":
+			if pg.ConstraintName == "exchange_rate_pair_day" {
+				return fmt.Errorf("%w: reverse rate already exists for this source and date", market.ErrConflict)
+			}
 			return fmt.Errorf("%w: duplicate identifier", market.ErrConflict)
 		case "23503":
 			return fmt.Errorf("%w: missing reference or entry still in use", market.ErrConflict)
@@ -110,44 +113,45 @@ func (s *Store) SaveListing(ctx context.Context, id int64, l market.ListingInput
 				return fmt.Errorf("%w: create a new listing for a different instrument, symbol, exchange or currency", market.ErrConflict)
 			}
 		}
-		// Compatibility with clients that supply a mapping on the listing.
-		if l.ProviderSymbol == "" {
-			return nil
-		}
-		return s.setPriceSource(ctx, tx, id, "eodhd", market.SourceInput{Interval: l.Interval, ProviderSymbol: l.ProviderSymbol, Enabled: l.Enabled})
+		return nil
 	}, "prices", "sec", "eodhd")
 	return id, err
 }
 
 func (s *Store) SavePriceSource(ctx context.Context, listingID int64, provider string, source market.SourceInput) error {
 	return s.edit(ctx, func(tx *sql.Tx) error {
-		var id int64
-		if err := tx.QueryRowContext(ctx, "SELECT id FROM listing WHERE id=$1", listingID).Scan(&id); err != nil {
+		var asset, currency string
+		if err := tx.QueryRowContext(ctx, `SELECT coalesce(i.asset_code,''),l.currency FROM listing l
+            JOIN instrument i ON i.id=l.instrument_id WHERE l.id=$1`, listingID).Scan(&asset, &currency); err != nil {
 			return err
 		}
-		return s.setPriceSource(ctx, tx, id, provider, source)
+		if !source.ValidPrice(provider, asset, currency) {
+			return market.ErrInvalid
+		}
+		return s.setPriceSource(ctx, tx, listingID, provider, source)
 	}, "prices", "sec", "eodhd")
 }
 
-// A new symbol starts a separate series. Never move a historical feed or
-// disable a different provider when replacing an active mapping.
+// A new symbol starts a separate series. Never move a historical feed.
 func (s *Store) setPriceSource(ctx context.Context, tx *sql.Tx, id int64, provider string, source market.SourceInput) error {
-	if !source.Valid(provider) {
-		return market.ErrInvalid
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE price_feed SET enabled=false,next_sync_at=NULL
-        WHERE listing_id=$1 AND provider=upper($2) AND provider_symbol<>$3 AND enabled`, id, provider, source.ProviderSymbol); err != nil {
-		return err
-	}
 	// A new feed inherits the configured interval. Omitted values on an
 	// existing feed must not re-enable it or reset its schedule on a retry.
-	enabled := source.Enabled
+	var enabled *bool
 	if source.Interval != "" {
 		enabled = new(source.Interval != "DISABLED")
 	}
 	interval := source.Interval
 	if interval == "" {
 		interval = s.DefaultInterval
+	}
+	// Replaying a disabled historical mapping must not switch off the current one.
+	if interval != "DISABLED" {
+		if _, err := tx.ExecContext(ctx, `UPDATE price_feed SET enabled=false,next_sync_at=NULL
+            WHERE listing_id=$1 AND provider=upper($2) AND provider_symbol<>$3 AND enabled
+              AND ($4 OR NOT EXISTS (SELECT FROM price_feed WHERE provider=upper($2) AND provider_symbol=$3))`,
+			id, provider, source.ProviderSymbol, source.Interval != ""); err != nil {
+			return err
+		}
 	}
 	setInterval := source.Interval != "" && source.Interval != "DISABLED"
 	res, err := tx.ExecContext(ctx, `
@@ -171,7 +175,7 @@ func (s *Store) setPriceSource(ctx context.Context, tx *sql.Tx, id int64, provid
 }
 
 func (s *Store) SaveFundamentalsSource(ctx context.Context, instrumentID int64, provider string, source market.SourceInput) error {
-	if !source.Valid(provider) {
+	if !source.Valid(provider) || source.Interval != "" {
 		return market.ErrInvalid
 	}
 	return s.edit(ctx, func(tx *sql.Tx) error {

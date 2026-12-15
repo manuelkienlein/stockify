@@ -8,7 +8,7 @@ const pieces = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 10, signD
 export function bookingAmount(row: Movement, currency = 'EUR') {
   if (row.type === 'split') return row.quantity == null ? 'Kein Geldfluss' : `${pieces.format(row.quantity)} Stück`
   const net = cashMovement(row)
-  return (net > 0 ? '+' : '') + money(net, 2, currency)
+  return (net > 0 ? '+' : '') + money(net, undefined, currency)
 }
 
 export function isStaleFxWarning(warning: PortfolioWarning) {

@@ -708,4 +708,42 @@ BEGIN
     EXCEPTION WHEN foreign_key_violation THEN NULL;
     END;
 END $$;
+\ir ../../core/src/main/resources/db/migration/V40__currency_pairs_and_settlements.sql
+\ir ../../core/src/main/resources/db/migration/V41__retire_verified_report_archive.sql
+DO $$
+DECLARE
+    usd bigint := resolve_currency('USD');
+    eur bigint := resolve_currency('EUR');
+    owner_uuid uuid := '00000000-0000-0000-0000-000000000001';
+BEGIN
+    ASSERT to_regclass('financial_report') IS NULL AND to_regclass('reported_fundamentals_archive') IS NULL;
+    ASSERT EXISTS (SELECT FROM financial_report_export WHERE fiscal_year=2021 AND revenue=73);
+    ASSERT EXISTS (SELECT FROM report_history WHERE origin='LEGACY' AND metrics->>'revenue' IS NOT NULL);
+    ASSERT EXISTS (SELECT FROM fx_rate WHERE source_id=resolve_source('ECB') AND rate_date='2026-02-02'
+                   AND base_currency_id=eur AND quote_currency_id=usd AND source_updated_at IS NOT NULL);
+    BEGIN
+        INSERT INTO fx_rate(base_currency_id,quote_currency_id,rate_date,source_id,rate,recorded_by)
+            VALUES (eur,usd,'2030-01-01',resolve_source('MANUAL'),1.2,owner_uuid);
+        RAISE EXCEPTION 'Accepted a conflicting inverse pair';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    INSERT INTO fx_rate(base_currency_id,quote_currency_id,rate_date,source_id,rate,recorded_by)
+        VALUES (eur,usd,'2030-01-01',resolve_source('ECB'),1.2,owner_uuid);
+    ASSERT (SELECT rate=0.8 FROM fx_conversion('USD','EUR','2030-01-01'));
+    ASSERT (SELECT rate=1.25 FROM fx_conversion('EUR','USD','2030-01-01'));
+END $$;
+\ir ../../core/src/main/resources/db/migration/V42__portfolio_price_selection.sql
+DO $$
+BEGIN
+    ASSERT (SELECT close_price=215 AND source='MANUAL'
+        FROM portfolio_prices('book-one','2024-01-11','2024-01-12') WHERE instrument_id='example');
+    ASSERT (SELECT count(*)=2 AND sum(close_price)=435
+        FROM portfolio_prices('book-one','2024-01-12','2024-01-12','2024-01-11') WHERE instrument_id='example');
+    ASSERT NOT EXISTS (SELECT FROM portfolio_prices('book-one','2024-01-12','2020-01-01'));
+    -- A newer quote without FX must not hide an older usable quote from a different feed.
+    INSERT INTO market_price(feed_id,quote_date,close_price)
+        VALUES(ensure_price_feed('example','MANUAL','CHF'),'2024-01-13',111);
+    ASSERT (SELECT close_price=220 FROM portfolio_prices('book-one','2024-01-13','2024-01-13')
+        WHERE instrument_id='example');
+END $$;
 ROLLBACK;

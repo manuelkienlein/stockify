@@ -185,7 +185,7 @@ func TestDefaultCryptoPriceFeeds(t *testing.T) {
 			continue
 		}
 		if item.ISIN != "" || item.Kind != "CRYPTO" || item.Symbol != item.AssetCode || item.Currency != "USD" ||
-			item.Exchange != "XOFF" || item.Provider != "eodhd" || item.PriceDisabled || item.ProviderSymbol != want[item.AssetCode] {
+			item.Exchange != "XOFF" || item.Provider != "eodhd" || item.Interval == "DISABLED" || item.ProviderSymbol != want[item.AssetCode] {
 			t.Fatalf("unexpected crypto listing: %+v", item)
 		}
 		delete(want, item.AssetCode)
@@ -196,9 +196,9 @@ func TestDefaultCryptoPriceFeeds(t *testing.T) {
 }
 
 func TestCryptoListingsCanDisablePrices(t *testing.T) {
-	const csv = "isin,name,kind,symbol,exchange,currency,provider,provider_symbol,price_enabled\n,Bitcoin,CRYPTO,BTC,XOFF,USD,eodhd,BTC-USD.CC,false\n"
+	const csv = "isin,name,kind,symbol,exchange,currency,provider,provider_symbol,price_interval\n,Bitcoin,CRYPTO,BTC,XOFF,USD,eodhd,BTC-USD.CC,DISABLED\n"
 	items, err := ReadInstruments(strings.NewReader(csv), "test", 0)
-	if err != nil || len(items) != 1 || !items[0].PriceDisabled {
+	if err != nil || len(items) != 1 || items[0].Interval != "DISABLED" {
 		t.Fatal(items, err)
 	}
 }

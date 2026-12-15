@@ -33,32 +33,8 @@ class PortfolioRepository {
              ORDER BY l.booking_date, l.corporate_action_id IS NULL, l.booked_at NULLS LAST, l.sequence
             """;
 
-    private static final String PRICE_SCOPE = """
-            SELECT p.instrument_id, p.quote_date, p.source,
-                   p.close_price * coalesce(f.rate,1) AS close_price,
-                   p.currency AS original_currency, p.close_price AS original_price,
-                   f.rate AS exchange_rate, f.rate_date, f.source AS fx_source,
-                   p.feed_id, p.priority, c.code AS base_currency, choice.feed_id AS preferred
-              FROM instrument_price p
-              JOIN portfolio book ON book.id=?
-              JOIN currency c ON c.id=book.base_currency_id
-              LEFT JOIN instrument_price_preference choice ON choice.instrument_id=p.instrument_id
-              LEFT JOIN LATERAL fx_conversion(nullif(p.currency,c.code),c.code,p.quote_date) f ON true
-             WHERE p.quote_date <= ? AND (p.currency=c.code OR f.rate IS NOT NULL)
-               AND EXISTS (
-                   SELECT 1 FROM ledger_entry l
-                    WHERE l.portfolio_id=book.id AND l.instrument_id=p.instrument_id
-                      AND l.booking_date <= ? AND l.voided_at IS NULL
-               )
-            """;
-    private static final String PRICE_PREFERENCE = """
-            CASE WHEN preferred IS NOT NULL THEN priority END,
-            (original_currency=base_currency) DESC, priority, feed_id
-            """;
-    private static final String PRICES = "SELECT DISTINCT ON (instrument_id) * FROM (" + PRICE_SCOPE
-            + ") quotes ORDER BY instrument_id, quote_date DESC, " + PRICE_PREFERENCE;
-    private static final String DAILY_PRICES = "SELECT DISTINCT ON (instrument_id,quote_date) * FROM (" + PRICE_SCOPE
-            + "AND p.quote_date >= ?) quotes ORDER BY instrument_id, quote_date, " + PRICE_PREFERENCE;
+    private static final String PRICES = "SELECT * FROM portfolio_prices(?,?,?)";
+    private static final String DAILY_PRICES = "SELECT * FROM portfolio_prices(?,?,?,?)";
 
     @Inject DataSource dataSource;
 

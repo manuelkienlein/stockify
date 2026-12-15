@@ -67,7 +67,7 @@ Optional zeigt die Übersicht den aktuellen Depotwert in einer zweiten Währung 
 
 - Bei manuellen Buchungen gibst du Betrag, Stückpreis und Gebühren in der Originalwährung ein. Übernimm den Kurs aus der Abrechnung in Einheiten der Depotwährung je Originaleinheit. In einem USD-Depot ergeben 100 EUR bei 1,20 USD je EUR einen Bruttobetrag von 120 USD. Die Abrechnung behält diesen Kurs auch nach einer Marktkorrektur.
 - Unter **Splits & Wechselkurse** erfasst ein Admin ein Währungspaar und den Betrag in der Zielwährung für eine Einheit der Ausgangswährung. Für britische Pence gibt es GBX. Stockify verwendet den letzten verfügbaren Kurs bis einschließlich Handelstag und kann Gegenkurse sowie Kombinationen über EUR oder USD berechnen. Ist der Kurs älter als vier Kalendertage, erscheint ein Hinweis. Unter **Positionen** siehst du Originalkurs und Wechselkursquelle.
-- Transaktions-CSV-Dateien verwenden die Depotwährung. Bei einem USD-Depot müssen Geldbeträge ausdrücklich in USD vorliegen. Für eine vollständige Sicherung einschließlich Originalbeträgen, Abrechnungskursen und Splitverknüpfungen verwende das [PostgreSQL-Backup](backup.md).
+- Transaktions-CSV-Dateien benötigen für Geldbuchungen eine Spalte `Währung` oder `currency` mit der Depotwährung. Zusätze an Betrag, Gebühr und Stückpreis müssen dazu passen. Bei einem USD-Depot ist `100 USD` gültig, `100 EUR` wird abgewiesen. Stückzahlen und Wechselkurse enthalten keine Währungszeichen. Für eine vollständige Sicherung einschließlich Originalbeträgen, Abrechnungskursen und Splitverknüpfungen verwende das [PostgreSQL-Backup](backup.md).
 
 ### Bitcoin und Ether
 

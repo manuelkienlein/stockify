@@ -31,16 +31,22 @@ class CatalogExchangeTest {
     }
 
     @Test void marketDataRevisionsAreOptionalAndSeparateFromManualTimestamps() {
-        for (String legacy : List.of(
+        for (String base : List.of(
                 "isin,symbol,quote_date,currency,close_price,source,venue,listing_symbol,open_price,high_price,low_price,adjusted_close,volume,recorded_at",
-                "currency,rate_date,eur_per_unit,source")) {
-            var part = legacy.startsWith("isin") ? PRICES : FX_RATES;
-            for (String header : List.of(legacy,legacy + ",source_updated_at")) {
+                "base_currency,quote_currency,rate_date,rate,source")) {
+            var part = base.startsWith("isin") ? PRICES : FX_RATES;
+            for (String header : List.of(base,base + ",source_updated_at")) {
                 var columns = fields(header,',');
                 assertEquals(part,detect(columns));
-                assertEquals(header.replace("currency,rate_date,eur_per_unit","base_currency,rate_date,rate"),part.importColumns(columns));
+                assertEquals(header,part.importColumns(columns));
             }
         }
+    }
+
+    @Test void rejectsImplicitEuroRatesInBothCsvAndZip() {
+        var old = fields("currency,rate_date,eur_per_unit,source",',');
+        assertThrows(ApiProblem.class, () -> detect(old));
+        assertThrows(ApiProblem.class, () -> FX_RATES.importColumns(old));
     }
 
     @Test void allInstrumentFilesUseTheSameExternalKeys() {

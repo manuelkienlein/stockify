@@ -102,7 +102,7 @@ Die [Flyway-Migrationen](src/main/resources/db/migration/) definieren das Datenm
 | `market_sync_run`, `market_sync_item` | Status und Fortschritt manueller und geplanter Sammelabrufe mit Ergebnissen je Instrument. |
 | `instrument_sync_status` | Letzter Kursabgleich je Instrument einschließlich Teilfehlern. |
 
-Die Tabelle `financial_report` bewahrt den Stand vor der Einführung der Berichtsrevisionen einschließlich des ursprünglichen Erstellungsdatums. Die Sicht `reported_fundamentals_archive` ordnet diese Archivwerte den heute verknüpften Aktien zu. Für aktuelle Werte je Aktie bleibt `reported_fundamentals` zuständig.
+Die Sicht `reported_fundamentals` liefert die aktuellen Werte je Aktie. `financial_report_export` stellt die wirksamen Berichte für den Export zusammen. Die Historie mit früheren Werten ist in `report_history` abrufbar. Migration V41 prüft die ursprünglichen Kennzahlen und die Zuordnung zu den historischen Revisionen vor der Archivlöschung. Bei einer Abweichung bricht sie ab. Das frühere technische Erstellungsdatum der Archivzeile entfällt.
 
 ### Splits und Wechselkurse ab V19
 
@@ -121,9 +121,11 @@ Die Tabelle `financial_report` bewahrt den Stand vor der Einführung der Bericht
 
 **Depotwahl.** Ein Depot hat eine feste `baseCurrency`. V39 übernimmt für bisherige Depots EUR und erhält die Abrechnungen. Im Web wählt ein Nutzer über `GET` und `PUT /users/me/portfolio` das aktive eigene Depot und optional eine zusätzliche Anzeigewährung für den aktuellen Gesamtwert. Jahresberichte und historische Reihen bleiben in Depotwährung.
 
-**Abrechnung.** `POST /portfolios/{portfolioId}/foreign-transactions` erwartet einen Abrechnungskurs in Depotwährung je Einheit der Originalwährung. Für ein EUR-Depot ergibt `{"booking":{"type":"DEPOSIT","date":"2025-01-06","currency":"USD","amount":"100"},"exchangeRate":"0.92"}` eine Gutschrift von 92 EUR. Die Originaldaten stehen in `settlement`. Betrag und Gebühr werden separat auf zwei Nachkommastellen gerundet, der Stückpreis auf bis zu 18. Spätere Marktdaten ändern den gebuchten Kurs nicht.
+**Abrechnung.** `POST /portfolios/{portfolioId}/foreign-transactions` erwartet einen Abrechnungskurs in Depotwährung je Einheit der Originalwährung. Für ein EUR-Depot ergibt `{"booking":{"type":"DEPOSIT","date":"2025-01-06","currency":"USD","amount":"100"},"exchangeRate":"0.92"}` eine Gutschrift von 92 EUR. Die Originaldaten stehen in `settlement`. Betrag und Gebühr werden getrennt auf die Nachkommastellen der Depotwährung gerundet, etwa 0 für JPY, 2 für EUR oder 3 für KWD. Für eigene Währungscodes gelten 2 Stellen. Der Stückpreis behält bis zu 18 Stellen. Jede Abrechnung speichert ihre Rundungsgenauigkeit. Spätere Marktdaten ändern den gebuchten Kurs nicht.
 
-**Bewertung.** `POST /catalog/fx-rates` akzeptiert bis zu 5.000 verschiedene Tage je Anfrage, etwa `{"baseCurrency":"USD","quoteCurrency":"EUR","source":"MANUAL","rates":[{"date":"2025-01-06","rate":"0.92"}]}`. GET liefert maximal 500 Zeilen mit optionalen Filtern `baseCurrency`, `quoteCurrency` und `to`. Clients mit dem früheren Feld `eurPerUnit` müssen für Abrechnungen `exchangeRate` und für Marktwechselkurse `rate` verwenden.
+**Bewertung.** `POST /catalog/fx-rates` akzeptiert bis zu 5.000 verschiedene Tage je Anfrage, etwa `{"baseCurrency":"USD","quoteCurrency":"EUR","source":"MANUAL","rates":[{"date":"2025-01-06","rate":"0.92"}]}`. GET liefert maximal 500 Zeilen mit optionalen Filtern `baseCurrency`, `quoteCurrency` und `to`. Für jedes Paar, jede Quelle und jeden Tag darf nur eine Richtung vorliegen. EZB-Reihen verwenden EUR als Basis. Der Gegenkurs wird bei der Bewertung berechnet.
+
+Die Funktion `portfolio_prices` liest für den Stichtag den letzten Kurs je Kursquelle. Für Zeitreihen ermittelt sie den Wechselkurs einmal pro Währungspaar und Kurstag. Die Kurspräferenz des Depots gilt bei gleichem Kurstag.
 
 Die Funktion `fx_conversion` vergleicht direkte Kurse, Kehrwerte und Kreuzkurse über EUR oder USD bis einschließlich Handelstag. Der ältere Teilkurs bestimmt das Datum eines Kreuzkurses. Das aktuellste Datum gewinnt, bei Gleichstand die direkte Verbindung. Innerhalb eines Paars hat MANUAL am selben Tag Vorrang. GBP und GBX benötigen eigene Reihen. Für mehr als vier Kalendertage alte Wechselkurse melden Stichtag und Verlauf `STALE_FX_RATE`, der Jahresvergleich `staleFx`. Die Berechnung läuft weiter. Bei Umrechnung enthält `valuation.fx` Originalkurs, Währung, Wechselkurs, Datum und Quelle. Die Stichtagsansicht kann auf den letzten Buchungskurs zurückgreifen. Die Zeitreihe markiert Tage ohne verwendbaren Marktkurs als unvollständig.
 
@@ -317,7 +319,7 @@ UTF-8 mit optionalem BOM, Komma oder Semikolon als Trennzeichen, Dezimalpunkt un
 | `reports.csv` | `isin`, `symbol` oder `organization_name` sowie `fiscal_year,fiscal_period,period_end,currency` | Kennzahlen je nach Eigentümer, Perioden `FY`, `Q1` bis `Q4` |
 | `valuations.csv` | `isin` oder `symbol`, `as_of_date,pe_ttm` | Historisches KGV |
 | `splits.csv` | `isin` oder `symbol`, `ex_date,new_units,old_units` | Abweichende Splitverhältnisse werden abgewiesen. |
-| `fx_rates.csv` | `base_currency,quote_currency,rate_date,rate` | Wechselkurse gelten global. Der Import liest auch ältere Dateien mit `currency,rate_date,eur_per_unit`. |
+| `fx_rates.csv` | `base_currency,quote_currency,rate_date,rate` | Wechselkurse gelten global. Basis- und Zielwährung sind Pflicht. `rate` gibt die Zieleinheiten je Basiseinheit an. |
 | `organizations.csv` | `organization_name` | Optional `sec_cik,country_code,industry_code,description` |
 | `countries.csv` | `country_code,country_name` | Zweistelliger Code, bei historischen Freitexten ggf. leer |
 | `currencies.csv` | `currency_code,currency_name` | Dreistelliger Code, optional `symbol` |

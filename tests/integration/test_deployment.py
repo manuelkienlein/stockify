@@ -164,7 +164,7 @@ class Standalone(MarketDataChecks, unittest.TestCase):
     def test_cli_preview_http_import_and_replay(self):
         self.cli("sync", "--only", "catalog")
         amount = "0.812345678901234567"
-        data = f"currency,rate_date,eur_per_unit\nUSD,2025-01-03,{amount}\n".encode()
+        data = f"base_currency,quote_currency,rate_date,rate\nUSD,EUR,2025-01-03,{amount}\n".encode()
         command = ("import", "--dataset", "fx_rates", "--input", "-")
         preview = json.loads(self.cli(*command, "--preview", data=data))
         self.assertEqual(preview, {"dataset": "fx_rates", "preview": True, "changes": 1, "rows": 1})
@@ -172,7 +172,9 @@ class Standalone(MarketDataChecks, unittest.TestCase):
         result = self.admin("POST", "/imports/fx_rates", data, 200, media="text/csv")
         self.assertEqual(result, {**preview, "preview": False})
         self.assertEqual(self.read("/status")["latestRateDate"], "2025-01-03")
-        self.assertEqual(self.read("/fx-rates")[0]["eurPerUnit"], amount)
+        rate, = self.read("/fx-rates?baseCurrency=USD&quoteCurrency=EUR")
+        self.assertEqual((rate["baseCurrency"], rate["quoteCurrency"], rate["rate"]), ("USD", "EUR", amount))
+        self.assertEqual(self.read("/fx-rates?baseCurrency=EUR&quoteCurrency=USD"), [])
         self.assertEqual(json.loads(self.cli(*command, data=data))["changes"], 0)
         with zipfile.ZipFile(io.BytesIO(self.read("/exports/market-data.zip"))) as archive:
             rows = list(csv.DictReader(io.StringIO(archive.read("stockify-data/fx_rates.csv").decode())))
@@ -347,7 +349,7 @@ class Installation(StockifyChecks, unittest.TestCase):
         self.assertGreater(first["changed"], 0)
         price = "SELECT trim_scale(close_price) FROM market_price WHERE quote_date='2025-01-03'"
         self.assertEqual(sql("stockify", price), b"150")
-        self.assertEqual(sql("stockify", "SELECT trim_scale(rate) FROM fx_rate WHERE rate_date='2025-01-03'"), b"0.8")
+        self.assertEqual(sql("stockify", "SELECT trim_scale(rate) FROM fx_rate WHERE rate_date='2025-01-03' AND base_currency_id=resolve_currency('EUR') AND quote_currency_id=resolve_currency('USD')"), b"1.25")
         self.assertEqual(sql("stockify", "SELECT count(*) FROM company_figures WHERE revenue=1000"), b"1")
         instrument = sql("stockify", "SELECT id FROM instrument WHERE isin='US0231351067'").decode()
         # A targeted read can reuse an imported series without a direct provider account.

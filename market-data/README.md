@@ -35,6 +35,8 @@ Beim ersten `serve` oder `sync` importiert der Dienst die Startdaten aus dem Ord
 
 Der Dienst speichert den erfolgreichen Import zusammen mit den Daten in einer Transaktion. Bei einem Fehler kannst du die Datei korrigieren und den Start wiederholen. Danach liest der Dienst für alle Abrufe die Datenbank. Änderungen an den CSV-Dateien wirken sich nur auf neue Installationen aus. Auch nach dem Löschen des letzten Instruments bleibt der Katalog leer.
 
+**Umstieg auf explizite Währungspaare.** Aktualisiere Core und Market Data mit demselben Monorepo-Tag, während der automatische Abgleich pausiert. Die Migration 013 übernimmt manuelle Altwerte exakt und markiert alle EZB-Kurse für den nächsten Abgleich und Archivlauf. Bei doppelten aktiven Quellen oder widersprüchlichen Paaren stoppt das Upgrade. Prüfe die gemeldeten Schlüssel und entscheide vor dem erneuten Start, welche Reihe gültig ist. Aktualisiere eigene CSV-Vorlagen und API-Clients vor dem Import.
+
 **Beim Update** bleiben vorhandene Instrumente, Notierungen, Aktivierungen und Kursreihen erhalten. Sobald Instrumente vorhanden sind, überspringt der Dienst die Beispielinstrumente. Er übernimmt die Währungsliste beim ersten Start der neuen Version. Übertrage dafür eigene Werte aus `sync.fx.currencies` vor dem Update in `init/currencies.csv`. Entferne `sync.fx.currencies`, `instruments` und `instruments_file` aus eigenen YAML-Dateien. Ersetze den bisherigen Dateipfad `MARKET_DATA_INSTRUMENTS_FILE` durch den Ordner `MARKET_DATA_INIT_DIR`. Bereits gespeicherte Profilwerte behalten Vorrang vor Anbieterdaten.
 
 Um die Datenbank ohne Kursabruf und ohne Anbieterschlüssel zu initialisieren, kannst du auch diesen Befehl verwenden. Bei einer bereits initialisierten Datenbank ändert er keine Stammdaten.
@@ -52,9 +54,9 @@ Die [Startdatei](init/instruments.csv) enthält Bitcoin und Ether mit aktiven EO
 Bei einer **bestehenden Installation** prüfe zuerst mit `GET /api/v1/listings?assetCode=BTC` und `GET /api/v1/listings?assetCode=ETH`, welche Notierungen bereits vorhanden sind. Fehlende Coins kannst du über den [CSV-Import](#csv-import-in-market-data) ergänzen. Speichere dafür die Kopfzeile und die benötigten Zeilen als `coins.csv`. Die ISIN bleibt bei nativen Coins leer. Der Typ `CRYPTO` und das Kürzel in `symbol` kennzeichnen das Instrument.
 
 ```csv
-isin,name,kind,symbol,exchange,currency,provider,provider_symbol,price_enabled
-,Bitcoin,CRYPTO,BTC,XOFF,USD,eodhd,BTC-USD.CC,true
-,Ether,CRYPTO,ETH,XOFF,USD,eodhd,ETH-USD.CC,true
+isin,name,kind,symbol,exchange,currency,provider,provider_symbol,price_interval
+,Bitcoin,CRYPTO,BTC,XOFF,USD,eodhd,BTC-USD.CC,DAILY
+,Ether,CRYPTO,ETH,XOFF,USD,eodhd,ETH-USD.CC,DAILY
 ```
 
 Prüfe die Vorschau aus dem Stockify-Projektverzeichnis und starte anschließend denselben Befehl ohne `--preview`.
@@ -63,13 +65,13 @@ Prüfe die Vorschau aus dem Stockify-Projektverzeichnis und starte anschließend
 docker compose -f compose.yaml -f compose.dev.yaml --profile market-data exec -T market-data market-data import --dataset instruments --input - --preview < coins.csv
 ```
 
-Der Import lässt vorhandene Aktivierungen unverändert. Eine deaktivierte Zuordnung kannst du mit `PUT /api/v1/listings/{id}/feeds/eodhd` und `{"providerSymbol":"BTC-USD.CC","enabled":true}` aktivieren. Verwende für Ether `ETH-USD.CC`. Mit `GET /api/v1/prices?assetCode=BTC` kannst du die gespeicherten Werte prüfen.
+Der Import lässt vorhandene Aktivierungen unverändert. Eine deaktivierte Zuordnung kannst du mit `PUT /api/v1/listings/{id}/feeds/eodhd` und `{"providerSymbol":"BTC-USD.CC","interval":"DAILY"}` aktivieren. Verwende für Ether `ETH-USD.CC`. Mit `GET /api/v1/prices?assetCode=BTC` kannst du die gespeicherten Werte prüfen.
 
 In Stockify übernimmt **Katalog abgleichen** die Instrumente und verfügbare Anbieterkurse. Der Einzelabruf im verbundenen Core liest gespeicherte Anbieterdaten aus Market Data und startet keinen Anbieterauftrag. Für manuell importierte Werte verwende den [ZIP-Import mit Vorschau](#manueller-import-in-stockify). Automatische Abgleiche überspringen die Quelle `MANUAL`.
 
 ### Instrumente in der Startdatei
 
-Für eine Notierung reichen `isin,symbol,exchange,currency`. Die beiden Spalten `provider,provider_symbol` sind optional. Trage beide Werte ein, wenn der Dienst Kurse abrufen soll. Mit `price_enabled=false` kannst du die Zuordnung für eine neue Kursquelle hinterlegen und den Abruf vorerst deaktivieren. Ohne explizites Intervall gilt für neue Kursquellen `sync.prices.default_interval` aus der [Konfiguration](config.yaml). Für ein Instrument ohne Notierung kannst du `symbol,exchange,currency` gemeinsam weglassen oder leer lassen. Für eine Aktie mit SEC-Zuordnung genügt etwa `isin,name,organization_name,sec_cik`. Bis zum ersten erfolgreichen Profilabruf dient das Symbol als Name. Wenn du keinen Namen vorgibst, lade das Profil am besten vor dem ersten Stockify-Import. Stockify behält einen bereits vergebenen Instrumentennamen bei. Die bisherige Form mit `name` und `kind` bleibt gültig.
+Für eine Notierung reichen `isin,symbol,exchange,currency`. Die beiden Spalten `provider,provider_symbol` sind optional. Trage beide Werte ein, wenn der Dienst Kurse abrufen soll. Mit `price_interval=DISABLED` kannst du die Zuordnung für eine neue Kursquelle hinterlegen und den Abruf vorerst deaktivieren. Ohne explizites Intervall gilt für neue Kursquellen `sync.prices.default_interval` aus der [Konfiguration](config.yaml). Für ein Instrument ohne Notierung kannst du `symbol,exchange,currency` gemeinsam weglassen oder leer lassen. Für eine Aktie mit SEC-Zuordnung genügt etwa `isin,name,organization_name,sec_cik`. Bis zum ersten erfolgreichen Profilabruf dient das Symbol als Name. Wenn du keinen Namen vorgibst, lade das Profil am besten vor dem ersten Stockify-Import. Stockify behält einen bereits vergebenen Instrumentennamen bei.
 
 ```csv
 isin,symbol,exchange,currency,provider,provider_symbol
@@ -95,7 +97,7 @@ Die optionale CSV-Spalte `price_interval` gilt für die Initialisierung und den 
 
 Der Zeitplan startet den Kurslauf. Er prüft für jede Quelle, ob sie fällig ist. Ein manueller Sammellauf über CLI oder API überspringt die Fälligkeitsprüfung und berücksichtigt alle aktiven Quellen außer `MANUAL`. Ein historischer Abruf mit `to` verschiebt die nächste Fälligkeit nicht. Bei einem Fehler bleibt die Quelle für einen erneuten Versuch fällig.
 
-Mit `PUT /api/v1/listings/{id}/feeds/eodhd` und `{"providerSymbol":"BTC-USD.CC","interval":"WEEKLY"}` änderst du das Intervall einer Quelle. Ohne `interval` und `enabled` bleiben beide bisherigen Einstellungen erhalten. `enabled: false` pausiert die Quelle. Bei gleichzeitiger Angabe müssen Aktivierung und Intervall zusammenpassen. Das gilt auch für `price_enabled` und `price_interval` in der CSV-Datei.
+Mit `PUT /api/v1/listings/{id}/feeds/eodhd` und `{"providerSymbol":"BTC-USD.CC","interval":"WEEKLY"}` änderst du das Intervall einer Quelle. Ohne `interval` bleibt der bestehende Zeitplan erhalten. Mit `DISABLED` pausierst du die Quelle, mit `MANUAL` beschränkst du sie auf manuelle Abrufe. Bei Kryptowährungen müssen Asset und Währung im EODHD-Paar zur Notierung passen. Für BTC in USD ist das `BTC-USD.CC`.
 
 ### Optionale Stammdaten
 
@@ -160,7 +162,7 @@ Pro Aufruf akzeptieren `import --dataset` und `POST /api/v1/imports/{dataset}` e
 
 - `rows` zählt Eingabezeilen ohne Kopfzeile. Bei Instrumenten umfasst `changes` auch angelegte oder ergänzte Unternehmen, Währungen, Notierungen und Kursquellen. Ein identischer erneuter Import ergibt `changes: 0`.
 - Stammdatenimporte ergänzen Lücken. Ändere bereits belegte Felder über die [Katalog-API](#stammdaten-per-api-verwalten). Widersprüche etwa bei der CIK oder einer aktiven Anbieterzuordnung führen zu einem Konflikt.
-- Verwende für manuelle EUR-Wechselkurse bei Korrekturen am selben Tag dasselbe Eingabeformat. Die frühere Form `currency,rate_date,eur_per_unit` und das Paarformat dürfen für dasselbe Währungspaar und Datum nicht gemischt werden.
+- Verwende bei einer Korrektur dieselbe Richtung. Für dieselbe Quelle und denselben Tag ist nur eine Richtung je Währungspaar zulässig.
 - Für Kurse, Wechselkurse und Berichte muss die optionale Spalte `source` leer sein oder `MANUAL` enthalten. Anbieterwerte bleiben separat erhalten. Korrekturen ersetzen den ganzen manuellen Datensatz für dieselbe Notierung und denselben Tag, dieselbe Währung und denselben Tag oder dieselbe Aktie, Geschäftsjahr, Periode und Berichtswährung. Gib bei einer Korrektur alle weiterhin gewünschten Kennzahlen erneut an.
 - Die API meldet fehlerhafte CSV-Daten mit `400`, Zuordnungs- und Sperrkonflikte mit `409`, zu große Dateien mit `413` und einen falschen Medientyp mit `415`. Der [Stockify-Export](#manueller-import-in-stockify) hat zum Teil andere Spalten. Lade hier jeweils eine Eingabedatei im oben beschriebenen Format hoch.
 
@@ -236,7 +238,7 @@ sync:
 ```
 
 - `providers` unterstützt `[sec]`, `[eodhd]` oder beide. `sync --only fundamentals` verwendet die Liste, `--provider` beschränkt den manuellen Lauf auf eine Quelle. Ein normaler `sync` ohne Filter berücksichtigt Fundamentaldaten nur bei aktiviertem Zeitplan.
-- Der Dienst plant jeden Anbieter je Aktie einmal. `--isin` wählt eine einzelne Aktie aus. Alternativ filtert `--symbol` nach dem vollständigen Anbietersymbol. EODHD verwendet die eigene Zuordnung am Instrument. Fehlt diese, gilt wie bisher das erste aktive EODHD-Kurssymbol. Eine explizit deaktivierte Zuordnung verhindert diesen Rückgriff. Die Historie umfasst 1 bis 20 Jahre, soweit verfügbar. Die Optionen `--from` und `--to` gelten bei Fundamentaldaten nur für den Export.
+- Der Dienst plant jeden Anbieter je Aktie einmal. `--isin` wählt eine einzelne Aktie aus. Alternativ filtert `--symbol` nach dem vollständigen Anbietersymbol. Für EODHD ist zusätzlich eine aktive Zuordnung am Instrument unter `/instruments/{id}/fundamentals/eodhd` erforderlich. Eine Kursquelle allein löst keinen Abruf von Fundamentaldaten aus. Die Historie umfasst 1 bis 20 Jahre, soweit verfügbar. Die Optionen `--from` und `--to` gelten bei Fundamentaldaten nur für den Export.
 - [SEC EDGAR](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) verwendet die vorhandene CIK. Ohne Kennung sucht der Dienst nur bei US-ISIN und `.US`-Symbol nach einem eindeutigen Ticker. Für andere Unternehmen trage `organization_name` und `sec_cik` ein. Mehrere Aktienklassen teilen sich den Abruf pro CIK. Der Dienst sendet die Kontaktadresse im User-Agent und wartet mindestens 200 ms zwischen zwei SEC-Anfragen eines Laufs.
 - Die SEC liefert unter anderem den Namen und die Branche. EODHD kann auch Beschreibung, Website, Sektor und Land ergänzen. Bei mehreren Quellen haben manuelle Werte für dasselbe Feld Vorrang vor EODHD und SEC. Widersprüchliche Identitäten führen zu einem Fehler. Prüfe bei fehlender Zuordnung die ISIN, das Anbietersymbol und die CIK.
 - Die Berichte enthalten je nach Quelle Umsatz, operatives Ergebnis, Nettoergebnis, Bilanzsumme, freien Cashflow und Gewinn je Aktie. Gespeichert werden strukturierte Kennzahlen. Quellen, Berichtswährungen und Perioden bleiben getrennt. Fehlende Werte bleiben leer.
@@ -262,15 +264,15 @@ In Stockify unter **Einstellungen → Admin → Import & Export** das ZIP auswä
 | `reports.csv` | Jahres- und Quartalsberichte je ISIN, Quelle und Währung. Vor dem ersten Abruf enthält die Datei nur die Kopfzeile. |
 | `fx_rates.csv` | Wechselkurse mit Basis- und Zielwährung |
 
-Alle Dateien des kombinierten ZIPs stammen aus demselben Datenbankstand. Eine Notierung ohne Kursquelle erscheint mit leerem `eodhd_symbol`. Bei Aktien ohne Notierung verwendet der Export die ISIN als Symbol und die Währung des jüngsten Berichts. Ohne Notierung und ohne Bericht fehlt die für Core erforderliche Währung. Solche Instrumente bleiben im lokalen Katalog. Bei mehreren Notierungen liefert die zuerst gespeicherte passende aktive Notierung Symbol und Währung. Auch Kurse deaktivierter Notierungen behalten ihre Stammdaten. Ein vollständiger Export enthält auch Instrumente mit Notierung ohne bisherige Kurse, selbst wenn ihre Kursquelle deaktiviert ist. Nur aktive EODHD-Zuordnungen liefern ein Anbietersymbol. Stockify kann bereits ohne Kursdaten den EODHD-Anschluss für manuelle Abrufe anlegen. Die erste Kurszeile ergänzt den Handelsplatz (MIC). Vorhandene Anschlüsse bleiben bestehen. Der Import aktiviert keinen automatischen Abruf in Stockify.
+Alle Dateien des kombinierten ZIPs stammen aus demselben Datenbankstand. Eine Notierung ohne Kursquelle erscheint mit leerem `eodhd_symbol`. Bei Aktien ohne Notierung verwendet der Export die ISIN als Symbol und die Währung des jüngsten Berichts. Ohne Notierung und ohne Bericht fehlt die für Core erforderliche Währung. Solche Instrumente bleiben im lokalen Katalog. Bei mehreren Notierungen hat eine aktive EODHD-Quelle Vorrang, bei Gleichstand die zuerst gespeicherte Notierung. Auch wenn nur eine andere Notierung im Zeitfenster neue Kurse hat, bleiben Symbol und Währung im Katalog gleich. Auch Kurse deaktivierter Notierungen behalten ihre Stammdaten. Ein vollständiger Export enthält auch Instrumente mit Notierung ohne bisherige Kurse, selbst wenn ihre Kursquelle deaktiviert ist. Nur aktive EODHD-Zuordnungen liefern ein Anbietersymbol. Stockify kann bereits ohne Kursdaten den EODHD-Anschluss für manuelle Abrufe anlegen. Die erste Kurszeile ergänzt den Handelsplatz (MIC). Vorhandene Anschlüsse bleiben bestehen. Der Import aktiviert keinen automatischen Abruf in Stockify.
 
 Mit `--updated-since 2026-01-01T00:00:00Z` bzw. `updatedSince` in der API enthält das ZIP auch geänderte Instrumente, Notierungen und Unternehmensprofile ohne neue Kurse oder Berichte. Unveränderte Anbieterprofile lösen keinen erneuten Export aus. Mit `from` oder `to` liefert der Export nur Stammdaten zu den ausgewählten Kursen und Berichten. Löschungen werden nicht übertragen. Der separate Export `prices.zip` setzt bereits vorhandene Instrumente voraus.
 
-**Kursrichtung.** `rate` bezeichnet Einheiten der Zielwährung je Einheit der Basiswährung. Datenbank und JSON-API behalten die EZB-Richtung bei. Damit vorhandene Stockify-Reihen fortgesetzt werden, liefern CSV und ZIP für EZB-Kurse den Kehrwert mit bis zu 18 Nachkommastellen. Aus 1,25 USD je EUR werden 0,8 EUR je USD. Neu erfasste manuelle Paare behalten ihre Richtung.
+**Kursrichtung.** `rate` bezeichnet Einheiten der Zielwährung je Einheit der Basiswährung. Datenbank, REST, CSV, ZIP und Archiv behalten die eingegebene Richtung und den Dezimalwert bei. Für 1,25 USD je EUR liefert die API `{"baseCurrency":"EUR","quoteCurrency":"USD","rate":"1.25"}` sowie Datum, Quelle und Änderungszeitpunkt. Die CSV-Spalten heißen `base_currency,quote_currency,rate_date,rate,source`.
 
-Der Import akzeptiert auch das bisherige Format `currency,rate_date,eur_per_unit`. Für solche Zeilen enthält die JSON-API zusätzlich `eurPerUnit`. Der Export liefert den exakten ursprünglichen Euro-Betrag. Manuelle Wertpapier- und Wechselkurse haben im kombinierten ZIP ein leeres `source_updated_at`. Korrekturen an diesen Werten werden in Stockify daher bei einem erneuten Import nicht automatisch übernommen.
+Manuelle Wertpapier- und Wechselkurse haben im kombinierten ZIP ein leeres `source_updated_at`. Korrekturen an diesen Werten werden in Stockify daher bei einem erneuten Import nicht automatisch übernommen.
 
-**Erneuter Import**. Hat Stockify eine ISIN bereits ohne Unternehmensprofil angelegt, kannst du das vollständige ZIP erneut importieren. Stockify ergänzt fehlende Profilangaben und behält vorhandene Einträge bei. Prüfe bei einem abweichenden Unternehmen zuerst die Zuordnung. Das kombinierte ZIP enthält `source_updated_at` für EODHD-Tageskurse und EZB-Wechselkurse. Ab Core-Migration V36 korrigiert ein neuerer Zeitstempel einen früheren versionierten Import derselben Reihe am selben Tag. Ältere Pakete, lokale Änderungen und bestehende Kurse ohne Zeitstempel bleiben geschützt. Einzelne CSVs und `prices.zip` behalten ihr bisheriges Format. Aktualisiere Core vor dem Import eines neuen kombinierten ZIPs.
+**Erneuter Import**. Hat Stockify eine ISIN bereits ohne Unternehmensprofil angelegt, kannst du das vollständige ZIP erneut importieren. Stockify ergänzt fehlende Profilangaben und behält vorhandene Einträge bei. Prüfe bei einem abweichenden Unternehmen zuerst die Zuordnung. Das kombinierte ZIP enthält `source_updated_at` für EODHD-Tageskurse und EZB-Wechselkurse. Ein neuerer Zeitstempel korrigiert einen früheren versionierten Import derselben Reihe am selben Tag. Ältere Pakete, lokale Änderungen und bestehende Kurse ohne Zeitstempel bleiben geschützt. Einzelne CSVs und `prices.zip` behalten ihr bisheriges Format. Aktualisiere Core vor dem Import eines neuen kombinierten ZIPs.
 
 | CLI-Optionen für `export` | Ausgabe |
 | --- | --- |
@@ -282,7 +284,7 @@ Der Import akzeptiert auch das bisherige Format `currency,rate_date,eur_per_unit
 | `--format csv` | `prices.csv` |
 | `--dataset fx --format csv` | `fx-rates.csv` |
 
-`--from` und `--to` grenzen den Zeitraum inklusive beider Tage ein. Beim kombinierten Export wirkt `--isin` auf Instrumente, Unternehmen, Berichte und Wertpapierkurse und `--currency` nur auf die Wechselkurse. Bei Docker über `--output` einen beschreibbaren Pfad wie `/tmp/market-data.zip` angeben. Die CLI schützt die YAML-Datei und beide Startdateien vor Überschreiben. Der Stockify-Export und die Instrumentenliste für Market Data haben unterschiedliche Spalten.
+`--from` und `--to` grenzen den Zeitraum inklusive beider Tage ein. Beim kombinierten Export wirkt `--isin` auf Instrumente, Unternehmen, Berichte und Wertpapierkurse oder alternativ `--asset-code BTC` auf das gewählte Krypto-Instrument. `--base-currency` und `--quote-currency` filtern nur die Wechselkurse. Bei Docker über `--output` einen beschreibbaren Pfad wie `/tmp/market-data.zip` angeben. Die CLI schützt die YAML-Datei und beide Startdateien vor Überschreiben. Der Stockify-Export und die Instrumentenliste für Market Data haben unterschiedliche Spalten.
 
 ## REST-API
 
@@ -296,7 +298,7 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/reports?isin=US0
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/organizations?isin=US0231351067"
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/listings?isin=US0378331005"
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/prices?isin=US0378331005&limit=10"
-curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/fx-rates?currency=USD&from=2025-01-02"
+curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/fx-rates?baseCurrency=EUR&quoteCurrency=USD&from=2025-01-02"
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/exports/market-data.zip" -o market-data.zip
 ```
 
@@ -312,7 +314,7 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/exports/market-d
 | `/api/v1/currencies`, `/api/v1/currencies/{code}` | Währungscode, Name und Status des EZB-Abrufs |
 | `/api/v1/listings`, `/api/v1/listings/{id}` | Notierungen mit Handelsplatz, Währung und `feeds` mit Anbieter, Symbol und Aktivierungsstatus |
 | `/api/v1/listings/{id}/prices` | Tageskurse einer Notierung |
-| `/api/v1/listings/{id}/prices/latest` | Jüngster passender Tageskurs |
+| `/api/v1/listings/{id}/prices/latest` | Jüngster passender Tageskurs. Am selben Tag hat `MANUAL` Vorrang. |
 | `/api/v1/reports` | Finanzkennzahlen, jüngstes Periodenende zuerst, optional nach ISIN gefiltert |
 | `/api/v1/exports/reports.csv` | Berichte im Stockify-Format |
 | `/api/v1/prices` | Tageskurse aller passenden Notierungen |
@@ -405,7 +407,7 @@ Setze für Schreibzugriffe `MARKET_DATA_ADMIN_KEY` in der jeweiligen `.env` und 
 
 `POST` auf die Sammlung liefert `201` mit `Location` und der erzeugten ID bzw. dem Währungscode. `GET` liest Sammlung oder Eintrag. `PUT` ersetzt die Eingabefelder eines Eintrags vollständig. Ausgelassene optionale Felder werden geleert oder erhalten ihren Standardwert. `DELETE` entfernt ungenutzte Einträge. Beide Änderungen liefern `204`.
 
-Kursquellen und Fundamentaldaten lassen sich getrennt über zwei Admin-Endpunkte mit `PUT` verwalten. Beide erwarten `providerSymbol` und optional `enabled` (Standard `true`). Derzeit ist `eodhd` als Anbieter verfügbar. Die SEC-Kennung wird am Unternehmen gepflegt.
+Kursquellen und Fundamentaldaten lassen sich getrennt über zwei Admin-Endpunkte mit `PUT` verwalten. Beide erwarten `providerSymbol`. Kursquellen verwenden optional `interval`, Fundamentaldaten optional `enabled` (Standard `true`). Derzeit ist `eodhd` als Anbieter verfügbar. Die SEC-Kennung wird am Unternehmen gepflegt.
 
 | Pfad unter `/api/v1` | Wirkung |
 | --- | --- |
@@ -427,7 +429,7 @@ curl -fsS -H "$admin" --json '{"code":"CAD","name":"Kanadischer Dollar","fxEnabl
 curl -fsS -H "$admin" -X PUT --json '{"name":"Kanadischer Dollar","fxEnabled":false}' "$api/currencies/CAD"
 ```
 
-ISIN, Krypto-Kürzel, Instrumententyp und Währungscode sind unveränderlich. Für einen anderen Handelsplatz, ein anderes Instrument, Symbol oder eine andere Handelswährung erstelle eine neue Notierung. Wie bisher kannst du `providerSymbol` und `enabled` direkt in der Notierung für EODHD angeben. Ohne `providerSymbol` bleiben vorhandene Kursquellen unverändert. Der Dienst behält alte Kursreihen bei. Ein Anbietersymbol bleibt an seine Notierung gebunden. Bei Abhängigkeiten, Dubletten oder einer Sperre des betroffenen Bereichs liefert die API `409`. Für EODHD-Notierungen mit Historie verwende `enabled: false`, für Währungen mit Historie `fxEnabled: false`. EUR bleibt die Basiswährung der EZB-Reihen.
+ISIN, Krypto-Kürzel, Instrumententyp und Währungscode sind unveränderlich. Für einen anderen Handelsplatz, ein anderes Instrument, Symbol oder eine andere Handelswährung erstelle eine neue Notierung. Konfiguriere die Kursquelle separat über den Feed-Endpunkt. Pro Notierung und Anbieter ist höchstens eine Quelle aktiv. Manuelle Kurse können daneben bestehen. Der Dienst behält alte Kursreihen bei. Ein Anbietersymbol bleibt an seine Notierung gebunden. Bei Abhängigkeiten, Dubletten oder einer Sperre des betroffenen Bereichs liefert die API `409`. Für EODHD-Notierungen mit Historie verwende `interval: DISABLED`, für Währungen mit Historie `fxEnabled: false`. EUR bleibt die Basiswährung der EZB-Reihen.
 
 ## Optionales Archiv
 

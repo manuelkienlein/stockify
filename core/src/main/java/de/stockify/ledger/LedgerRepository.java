@@ -34,8 +34,8 @@ class LedgerRepository {
     private static final String INSERT_ENTRY = """
         INSERT INTO ledger_entry (id, portfolio_id, instrument_id, booking_date, booked_at, type, amount,
                                   fee, quantity, unit_price, currency_id, source, external_reference, note, import_batch_id,
-                                  original_currency_id,original_amount,original_fee,original_unit_price,exchange_rate,corporate_action_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, resolve_currency(?), ?, ?, ?, ?, resolve_currency(?), ?, ?, ?, ?, ?)
+                                  original_currency_id,original_amount,original_fee,original_unit_price,exchange_rate,corporate_action_id,settlement_scale)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, resolve_currency(?), ?, ?, ?, ?, resolve_currency(?), ?, ?, ?, ?, ?, ?)
         """;
     private final DataSource dataSource;
 
@@ -403,6 +403,7 @@ class LedgerRepository {
         statement.setBigDecimal(19, original == null ? null : original.unitPrice());
         statement.setBigDecimal(20, original == null ? null : original.exchangeRate());
         statement.setObject(21, actionId);
+        statement.setObject(22, original == null ? null : LedgerValidation.cashScale(row.currency()));
     }
 
     private static Portfolio portfolio(ResultSet row) throws SQLException {

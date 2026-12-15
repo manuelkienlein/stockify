@@ -54,7 +54,7 @@ func TestNativeCoinAndPairIntegration(t *testing.T) {
 	db := isolated(t)
 	initialize(t, db, nil)
 	for _, file := range []struct{ dataset, input string }{
-		{"instruments", "isin,name,kind,symbol,exchange,currency,provider,provider_symbol,price_enabled\n,Bitcoin,CRYPTO,BTC,XOFF,USD,eodhd,BTC-USD.CC,false\n,Ether,CRYPTO,ETH,XOFF,USD,eodhd,ETH-USD.CC,false"},
+		{"instruments", "isin,name,kind,symbol,exchange,currency,provider,provider_symbol,price_interval\n,Bitcoin,CRYPTO,BTC,XOFF,USD,eodhd,BTC-USD.CC,DISABLED\n,Ether,CRYPTO,ETH,XOFF,USD,eodhd,ETH-USD.CC,DISABLED"},
 		{"prices", "asset_code,quote_date,currency,close_price\nBTC,2025-01-02,USD,90000\nETH,2025-01-02,USD,3000"},
 		{"fx_rates", "base_currency,quote_currency,rate_date,rate\nCHF,USD,2025-01-02,1.123456789012345678"},
 	} {
@@ -80,7 +80,7 @@ func TestNativeCoinAndPairIntegration(t *testing.T) {
 		}
 	}
 	var rates []market.Rate
-	err := db.Rates(ctx, market.Filter{BaseCurrency: "CHF", Currency: "USD"}, func(r market.Rate) error { rates = append(rates, r); return nil })
+	err := db.Rates(ctx, market.Filter{BaseCurrency: "CHF", QuoteCurrency: "USD"}, func(r market.Rate) error { rates = append(rates, r); return nil })
 	if err != nil || len(rates) != 1 || rates[0].Rate != "1.123456789012345678" {
 		t.Fatal(rates, err)
 	}
@@ -104,7 +104,7 @@ func TestManualImportIntegration(t *testing.T) {
 	}
 	const asset = "isin,name,kind,symbol,exchange,currency,organization_name\nUS0231351067,Example,STOCK,EX,XNAS,USD,Issuer"
 	const price = "isin,quote_date,currency,close_price,volume\nUS0231351067,2025-01-03,USD,10.5,0"
-	if result := load("fx_rates", "currency,rate_date,eur_per_unit\n", false); result.Rows != 0 || result.Changes != 0 {
+	if result := load("fx_rates", "base_currency,quote_currency,rate_date,rate\n", false); result.Rows != 0 || result.Changes != 0 {
 		t.Fatal("empty file changed the database", result)
 	}
 	if result := load("instruments", asset, true); result.Changes == 0 {
@@ -119,7 +119,7 @@ func TestManualImportIntegration(t *testing.T) {
 		{"currencies", "code,name,fx_enabled\nJPY,Yen,false"},
 		{"prices", price},
 		{"reports", "isin,fiscal_year,fiscal_period,period_end,currency,revenue,eps\nUS0231351067,2025,FY,2025-12-31,CAD,125,-1"},
-		{"fx_rates", "currency,rate_date,eur_per_unit\nJPY,2025-01-03,0.812345678901234567"},
+		{"fx_rates", "base_currency,quote_currency,rate_date,rate\nJPY,EUR,2025-01-03,0.812345678901234567"},
 	} {
 		for _, preview := range []bool{true, false} {
 			if result := load(item.dataset, item.data, preview); result.Changes == 0 || result.Rows != 1 {
@@ -200,7 +200,7 @@ func TestManualValuesCoexistWithProviderData(t *testing.T) {
 	}
 	for dataset, body := range map[string]string{
 		"prices":   "isin,quote_date,currency,close_price\nUS0378331005,2025-01-03,USD,101",
-		"fx_rates": "currency,rate_date,eur_per_unit\nUSD,2025-01-03,0.5",
+		"fx_rates": "base_currency,quote_currency,rate_date,rate\nUSD,EUR,2025-01-03,0.5",
 		"reports":  "isin,fiscal_year,fiscal_period,period_end,currency,revenue\nUS0378331005,2025,FY,2025-12-31,USD,301",
 	} {
 		batch, err := importcsv.Read(dataset, strings.NewReader(body))
@@ -218,10 +218,17 @@ func TestManualValuesCoexistWithProviderData(t *testing.T) {
 	}); err != nil || !maps.Equal(prices, map[string]string{"EODHD.AAPL.US": "100", "MANUAL": "101"}) {
 		t.Fatal(prices, err)
 	}
+	var latest []market.Quote
+	if err := db.Quotes(ctx, market.Filter{ISIN: items[0].ISIN, Latest: true, To: day}, func(q market.Quote) error {
+		latest = append(latest, q)
+		return nil
+	}); err != nil || len(latest) != 1 || latest[0].Source != "MANUAL" || latest[0].Close != "101" {
+		t.Fatal(latest, err)
+	}
 	if err := db.Rates(ctx, market.Filter{}, func(r market.Rate) error {
 		rates[r.Source] = r.Rate
 		return nil
-	}); err != nil || !maps.Equal(rates, map[string]string{"ECB": "1.25", "MANUAL": "2"}) {
+	}); err != nil || !maps.Equal(rates, map[string]string{"ECB": "1.25", "MANUAL": "0.5"}) {
 		t.Fatal(rates, err)
 	}
 	if err := db.Reports(ctx, market.Filter{}, func(r market.Report) error {

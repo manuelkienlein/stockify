@@ -1,3 +1,4 @@
+import { cashScale } from '../../../shared/utils/format.ts'
 import { compareTransactions } from '../../../shared/domain/portfolio-data.ts'
 import type { Asset, BookingDecimals, Transaction, TransactionDraft } from '../../../shared/domain/portfolio-data'
 
@@ -161,11 +162,16 @@ export function transactionDate(value: string) {
   return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === formatted ? formatted : undefined
 }
 
-export function transactionDecimal(value: string) {
-  let cleaned = value
-    .trim()
-    .replace(/\s|€|\bEUR\b/gi, '')
-    .replace('−', '-')
+export function transactionDecimal(value: string, currency?: string) {
+  let cleaned = value.trim().replace('−', '-')
+  // Only money fields may carry a single, matching prefix or suffix.
+  const unit = cleaned.match(/^([A-Za-z]{3}|€)\s*|\s*([A-Za-z]{3}|€)$/)
+  if (unit) {
+    const code = (unit[1] ?? unit[2])!.toUpperCase()
+    if ((code === '€' ? 'EUR' : code) !== currency) return undefined
+    cleaned = cleaned.replace(unit[0], '')
+  }
+  cleaned = cleaned.replace(/\s/g, '')
   if (cleaned.includes(',') && cleaned.includes('.')) {
     if (!/^[+-]?(?:\d{1,3}(?:\.\d{3})+,\d+|\d{1,3}(?:,\d{3})+\.\d+)$/.test(cleaned)) return undefined
     cleaned =
@@ -189,7 +195,7 @@ function ledgerDecimalFits(value: string | undefined) {
   return whole.replace(/^-?0*/, '').length <= 20 && fraction.replace(/0+$/, '').length <= 18
 }
 
-export function tradeAmount(quantity: string, price: string) {
+export function tradeAmount(quantity: string, price: string, currency = 'EUR') {
   if (![quantity, price].every((value) => ledgerDecimalFits(value) && /^(?:\d+\.?\d*|\.\d+)$/.test(value))) return '0'
   const parts = [quantity, price].map((value) => {
     const [whole = '', fraction = ''] = value.split('.')
@@ -197,10 +203,13 @@ export function tradeAmount(quantity: string, price: string) {
     return { coefficient: BigInt((whole + digits).replace(/^0+/, '') || '0'), scale: digits.length }
   })
   const [units, quote] = parts
-  const pennies = units!.coefficient * quote!.coefficient * 100n
+  const digits = cashScale(currency)
+  const factor = 10n ** BigInt(digits)
+  const minorUnits = units!.coefficient * quote!.coefficient * factor
   const scale = 10n ** BigInt(units!.scale + quote!.scale)
-  const rounded = (pennies + scale / 2n) / scale
-  return `${rounded / 100n}.${String(rounded % 100n).padStart(2, '0')}`
+  const rounded = (minorUnits + scale / 2n) / scale
+  if (!digits) return String(rounded)
+  return `${rounded / factor}.${String(rounded % factor).padStart(digits, '0')}`
 }
 
 const dangerousSpreadsheetText = /^[\s']*[=+\-@\t\r]/
@@ -213,8 +222,8 @@ function restoreSpreadsheetText(value: string) {
   return value.startsWith("'") && dangerousSpreadsheetText.test(value.slice(1)) ? value.slice(1) : value
 }
 
-export function transactionNumber(value: string) {
-  const amount = Number(transactionDecimal(value))
+export function transactionNumber(value: string, currency?: string) {
+  const amount = Number(transactionDecimal(value, currency))
   return Number.isFinite(amount) ? amount : undefined
 }
 
@@ -308,9 +317,9 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[], baseCur
       continue
     }
 
-    const amount = transactionNumber(get('amount') || '0')
-    const fee = transactionNumber(get('fee') || '0')
-    const tax = transactionNumber(get('tax') || '0')
+    const amount = transactionNumber(get('amount') || '0', baseCurrency)
+    const fee = transactionNumber(get('fee') || '0', baseCurrency)
+    const tax = transactionNumber(get('tax') || '0', baseCurrency)
     if (amount === undefined || fee === undefined || fee > 0 || tax === undefined) {
       fail('Betrag, Gebühr oder Steuerbetrag ist ungültig.')
       continue
@@ -320,7 +329,7 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[], baseCur
     const values = [get('amount'), get('fee'), get('tax')]
     if (trade || type === 'split') values.push(get('shares'))
     if (trade) values.push(get('price'))
-    if (values.some((value) => !ledgerDecimalFits(transactionDecimal(value)))) {
+    if (values.some((value) => !ledgerDecimalFits(transactionDecimal(value, baseCurrency)))) {
       fail('Ein Buchungswert überschreitet die unterstützte Dezimalgenauigkeit.')
       continue
     }
@@ -329,7 +338,7 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[], baseCur
       continue
     }
     const quantity = transactionNumber(get('shares'))
-    const price = transactionNumber(get('price'))
+    const price = transactionNumber(get('price'), baseCurrency)
     const isOutflow = type === 'buy' || type === 'withdrawal'
     const validValues =
       type === 'split'
@@ -346,7 +355,10 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[], baseCur
       fail('Vorzeichen, Buchungsbetrag oder Stückzahl passen nicht zum Buchungstyp.')
       continue
     }
-    if (trade && Math.abs(Math.abs(amount) - Math.abs(quantity!) * price!) > 0.010001) {
+    if (
+      trade &&
+      Math.abs(Math.abs(amount) - Math.abs(quantity!) * price!) > 10 ** -cashScale(baseCurrency) + 0.000001
+    ) {
       fail(
         'Handelsbetrag und Kurs × Stückzahl stimmen nicht überein. Erwartet wird der Bruttobetrag vor Gebühren und Steuern.',
       )
@@ -399,15 +411,15 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[], baseCur
     const base = { date, timestamp, assetId, source: 'CSV' as const }
     if (type) {
       const exact = {
-        amount: absoluteDecimal(transactionDecimal(get('amount') || '0'))!,
-        fee: absoluteDecimal(transactionDecimal(get('fee') || '0'))!,
+        amount: absoluteDecimal(transactionDecimal(get('amount') || '0', baseCurrency))!,
+        fee: absoluteDecimal(transactionDecimal(get('fee') || '0', baseCurrency))!,
         quantity:
           type === 'split'
             ? transactionDecimal(get('shares'))
             : trade
               ? absoluteDecimal(transactionDecimal(get('shares')))
               : undefined,
-        unitPrice: trade ? transactionDecimal(get('price')) : undefined,
+        unitPrice: trade ? transactionDecimal(get('price'), baseCurrency) : undefined,
       }
       sourceLines.push(record.line)
       rows.push({
@@ -422,7 +434,7 @@ function parseTradeRepublicCsv(headings: string[], records: CsvRecord[], baseCur
       })
     }
     if (tax) {
-      const exact = { amount: absoluteDecimal(transactionDecimal(get('tax')))!, fee: '0' }
+      const exact = { amount: absoluteDecimal(transactionDecimal(get('tax'), baseCurrency))!, fee: '0' }
       sourceLines.push(record.line)
       rows.push({
         ...base,
@@ -498,7 +510,7 @@ export function parseTransactionCsv(text: string, assets: readonly CsvAsset[], b
     }
 
     const currency = field('currency').toUpperCase()
-    if ((currency && currency !== baseCurrency) || (!currency && baseCurrency !== 'EUR' && type !== 'split')) {
+    if ((currency && currency !== baseCurrency) || (!currency && type !== 'split')) {
       fail(`Buchungen für dieses Depot benötigen die Währung ${baseCurrency}.`)
       continue
     }
@@ -528,9 +540,9 @@ export function parseTransactionCsv(text: string, assets: readonly CsvAsset[], b
 
     const quantityInput = transactionDecimal(field('quantity'))
     const quantityText = type === 'split' ? quantityInput : isTrade ? absoluteDecimal(quantityInput) : undefined
-    const priceText = isTrade ? transactionDecimal(field('price')) : undefined
+    const priceText = isTrade ? transactionDecimal(field('price'), baseCurrency) : undefined
     const feeInput = field('fee')
-    const feeText = absoluteDecimal(transactionDecimal(feeInput || '0'))
+    const feeText = absoluteDecimal(transactionDecimal(feeInput || '0', baseCurrency))
     const amountInput = field('amount')
     if (![quantityText, priceText, feeText].every(ledgerDecimalFits)) {
       fail('Stückzahl, Kurs oder Gebühr überschreitet die unterstützte Dezimalgenauigkeit.')
@@ -541,11 +553,11 @@ export function parseTransactionCsv(text: string, assets: readonly CsvAsset[], b
     const price = priceText == null ? undefined : Number(priceText)
     const fee = Number(feeText)
     const amountText = amountInput
-      ? absoluteDecimal(transactionDecimal(amountInput))
+      ? absoluteDecimal(transactionDecimal(amountInput, baseCurrency))
       : type === 'split'
         ? '0'
         : isTrade && quantityText && priceText && price! > 0
-          ? tradeAmount(quantityText, priceText)
+          ? tradeAmount(quantityText, priceText, baseCurrency)
           : undefined
     const amount = Number(amountText)
 

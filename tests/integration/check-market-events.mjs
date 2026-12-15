@@ -39,6 +39,7 @@ export async function checkMarketEvents(request, assertDecimals, memberSession) 
   await post(rates, fx('2021-01-01', '0.1234567890123456789'), 400)
   await post(rates, fx('2020-12-30', '0.7'))
   await post(rates, fx('2021-01-06', '0.6'))
+  await post(rates, { ...fx('2021-01-06', '1.7'), baseCurrency: 'EUR', quoteCurrency: 'USD' }, 409)
   const prices = '/api/v1/instruments/' + id + '/prices'
   await post(prices, { source: 'MANUAL', currency: 'USD', prices: [{ date: '2021-01-05', close: '30' }] })
   const dollarId = 'usd-' + id
@@ -53,6 +54,11 @@ export async function checkMarketEvents(request, assertDecimals, memberSession) 
     { booking: { ...buy, currency: 'EUR' }, exchangeRate: '1.2' }, 201)
   assert.equal(booked.currency, 'USD')
   assertDecimals(booked, { amount: '120', fee: '1.26' })
+  const yen = '/api/v1/portfolios/yen-' + id
+  await post('/api/v1/portfolios', { id: 'yen-' + id, name: 'JPY test', baseCurrency: 'JPY' }, 201)
+  const yenTrade = await post(yen + '/foreign-transactions',
+    { booking: { ...buy, amount: '25.005', quantity: '1', unitPrice: '25.005' }, exchangeRate: '100' }, 201)
+  assertDecimals(yenTrade, { amount: '2501', fee: '105', unitPrice: '2500.5' })
   const dollarSummary = await request(dollar + '/summary?asOf=2021-01-05')
   assert.equal(dollarSummary.currency, 'USD')
   assertDecimals(dollarSummary.positions[0], { marketValue: '120' })

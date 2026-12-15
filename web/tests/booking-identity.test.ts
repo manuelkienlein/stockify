@@ -6,7 +6,7 @@ import { withImportReferences } from '../app/features/transactions/api/booking-m
 const a = { id: 'alpha', name: 'Alpha', symbol: 'ABC', isin: 'DE0000000001' }
 const b = { id: 'beta', name: 'Beta', symbol: 'ABC', isin: 'GB0000000002' }
 const trade = (label: string, id = '') =>
-  'Datum;Typ;Wertpapier;Instrument-ID;Stückzahl;Kurs\n2026-03-01;buy;' + label + ';' + id + ';0,01005;100'
+  'Datum;Typ;Wertpapier;Instrument-ID;Stückzahl;Kurs;Währung\n2026-03-01;buy;' + label + ';' + id + ';0,01005;100;EUR'
 
 test('ambiguous symbols never depend on catalogue order, explicit identifiers win', () => {
   for (const catalog of [
@@ -35,7 +35,7 @@ test('manual preview and CSV calculate the same exact half cent', () => {
 test('reference generation normalizes decimal spelling, retains 18 digits and numbers repeats by exact value', async () => {
   async function references(...amounts: string[]) {
     const parsed = parseTransactionCsv(
-      ['Datum;Typ;Betrag', ...amounts.map((v) => '2026-03-01;deposit;' + v)].join('\n'),
+      ['Datum;Typ;Währung;Betrag', ...amounts.map((v) => '2026-03-01;deposit;EUR;' + v)].join('\n'),
       [],
     )
     assert.deepEqual(parsed.issues, [])
@@ -54,11 +54,11 @@ test('reference generation normalizes decimal spelling, retains 18 digits and nu
 test('CSV hashes match the migration and the ledger precision for equivalent offsets', async () => {
   const csv = parseTransactionCsv(
     [
-      'date,type,amount,timestamp',
-      '2026-03-01,deposit,1.000000000000000001,',
-      '2026-03-01,deposit,1.000000000000000002,',
-      '2026-03-01,taxrefund,12.340,2026-03-01T10:00:00.123456789+01:00',
-      '2026-03-01,taxrefund,12.34,2026-03-01T09:00:00.123456Z',
+      'date,currency,type,amount,timestamp',
+      '2026-03-01,EUR,deposit,1.000000000000000001,',
+      '2026-03-01,EUR,deposit,1.000000000000000002,',
+      '2026-03-01,EUR,taxrefund,12.340,2026-03-01T10:00:00.123456789+01:00',
+      '2026-03-01,EUR,taxrefund,12.34,2026-03-01T09:00:00.123456Z',
     ].join('\n'),
     [],
   )

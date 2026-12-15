@@ -27,7 +27,7 @@ type schema struct{ required, optional string }
 var formats = map[string]schema{
 	"organizations": {"organization_name", "sec_cik country_code industry_name description website"},
 	"prices":        {"quote_date currency close_price", "isin asset_code venue listing_symbol symbol open_price high_price low_price adjusted_close volume source"},
-	"fx_rates":      {"rate_date", "base_currency quote_currency rate currency eur_per_unit source"},
+	"fx_rates":      {"base_currency quote_currency rate_date rate", "source"},
 	"reports":       {"isin fiscal_year fiscal_period period_end currency", "period_start published_on source revenue operating_income net_income total_assets free_cash_flow eps"},
 }
 
@@ -79,7 +79,6 @@ func Read(dataset string, src io.Reader) (market.Import, error) {
 		}
 	}
 	seen := map[string]bool{}
-	storedRates := map[string]bool{}
 	for n := 2; ; n++ {
 		values, err := r.Read()
 		if errors.Is(err, io.EOF) {
@@ -104,14 +103,6 @@ func Read(dataset string, src io.Reader) (market.Import, error) {
 		if err != nil {
 			return b, fmt.Errorf("record %d: %w", n, err)
 		}
-		if dataset == "fx_rates" {
-			r := b.Rates[len(b.Rates)-1]
-			stored := r.Base + r.Quote + r.Date
-			if storedRates[stored] {
-				return b, fmt.Errorf("record %d: duplicate exchange rate", n)
-			}
-			storedRates[stored] = true
-		}
 		if seen[key] {
 			return b, fmt.Errorf("record %d: duplicate entry", n)
 		}
@@ -134,40 +125,28 @@ func (r record) add(b *market.Import) (string, error) {
 		return o.Name, nil
 	}
 	code := r["currency"]
-	if b.Dataset == "fx_rates" && (r["base_currency"] != "" || r["quote_currency"] != "" || r["rate"] != "") {
+	if b.Dataset == "fx_rates" {
 		base, quote := r["base_currency"], r["quote_currency"]
 		value, err := market.Amount(r["rate"], true)
 		if err != nil || value == "" || value == "0" || !market.ValidCurrency(base) || !market.ValidCurrency(quote) || base == quote ||
-			code != "" || r["eur_per_unit"] != "" || decimal.RequireFromString(value).GreaterThanOrEqual(decimal.New(1, 18)) {
+			decimal.RequireFromString(value).GreaterThanOrEqual(decimal.New(1, 18)) {
 			return "", errors.New("expected distinct currency codes and a positive rate")
 		}
 		if _, err := market.Date(r["rate_date"]); err != nil {
 			return "", err
 		}
 		b.Rates = append(b.Rates, market.Rate{Base: base, Quote: quote, Date: r["rate_date"], Source: "MANUAL", Rate: value})
-		return base + quote + r["rate_date"], nil
+		return min(base, quote) + max(base, quote) + r["rate_date"], nil
 	}
 	if !market.ValidCurrency(code) {
 		return "", errors.New("invalid currency")
 	}
-	for _, k := range []string{"rate_date", "quote_date", "period_start", "period_end", "published_on"} {
+	for _, k := range []string{"quote_date", "period_start", "period_end", "published_on"} {
 		if r[k] != "" {
 			if _, err := market.Date(r[k]); err != nil {
 				return "", fmt.Errorf("invalid %s", k)
 			}
 		}
-	}
-	if b.Dataset == "fx_rates" {
-		v, err := market.Amount(r["eur_per_unit"], true)
-		if err != nil || v == "" || v == "0" || code == "EUR" {
-			return "", errors.New("expected positive eur_per_unit and foreign currency")
-		}
-		inverse := decimal.NewFromInt(1).DivRound(decimal.RequireFromString(v), 18)
-		if !inverse.IsPositive() || inverse.GreaterThanOrEqual(decimal.New(1, 18)) {
-			return "", errors.New("rate outside supported precision")
-		}
-		b.Rates = append(b.Rates, market.Rate{Base: "EUR", Quote: code, Source: "MANUAL", Date: r["rate_date"], Rate: inverse.String(), EURPerUnit: v})
-		return code + "EUR" + r["rate_date"], nil
 	}
 	if b.Dataset == "prices" && r["isin"] == "" {
 		if r["asset_code"] == "" {

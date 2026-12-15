@@ -115,6 +115,8 @@ public class MarketEventsService {
         String quote=MarketValidation.currency(input.quoteCurrency());
         String source=MarketValidation.source(input.source());
         if (currency.equals(quote)) throw ApiProblem.badRequest("Wähle zwei verschiedene Währungen.");
+        if ("ECB".equals(source) && !"EUR".equals(currency))
+            throw ApiProblem.badRequest("EZB-Kurse benötigen EUR als Basiswährung.");
         var dates=new HashSet<LocalDate>();
         for (var rate : input.rates()) {
             if (rate==null || rate.rate()==null || rate.rate().signum()<=0 ||
@@ -140,7 +142,11 @@ public class MarketEventsService {
                 stmt.addBatch();
             }
             return new Changes(java.util.Arrays.stream(stmt.executeBatch()).sum());
-        } catch (SQLException ex) { throw databaseError(ex); }
+        } catch (SQLException ex) {
+            if ("23505".equals(ex.getSQLState()))
+                throw ApiProblem.conflict("Für diese Quelle und diesen Tag ist bereits der Gegenkurs gespeichert.");
+            throw databaseError(ex);
+        }
     }
 
     private static RuntimeException databaseError(SQLException ex) {

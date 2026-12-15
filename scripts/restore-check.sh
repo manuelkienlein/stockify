@@ -41,8 +41,6 @@ BEGIN READ ONLY;
 SELECT (SELECT count(*) FROM portfolio) AS portfolios,
        (SELECT count(*) FROM ledger_entry) AS entries,
        (SELECT count(*) FROM market_price) AS prices;
-SELECT to_regclass('report_revision') IS NOT NULL AS versioned \gset
-\if :versioned
 DO $$
 BEGIN
     IF EXISTS (
@@ -62,15 +60,8 @@ BEGIN
         RAISE EXCEPTION 'Price catalog lost observations';
     END IF;
 END $$;
--- Dumps from V18 through V20 use the original archive name.
-SELECT CASE WHEN to_regclass('financial_report_export') IS NOT NULL
-            THEN 'financial_report' ELSE 'financial_report_v14' END AS report_archive \gset
 SELECT (SELECT count(*) FROM report_revision) AS revisions,
-       (SELECT count(*) FROM reported_fundamentals) AS instrument_reports,
-       (SELECT count(*) FROM :"report_archive") AS archived_reports;
-\endif
-SELECT to_regclass('corporate_action') IS NOT NULL AS phase_six \gset
-\if :phase_six
+       (SELECT count(*) FROM reported_fundamentals) AS instrument_reports;
 DO $$
 DECLARE
     invalid_fx boolean;
@@ -80,30 +71,21 @@ BEGIN
         JOIN ledger_entry l ON l.id=s.entry_id
         WHERE s.state='APPLIED' AND l.quantity<>s.after_units-s.before_units
     ) THEN RAISE EXCEPTION 'Split quantity disagrees with opening balance'; END IF;
-    IF to_regclass('eur_instrument_price') IS NOT NULL THEN
-        -- V19-V38 valued all portfolios in EUR.
-        SELECT EXISTS (
-            SELECT FROM eur_instrument_price WHERE original_currency<>'EUR'
-              AND (rate_date IS NULL OR rate_date > quote_date)
-        ) INTO invalid_fx;
-    ELSE
-        -- V39+ resolves each currency pair as of the quote date. A missing rate returns no row.
-        WITH quotes AS (
-            SELECT DISTINCT currency, quote_date FROM instrument_price
-        ), bases AS (
-            SELECT DISTINCT c.code FROM portfolio p JOIN currency c ON c.id=p.base_currency_id
-        )
-        SELECT EXISTS (
-            SELECT FROM quotes q JOIN bases b ON b.code<>q.currency
-            CROSS JOIN LATERAL fx_conversion(q.currency,b.code,q.quote_date) f
-            WHERE f.rate_date IS NULL OR f.rate_date > q.quote_date
-        ) INTO invalid_fx;
-    END IF;
+    -- Missing rates are allowed. A resolved rate must be dated on or before the quote.
+    WITH quotes AS (
+        SELECT DISTINCT currency, quote_date FROM instrument_price
+    ), bases AS (
+        SELECT DISTINCT c.code FROM portfolio p JOIN currency c ON c.id=p.base_currency_id
+    )
+    SELECT EXISTS (
+        SELECT FROM quotes q JOIN bases b ON b.code<>q.currency
+        CROSS JOIN LATERAL fx_conversion(q.currency,b.code,q.quote_date) f
+        WHERE f.rate_date IS NULL OR f.rate_date > q.quote_date OR f.rate<=0
+    ) INTO invalid_fx;
     IF invalid_fx THEN RAISE EXCEPTION 'Invalid historical FX data'; END IF;
 END $$;
 SELECT (SELECT count(*) FROM corporate_action) AS actions,
        (SELECT count(*) FROM fx_rate) AS rates,
        (SELECT count(*) FROM ledger_entry WHERE original_currency_id IS NOT NULL) AS foreign_bookings;
-\endif
 COMMIT;
 SQL

@@ -66,7 +66,7 @@ final class LedgerValidation {
         BigDecimal gross = input.amount();
         if (gross == null && (type == BookingType.BUY || type == BookingType.SELL)
                 && quantity != null && unitPrice != null) {
-            gross = quantity.multiply(unitPrice).setScale(2, java.math.RoundingMode.HALF_UP);
+            gross = quantity.multiply(unitPrice).setScale(cashScale(baseCurrency), java.math.RoundingMode.HALF_UP);
         }
         BigDecimal amount = decimal(gross, "Amount", true);
         String currency = input.currency() == null ? baseCurrency : currency(input.currency());
@@ -130,10 +130,22 @@ final class LedgerValidation {
         if (rate.signum() <= 0) throw ApiProblem.badRequest("Der Abrechnungskurs muss positiv sein.");
         EntryInput row = entry(request.booking(), code, false);
         var original = new Settlement(code, row.amount(), row.fee(), row.unitPrice(), rate);
+        int scale = cashScale(baseCurrency);
         var booked = new EntryInput(row.instrumentId(),row.date(),row.timestamp(),row.type(),
-                convert(row.amount(),rate,2),convert(row.fee(),rate,2),row.quantity(),
+                convert(row.amount(),rate,scale),convert(row.fee(),rate,scale),row.quantity(),
                 convert(row.unitPrice(),rate,18),baseCurrency,row.externalReference(),row.note());
         return new Conversion(entry(booked,baseCurrency,false), original);
+    }
+
+    // Cash precision is also used by the web preview. Custom catalog codes default to two digits.
+    static int cashScale(String currency) {
+        return switch (currency) {
+            case "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG",
+                    "RWF", "UGX", "UYI", "VND", "VUV", "XAF", "XOF", "XPF" -> 0;
+            case "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND" -> 3;
+            case "CLF", "UYW" -> 4;
+            default -> 2;
+        };
     }
 
     private static BigDecimal convert(BigDecimal amount, BigDecimal rate, int scale) {

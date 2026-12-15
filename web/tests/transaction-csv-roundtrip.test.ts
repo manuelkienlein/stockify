@@ -82,11 +82,11 @@ test('a mixed backend export sends original booking IDs, order, references and d
 test('generic import keeps exact decimals, computes missing trade amounts and preserves row order', () => {
   const asset = { id: 'test-stock', isin: '', name: 'Fiktive Aktie', symbol: 'TEST' }
   const csv = [
-    'Datum;Typ;Wertpapier;Stückzahl;Kurs;Betrag;Referenz',
-    `${date};buy;TEST;0,01005;100;;trade-1`,
-    `${date};deposit;;;;1,000000000000000001;deposit-1`,
-    `${date};deposit;;;;1,000000000000000002;deposit-2`,
-    `${date};deposit;;;;1,0000000000000000001;invalid-precision`,
+    'Datum;Währung;Typ;Wertpapier;Stückzahl;Kurs;Betrag;Referenz',
+    `${date};EUR;buy;TEST;0,01005;100;;trade-1`,
+    `${date};EUR;deposit;;;;1,000000000000000001;deposit-1`,
+    `${date};EUR;deposit;;;;1,000000000000000002;deposit-2`,
+    `${date};EUR;deposit;;;;1,0000000000000000001;invalid-precision`,
   ].join('\n')
   const parsed = parseTransactionCsv(csv, [asset])
   assert.deepEqual(

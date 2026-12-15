@@ -40,6 +40,21 @@ class ForeignBookingTest {
     }
 
     @Test
+    void roundsOnlyDerivedCashToTheSettlementCurrency() {
+        var yen = LedgerValidation.foreign("JPY", buy("USD", "100")).booked();
+        assertEquals(new BigDecimal("2501"), yen.amount());
+        assertEquals(new BigDecimal("105"), yen.fee());
+        assertEquals(new BigDecimal("2500.5"), yen.unitPrice());
+        var dinar = LedgerValidation.foreign("KWD", buy("USD", "0.9")).booked();
+        assertEquals(new BigDecimal("22.505"), dinar.amount());
+        assertEquals(new BigDecimal("0.945"), dinar.fee());
+        assertEquals(new BigDecimal("22.5045"), dinar.unitPrice());
+        var trade = new EntryInput("stock", LocalDate.of(2026, 1, 5), null, BookingType.BUY,
+            null, null, BigDecimal.ONE, new BigDecimal("12.5"), "JPY", null, null);
+        assertEquals(new BigDecimal("13"), LedgerValidation.entry(trade, "JPY", false).amount());
+    }
+
+    @Test
     void rejectsZeroNegativeExcessivelyPreciseOrUnrepresentableConversion() {
         for (String invalid : new String[]{"0", "-1", "0.1234567890123456789", "0.00001", "99999999999999999999"}) {
             assertThrows(ApiProblem.class, () -> LedgerValidation.foreign("EUR", buy("USD", invalid)));

@@ -13,7 +13,7 @@ func TestManualFiles(t *testing.T) {
 		{"organizations", "\ufefforganization_name,sec_cik,industry_name\n\"Example, Inc.\",1018724,Software\n"},
 		{"prices", "isin,quote_date,currency,close_price,volume,venue,listing_symbol\nUS0231351067,2025-01-03,USD,3.012345678901234567,0,XNAS,EX\n"},
 		{"reports", "isin,fiscal_year,fiscal_period,period_end,currency,revenue,net_income,eps\nUS0231351067,2025,FY,2025-12-31,USD,100,-3,-0.001\n"},
-		{"fx_rates", "rate_date,currency,eur_per_unit\n2025-01-02,USD,0.812345678901234567\n"},
+		{"fx_rates", "rate_date,base_currency,quote_currency,rate\n2025-01-02,USD,EUR,0.812345678901234567\n"},
 	} {
 		b, err := Read(tc.dataset, strings.NewReader(tc.content))
 		if err != nil {
@@ -36,7 +36,7 @@ func TestManualFiles(t *testing.T) {
 				t.Fatal(b)
 			}
 		case "fx_rates":
-			if b.Rates[0].EURPerUnit != "0.812345678901234567" || b.Rates[0].Base != "EUR" || b.Rates[0].Source != "MANUAL" {
+			if b.Rates[0].Rate != "0.812345678901234567" || b.Rates[0].Base != "USD" || b.Rates[0].Source != "MANUAL" {
 				t.Fatal(b)
 			}
 		}
@@ -60,9 +60,9 @@ func TestRejectInvalidFiles(t *testing.T) {
 		{"prices", price + "0,,,,"},
 		{"prices", price + "1.1234567890123456789,,,,"},
 		{"prices", price + "1,,,,EODHD.EX.US"},
-		{"fx_rates", "rate_date,currency,eur_per_unit\n2025-02-29,USD,0.95"},
-		{"fx_rates", "rate_date,currency,eur_per_unit\n2025-01-02,EUR,1"},
-		{"fx_rates", "rate_date,currency,eur_per_unit\n2025-01-02,JPY,0"},
+		{"fx_rates", "rate_date,base_currency,quote_currency,rate\n2025-02-29,USD,EUR,0.95"},
+		{"fx_rates", "rate_date,currency,eur_per_unit\n2025-01-02,USD,1"},
+		{"fx_rates", "rate_date,base_currency,quote_currency,rate\n2025-01-02,JPY,EUR,0"},
 		{"reports", report + "2025,FY,2025-12-31,USD,,"},
 		{"reports", report + "2025,Q5,2025-12-31,USD,0,1"},
 		{"reports", report + "2025,FY,2025-12-31,USD,-10,1"},
@@ -80,7 +80,7 @@ func TestNullIsNotACSVNumber(t *testing.T) {
 	for _, tc := range []struct{ dataset, body string }{
 		{"prices", "isin,quote_date,currency,close_price\nUS0231351067,2025-01-03,USD,null"},
 		{"reports", "isin,fiscal_year,fiscal_period,period_end,currency,revenue,eps\nUS0231351067,2025,FY,2025-12-31,USD,100,null"},
-		{"fx_rates", "currency,rate_date,eur_per_unit\nUSD,2025-01-03,null"},
+		{"fx_rates", "base_currency,quote_currency,rate_date,rate\nUSD,EUR,2025-01-03,null"},
 	} {
 		if _, err := Read(tc.dataset, strings.NewReader(tc.body)); err == nil || !strings.Contains(err.Error(), "record 2") {
 			t.Errorf("%s: expected a validation error on record 2, got %v", tc.dataset, err)
@@ -95,7 +95,7 @@ func TestPairRatesAndNativeCoins(t *testing.T) {
 		t.Fatal(rates, err)
 	}
 	rate := rates.Rates[0]
-	if rate.Base != "CHF" || rate.Quote != "USD" || rate.Rate != "1.123456789012345678" || rate.EURPerUnit != "" {
+	if rate.Base != "CHF" || rate.Quote != "USD" || rate.Rate != "1.123456789012345678" {
 		t.Fatal(rate)
 	}
 	for _, row := range []string{"USD,USD,2025-01-03,1", "USD,EUR,2025-01-03,0", "CHF,,2025-01-03,1"} {
@@ -109,10 +109,10 @@ func TestPairRatesAndNativeCoins(t *testing.T) {
 	}
 }
 
-func TestRejectAmbiguousEURKeys(t *testing.T) {
-	const file = "currency,eur_per_unit,base_currency,quote_currency,rate,rate_date\nUSD,0.91,,,,2025-01-03\n"
+func TestRejectDuplicateOrReversePairs(t *testing.T) {
+	const file = "base_currency,quote_currency,rate,rate_date\nUSD,EUR,0.91,2025-01-03\n"
 	for _, pair := range []string{"USD,EUR", "EUR,USD"} {
-		if _, err := Read("fx_rates", strings.NewReader(file+",,"+pair+",0.92,2025-01-03")); err == nil {
+		if _, err := Read("fx_rates", strings.NewReader(file+pair+",0.92,2025-01-03")); err == nil {
 			t.Fatal(pair)
 		}
 	}

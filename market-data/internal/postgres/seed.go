@@ -60,7 +60,7 @@ func (s *Store) stageInstruments(ctx context.Context, tx *sql.Tx, items []market
         instrument_key(nullif(isin,''),"assetCode") AS instrument_key,
         name,kind,symbol,mic,currency,
         coalesce(nullif(coalesce(nullif("interval",''),$2),'DISABLED'),'DAILY') AS sync_interval,
-        NOT "priceDisabled" AND coalesce(nullif("interval",''),$2)<>'DISABLED' AS enabled,
+        coalesce(nullif("interval",''),$2)<>'DISABLED' AS enabled,
         upper(provider) AS provider,provider_symbol,
         organization->>'name' AS issuer,organization->>'secCik' AS cik,
         organization->>'countryCode' AS issuer_country,organization->>'industryName' AS industry,
@@ -68,7 +68,7 @@ func (s *Store) stageInstruments(ctx context.Context, tx *sql.Tx, items []market
         "countryCode" AS country_code,"sectorCode" AS sector_code,description,
         benchmark,"expenseRatioPct" AS expense_ratio_pct,distribution,replication
  FROM jsonb_to_recordset($1::jsonb) AS t(
-    isin text,"assetCode" text,"interval" text,"priceDisabled" boolean,name text,kind text,symbol text,mic text,currency text,provider text,provider_symbol text,
+    isin text,"assetCode" text,"interval" text,name text,kind text,symbol text,mic text,currency text,provider text,provider_symbol text,
     organization jsonb,"countryCode" text,"sectorCode" text,description text,
     benchmark text,"expenseRatioPct" numeric,distribution text,replication text)`, string(data), s.DefaultInterval)
 	return err

@@ -38,7 +38,7 @@ func TestFundamentalsOptions(t *testing.T) {
 	if j, err := (options{command: "serve"}).jobs(c); err != nil || !j.Fundamentals {
 		t.Fatal(err, j)
 	}
-	for _, args := range [][]string{{"sync", "--provider", "eodhd"}, {"sync", "--only", "fundamentals", "--provider", "nope"}, {"sync", "--only", "fundamentals", "--from", "2020-01-01"}, {"export", "--dataset", "reports", "--format", "csv", "--currency", "USD"}} {
+	for _, args := range [][]string{{"sync", "--provider", "eodhd"}, {"sync", "--only", "fundamentals", "--provider", "nope"}, {"sync", "--only", "fundamentals", "--from", "2020-01-01"}, {"export", "--dataset", "reports", "--format", "csv", "--base-currency", "USD"}} {
 		if _, err := parseArgs(args); err == nil {
 			t.Error("accepted", args)
 		}
@@ -217,7 +217,7 @@ func TestIndependentSources(t *testing.T) {
 	if err := db.SaveFundamentalsSource(ctx, id, "eodhd", source); err != nil {
 		t.Fatal(err)
 	}
-	price := market.SourceInput{ProviderSymbol: "AMZN.US", Enabled: new(true)}
+	price := market.SourceInput{ProviderSymbol: "AMZN.US", Interval: "DAILY"}
 	if err := db.SavePriceSource(ctx, listing, "eodhd", price); err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestIndependentSources(t *testing.T) {
 	if feeds, err := db.Feeds(ctx, ""); err != nil || len(feeds) != 1 {
 		t.Fatal(feeds, err)
 	}
-	price.Enabled = new(false)
+	price.Interval = "DISABLED"
 	if err := db.SavePriceSource(ctx, listing, "eodhd", price); err != nil {
 		t.Fatal(err)
 	}

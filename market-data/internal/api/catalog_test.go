@@ -74,7 +74,7 @@ func TestCatalogWrites(t *testing.T) {
 	stub := new(catalogStub)
 	h := New(stub, "read", "admin", Options{})
 	const instrument = `{"isin":"US0378331005","name":"Apple","organizationId":19}`
-	const listing = `{"instrumentId":17,"symbol":"AAPL","exchange":"XNAS","currency":"USD","providerSymbol":"AAPL.US"}`
+	const listing = `{"instrumentId":17,"symbol":"AAPL","exchange":"XNAS","currency":"USD"}`
 	for _, tc := range []struct {
 		method, path, key, body string
 		status                  int
@@ -104,7 +104,7 @@ func TestCatalogWrites(t *testing.T) {
 		{"POST", "instruments", "admin", `{"isin":"US0378331005","name":"Apple","expenseRatioPct":"0.5"}`, 400, ""},
 		{"POST", "instruments", "admin", `{"isin":"US0378331005","name":"Apple","typo":1}`, 400, ""},
 		{"PUT", "organizations/19", "admin", `{"name":"Apple","secCik":"0"}`, 400, ""},
-		{"POST", "listings", "admin", strings.Replace(listing, "AAPL.US", "../x", 1), 400, ""},
+		{"POST", "listings", "admin", strings.Replace(listing, "}", ",\"providerSymbol\":\"AAPL.US\"}", 1), 400, ""},
 		{"PUT", "listings/0", "admin", listing, 400, ""},
 		{"POST", "currencies", "admin", `{"code":"EUR","fxEnabled":true}`, 400, ""},
 		{"PUT", "currencies/GBP", "admin", "null", 400, ""},
@@ -126,7 +126,7 @@ func TestCatalogWrites(t *testing.T) {
 	if stub.priceSource.Enabled != nil || stub.priceSource.ProviderSymbol != "AAPL.US" || stub.fundamentalsSource.Enabled == nil || *stub.fundamentalsSource.Enabled || stub.fundamentalsSource.ProviderSymbol != "APC.XETRA" {
 		t.Fatal(stub)
 	}
-	if stub.instrument.Kind != "STOCK" || stub.instrument.OrganizationID != 19 || stub.listing.Enabled != nil || stub.issuer.SECCIK != "0000320193" || !stub.currency.FXEnabled {
+	if stub.instrument.Kind != "STOCK" || stub.instrument.OrganizationID != 19 || stub.issuer.SECCIK != "0000320193" || !stub.currency.FXEnabled {
 		t.Fatal(stub)
 	}
 	for _, adminKey := range []string{"", "read"} {

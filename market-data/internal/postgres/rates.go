@@ -43,12 +43,12 @@ func saveRates(ctx context.Context, s executor, rates []market.Rate) (int, error
 		return 0, err
 	}
 	res, err := s.ExecContext(ctx, `
- INSERT INTO exchange_rate AS e(base_currency,quote_currency,rate_date,source,rate,manual_eur_per_unit)
- SELECT base,quote,date,source,rate,"eurPerUnit"
- FROM jsonb_to_recordset($1::jsonb) AS t(base text,quote text,date date,source text,rate numeric,"eurPerUnit" numeric)
+ INSERT INTO exchange_rate AS e(base_currency,quote_currency,rate_date,source,rate)
+ SELECT "baseCurrency","quoteCurrency",date,source,rate
+ FROM jsonb_to_recordset($1::jsonb) AS t("baseCurrency" text,"quoteCurrency" text,date date,source text,rate numeric)
  ON CONFLICT(base_currency,quote_currency,source,rate_date)
- DO UPDATE SET rate=excluded.rate,manual_eur_per_unit=excluded.manual_eur_per_unit,updated_at=now()
- WHERE (e.rate,e.manual_eur_per_unit) IS DISTINCT FROM (excluded.rate,excluded.manual_eur_per_unit)`, string(data))
+ DO UPDATE SET rate=excluded.rate,updated_at=now()
+ WHERE e.rate IS DISTINCT FROM excluded.rate`, string(data))
 	if err != nil {
 		return 0, err
 	}
@@ -58,20 +58,20 @@ func saveRates(ctx context.Context, s executor, rates []market.Rate) (int, error
 
 func (s reader) Rates(ctx context.Context, f market.Filter, visit func(market.Rate) error) error {
 	rows, err := s.db.QueryContext(ctx, `
- SELECT base_currency,quote_currency,to_char(rate_date,'YYYY-MM-DD'),source,rate::text,updated_at,coalesce(trim_scale(manual_eur_per_unit)::text,'')
+ SELECT base_currency,quote_currency,to_char(rate_date,'YYYY-MM-DD'),source,rate::text,updated_at
  FROM exchange_rate WHERE ($8='' OR base_currency=$8) AND ($1='' OR quote_currency=$1)
  AND rate_date>=coalesce(nullif($2,'')::date,'-infinity'::date)
  AND rate_date<=coalesce(nullif($3,'')::date,'infinity'::date)
  AND ($4::timestamptz IS NULL OR updated_at >= $4)
  AND ($7='' OR source=$7) ORDER BY base_currency,quote_currency,rate_date,source LIMIT nullif($5::bigint,0) OFFSET $6`,
-		f.Currency, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset, f.Source, f.BaseCurrency)
+		f.QuoteCurrency, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset, f.Source, f.BaseCurrency)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var rate market.Rate
-		if err := rows.Scan(&rate.Base, &rate.Quote, &rate.Date, &rate.Source, &rate.Rate, &rate.Updated, &rate.EURPerUnit); err != nil {
+		if err := rows.Scan(&rate.Base, &rate.Quote, &rate.Date, &rate.Source, &rate.Rate, &rate.Updated); err != nil {
 			return err
 		}
 		if err := visit(rate); err != nil {

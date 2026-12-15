@@ -156,12 +156,15 @@ func TestCatalogChangesAffectNextSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listing := market.ListingInput{InstrumentID: id, Symbol: "AMZN", Exchange: "XNAS", Currency: "USD", ProviderSymbol: "AMZN.US", Enabled: new(true)}
+	listing := market.ListingInput{InstrumentID: id, Symbol: "AMZN", Exchange: "XNAS", Currency: "USD"}
 	lid, err := db.SaveListing(ctx, 0, listing)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := db.DeleteOrganization(ctx, org); !errors.Is(err, market.ErrConflict) {
+		t.Fatal(err)
+	}
+	if err := db.SavePriceSource(ctx, lid, "eodhd", market.SourceInput{ProviderSymbol: "AMZN.US"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.DeleteCurrency(ctx, "USD"); !errors.Is(err, market.ErrConflict) {
@@ -181,8 +184,7 @@ func TestCatalogChangesAffectNextSync(t *testing.T) {
 	if err := prices.Sync(ctx, collector.Request{Symbol: "AMZN.US"}); err != nil || provider.calls != 1 {
 		t.Fatal(err)
 	}
-	listing.Enabled = new(false)
-	if _, err := db.SaveListing(ctx, lid, listing); err != nil {
+	if err := db.SavePriceSource(ctx, lid, "eodhd", market.SourceInput{ProviderSymbol: "AMZN.US", Interval: "DISABLED"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := prices.Sync(ctx, collector.Request{}); err != nil || provider.calls != 1 {
@@ -244,8 +246,81 @@ func TestCatalogDeltaWithoutPrices(t *testing.T) {
 	if err != nil || len(listings) != 1 {
 		t.Fatal(listings, err)
 	}
-	if err := db.SavePriceSource(ctx, listings[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "NEW.US", Enabled: new(true)}); err != nil {
+	if err := db.SavePriceSource(ctx, listings[0].ID, "eodhd", market.SourceInput{ProviderSymbol: "NEW.US", Interval: "DAILY"}); err != nil {
 		t.Fatal(err)
 	}
 	check(1)
+}
+
+func TestCryptoFeedAndPriceIntegrity(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	initialize(t, db, []market.Subscription{{AssetCode: "BTC", Name: "Bitcoin", Kind: "CRYPTO", Symbol: "BTC", Exchange: "XOFF", Currency: "USD", Provider: "eodhd", ProviderSymbol: "BTC-USD.CC"}})
+	listings, err := db.Listings(ctx, market.CatalogFilter{Key: "crypto:BTC"})
+	if err != nil || len(listings) != 1 {
+		t.Fatal(listings, err)
+	}
+	for _, symbol := range []string{"BTC-EUR.CC", "ETH-USD.CC", "BTC.US"} {
+		err := db.SavePriceSource(ctx, listings[0].ID, "eodhd", market.SourceInput{ProviderSymbol: symbol})
+		if !errors.Is(err, market.ErrInvalid) {
+			t.Fatal(symbol, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO price_feed(listing_id,provider,provider_symbol)
+        VALUES($1,'EODHD','OTHER.US')`, listings[0].ID); err == nil {
+		t.Fatal("duplicate active provider accepted")
+	}
+	for _, value := range []string{"NaN", "Infinity", "1e20", "0.0000000000000000001"} {
+		if _, err := db.ExecContext(ctx, `INSERT INTO daily_price(feed_id,trading_date,close)
+            SELECT id,'2025-01-03',$1::text::numeric FROM price_feed`, value); err == nil {
+			t.Fatal(value)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO daily_price(feed_id,trading_date,close)
+        SELECT id,'2025-01-03',0.000000000000000001 FROM price_feed`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Use -bench=CatalogDelta -benchtime=1x on the disposable integration DB.
+// Loading one million daily observations is deliberately outside the timer.
+func BenchmarkCatalogDelta(b *testing.B) {
+	db := isolated(b)
+	ctx := b.Context()
+	if _, err := db.ExecContext(ctx, `
+        INSERT INTO currency(code) VALUES('USD');
+        INSERT INTO instrument(isin,name)
+            SELECT 'US'||lpad(n::text,10,'0'),'Synthetic '||n FROM generate_series(1,10000) n;
+        INSERT INTO listing(instrument_id,symbol,exchange_mic,currency)
+            SELECT id,'TEST'||id,'XNAS','USD' FROM instrument;
+        INSERT INTO price_feed(listing_id,provider,provider_symbol)
+            SELECT id,'EODHD',symbol||'.US' FROM listing;
+        INSERT INTO daily_price(feed_id,trading_date,close)
+            SELECT id,DATE '2025-01-01'+day,100+day FROM price_feed CROSS JOIN generate_series(0,99) day;
+        ANALYZE instrument; ANALYZE listing; ANALYZE price_feed; ANALYZE daily_price`); err != nil {
+		b.Fatal(err)
+	}
+	var checkpoint time.Time
+	if err := db.QueryRowContext(ctx, `UPDATE daily_price SET updated_at=clock_timestamp(),close=200
+        WHERE feed_id=1 AND trading_date='2025-01-01' RETURNING updated_at`).Scan(&checkpoint); err != nil {
+		b.Fatal(err)
+	}
+	for _, test := range []struct {
+		name     string
+		filter   market.Filter
+		expected int
+	}{
+		{"Full", market.Filter{}, 10000},
+		{"OneCorrection", market.Filter{UpdatedSince: &checkpoint}, 1},
+	} {
+		b.Run(test.name, func(b *testing.B) {
+			for b.Loop() {
+				rows := 0
+				err := db.Catalog(ctx, test.filter, func(market.Subscription) error { rows++; return nil })
+				if err != nil || rows != test.expected {
+					b.Fatal(rows, err)
+				}
+			}
+		})
+	}
 }

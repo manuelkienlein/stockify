@@ -59,8 +59,6 @@ public class CatalogExchange {
 
     private static void createStage(Statement st, CatalogExchangeData part) throws SQLException {
         st.execute("CREATE TEMP TABLE " + part.table + " ON COMMIT DROP AS " + part.query + " WITH NO DATA");
-        if (part == CatalogExchangeData.FX_RATES)
-            st.execute("ALTER TABLE exchange_fx_rates ALTER COLUMN quote_currency SET DEFAULT 'EUR'");
         var changes = new StringJoiner(",");
         try (var rows = st.executeQuery("SELECT * FROM " + part.table + " LIMIT 0")) {
             var meta = rows.getMetaData();

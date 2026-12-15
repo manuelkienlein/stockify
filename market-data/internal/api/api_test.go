@@ -163,7 +163,7 @@ func (sample) Reports(_ context.Context, f market.Filter, visit func(market.Repo
 }
 
 func (sample) Rates(ctx context.Context, f market.Filter, visit func(market.Rate) error) error {
-	if f.Currency != "" && f.Currency != "USD" {
+	if f.QuoteCurrency != "" && f.QuoteCurrency != "USD" {
 		return nil
 	}
 	return visit(market.Rate{Date: "2025-01-02", Base: "EUR", Quote: "USD", Rate: "1.2", Source: "ECB", Updated: updated})
@@ -269,19 +269,19 @@ func TestFXEndpoints(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w
 	}
-	for _, path := range []string{"fx-rates?baseCurrency=EUR&quoteCurrency=EUR", "prices?currency=USD", "fx-rates?isin=US0378331005", "exports/market-data.zip?offset=1", "fx-rates?currency=XYZ&currency=ABC"} {
+	for _, path := range []string{"fx-rates?baseCurrency=EUR&quoteCurrency=EUR", "prices?currency=USD", "fx-rates?isin=US0378331005", "exports/market-data.zip?offset=1", "fx-rates?currency=USD", "fx-rates?quoteCurrency=XYZ&quoteCurrency=ABC"} {
 		if get(path).Code != http.StatusBadRequest {
 			t.Error(path)
 		}
 	}
 	var rates []market.Rate
-	if err := json.Unmarshal(get("fx-rates?currency=USD").Body.Bytes(), &rates); err != nil || len(rates) != 1 || rates[0].Rate != "1.2" || rates[0].Base != "EUR" {
+	if err := json.Unmarshal(get("fx-rates?quoteCurrency=USD").Body.Bytes(), &rates); err != nil || len(rates) != 1 || rates[0].Rate != "1.2" || rates[0].Base != "EUR" {
 		t.Fatal(rates, err)
 	}
-	if get("fx-rates?currency=GBP").Body.String() != "[]\n" {
+	if get("fx-rates?quoteCurrency=GBP").Body.String() != "[]\n" {
 		t.Error("wrong currency returned")
 	}
-	expected := "base_currency,quote_currency,rate_date,rate,source\nUSD,EUR,2025-01-02,0.833333333333333333,ECB\n"
+	expected := "base_currency,quote_currency,rate_date,rate,source\nEUR,USD,2025-01-02,1.2,ECB\n"
 	if csv := get("exports/fx-rates.csv").Body.String(); csv != expected {
 		t.Fatal(csv)
 	}
@@ -328,7 +328,7 @@ func TestFXEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	expected = "base_currency,quote_currency,rate_date,rate,source,source_updated_at\nUSD,EUR,2025-01-02,0.833333333333333333,ECB,2026-01-02T10:00:00.123Z\n"
+	expected = "base_currency,quote_currency,rate_date,rate,source,source_updated_at\nEUR,USD,2025-01-02,1.2,ECB,2026-01-02T10:00:00.123Z\n"
 	if contents, err := io.ReadAll(f); err != nil || string(contents) != expected {
 		t.Fatal(string(contents), err)
 	}
@@ -367,7 +367,7 @@ func TestAssetAndCurrencyFilters(t *testing.T) {
 		t.Fatal(f, err)
 	}
 	f, err = parse("fx-rates?baseCurrency=CHF&quoteCurrency=USD")
-	if err != nil || f.BaseCurrency != "CHF" || f.Currency != "USD" {
+	if err != nil || f.BaseCurrency != "CHF" || f.QuoteCurrency != "USD" {
 		t.Fatal(f, err)
 	}
 	for _, path := range []string{"prices?assetCode=BTC&isin=US0378331005", "prices?assetCode=btc", "fx-rates?assetCode=BTC", "reports?assetCode=ETH", "fx-rates?currency=USD&quoteCurrency=CHF"} {

@@ -116,7 +116,7 @@ files = {
     "reports": csv_bytes(report),
     "valuations": csv_bytes(dict(symbol=ticker, as_of_date="2024-12-30", source="MANUAL", pe_ttm="11.25")),
     "splits": csv_bytes(dict(symbol=ticker, ex_date="2025-01-03", new_units=2, old_units=1, source="MANUAL")),
-    "fx_rates": csv_bytes(dict(currency="ZZZ", rate_date="2024-12-30", eur_per_unit="0.97", source=provider)),
+    "fx_rates": csv_bytes(dict(base_currency="ZZZ", quote_currency="EUR", rate_date="2024-12-30", rate="0.97", source=provider)),
     "instruments": csv_bytes(dict(name="Welt; ETF", kind="ETF", symbol="WET", currency="EUR", isin=isin,
                                   benchmark="Testindex"), asset),
     "organizations": csv_bytes(company),
@@ -128,9 +128,10 @@ files = {
     "currencies": csv_bytes(dict(currency_code="ZZZ", currency_name="Test currency", symbol="Z")),
 }
 assert set(files) == types
-# The legacy EUR format and both sides of an explicit pair need known currencies.
+# A pair must be explicit, with both currencies registered.
+upload(csv_bytes(dict(currency="USD", rate_date="2024-12-30", eur_per_unit="0.97")), 400, fmt="csv")
 pair = dict(base_currency="ZZZ", quote_currency="EUR", rate_date="2024-12-30", rate="0.97", source=provider)
-for data in (files["fx_rates"], csv_bytes(pair), csv_bytes(dict(pair, base_currency="EUR", quote_currency="ZZZ"))):
+for data in (files["fx_rates"], csv_bytes(dict(pair, base_currency="EUR", quote_currency="ZZZ"))):
     detail = upload(data, 400, fmt="csv")["detail"]
     assert "ZZZ" in detail and "currencies.csv" in detail, detail
 for field in ("base_currency", "quote_currency"):
@@ -143,6 +144,9 @@ preview = upload(body, preview="true")
 assert counts(preview, "instruments")["updated"] == 1 and counts(preview, "instruments")["added"] == 1, preview
 assert not lookup(ticker)
 assert upload(body) == preview
+reverse = dict(pair, base_currency="EUR", quote_currency="ZZZ", rate="1.05")
+upload(csv_bytes(reverse), 409, fmt="csv")
+upload(csv_bytes(dict(pair, rate_date="2024-12-31"), dict(reverse, rate_date="2024-12-31")), 409, fmt="csv")
 assert all(not r["added"] and not r["updated"] for r in upload(body))
 assert counts(upload(csv_bytes(pair), fmt="csv"), "fx_rates")["skipped"] == 1
 upload(csv_bytes(pair, dict(pair, rate="0.98")), 409, fmt="csv")
@@ -226,10 +230,10 @@ upload(csv_bytes(dict(report, organization_name="Other company")), 409, fmt="csv
 first_revision = "2026-01-02T10:00:00.123456Z"
 correction = "2026-01-02T10:00:00.123457Z"
 versioned = dict(quote, source="EODHD.WET.DE", source_updated_at=first_revision)
-rate = dict(currency="ZZZ", rate_date="2024-12-30", eur_per_unit="0.82", source="ECB", source_updated_at=first_revision)
+rate = dict(base_currency="EUR", quote_currency="ZZZ", rate_date="2024-12-30", rate="1.21", source="ECB", source_updated_at=first_revision)
 original = pack({"prices": csv_bytes(versioned), "fx_rates": csv_bytes(rate)})
 revised = pack({"prices": csv_bytes(dict(versioned, close_price="20.5", volume="2345", source_updated_at=correction)),
-                "fx_rates": csv_bytes(dict(rate, eur_per_unit="0.83", source_updated_at=correction))})
+                "fx_rates": csv_bytes(dict(rate, rate="1.22", source_updated_at=correction))})
 for data, options, action in [(original, {}, "added"), (revised, {"preview": "true"}, "updated"),
                               (revised, {}, "updated"), (revised, {}, "skipped"), (original, {}, "skipped")]:
     response = upload(data, **options)
@@ -239,8 +243,8 @@ assert counts(upload(csv_bytes(dict(versioned, source_updated_at="", close_price
 corrected = next(r for r in rows(export([local], ["prices"], False), "prices") if r["source"] == versioned["source"])
 assert float(corrected["close_price"]) == 20.5 and float(corrected["volume"]) == 2345
 corrected_fx = next(r for r in rows(export([], ["fx_rates"], False), "fx_rates")
-                    if r["source"] == "ECB" and r["base_currency"] == "ZZZ" and r["quote_currency"] == "EUR" and r["rate_date"] == rate["rate_date"])
-assert float(corrected_fx["rate"]) == 0.83
+                    if r["source"] == "ECB" and r["base_currency"] == "EUR" and r["quote_currency"] == "ZZZ" and r["rate_date"] == rate["rate_date"])
+assert float(corrected_fx["rate"]) == 1.22
 upload(csv_bytes(dict(versioned, source="MANUAL")), 409, fmt="csv")
 upload(csv_bytes(dict(rate, source="MANUAL")), 409, fmt="csv")
 legacy = dict(versioned, quote_date="2024-12-20", source_updated_at="")

@@ -155,6 +155,12 @@ jobs:
           export PGPASSWORD="$STOCKIFY_DB_PASSWORD"
           psql -X -f tests/integration/catalog-migration.sql -f tests/integration/sync-recovery.sql
       - run: node tests/integration/smoke-test.mjs
+      - name: Verify portfolio prices and FX across feeds
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: stockify
+          PGDATABASE: stockify
+        run: PGPASSWORD="$STOCKIFY_DB_PASSWORD" psql -X -f tests/integration/portfolio-prices.sql
       - run: python3 tests/integration/check-catalog-exchange.py
       - name: Verify backup and restore
         run: |

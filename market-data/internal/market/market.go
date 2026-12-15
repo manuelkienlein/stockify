@@ -70,9 +70,8 @@ type Listing struct {
 
 // Subscription describes an instrument with an optional listing and provider.
 type Subscription struct {
-	Interval      string `json:"interval"`
-	PriceDisabled bool   `json:"priceDisabled"`
-	AssetCode     string `json:"assetCode,omitempty"`
+	Interval  string `json:"interval"`
+	AssetCode string `json:"assetCode,omitempty"`
 	Metadata
 	ISIN           string `json:"isin"`
 	Name           string `json:"name"`
@@ -139,7 +138,7 @@ type Quote struct {
 type Filter struct {
 	AssetCode, BaseCurrency string
 	Source                  string
-	Currency                string
+	QuoteCurrency           string
 	ISIN                    string
 	ListingID, FeedID       int64
 	From, To                string
@@ -177,10 +176,10 @@ func (f Filter) Validate() error {
 	if f.AssetCode != "" && (!ValidAssetCode(f.AssetCode) || f.ISIN != "") {
 		return errors.New("expected either a crypto asset code or ISIN")
 	}
-	if f.BaseCurrency != "" && (!ValidCurrency(f.BaseCurrency) || f.BaseCurrency == f.Currency) {
+	if f.BaseCurrency != "" && (!ValidCurrency(f.BaseCurrency) || f.BaseCurrency == f.QuoteCurrency) {
 		return errors.New("invalid base currency")
 	}
-	if f.Currency != "" && !ValidCurrency(f.Currency) {
+	if f.QuoteCurrency != "" && !ValidCurrency(f.QuoteCurrency) {
 		return errors.New("invalid quote currency")
 	}
 	if f.ISIN != "" && !ValidISIN(f.ISIN) {
@@ -206,13 +205,12 @@ var (
 
 // Rate is the number of quote currency units for one unit of the base.
 type Rate struct {
-	EURPerUnit string    `json:"eurPerUnit,omitempty"`
-	Base       string    `json:"base"`
-	Quote      string    `json:"quote"`
-	Date       string    `json:"date"`
-	Rate       string    `json:"rate"`
-	Source     string    `json:"source"`
-	Updated    time.Time `json:"updatedAt"`
+	Base    string    `json:"baseCurrency"`
+	Quote   string    `json:"quoteCurrency"`
+	Date    string    `json:"date"`
+	Rate    string    `json:"rate"`
+	Source  string    `json:"source"`
+	Updated time.Time `json:"updatedAt"`
 }
 
 var currencyCode = regexp.MustCompile("^[A-Z]{3}$")

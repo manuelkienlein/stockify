@@ -328,7 +328,7 @@ paths:
   /api/v1/instruments/{id}/fundamentals/{provider}:
     put:
       operationId: setFundamentalsSource
-      description: Set an independent fundamentals symbol for a stock. A disabled mapping suppresses fallback to the price symbol. SEC uses the issuer CIK.
+      description: Set an independent fundamentals symbol for a stock. EODHD requires an explicit enabled mapping. SEC uses the issuer CIK.
       x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/ID'
@@ -496,7 +496,7 @@ paths:
       responses:
         default: {$ref: '#/components/responses/Failure'}
         '200':
-          description: Most recent matching quote
+          description: Most recent matching quote. MANUAL takes precedence on the same day.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Quote'}
@@ -605,7 +605,6 @@ paths:
     get:
       operationId: listRates
       parameters:
-        - $ref: '#/components/parameters/Currency'
         - $ref: '#/components/parameters/BaseCurrency'
         - $ref: '#/components/parameters/QuoteCurrency'
         - $ref: '#/components/parameters/From'
@@ -624,7 +623,6 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ISIN'
         - $ref: '#/components/parameters/AssetCode'
-        - $ref: '#/components/parameters/Currency'
         - $ref: '#/components/parameters/BaseCurrency'
         - $ref: '#/components/parameters/QuoteCurrency'
         - $ref: '#/components/parameters/From'
@@ -645,7 +643,6 @@ paths:
     get:
       operationId: downloadRates
       parameters:
-        - $ref: '#/components/parameters/Currency'
         - $ref: '#/components/parameters/BaseCurrency'
         - $ref: '#/components/parameters/QuoteCurrency'
         - $ref: '#/components/parameters/From'
@@ -898,11 +895,6 @@ components:
       name: isin
       in: query
       schema: {type: string, pattern: '^[A-Z]{2}[A-Z0-9]{9}[0-9]$'}
-    Currency:
-      name: currency
-      in: query
-      description: Alias of quoteCurrency. Supply only one of these parameters.
-      schema: {type: string, pattern: '^[A-Z]{3}$'}
     From:
       name: from
       in: query
@@ -939,7 +931,7 @@ components:
             type: array
             items: {$ref: '#/components/schemas/Quote'}
     Rates:
-      description: Rates ordered by quote currency, date and source
+      description: Rates ordered by base currency, quote currency, date and source
       content:
         application/json:
           schema:
@@ -1164,26 +1156,23 @@ components:
         providerSymbol: {type: string, pattern: '^[A-Z0-9][A-Z0-9._-]{0,40}[.][A-Z0-9]{1,10}$'}
         enabled: {type: boolean, default: true}
     PriceSourceInput:
+      description: Omit interval to preserve the schedule. Use DISABLED to deactivate a feed. Crypto symbols must match the listing asset and currency, for example BTC-USD.CC.
       type: object
       additionalProperties: false
       required: [providerSymbol]
       properties:
         providerSymbol: {type: string, pattern: '^[A-Z0-9][A-Z0-9._-]{0,40}[.][A-Z0-9]{1,10}$'}
-        enabled: {type: boolean, description: 'Omitting both enabled and interval preserves an existing mapping. Explicit values must agree.'}
         interval: {$ref: '#/components/schemas/Interval'}
     ListingInput:
       type: object
       additionalProperties: false
-      description: A listing may have no feeds. The optional providerSymbol and enabled fields are shorthand for an EODHD price mapping. Omitting providerSymbol preserves existing feeds. Listing identity is immutable.
+      description: Listing identity is immutable. Configure price feeds separately via the feeds endpoint.
       required: [instrumentId, symbol, exchange, currency]
       properties:
         instrumentId: {type: integer, format: int64, minimum: 1}
         symbol: {type: string, pattern: '^[A-Z0-9][A-Z0-9._-]{0,39}$'}
         exchange: {type: string, pattern: '^[A-Z0-9]{4}$'}
         currency: {type: string, pattern: '^[A-Z]{3}$'}
-        providerSymbol: {type: string, pattern: '^[A-Z0-9][A-Z0-9._-]{0,40}[.][A-Z0-9]{1,10}$'}
-        enabled: {type: boolean, description: 'Omitting both enabled and interval preserves an existing mapping. Explicit values must agree.'}
-        interval: {$ref: '#/components/schemas/Interval'}
     CurrencyInput:
       type: object
       additionalProperties: false
@@ -1299,15 +1288,14 @@ components:
         updatedAt: {type: string, format: date-time}
     Rate:
       type: object
-      required: [base, quote, date, rate, source, updatedAt]
+      required: [baseCurrency, quoteCurrency, date, rate, source, updatedAt]
       properties:
-        base: {type: string, pattern: '^[A-Z]{3}$'}
-        quote: {type: string, example: USD}
+        baseCurrency: {type: string, pattern: '^[A-Z]{3}$'}
+        quoteCurrency: {type: string, pattern: '^[A-Z]{3}$', example: USD}
         date: {type: string, format: date}
         rate:
           type: string
           description: Units of quote currency per one base unit
           example: '1.25'
-        eurPerUnit: {type: string, description: Original unrounded EUR amount for manual rates}
         source: {type: string, enum: [ECB, MANUAL]}
         updatedAt: {type: string, format: date-time}

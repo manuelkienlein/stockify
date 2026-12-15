@@ -39,7 +39,7 @@ const secondaryValue = computed(() => {
   if (!prefs?.displayCurrency || prefs.displayCurrency === prefs.baseCurrency || totalValue.value === null) return ''
   if (!prefs.exchangeRate || !prefs.rateDate)
     return `Kein Wechselkurs für ${prefs.baseCurrency}/${prefs.displayCurrency}`
-  const value = money(totalValue.value * Number(prefs.exchangeRate), 2, prefs.displayCurrency)
+  const value = money(totalValue.value * Number(prefs.exchangeRate), undefined, prefs.displayCurrency)
   return `≈ ${value} · Wechselkurs vom ${longDate(prefs.rateDate)}`
 })
 const rateOfReturn = computed(() =>

@@ -24,23 +24,10 @@ func writeRates(ctx context.Context, w io.Writer, db Source, f market.Filter, re
 		if err != nil || !rate.IsPositive() || !market.ValidCurrency(row.Base) || !market.ValidCurrency(row.Quote) || row.Base == row.Quote {
 			return errors.New("invalid exchange rate for Stockify")
 		}
-		base, quote, value := row.Base, row.Quote, rate.String()
-		// Preserve the key and exact amount of previously imported ECB and manual EUR rates.
-		if row.Base == "EUR" && (row.Source == "ECB" || row.EURPerUnit != "") {
-			base, quote = row.Quote, row.Base
-			value = row.EURPerUnit
-			if value == "" {
-				inverse := decimal.NewFromInt(1).DivRound(rate, 18)
-				if !inverse.IsPositive() {
-					return errors.New("rate outside Stockify precision")
-				}
-				value = inverse.String()
-			}
-		}
-		values := []string{base, quote, row.Date, value, row.Source}
+		values := []string{row.Base, row.Quote, row.Date, rate.String(), row.Source}
 		if refs != nil {
-			refs.currencies[base] = true
-			refs.currencies[quote] = true
+			refs.currencies[row.Base] = true
+			refs.currencies[row.Quote] = true
 			stamp := ""
 			if row.Source == "ECB" {
 				stamp = revision(row.Updated)

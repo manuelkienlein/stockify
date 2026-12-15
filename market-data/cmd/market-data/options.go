@@ -49,7 +49,9 @@ func parseArgs(args []string) (options, error) {
 			flags.StringVar(&o.provider, "provider", "", "sec or eodhd (with --only fundamentals)")
 		} else {
 			flags.StringVar(&updatedSince, "updated-since", "", "changes since this RFC3339 timestamp")
-			flags.StringVar(&o.filter.Currency, "currency", "", "only this quote currency for FX rates")
+			flags.StringVar(&o.filter.AssetCode, "asset-code", "", "one native crypto asset, e.g. BTC")
+			flags.StringVar(&o.filter.BaseCurrency, "base-currency", "", "only this base currency for FX rates")
+			flags.StringVar(&o.filter.QuoteCurrency, "quote-currency", "", "only this quote currency for FX rates")
 			flags.StringVar(&dataset, "dataset", "", "all, prices, fx, reports, instruments or organizations (default: all for ZIP, prices for CSV)")
 			flags.StringVar(&format, "format", "zip", "zip or csv")
 			flags.StringVar(&o.output, "output", "", "output filename")
@@ -125,10 +127,14 @@ func parseArgs(args []string) (options, error) {
 				dataset = "prices"
 			}
 		}
+		fxFilter := o.filter.QuoteCurrency != "" || o.filter.BaseCurrency != ""
+		if fxFilter && dataset != "fx" && dataset != "all" || o.filter.AssetCode != "" && (dataset == "reports" || dataset == "fx") {
+			return o, errors.New("invalid filter for this dataset")
+		}
 		switch {
-		case dataset == "prices" && (format == "zip" || format == "csv") && o.filter.Currency == "":
+		case dataset == "prices" && (format == "zip" || format == "csv"):
 			o.filename = "prices." + format
-		case (dataset == "reports" || dataset == "instruments" || dataset == "organizations") && format == "csv" && o.filter.Currency == "":
+		case (dataset == "reports" || dataset == "instruments" || dataset == "organizations") && format == "csv":
 			o.filename = dataset + ".csv"
 		case dataset == "fx" && format == "csv" && o.filter.ISIN == "":
 			o.filename = "fx-rates.csv"

@@ -155,8 +155,11 @@ func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.
  JOIN currency c ON c.code=coalesce(l.currency,report.currency)
  WHERE ($1='' OR instrument_key(master.isin,master.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
  AND (($4='' AND $5=''
-         AND ($6::timestamptz IS NULL OR greatest(master.catalog_updated_at,issuer.catalog_updated_at,c.catalog_updated_at)>=$6))
-      OR EXISTS (SELECT FROM daily_price p WHERE p.feed_id=f.id AND `+priceWindow+`)
+         AND ($6::timestamptz IS NULL OR greatest(master.catalog_updated_at,issuer.catalog_updated_at,c.catalog_updated_at)>=$6
+           OR EXISTS (SELECT FROM listing other JOIN currency oc ON oc.code=other.currency
+                      WHERE other.instrument_id=i.id AND oc.catalog_updated_at>=$6)))
+      OR EXISTS (SELECT FROM listing changed JOIN price_feed cf ON cf.listing_id=changed.id
+                 JOIN daily_price p ON p.feed_id=cf.id WHERE changed.instrument_id=i.id AND `+priceWindow+`)
       OR EXISTS (SELECT FROM financial_report r WHERE r.instrument_id=i.id AND `+reportWindow+`))
  ORDER BY instrument_key(master.isin,master.asset_code),f.enabled DESC NULLS LAST,(f.provider='EODHD') DESC,l.id,f.id`, f.InstrumentKey(), f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince)
 	if err != nil {
@@ -177,21 +180,23 @@ func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.
 
 // Quotes reads one consistent result set without buffering a full export in RAM.
 func (s reader) Quotes(ctx context.Context, f market.Filter, visit func(market.Quote) error) error {
+	prices := "JOIN daily_price p ON p.feed_id=f.id AND " + priceWindow
+	order := " ORDER BY p.feed_id,p.trading_date"
+	if f.Latest {
+		// Read one observation per feed via the primary key, then rank the candidates.
+		prices = "CROSS JOIN LATERAL (SELECT * FROM daily_price p WHERE p.feed_id=f.id AND " + priceWindow +
+			" ORDER BY p.trading_date DESC LIMIT 1) p"
+		order = " ORDER BY p.trading_date DESC,(f.provider='MANUAL') DESC,f.enabled DESC,f.id"
+		f.Limit = 1
+	}
 	query := `
  SELECT l.id,coalesce(i.isin,''),coalesce(i.asset_code,''),l.symbol,l.exchange_mic,l.currency,CASE WHEN f.provider='MANUAL' THEN 'MANUAL' ELSE f.provider||'.'||f.provider_symbol END,
  to_char(p.trading_date,'YYYY-MM-DD'),coalesce(p.open::text,''),coalesce(p.high::text,''),coalesce(p.low::text,''),
  p.close::text,coalesce(p.adjusted_close::text,''),coalesce(p.volume::text,''),p.updated_at
- FROM daily_price p JOIN price_feed f ON p.feed_id=f.id
- JOIN listing l ON f.listing_id=l.id JOIN instrument i ON l.instrument_id=i.id
+ FROM price_feed f JOIN listing l ON f.listing_id=l.id JOIN instrument i ON l.instrument_id=i.id
+ ` + prices + `
  WHERE ($1='' OR instrument_key(i.isin,i.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2) AND ($3::bigint=0 OR f.id=$3)
- AND ` + priceWindow
-	if f.Latest {
-		query += " ORDER BY p.trading_date DESC,f.enabled DESC,f.id"
-		f.Limit = 1
-	} else {
-		query += " ORDER BY p.feed_id,p.trading_date"
-	}
-	query += " LIMIT nullif($7::bigint,0) OFFSET $8"
+ ` + order + " LIMIT nullif($7::bigint,0) OFFSET $8"
 	rows, err := s.db.QueryContext(ctx, query, f.InstrumentKey(), f.ListingID, f.FeedID, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset)
 	if err != nil {
 		return err

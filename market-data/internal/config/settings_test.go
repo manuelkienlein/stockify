@@ -135,16 +135,25 @@ func TestSchedulingDefaults(t *testing.T) {
 }
 
 func TestPriceIntervalCSV(t *testing.T) {
-	const head = "isin,symbol,exchange,currency,provider,provider_symbol,price_enabled,price_interval\nUS0378331005,AAPL,XNAS,USD,eodhd,AAPL.US,"
+	const head = "isin,symbol,exchange,currency,provider,provider_symbol,price_interval\nUS0378331005,AAPL,XNAS,USD,eodhd,AAPL.US,"
 	for _, value := range []string{"DAILY", "WEEKLY", "MONTHLY", "MANUAL", "DISABLED"} {
-		rows, err := ReadInstruments(strings.NewReader(head+","+value), "input", 1)
-		if err != nil || rows[0].Interval != value || rows[0].PriceDisabled != (value == "DISABLED") {
+		rows, err := ReadInstruments(strings.NewReader(head+value), "input", 1)
+		if err != nil || rows[0].Interval != value {
 			t.Fatal(value, rows, err)
 		}
 	}
-	for _, v := range []string{"true,DISABLED", "false,WEEKLY", ",ignored"} {
+	for _, v := range []string{"true", "false", "ignored"} {
 		if _, err := ReadInstruments(strings.NewReader(head+v), "input", 1); err == nil {
 			t.Fatal(v)
+		}
+	}
+}
+
+func TestCryptoPairMustMatchListing(t *testing.T) {
+	const header = "isin,kind,symbol,exchange,currency,provider,provider_symbol\n"
+	for _, symbol := range []string{"LTC-USD.CC", "ETH-EUR.CC", "LTC.US"} {
+		if _, err := ReadInstruments(strings.NewReader(header+",CRYPTO,LTC,XOFF,EUR,eodhd,"+symbol), "input", 1); err == nil {
+			t.Fatal(symbol)
 		}
 	}
 }

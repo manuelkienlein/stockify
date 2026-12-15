@@ -128,7 +128,15 @@ files = {
     "currencies": csv_bytes(dict(currency_code="ZZZ", currency_name="Test currency", symbol="Z")),
 }
 assert set(files) == types
-upload(files["fx_rates"], 400, fmt="csv")
+# The legacy EUR format and both sides of an explicit pair need known currencies.
+pair = dict(base_currency="ZZZ", quote_currency="EUR", rate_date="2024-12-30", rate="0.97", source=provider)
+for data in (files["fx_rates"], csv_bytes(pair), csv_bytes(dict(pair, base_currency="EUR", quote_currency="ZZZ"))):
+    detail = upload(data, 400, fmt="csv")["detail"]
+    assert "ZZZ" in detail and "currencies.csv" in detail, detail
+for field in ("base_currency", "quote_currency"):
+    missing = dict(pair, base_currency="USD")
+    missing[field] = ""
+    assert "currencies.csv" in upload(csv_bytes(missing), 400, fmt="csv")["detail"]
 upload(files["organizations"], 400, fmt="csv")
 body = pack(files, finder=True)
 preview = upload(body, preview="true")
@@ -136,6 +144,8 @@ assert counts(preview, "instruments")["updated"] == 1 and counts(preview, "instr
 assert not lookup(ticker)
 assert upload(body) == preview
 assert all(not r["added"] and not r["updated"] for r in upload(body))
+assert counts(upload(csv_bytes(pair), fmt="csv"), "fx_rates")["skipped"] == 1
+upload(csv_bytes(pair, dict(pair, rate="0.98")), 409, fmt="csv")
 stock = lookup(ticker)[0]["id"]
 result = export([local, stock])
 assert set(result) == types

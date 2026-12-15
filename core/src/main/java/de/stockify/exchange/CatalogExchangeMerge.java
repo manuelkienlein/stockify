@@ -23,7 +23,7 @@ final class CatalogExchangeMerge {
             st.execute("LOCK TABLE instrument IN SHARE ROW EXCLUSIVE MODE");
         }
         for (var part : EnumSet.copyOf(parts)) {
-            if (part.columns.contains("currency")) validateCurrencies(st,part);
+            if (part == FX_RATES || part.columns.contains("currency")) validateCurrencies(st,part);
             if (part.isMasterData()) {
                 summary.add(ExchangeRows.merge(db,part));
                 continue;
@@ -54,10 +54,16 @@ final class CatalogExchangeMerge {
     }
 
     private static void validateCurrencies(Statement st, CatalogExchangeData part) throws SQLException {
-        try (var rows = st.executeQuery("SELECT x.currency FROM " + part.table
-                + " x LEFT JOIN currency c ON c.code=x.currency WHERE c.id IS NULL LIMIT 1")) {
-            if (rows.next()) throw ApiProblem.badRequest("Unbekannte oder fehlende Währung in " + part.filename
-                    + ": " + rows.getString(1) + ". Bitte currencies.csv mitliefern.");
+        String codes = part == FX_RATES
+                ? "SELECT base_currency FROM exchange_fx_rates UNION ALL SELECT quote_currency FROM exchange_fx_rates"
+                : "SELECT currency FROM " + part.table;
+        try (var rows = st.executeQuery("SELECT x.code FROM (" + codes + ") x(code) "
+                + "WHERE NOT EXISTS (SELECT FROM currency c WHERE c.code=x.code) LIMIT 1")) {
+            if (rows.next()) {
+                String code = rows.getString(1);
+                throw ApiProblem.badRequest("Unbekannte oder fehlende Währung in " + part.filename
+                        + (code == null || code.isBlank() ? "" : ": " + code) + ". Bitte currencies.csv mitliefern.");
+            }
         }
     }
 
@@ -92,10 +98,8 @@ final class CatalogExchangeMerge {
 
     private static CatalogExchange.DatasetSummary mergeRates(Statement st, UUID actor, int rows) throws SQLException {
         reject(st, """
-                SELECT 1 FROM exchange_fx_rates x
+                SELECT 1 FROM exchange_fx_rates
                 WHERE base_currency=quote_currency OR base_currency !~ '^[A-Z]{3}$' OR quote_currency !~ '^[A-Z]{3}$'
-                   OR NOT EXISTS (SELECT FROM currency WHERE code=x.base_currency)
-                   OR NOT EXISTS (SELECT FROM currency WHERE code=x.quote_currency)
                 UNION ALL SELECT 1 FROM exchange_fx_rates WHERE source_updated_at IS NOT NULL
                     AND (source<>'ECB' OR NOT isfinite(source_updated_at))
                 UNION ALL SELECT 1 FROM exchange_fx_rates GROUP BY base_currency,quote_currency,rate_date,source

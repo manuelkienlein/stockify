@@ -37,9 +37,30 @@ curl -fsS http://127.0.0.1:8081/health/ready
 
 Beim Self-Hosting prüft `market-data-init` die Rolle und die Datenbank `marketdata`, legt fehlende Einträge an und beendet sich. Das funktioniert auch bei einem vorhandenen Stockify-Volume. Ein vorhandenes Passwort bleibt erhalten. Der Go-Dienst erhält nur seine eigenen Zugangsdaten. Die bestehende PostgreSQL-Administratorrolle `stockify` hat weiterhin Zugriff auf den gesamten Server.
 
-Die [Zeitpläne](configuration.md#market-data) laufen unabhängig von Core. Für eine sofortige Abfrage verwende `docker compose --profile market-data exec market-data market-data sync`. Der Datenaustausch mit Stockify erfolgt über den [manuellen ZIP-Import](../market-data/README.md#manueller-import-in-stockify).
+Die [Zeitpläne](configuration.md#market-data) laufen unabhängig von Core. Für eine sofortige Abfrage verwende `docker compose --profile market-data exec market-data market-data sync`. Du kannst Daten [manuell als ZIP importieren](../market-data/README.md#manueller-import-in-stockify) oder Core mit dem Dienst verbinden.
 
 Zum Abschalten stoppe den Dienst mit `docker compose --profile market-data stop market-data` und entferne bei Bedarf `COMPOSE_PROFILES` aus der `.env`. Beide Datenbanken bleiben erhalten. Sichere sie [getrennt](backup.md#market-data-sichern).
+
+### Core mit Market Data verbinden
+
+Für den gemeinsamen Stack ergänze in der `.env` im Hauptverzeichnis **unterhalb** von `MARKET_DATA_API_KEY` diese beiden Zeilen. Compose setzt den bereits vorhandenen Leseschlüssel ein.
+
+```dotenv
+STOCKIFY_MARKET_DATA_URL=http://market-data:8080
+STOCKIFY_MARKET_DATA_API_KEY=${MARKET_DATA_API_KEY}
+```
+
+Starte den Stack mit dem aktualisierten Core und Web erneut. Für veröffentlichte Images verwende `docker compose --profile market-data up -d --wait`. Beim [lokalen Build](development.md#lokaler-stack) verwende aus dem Hauptverzeichnis
+
+```sh
+docker compose -f compose.yaml -f compose.dev.yaml --profile market-data up -d --build --wait
+```
+
+Bei einer separaten Instanz trägst du ihre von Core aus erreichbare URL und direkt ihren Leseschlüssel ein. Für externe Verbindungen verwende HTTPS. `127.0.0.1` in einem Container bezeichnet den Container selbst. Das Profil ist bei einem externen Dienst entbehrlich.
+
+Starte unter **Einstellungen → Admin → Datenabrufe → Katalog abgleichen** den ersten Import oder warte auf den nächsten [Zeitplan](configuration.md#market-data). Core verwendet den Dienst auch für Einzelabrufe. Bei einem Fehler erscheint eine Meldung und Core löst keinen kostenpflichtigen Direktabruf aus.
+
+Für den Wechsel zurück entferne beide `STOCKIFY_MARKET_DATA_*`-Werte und erstelle den Core-Container mit den bisherigen Anbieterzugängen neu. Ein einzelner gesetzter Wert verhindert den Core-Start. Die bereits gespeicherten Daten bleiben erhalten.
 
 ## Umstieg von frontend und backend auf web und core
 

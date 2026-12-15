@@ -12,6 +12,8 @@ Compose liest die lokale `.env` neben [compose.yaml](../compose.yaml). Verwende 
 | `STOCKIFY_DB_PORT` | `5432` | Direkter PostgreSQL-Zugriff in der Entwicklung |
 | `STOCKIFY_AUTH_SECURE_COOKIE` | `false` | Bei HTTPS auf `true` setzen |
 | `STOCKIFY_CORS_ORIGINS` | lokale Ursprünge auf Port 3000 | Erlaubte Ursprünge mit Protokoll und ggf. Port, durch Kommas getrennt |
+| `STOCKIFY_MARKET_DATA_URL` | leer | Basis-URL für Core, im gemeinsamen Compose-Netz `http://market-data:8080`. Auch mit `/api/v1` möglich. |
+| `STOCKIFY_MARKET_DATA_API_KEY` | leer | Leseschlüssel der Zielinstanz ohne `Bearer`. Nur zusammen mit der URL setzen. |
 | `STOCKIFY_MARKET_EODHD_API_TOKEN` | leer | Optionaler Schlüssel für Kurse und Unternehmensberichte |
 | `STOCKIFY_MARKET_EODHD_DAILY_CALLS` | `20` | Tagesbudget in Credits |
 | `STOCKIFY_MARKET_EODHD_REQUESTS_PER_MINUTE` | `20` | Anfragelimit pro Minute und Core-Instanz |
@@ -41,4 +43,6 @@ Für das [optionale Profil](installation.md#market-data-aktivieren) gilt die `.e
 
 Die Konfigurationsdatei und der Startordner werden schreibgeschützt eingebunden. Für private Startdaten verwende z. B. `MARKET_DATA_INIT_DIR=./private/market-data-init`. Nach der [Initialisierung](../market-data/README.md#einmalige-initialisierung) verwaltest du den Katalog über die API. Zeitpläne und Anbieter bleiben in `config.yaml`. Erstelle den Container nach Änderungen an den Betriebsparametern mit `docker compose --profile market-data up -d --force-recreate --no-deps market-data` neu, wenn die Datenbank bereits eingerichtet ist.
 
-Core und Market Data planen Abrufe unabhängig voneinander und zählen ihre Anfragen getrennt. Wenn nur Market Data Kurse abrufen soll, deaktiviere den Kursabgleich in Core mit `STOCKIFY_MARKET_SYNC_CRON=off`.
+Ohne [Anbindung von Core](installation.md#core-mit-market-data-verbinden) planen beide Dienste ihre Anbieterabrufe unabhängig voneinander und zählen ihre Anfragen getrennt. Das Compose-Profil allein ändert den Abrufweg in Core nicht.
+
+Mit Anbindung lösen beide aktiven Core-Zeitpläne jeweils einen gemeinsamen Katalogabgleich aus. Plane ihn nach den Anbieterabrufen des Go-Dienstes, z. B. mit `STOCKIFY_MARKET_SYNC_CRON="0 30 23 * * ?"` um 23:30 UTC. Für ausschließlich manuelle Starts setze `STOCKIFY_MARKET_SYNC_CRON` und `STOCKIFY_MARKET_SEC_REPORT_CRON` auf `off`.

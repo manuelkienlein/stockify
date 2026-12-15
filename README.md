@@ -16,7 +16,7 @@ docker compose -f compose.yaml -f compose.dev.yaml up --build --wait
 
 Öffne [Stockify](http://localhost:3000) und erstelle das erste Konto. Es erhält Administratorrechte. Richte es vor dem Freigeben der Anwendung ein. Weitere Konten erhalten Benutzerrechte. Für den Einstieg ist kein Marktdatenzugang erforderlich.
 
-Mit dem optionalen [Compose-Profil `market-data`](docs/installation.md#market-data-aktivieren) kannst du außerdem Kurse in einer eigenen Datenbank auf demselben PostgreSQL-Server sammeln. Der Go-Dienst läuft auch eigenständig. Den ZIP-Export kannst du manuell in Stockify importieren.
+Mit dem optionalen [Compose-Profil `market-data`](docs/installation.md#market-data-aktivieren) kannst du außerdem Kurse in einer eigenen Datenbank auf demselben PostgreSQL-Server sammeln. Der Go-Dienst läuft auch eigenständig. Core kann [Daten über die API abrufen](docs/installation.md#core-mit-market-data-verbinden). Der manuelle ZIP-Import bleibt verfügbar.
 
 Unter **Transaktionen → CSV importieren** kannst du den Brokerexport prüfen und anschließend übernehmen. Zum Ausprobieren gibt es eine [synthetische Demo-CSV](web/public/demo-transaktionen.csv). Private Dateien gehören außerhalb von `web/` und `core/`, beispielsweise in den lokal ignorierten Ordner `private/`.
 

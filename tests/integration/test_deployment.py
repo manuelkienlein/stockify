@@ -7,6 +7,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 import zipfile
 from http.cookiejar import CookieJar
@@ -99,7 +100,12 @@ class MarketDataChecks:
         self.assertEqual(self.read("/reports"), [])
         self.assertEqual(self.read("/prices"), [])
         self.assertEqual(self.read("/sync-jobs"), [])
+        self.assertIn("asOf", self.read("/status"))
         self.assertIn(b'market_data_sync_jobs{scope="prices",status="queued"} 0', self.read("/metrics"))
+        admin = self.stack.env.get("MARKET_DATA_ADMIN_KEY")
+        if admin:
+            self.assertIn("asOf", self.market.request(API + "/status", token=admin))
+            self.assertIn(b"market_data_sync_jobs", self.market.request(API + "/metrics", token=admin))
 
     def test_seed_and_export(self):
         self.assertEqual(self.read("/listings?isin=US0231351067")[0]["feeds"][0]["providerSymbol"], "AMZN.US")
@@ -195,6 +201,8 @@ class Development(StockifyChecks, unittest.TestCase):
         api = Client(self.stack.url("core", 8080) + API)
         api.request("/sessions", method="POST", status=201,
                     body={"email": os.environ["STOCKIFY_SMOKE_EMAIL"], "password": os.environ["STOCKIFY_SMOKE_PASSWORD"]})
+        self.assertIsNone(api.request("/admin/market-data")["marketData"])
+        api.request("/admin/market-data/pull", method="POST", status=409)
         preview = api.request("/catalog/exchange/import/zip?preview=true", method="POST",
                               body=self.read("/exports/market-data.zip"), media="application/zip")
         self.assertTrue({"CURRENCIES", "ORGANIZATIONS", "INSTRUMENTS"} <= {r["dataset"] for r in preview})
@@ -229,7 +237,9 @@ class Installation(StockifyChecks, unittest.TestCase):
             shutil.copy(MARKET / "init" / name, seed)
         shutil.copy(OFFLINE, directory / "market-data/config.yaml")
         cls.stack.options += ("--profile", "market-data")
-        cls.stack.run(*up, "market-data")
+        cls.stack.env["STOCKIFY_MARKET_DATA_URL"] = "http://market-data:8080"
+        cls.stack.env["STOCKIFY_MARKET_DATA_API_KEY"] = cls.stack.env["MARKET_DATA_API_KEY"]
+        cls.stack.run(*up, "market-data", "core")
 
     def test_release_configuration_and_first_account(self):
         self.assertEqual(set(self.services), {"core", "db", "web"})
@@ -243,6 +253,64 @@ class Installation(StockifyChecks, unittest.TestCase):
         self.assertEqual(self.ready["status"], "UP")
         self.assertEqual(self.owner["role"], "ADMIN")
         self.assertEqual(self.web.request("/backend/q/health/ready")["status"], "UP")
+
+    def test_incremental_pull_and_local_corrections(self):
+        def sql(database, query):
+            return self.stack.run("exec", "-T", "db", "psql", "-XAt", "-v", "ON_ERROR_STOP=1",
+                                  "-U", "stockify", "-d", database, "-c", query).strip()
+
+        def pull(expected="SUCCEEDED"):
+            route = "/backend/api/v1/admin/market-data"
+            self.web.request(route + "/pull", method="POST", status=202)
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline:
+                status = self.web.request(route)["marketData"]
+                if status["state"] not in ("QUEUED", "RUNNING"):
+                    self.assertEqual(status["state"], expected, status)
+                    self.assertIsNotNone(status["watermark"])
+                    return status
+                time.sleep(0.5)
+            self.fail("Market Data pull did not finish")
+
+        self.addCleanup(sql, "marketdata", """
+            DELETE FROM daily_price WHERE trading_date='2025-01-03';
+            DELETE FROM exchange_rate WHERE rate_date='2025-01-03';
+            DELETE FROM financial_report WHERE source='SEC.0001018724'""")
+        sql("marketdata", """
+            INSERT INTO daily_price(feed_id,trading_date,close)
+                SELECT id,'2025-01-03',150 FROM price_feed WHERE provider_symbol='AMZN.US';
+            INSERT INTO exchange_rate(base_currency,quote_currency,rate_date,source,rate)
+                VALUES ('EUR','USD','2025-01-03','ECB',1.25);
+            INSERT INTO financial_report(instrument_id,source,fiscal_year,fiscal_period,currency,period_end,revenue)
+                SELECT id,'SEC.0001018724',2024,'FY','USD','2024-12-31',1000 FROM instrument WHERE isin='US0231351067'""")
+        first = pull()
+        self.assertGreater(first["changed"], 0)
+        price = "SELECT trim_scale(close_price) FROM market_price WHERE quote_date='2025-01-03'"
+        self.assertEqual(sql("stockify", price), b"150")
+        self.assertEqual(sql("stockify", "SELECT trim_scale(eur_per_unit) FROM fx_rate WHERE rate_date='2025-01-03'"), b"0.8")
+        self.assertEqual(sql("stockify", "SELECT count(*) FROM company_figures WHERE revenue=1000"), b"1")
+        instrument = sql("stockify", "SELECT id FROM instrument WHERE isin='US0231351067'").decode()
+        preview = self.web.request(f"/backend/api/v1/instruments/{instrument}/fundamentals/import-previews",
+                                   method="POST", body={"provider": "SEC"})
+        self.assertEqual(preview["source"], "SEC.0001018724")
+        self.assertEqual([row["fiscalYear"] for row in preview["periods"]], [2024])
+        sql("marketdata", "UPDATE daily_price SET close=151,updated_at=now() WHERE trading_date='2025-01-03'")
+        # Fail at the last write of the import in the disposable installation.
+        sql("stockify", """ALTER TABLE market_data_pull ADD CONSTRAINT reject_checkpoint
+                           CHECK (state <> 'SUCCEEDED') NOT VALID""")
+        try:
+            failure = pull("FAILED")
+            self.assertTrue(failure["error"])
+            self.assertEqual(failure["watermark"], first["watermark"])
+            self.assertEqual(sql("stockify", price), b"150")
+        finally:
+            sql("stockify", "ALTER TABLE market_data_pull DROP CONSTRAINT reject_checkpoint")
+        pull()
+        self.assertEqual(sql("stockify", price), b"151")
+        sql("stockify", "UPDATE market_price SET close_price=155,source_updated_at=NULL WHERE quote_date='2025-01-03'")
+        sql("marketdata", "UPDATE daily_price SET close=152,updated_at=now() WHERE trading_date='2025-01-03'")
+        pull()
+        self.assertEqual(sql("stockify", price), b"155")
 
     def test_catalog_crud_survives_reinitialization(self):
         currency = {"code": "CAD", "name": "Dollar", "fxEnabled": True}

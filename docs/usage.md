@@ -80,7 +80,9 @@ Wähle beim Bearbeiten eines Berichts zwischen **Unternehmenszahlen** und **Akti
 
 Unter **Unternehmensberichte → Berichte per API laden** können Admins die verfügbaren Zahlen von SEC EDGAR oder EODHD prüfen und ausgewählte Berichte speichern. Die Zugangseinstellungen stehen im [Backend-README](../core/README.md#unternehmensberichte-per-api-importieren).
 
-Unter **Einstellungen → Admin → Datenabrufe** sehen Admins je Instrument den letzten gespeicherten Kurs, die EODHD-Zuordnung und die letzten Berichtsperioden. Sie können Kurs- oder Berichtsabrufe einzeln oder für eine Auswahl starten. Die Seite zeigt Fortschritt, Ergebnis und das verbleibende EODHD-Kontingent. Unter **Letzte Abrufe** stehen die zehn jüngsten manuellen und geplanten Sammelabrufe. Unterbrochene Sammelabrufe werden nach einem Neustart automatisch fortgesetzt. [Kontingent einstellen](../core/README.md#eodhd-kontingent)
+Unter **Einstellungen → Admin → Datenabrufe** sehen Admins je Instrument den letzten gespeicherten Kurs, die EODHD-Zuordnung und die letzten Berichtsperioden. Sie können Kurs- oder Berichtsabrufe einzeln oder für eine Auswahl starten. Die Seite zeigt Fortschritt und Ergebnis. Beim Direktabruf zeigt sie auch das verbleibende EODHD-Kontingent. Unter **Letzte Abrufe** stehen die zehn jüngsten manuellen und geplanten Sammelabrufe. Unterbrochene Sammelabrufe werden nach einem Neustart automatisch fortgesetzt. [Kontingent einstellen](../core/README.md#eodhd-kontingent)
+
+Bei [angebundener Market-Data-API](installation.md#core-mit-market-data-verbinden) startet **Katalog abgleichen** den Import aller verfügbaren Anbieterreihen in den gemeinsamen Katalog. Der Bereich **Market Data** zeigt den letzten erfolgreichen Datenstand und Fehler an. **Erneut versuchen** setzt beim letzten erfolgreichen Stand an. Einzelabrufe lesen bereits im Dienst gespeicherte Daten. Neue Abfragen bei den Anbietern startest du [in Market Data](../market-data/README.md#synchronisierungen-starten-und-prüfen).
 
 ### Bevorzugte Kursquelle
 

@@ -16,6 +16,7 @@ import org.postgresql.PGConnection;
 
 @ApplicationScoped
 public class CatalogExchange {
+    public static final long MAX_UPLOAD_BYTES = ExchangeFiles.FILE_LIMIT;
     public record DatasetSummary(CatalogExchangeData dataset, int added, int updated, int skipped) {}
 
     private final DataSource db;
@@ -80,6 +81,15 @@ public class CatalogExchange {
     @Transactional
     @TransactionConfiguration(timeout = 1800)
     public List<DatasetSummary> load(Path path, boolean csv, UUID actor, boolean preview) {
+        return load(path, csv, actor, preview, false);
+    }
+
+    @Transactional(Transactional.TxType.MANDATORY)
+    public long loadMarketData(Path path) {
+        return load(path, false, null, false, true).stream().mapToLong(row -> (long) row.added() + row.updated()).sum();
+    }
+
+    private List<DatasetSummary> load(Path path, boolean csv, UUID actor, boolean preview, boolean remote) {
         try (var c = db.getConnection(); var st = c.createStatement()) {
             st.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
             selection(st);
@@ -89,7 +99,8 @@ public class CatalogExchange {
                 if (staged.add(part)) createStage(st,part);
                 return copy.copyIn(sql,input);
             }, path, csv);
-            var result = CatalogExchangeMerge.apply(st, parts, actor);
+            if (remote) checkMarketData(st, parts);
+            var result = CatalogExchangeMerge.apply(st, parts, actor, remote);
             if (preview) transaction.setRollbackOnly();
             return result;
         } catch (IOException e) {
@@ -102,5 +113,26 @@ public class CatalogExchange {
                 throw ApiProblem.badRequest("Ungültige oder widersprüchliche Katalogdaten. Der Import wurde zurückgerollt.");
             throw new IllegalStateException("Katalogimport fehlgeschlagen", e);
         }
+    }
+
+    // This unattended path accepts only the datasets and provider revisions
+    // emitted by the service. Manual files retain their separate preview flow.
+    private static void checkMarketData(Statement st, Set<CatalogExchangeData> parts) throws SQLException {
+        var required = EnumSet.of(CatalogExchangeData.CURRENCIES, CatalogExchangeData.INSTRUMENTS,
+                CatalogExchangeData.PRICES, CatalogExchangeData.FX_RATES, CatalogExchangeData.REPORTS);
+        var allowed = EnumSet.copyOf(required);
+        allowed.add(CatalogExchangeData.ORGANIZATIONS);
+        allowed.add(CatalogExchangeData.EXCHANGES);
+        if (!parts.containsAll(required) || !allowed.containsAll(parts)) {
+            throw ApiProblem.badRequest("Unerwartete Tabellen im Market-Data-Archiv.");
+        }
+        st.executeUpdate("DELETE FROM exchange_prices WHERE source='MANUAL'");
+        st.executeUpdate("DELETE FROM exchange_fx_rates WHERE source='MANUAL'");
+        st.executeUpdate("DELETE FROM exchange_reports WHERE source='MANUAL'");
+        CatalogExchangeMerge.reject(st, """
+                SELECT 1 FROM exchange_prices WHERE source_updated_at IS NULL OR source IS NULL
+                UNION ALL SELECT 1 FROM exchange_fx_rates WHERE source_updated_at IS NULL OR source IS DISTINCT FROM 'ECB'
+                UNION ALL SELECT 1 FROM exchange_reports WHERE source IS NULL OR source !~ '^(SEC[.][0-9]{10}|EODHD[.][A-Z0-9._-]+)$'
+                """, "Unvollständige Anbieterzuordnung im Market-Data-Archiv.");
     }
 }

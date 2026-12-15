@@ -78,8 +78,10 @@ func TestOperations(t *testing.T) {
 		{"GET", "sync-jobs/5/runs?status=ok", "read", "", 400, ""},
 		{"GET", "status", "", "", 401, ""},
 		{"GET", "status", "read", "", 200, `"dailyLimit":20`},
+		{"GET", "status", "admin", "", 200, `"dailyLimit":20`},
 		{"GET", "metrics", "", "", 401, ""},
 		{"GET", "metrics", "read", "", 200, `market_data_sync_jobs{scope="prices",status="failed"} 1`},
+		{"GET", "metrics", "admin", "", 200, `market_data_sync_jobs{scope="prices",status="failed"} 1`},
 	} {
 		r := httptest.NewRequest(tc.method, "/api/v1/"+tc.path, strings.NewReader(tc.body))
 		r.Header.Set("Authorization", "Bearer "+tc.key)

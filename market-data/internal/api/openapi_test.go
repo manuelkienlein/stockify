@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -22,10 +23,14 @@ func TestOpenAPIRoutes(t *testing.T) {
 	type operation struct {
 		ID       string   `yaml:"operationId"`
 		Security security `yaml:"security"`
+		Admin    bool     `yaml:"x-admin-required"`
 	}
 	var spec struct {
-		Paths    map[string]map[string]yaml.Node
-		Security security
+		Paths      map[string]map[string]yaml.Node
+		Security   security
+		Components struct {
+			Schemes map[string]struct{ Type, Scheme string } `yaml:"securitySchemes"`
+		}
 	}
 	data, err := os.ReadFile("../../openapi.yaml")
 	if err != nil {
@@ -35,6 +40,10 @@ func TestOpenAPIRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	schemes := spec.Components.Schemes
+	if len(schemes) != 1 || schemes["bearer"].Type != "http" || schemes["bearer"].Scheme != "bearer" {
+		t.Fatal("OpenAPI must expose a single HTTP bearer scheme for both roles")
+	}
 	public, protected := routeSet{}, routeSet{}
 	handler{}.registerRoutes(public, protected)
 	ids := map[string]string{}
@@ -60,26 +69,17 @@ func TestOpenAPIRoutes(t *testing.T) {
 			if rules == nil {
 				rules = spec.Security
 			}
-			allowed := map[string]bool{}
-			for _, rule := range rules {
-				if len(rule) != 1 {
-					t.Errorf("%s: expected one scheme per security alternative", pattern)
-				}
-				for scheme := range rule {
-					allowed[scheme] = true
-				}
-			}
-			switch {
-			case public[pattern]:
-				if len(rules) != 0 {
+			if public[pattern] {
+				if len(rules) != 0 || op.Admin {
 					t.Errorf("%s must be public", pattern)
 				}
-			case method == "get":
-				if !allowed["bearer"] || !allowed["admin"] || len(allowed) != 2 {
-					t.Errorf("%s must accept read and admin tokens", pattern)
+			} else {
+				if !reflect.DeepEqual(rules, security{{"bearer": {}}}) {
+					t.Errorf("%s must use the shared bearer scheme", pattern)
 				}
-			case !allowed["admin"] || len(allowed) != 1:
-				t.Errorf("%s must require admin access", pattern)
+				if op.Admin != (method != "get" && method != "head") {
+					t.Errorf("incorrect admin requirement for %s", pattern)
+				}
 			}
 			delete(public, pattern)
 			delete(protected, pattern)

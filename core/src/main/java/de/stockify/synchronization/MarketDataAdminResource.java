@@ -21,14 +21,15 @@ import org.jboss.resteasy.reactive.RestResponse;
 @TokenAccess
 @Path("/api/v1/admin/market-data")
 @Produces(MediaType.APPLICATION_JSON)
-@Consumes(MediaType.APPLICATION_JSON)
 public class MarketDataAdminResource {
     private final AccountContext account;
     private final MarketDataBatch batches;
     private final SyncJobs jobs;
+    private final MarketDataPull pull;
 
     @Inject
-    public MarketDataAdminResource(AccountContext account, MarketDataBatch batches, SyncJobs jobs) {
+    public MarketDataAdminResource(AccountContext account, MarketDataBatch batches, SyncJobs jobs, MarketDataPull pull) {
+        this.pull = pull;
         this.jobs = jobs;
         this.account = account;
         this.batches = batches;
@@ -38,6 +39,12 @@ public class MarketDataAdminResource {
     public MarketDataBatch.Overview overview() {
         account.requireAdmin();
         return batches.overview();
+    }
+
+    @POST @Path("/pull")
+    public RestResponse<MarketDataPull.PullStatus> pull() {
+        account.requireAdmin();
+        return RestResponse.ResponseBuilder.accepted(pull.enqueue(false)).build();
     }
 
     @GET @Path("/runs")
@@ -53,6 +60,7 @@ public class MarketDataAdminResource {
     }
 
     @POST @Path("/runs")
+    @Consumes(MediaType.APPLICATION_JSON)
     public RestResponse<MarketDataBatch.Run> createRun(MarketDataBatch.Request request, @Context UriInfo uri) {
         account.requireAdmin();
         var run = batches.start(request);

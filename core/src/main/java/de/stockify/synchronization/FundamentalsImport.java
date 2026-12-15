@@ -32,9 +32,11 @@ class FundamentalsImport {
     private final CatalogService catalog;
     private final FundamentalsStore store;
     private final ReportProviders providers;
+    private final MarketDataClient remote;
 
     @Inject
-    FundamentalsImport(CatalogService catalog, FundamentalsStore store, ReportProviders providers) {
+    FundamentalsImport(CatalogService catalog, FundamentalsStore store, ReportProviders providers, MarketDataClient remote) {
+        this.remote = remote;
         this.catalog = catalog;
         this.store = store;
         this.providers = providers;
@@ -45,8 +47,9 @@ class FundamentalsImport {
         var profile = stockProfile(id);
         Download download;
         try {
-            download = download(profile, request.provider, request.cik, new HashMap<>());
+            download = download(profile, request.provider, request.cik, LocalDate.now(ZoneOffset.UTC), new HashMap<>());
         } catch (ProviderError error) {
+            if (remote.enabled()) throw ApiProblem.badGateway(error.getMessage());
             throw switch (error.code()) {
                 case "ACCESS_DENIED" -> ApiProblem.conflict("EODHD verweigert den Zugriff. Prüfe den API-Token und den Zugang zu Fundamentaldaten.");
                 case "SYMBOL_NOT_FOUND" -> ApiProblem.notFound("EODHD kennt das gespeicherte Symbol nicht.");
@@ -63,7 +66,7 @@ class FundamentalsImport {
     }
 
     boolean secEnabled() {
-        return providers.get(ProviderId.SEC).enabled();
+        return remote.enabled() || providers.get(ProviderId.SEC).enabled();
     }
 
     OptionalInt importReports(FeedRepository.MarketData instrument, ProviderId provider, Map<String, Download> companies) {
@@ -77,7 +80,7 @@ class FundamentalsImport {
                 || (profile.secCik() != null && !profile.secCik().equals(instrument.secCik())))) {
             throw ApiProblem.conflict("Die Zuordnung wurde seit dem Start geändert. Bitte den Abruf erneut starten.");
         }
-        return saveDownload(instrument.id(), download(profile, provider, instrument.secCik(), companies));
+        return saveDownload(instrument.id(), download(profile, provider, instrument.secCik(), LocalDate.now(ZoneOffset.UTC), companies));
     }
 
     int syncReports(String id, ProviderId provider, FeedMapping mapping, LocalDate through) {
@@ -85,7 +88,7 @@ class FundamentalsImport {
         if (!mapping.symbol().equals(profile.providerSymbol()) || !mapping.currency().equals(profile.quoteCurrency())) {
             throw new ProviderError("MAPPING_CHANGED", "Die Anbieterzuordnung wurde während des Abrufs geändert.");
         }
-        var download = providers.get(provider).reports(profile, null, through, new HashMap<>());
+        var download = download(profile, provider, null, through, new HashMap<>());
         return saveDownload(id, download).orElse(0);
     }
 
@@ -95,8 +98,9 @@ class FundamentalsImport {
         return OptionalInt.of(store.importPeriods(id, input).upserted());
     }
 
-    private Download download(CatalogService.Profile profile, ProviderId provider, String cik, Map<String, Download> companies) {
-        return providers.get(provider).reports(profile, cik, LocalDate.now(ZoneOffset.UTC), companies);
+    private Download download(CatalogService.Profile profile, ProviderId provider, String cik, LocalDate through, Map<String, Download> companies) {
+        if (remote.enabled()) return MarketDataReader.reports(remote, profile, provider, cik, through);
+        return providers.get(provider).reports(profile, cik, through, companies);
     }
 
     FundamentalsBatchResult save(String id, ImportSelection request) {

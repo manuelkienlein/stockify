@@ -28,9 +28,11 @@ class MarketDataBatch {
     private final FundamentalsImport fundamentals;
     private final EodhdQuota quota;
     private final SyncJobs jobs;
+    private final MarketDataPull pull;
 
     @Inject
-    MarketDataBatch(FeedRepository catalog, MarketSync sync, FundamentalsImport fundamentals, EodhdQuota quota, SyncJobs jobs) {
+    MarketDataBatch(FeedRepository catalog, MarketSync sync, FundamentalsImport fundamentals, EodhdQuota quota, SyncJobs jobs, MarketDataPull pull) {
+        this.pull = pull;
         this.jobs = jobs;
         this.catalog = catalog;
         this.sync = sync;
@@ -40,12 +42,16 @@ class MarketDataBatch {
 
     Overview overview() {
         var instruments = catalog.marketData().stream().map(instrument -> new InstrumentStatus(instrument,
-                Arrays.stream(Mode.values()).filter(mode -> eligible(mode, instrument)).toList())).toList();
-        return new Overview(instruments, sync.pricesEnabled(), fundamentals.secEnabled(), quota.snapshot(), jobs.latest());
+                Arrays.stream(Mode.values()).filter(mode -> available(mode, instrument)).toList())).toList();
+        return new Overview(instruments, sync.pricesEnabled(), fundamentals.secEnabled(), quota.snapshot(), jobs.latest(), pull.status());
     }
 
     @Scheduled(cron = "${stockify.market.sync-cron:off}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     void schedulePrices() {
+        if (pull.enabled()) {
+            pull.enqueue(true);
+            return;
+        }
         if (!sync.pricesEnabled()) return;
         schedule(Mode.PRICES, catalog.marketData().stream().filter(FeedRepository.MarketData::scheduled)
                 .filter(item -> eligible(Mode.PRICES, item)).toList());
@@ -53,6 +59,10 @@ class MarketDataBatch {
 
     @Scheduled(cron = "${stockify.market.sec-report-cron:off}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     void scheduleSecReports() {
+        if (pull.enabled()) {
+            pull.enqueue(true);
+            return;
+        }
         if (!fundamentals.secEnabled()) return;
         var due = catalog.dueSecReports();
         if (due.isEmpty()) return;
@@ -91,10 +101,20 @@ class MarketDataBatch {
         for (String id : ids) {
             var instrument = catalogById.get(id);
             if (instrument == null) throw ApiProblem.notFound("Ein ausgewähltes Instrument wurde nicht gefunden.");
-            if (!eligible(mode, instrument)) throw ApiProblem.badRequest("Für „" + instrument.name() + "“ fehlt eine eindeutige Anbieterzuordnung.");
+            if (!available(mode, instrument)) throw ApiProblem.badRequest("Für „" + instrument.name() + "“ fehlt eine eindeutige Anbieterzuordnung.");
             instruments.add(instrument);
         }
         return jobs.get(jobs.create(mode, false, instruments));
+    }
+
+    private boolean available(Mode mode, FeedRepository.MarketData instrument) {
+        if (!pull.enabled()) return eligible(mode, instrument);
+        if (instrument.isin() == null || instrument.isin().isBlank()) return false;
+        return switch (mode) {
+            case PRICES -> instrument.providerSymbol() != null;
+            case SEC_REPORTS -> instrument.kind() == MarketModels.InstrumentKind.STOCK && !instrument.ambiguousSecCik();
+            case EODHD_REPORTS -> instrument.kind() == MarketModels.InstrumentKind.STOCK;
+        };
     }
 
     static boolean eligible(Mode mode, FeedRepository.MarketData instrument) {
@@ -128,7 +148,7 @@ class MarketDataBatch {
         if (claim.interruptions() >= 3) return failed(id, "Der Abruf wurde mehrfach unterbrochen.", true);
         var instrument = catalog.findMarketData(id).orElse(null);
         var mode = claim.mode();
-        if (instrument == null || !eligible(mode, instrument)
+        if (instrument == null || !available(mode, instrument)
                 || (claim.scheduled() && mode == Mode.PRICES && !instrument.scheduled())
                 || !claim.mappingHash().equals(SyncJobs.mappingHash(mode, instrument))) {
             return failed(id, "Die Anbieterzuordnung fehlt oder wurde seit dem Start geändert.", false);
@@ -168,6 +188,7 @@ class MarketDataBatch {
     }
 
     private Result providerFailure(String id, String code, String message) {
+        if (code.startsWith("MARKET_DATA_")) return failed(id, message, !code.equals("MARKET_DATA_INVALID"));
         return switch (code) {
             case "MINUTE_LIMIT" -> {
                 var next = quota.snapshot().nextMinuteRequestAt();
@@ -196,7 +217,8 @@ class MarketDataBatch {
             boolean eodhdConfigured,
             boolean secConfigured,
             EodhdQuota.Snapshot eodhd,
-            Run latest) {}
+            Run latest,
+            MarketDataPull.PullStatus marketData) {}
     record Outcome(String instrumentId, ItemState state, int saved, String message) {}
     record Run(
             UUID id,

@@ -4,7 +4,7 @@ Der eigenständige Go-Dienst speichert Kurse, Unternehmensprofile und Finanzberi
 
 ## Betrieb mit Stockify
 
-Das [Compose-Profil `market-data`](../docs/installation.md#market-data-aktivieren) startet den Dienst aus dem Stockify-Hauptverzeichnis. Es verwendet den vorhandenen PostgreSQL-Container mit der eigenen Datenbank `marketdata`. In der [Entwicklung](../docs/development.md#lokaler-stack) gilt derselbe Login wie für Core (`stockify`). Beim Self-Hosting gilt die separate Rolle `marketdata`. Zugangsdaten und Dateipfade stehen in der [Stockify-Konfiguration](../docs/configuration.md#market-data). Das optionale lokale Archiv liegt im Volume `market_data_archive`. Core und Web benötigen den Dienst nicht und rufen ihn nicht automatisch auf.
+Das [Compose-Profil `market-data`](../docs/installation.md#market-data-aktivieren) startet den Dienst aus dem Stockify-Hauptverzeichnis. Es verwendet den vorhandenen PostgreSQL-Container mit der eigenen Datenbank `marketdata`. In der [Entwicklung](../docs/development.md#lokaler-stack) gilt derselbe Login wie für Core (`stockify`). Beim Self-Hosting gilt die separate Rolle `marketdata`. Zugangsdaten und Dateipfade stehen in der [Stockify-Konfiguration](../docs/configuration.md#market-data). Das optionale lokale Archiv liegt im Volume `market_data_archive`. Die [Anbindung von Core](../docs/installation.md#core-mit-market-data-verbinden) ist optional. Core benötigt dafür nur Lesezugriff.
 
 ## Eigenständiger Betrieb
 
@@ -241,7 +241,9 @@ Bei `MANUAL` enthält die JSON-API zusätzlich den eingegebenen Euro-Betrag in `
 
 ## REST-API
 
-Die [OpenAPI-Datei](openapi.yaml) verwendet `http://127.0.0.1:8081` als Serveradresse. Der Präfix `/api/v1` ist bereits in den API-Pfaden enthalten. Bei einem abweichenden `MARKET_DATA_PORT` passe den Port im API-Client an. Setze für diese Beispiele `MARKET_DATA_API_KEY` in der aufrufenden Shell auf denselben Wert wie in der Compose-Konfiguration.
+Die [OpenAPI-Datei](openapi.yaml) bietet `http://127.0.0.1:8081` als Standard und Port `8082` für eine zweite lokale Instanz an. Der Präfix `/api/v1` ist bereits in den API-Pfaden enthalten. Bei einem abweichenden `MARKET_DATA_PORT` passe den Port im API-Client an. Setze für diese Beispiele `MARKET_DATA_API_KEY` in der aufrufenden Shell auf denselben Wert wie in der Compose-Konfiguration.
+
+Die API verwendet `Authorization: Bearer <Schlüssel>`. Für alle GET-Abfragen einschließlich `/status` und `/metrics` reicht `MARKET_DATA_API_KEY`. Mit `MARKET_DATA_ADMIN_KEY` kannst du zusätzlich Daten ändern und Synchronisierungen starten. In Swagger UI unter **Authorize** nur den Schlüsselwert eingeben. Swagger UI ergänzt das Präfix `Bearer` automatisch.
 
 ```sh
 api=http://127.0.0.1:8081/api/v1

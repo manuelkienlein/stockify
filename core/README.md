@@ -185,6 +185,16 @@ SEC-Quartale folgen dem Geschäftsjahr des Emittenten. Wenn das einzelne Quartal
 
 SEC-Berichte können den Buchwert je Aktie aus Eigenkapital und ausstehenden Stammaktien zum gleichen Stichtag ergänzen. Unter **Bewertung, Wachstum und Margen** zeigt die Berichtsmaske berechnete Kennzahlen an. Gespeicherte Eingaben haben in Research Vorrang. Wer wieder die Berechnung verwenden möchte, leert das Feld und speichert den Bericht.
 
+## Abruf über Market Data
+
+Ohne `STOCKIFY_MARKET_DATA_URL` und `STOCKIFY_MARKET_DATA_API_KEY` bleiben die direkten Anbieter aktiv. Mit [beiden Werten](../docs/installation.md#core-mit-market-data-verbinden) liest Core Kurse und Berichte einschließlich Vorschau per ISIN aus der REST-API. Auch bei Ausfällen bleiben Direktaufrufe und das lokale EODHD-Kontingent deaktiviert.
+
+Admins starten über `POST /api/v1/admin/market-data/pull` einen Katalogabgleich (202). Bei deaktivierter Anbindung oder laufendem Abgleich antwortet Core mit 409. `GET /api/v1/admin/market-data` liefert unter `marketData` den Status, den letzten erfolgreichen Datenstand, die Zahl der Änderungen und ggf. einen Fehler. Im Direktbetrieb ist das Feld leer.
+
+Jeder konfigurierte Zeitplan startet denselben Abgleich. Der erste Lauf pro Dienstadresse importiert den gesamten Katalog mit Kursen, Berichten und Wechselkursen. Folgeläufe verwenden `updatedSince` mit einer Stunde Überlappung. Core schreibt den Datenstand zusammen mit dem Import in einer Transaktion. Bei einem Abbruch kann ein Worker den Auftrag nach Ablauf der Reservierung wieder aufnehmen.
+
+Der automatische Import übernimmt keine Löschungen und überspringt Messwerte und Berichte der Quelle `MANUAL`. Dafür bleibt der [manuelle ZIP-Import](../market-data/README.md#manueller-import-in-stockify) verfügbar. Neuere Anbieterstände korrigieren nur versionierte Kurse und Wechselkurse. Eigene Berichtskorrekturen bleiben erhalten.
+
 ## Datenabrufe im Admin-Bereich
 
 Unter **Einstellungen → Admin → Datenabrufe** lassen sich Tageskurse von EODHD und Unternehmensberichte von SEC EDGAR oder EODHD getrennt starten. Eine Auswahl kann aus einzelnen Instrumenten oder allen sichtbaren, zugeordneten Instrumenten bestehen. Der Abruf speichert Anbieterwerte direkt und läuft auch beim Verlassen der Seite weiter. Unter **Letzte Abrufe** sind die zehn jüngsten manuellen und geplanten Läufe sichtbar. `GET /api/v1/admin/market-data/runs?limit=10` liefert bis zu 100 Einträge. Die Ergebnisse pro Instrument bleiben über die Lauf-ID abrufbar.

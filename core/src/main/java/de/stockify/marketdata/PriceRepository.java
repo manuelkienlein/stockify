@@ -8,10 +8,13 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.OffsetDateTime;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import javax.sql.DataSource;
 
 import static de.stockify.marketdata.MarketJdbc.*;
@@ -82,14 +85,28 @@ public class PriceRepository {
 
     @Transactional
     public PriceBatchResult upsertPrices(String id, PriceBatchInput batch) {
+        return store(id, batch, null);
+    }
+
+    @Transactional
+    public PriceBatchResult importRevisions(String id, PriceBatchInput batch, Map<LocalDate, Instant> revisions) {
+        if (!batch.source().startsWith("EODHD.") || revisions == null
+                || batch.prices().stream().anyMatch(price -> revisions.get(price.date()) == null)) {
+            throw new IllegalArgumentException("Expected versioned provider prices");
+        }
+        return store(id, batch, revisions);
+    }
+
+    private PriceBatchResult store(String id, PriceBatchInput batch, Map<LocalDate, Instant> revisions) {
         String sql = """
                 INSERT INTO market_price (feed_id, quote_date, open_price, high_price, low_price,
-                                          close_price, volume, recorded_at, adjusted_close)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                          close_price, volume, recorded_at, adjusted_close, source_updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (feed_id, quote_date) DO UPDATE
                 SET open_price = EXCLUDED.open_price, high_price = EXCLUDED.high_price, low_price = EXCLUDED.low_price,
                     close_price = EXCLUDED.close_price, volume = EXCLUDED.volume, recorded_at = EXCLUDED.recorded_at,
-                    adjusted_close = EXCLUDED.adjusted_close, source_updated_at = NULL
+                    adjusted_close = EXCLUDED.adjusted_close, source_updated_at = EXCLUDED.source_updated_at
+                WHERE EXCLUDED.source_updated_at IS NULL OR EXCLUDED.source_updated_at > market_price.source_updated_at
                 """;
         try (Connection connection = dataSource.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
             requireInstrument(connection, id);
@@ -112,10 +129,12 @@ public class PriceRepository {
                 statement.setBigDecimal(7, price.volume());
                 statement.setObject(8, price.recordedAt());
                 statement.setBigDecimal(9, price.adjustedClose());
+                statement.setObject(10, revisions == null ? null : revisions.get(price.date()).atOffset(ZoneOffset.UTC));
                 statement.addBatch();
             }
-            statement.executeBatch();
-            return new PriceBatchResult(ordered.size());
+            int changed = 0;
+            for (int rows : statement.executeBatch()) if (rows != 0) changed++;
+            return new PriceBatchResult(changed);
         } catch (SQLException exception) {
             throw databaseError(exception);
         }

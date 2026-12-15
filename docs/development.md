@@ -11,7 +11,7 @@ docker compose -f compose.yaml -f compose.dev.yaml up --build --wait
 docker compose -f compose.yaml -f compose.dev.yaml down
 ```
 
-Für [Market Data](../market-data/README.md) setze zusätzlich nur `MARKET_DATA_API_KEY` in der `.env` im Hauptverzeichnis. Mit `compose.dev.yaml` verwenden Core und Market Data denselben PostgreSQL-Benutzer `stockify` und dasselbe `STOCKIFY_DB_PASSWORD`. In deinem Datenbank-Client erreichst du beide Datenbanken über `localhost:5432` oder den konfigurierten `STOCKIFY_DB_PORT`. Wähle als Datenbank `stockify` für Core und `marketdata` für den Go-Dienst.
+Für [Market Data](../market-data/README.md) setze zusätzlich `MARKET_DATA_API_KEY` in der `.env` im Hauptverzeichnis. Für den [Abruf aus Core](installation.md#core-mit-market-data-verbinden) ergänze die beiden Core-Variablen. Mit `compose.dev.yaml` verwenden Core und Market Data denselben PostgreSQL-Benutzer `stockify` und dasselbe `STOCKIFY_DB_PASSWORD`. In deinem Datenbank-Client erreichst du beide Datenbanken über `localhost:5432` oder den konfigurierten `STOCKIFY_DB_PORT`. Wähle als Datenbank `stockify` für Core und `marketdata` für den Go-Dienst.
 
 ```sh
 docker compose -f compose.yaml -f compose.dev.yaml --profile market-data up --build --wait
@@ -119,7 +119,7 @@ Der [Wiederaufnahmetest](../tests/integration/sync-recovery.sql) akzeptiert loka
 
 Der [Verwaltungstest](../tests/integration/check-administration.mjs) prüft Nutzer- und Katalogpflege, abgewiesene Löschungen und den Widerruf von Zugängen. Der API-Test vergleicht den veröffentlichten OpenAPI-Vertrag mit der Projektdatei und prüft Ausstellung, Berechtigungen und Widerruf von Tokens. Er legt separate Depots mit synthetischen Testbuchungen an und ruft `check-market-events.mjs` für Fremdwährungsabrechnung, Stichtagsbewertung, Splitkonkurrenz, Reverse Splits und Brokerduplikate auf. Der enthaltene GitHub-Actions-Workflow führt Frontend- und Backend-Prüfungen, Docker-Smoke-Test und Wiederherstellungsprobe in einer temporären Umgebung aus.
 
-Die [Deployment-Tests](../tests/integration/test_deployment.py) prüfen in der CI auch zwei Varianten des Gesamtprojekts. `Development` testet die ZIP-Vorschau in Core mit dem temporären Testkonto. `Installation` startet die Release-Images mit einem frischen Volume und prüft die erste Registrierung vor der Aktivierung von Market Data. Beide Varianten prüfen die wiederholte Datenbankeinrichtung, die Trennung der Daten und die Zugriffsrechte. Externe Anbieterabrufe sind deaktiviert.
+Die [Deployment-Tests](../tests/integration/test_deployment.py) prüfen in der CI auch zwei Varianten des Gesamtprojekts. `Development` testet die ZIP-Vorschau in Core mit dem temporären Testkonto. `Installation` startet die Release-Images mit einem frischen Volume und prüft die erste Registrierung vor der Aktivierung von Market Data. Anschließend prüft der Test den ersten Katalogabgleich, die Übernahme neuer Kursstände und den Schutz lokaler Korrekturen. Beide Varianten prüfen die wiederholte Datenbankeinrichtung, die Trennung der Daten und die Zugriffsrechte. Externe Anbieterabrufe sind deaktiviert.
 
 ## Release
 

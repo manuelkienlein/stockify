@@ -665,4 +665,17 @@ BEGIN
     DELETE FROM market_price_feed WHERE id=imported;
     ASSERT NOT EXISTS (SELECT FROM instrument_price_preference WHERE instrument_id='imported');
 END $$;
+\ir ../../core/src/main/resources/db/migration/V37__market_data_pull.sql
+DO $$
+BEGIN
+    ASSERT NOT EXISTS (SELECT FROM market_data_pull);
+    INSERT INTO fx_rate(currency_id, rate_date, source_id, eur_per_unit, source_updated_at)
+        VALUES (resolve_currency('USD'), '2026-02-02', resolve_source('ECB'), 0.83, now());
+    BEGIN
+        INSERT INTO fx_rate(currency_id, rate_date, source_id, eur_per_unit)
+            VALUES (resolve_currency('USD'), '2026-02-03', resolve_source('MANUAL'), 0.84);
+        RAISE EXCEPTION 'Missing both user and provider revision';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END $$;
 ROLLBACK;

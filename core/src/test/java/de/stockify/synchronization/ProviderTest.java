@@ -53,7 +53,7 @@ class ProviderTest {
                 assertEquals(MarketSync.State.NO_DATA, run.state());
             }
         };
-        var sync = new MarketSync(null, prices, provider, null, null, status);
+        var sync = new MarketSync(null, prices, provider, null, null, status, MarketDataClientTest.direct());
         assertEquals(MarketSync.State.NO_DATA, sync.runPrices(instrument, false, null).state());
     }
 

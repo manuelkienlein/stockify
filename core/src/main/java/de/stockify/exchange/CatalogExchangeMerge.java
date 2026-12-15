@@ -12,7 +12,7 @@ import static de.stockify.shared.Jdbc.query;
 final class CatalogExchangeMerge {
     private CatalogExchangeMerge() {}
 
-    static List<CatalogExchange.DatasetSummary> apply(Statement st, Set<CatalogExchangeData> parts, UUID actor)
+    static List<CatalogExchange.DatasetSummary> apply(Statement st, Set<CatalogExchangeData> parts, UUID actor, boolean remote)
             throws SQLException {
         var summary = new ArrayList<CatalogExchange.DatasetSummary>();
         var db = st.getConnection();
@@ -45,7 +45,7 @@ final class CatalogExchangeMerge {
             int added = switch (part) {
                 case VALUATIONS -> mergeValuations(st);
                 case SPLITS -> mergeSplits(st,actor);
-                case REPORTS -> ReportMerge.apply(st);
+                case REPORTS -> ReportMerge.apply(st, remote);
                 default -> throw new IllegalStateException(part.name());
             };
             summary.add(new CatalogExchange.DatasetSummary(part,added,0,rows-added));

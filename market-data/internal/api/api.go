@@ -61,9 +61,9 @@ func New(store Store, key, adminKey string, opts Options) http.Handler {
 	h.registerRoutes(mux, api)
 	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		auth := []byte(r.Header.Get("Authorization"))
-		admin := adminKey != "" && adminKey != key && subtle.ConstantTimeCompare(auth, []byte("Bearer "+adminKey)) == 1
-		if !admin && (key == "" || subtle.ConstantTimeCompare(auth, []byte("Bearer "+key)) != 1) {
+		auth := []byte(bearerToken(r.Header))
+		admin := adminKey != "" && adminKey != key && subtle.ConstantTimeCompare(auth, []byte(adminKey)) == 1
+		if !admin && (key == "" || subtle.ConstantTimeCompare(auth, []byte(key)) != 1) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", 401)
 			return
@@ -75,6 +75,18 @@ func New(store Store, key, adminKey string, opts Options) http.Handler {
 		api.ServeHTTP(w, r)
 	}))
 	return mux
+}
+
+func bearerToken(header http.Header) string {
+	auth := header.Values("Authorization")
+	if len(auth) != 1 {
+		return ""
+	}
+	scheme, token, ok := strings.Cut(auth[0], " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimLeft(token, " ")
 }
 
 type routeRegistrar interface {

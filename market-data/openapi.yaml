@@ -1,14 +1,18 @@
 openapi: 3.0.3
 info:
   title: Market Data
-  version: 1.6.0
-  description: Local instrument and issuer profiles, annual and quarterly financial statements, end-of-day prices and ECB reference rates. All amounts and volumes are exact decimal strings. Catalog writes, CSV imports and sync requests require a distinct MARKET_DATA_ADMIN_KEY.
+  version: 1.6.3
+  description: |
+    Local instrument and issuer profiles, annual and quarterly financial statements, end-of-day prices and ECB reference rates. All amounts and volumes are exact decimal strings.
+
+    The read and admin tokens both grant read access. Catalog writes, CSV imports and sync requests require the admin token.
 servers:
   - url: http://127.0.0.1:8081
-    description: Local Market Data service
+    description: Local Market Data service (default port)
+  - url: http://127.0.0.1:8082
+    description: Alternate local instance with MARKET_DATA_PORT=8082
 security:
   - bearer: []
-  - admin: []
 paths:
   /health/live:
     get:
@@ -40,7 +44,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
     post:
       operationId: createInstrument
-      security: [{admin: []}]
+      x-admin-required: true
       requestBody:
         required: true
         content:
@@ -69,7 +73,7 @@ paths:
         '404': {description: Instrument not found}
     put:
       operationId: replaceInstrument
-      security: [{admin: []}]
+      x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/ID'
       requestBody:
@@ -87,7 +91,7 @@ paths:
         '415': {description: Expected application/json}
     delete:
       operationId: deleteInstrument
-      security: [{admin: []}]
+      x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/ID'
       responses:
@@ -114,7 +118,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
     post:
       operationId: createOrganization
-      security: [{admin: []}]
+      x-admin-required: true
       requestBody:
         required: true
         content:
@@ -143,7 +147,7 @@ paths:
         '404': {description: Organization not found}
     put:
       operationId: replaceOrganization
-      security: [{admin: []}]
+      x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/ID'
       requestBody:
@@ -161,7 +165,7 @@ paths:
         '415': {description: Expected application/json}
     delete:
       operationId: deleteOrganization
-      security: [{admin: []}]
+      x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/ID'
       responses:
@@ -188,7 +192,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
     post:
       operationId: createListing
-      security: [{admin: []}]
+      x-admin-required: true
       requestBody:
         required: true
         content:
@@ -217,7 +221,7 @@ paths:
         '404': {description: Entry not found}
     put:
       operationId: replaceListing
-      security: [{admin: []}]
+      x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/ID'
       requestBody:
@@ -235,7 +239,7 @@ paths:
         '415': {description: Expected application/json}
     delete:
       operationId: deleteListing
-      security: [{admin: []}]
+      x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/ID'
       responses:
@@ -249,7 +253,7 @@ paths:
     put:
       operationId: setPriceSource
       description: Enable or disable a price symbol. Enabling a replacement keeps the old series and its observations.
-      security: [{admin: []}]
+      x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/ID'
         - $ref: '#/components/parameters/Provider'
@@ -270,7 +274,7 @@ paths:
     put:
       operationId: setFundamentalsSource
       description: Set an independent fundamentals symbol for a stock. A disabled mapping suppresses fallback to the price symbol. SEC uses the issuer CIK.
-      security: [{admin: []}]
+      x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/ID'
         - $ref: '#/components/parameters/Provider'
@@ -302,7 +306,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
     post:
       operationId: createCurrency
-      security: [{admin: []}]
+      x-admin-required: true
       requestBody:
         required: true
         content:
@@ -335,7 +339,7 @@ paths:
         '404': {description: Entry not found}
     put:
       operationId: replaceCurrency
-      security: [{admin: []}]
+      x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/Code'
       requestBody:
@@ -353,7 +357,7 @@ paths:
         '415': {description: Expected application/json}
     delete:
       operationId: deleteCurrency
-      security: [{admin: []}]
+      x-admin-required: true
       parameters:
         - $ref: '#/components/parameters/Code'
       responses:
@@ -569,7 +573,7 @@ paths:
     post:
       operationId: importCSV
       description: Import one UTF-8 CSV atomically. Observations must have source MANUAL or omit it. Preview rolls back the transaction. Maximum 16 MiB and 50000 records.
-      security: [{admin: []}]
+      x-admin-required: true
       parameters:
         - name: dataset
           in: path
@@ -606,7 +610,7 @@ paths:
     post:
       operationId: enqueueSync
       description: Queue one provider operation for a background worker. This can consume provider credits even if the schedule is disabled.
-      security: [{admin: []}]
+      x-admin-required: true
       requestBody:
         required: true
         content:
@@ -702,8 +706,10 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
 components:
   securitySchemes:
-    bearer: {type: http, scheme: bearer, description: MARKET_DATA_API_KEY for read access}
-    admin: {type: http, scheme: bearer, description: MARKET_DATA_ADMIN_KEY for read and write access}
+    bearer:
+      type: http
+      scheme: bearer
+      description: Enter MARKET_DATA_API_KEY for read access or MARKET_DATA_ADMIN_KEY for read and write access. Omit the Bearer prefix.
   parameters:
     Provider:
       name: provider

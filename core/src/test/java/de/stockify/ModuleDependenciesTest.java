@@ -26,7 +26,7 @@ class ModuleDependenciesTest {
         "fundamentals", Set.of("auth", "shared", "marketdata"),
         "ledger", Set.of("auth", "shared", "marketdata"),
         "portfolio", Set.of("auth", "shared", "catalog", "ledger"),
-        "synchronization", Set.of("auth", "shared", "marketdata", "catalog", "fundamentals")
+        "synchronization", Set.of("auth", "shared", "marketdata", "catalog", "fundamentals", "exchange")
     );
 
     @Test

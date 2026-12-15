@@ -14,6 +14,9 @@ import static org.junit.jupiter.api.Assertions.*;
 class MarketDataBatchTest {
     private static final Instant RETRY = Instant.parse("2026-01-02T03:04:05Z");
     private static final MarketData STOCK_DATA = stock("TEST.US");
+    private final MarketDataPull direct = new MarketDataPull(null, null, null) {
+        @Override boolean enabled() { return false; }
+    };
     private final Jobs jobs = new Jobs();
     private final FeedRepository catalog = new FeedRepository(null) {
         @Override public Optional<MarketData> findMarketData(String id) { return Optional.of(STOCK_DATA); }
@@ -22,7 +25,7 @@ class MarketDataBatchTest {
     @Test
     void changedMappingFailsWithoutUsingTheNewSymbol() {
         jobs.pending = claim(stock("OTHER.US"), 1, null);
-        new MarketDataBatch(catalog, null, null, null, jobs).processPending();
+        new MarketDataBatch(catalog, null, null, null, jobs, direct).processPending();
         assertEquals(ItemState.FAILED, jobs.outcome.state());
         assertTrue(jobs.outcome.message().contains("Anbieterzuordnung"));
         assertFalse(jobs.stopped);
@@ -31,7 +34,7 @@ class MarketDataBatchTest {
     @Test
     void repeatedCrashesStopTheRunBeforeTheNextNetworkRequest() {
         jobs.pending = claim(STOCK_DATA, 3, null);
-        new MarketDataBatch(null, null, null, null, jobs).processPending();
+        new MarketDataBatch(null, null, null, null, jobs, direct).processPending();
         assertTrue(jobs.stopped);
         assertEquals(ItemState.FAILED, jobs.outcome.state());
     }
@@ -41,7 +44,7 @@ class MarketDataBatchTest {
         var quota = new EodhdQuota(null, 20, 1) {
             @Override Snapshot snapshot() { return new Snapshot(20, 19, 1, 1, null, null, RETRY, 1, 10); }
         };
-        var sync = new MarketSync(null, null, null, null, null, null) {
+        var sync = new MarketSync(null, null, null, null, null, null, null) {
             @Override Run runPrices(MarketData instrument, boolean scheduled, Integer checkpoint) {
                 assertTrue(scheduled);
                 if (checkpoint == null) {
@@ -53,26 +56,26 @@ class MarketDataBatchTest {
             }
         };
         jobs.pending = claim(STOCK_DATA, 0, null);
-        new MarketDataBatch(catalog, sync, null, quota, jobs).processPending();
+        new MarketDataBatch(catalog, sync, null, quota, jobs, direct).processPending();
         assertEquals(RETRY, jobs.waiting);
         assertEquals(27, jobs.checkpoint);
         assertNull(jobs.outcome);
         jobs.pending = claim(STOCK_DATA, 0, jobs.checkpoint);
-        new MarketDataBatch(catalog, sync, null, quota, jobs).processPending();
+        new MarketDataBatch(catalog, sync, null, quota, jobs, direct).processPending();
         assertEquals(new Outcome("test", ItemState.SAVED, 29, null), jobs.outcome);
         assertFalse(jobs.stopped);
     }
 
     @Test
     void dailyLimitStopsTheRunAndRetainsAlreadySavedPrices() {
-        var sync = new MarketSync(null, null, null, null, null, null) {
+        var sync = new MarketSync(null, null, null, null, null, null, null) {
             @Override Run runPrices(MarketData instrument, boolean scheduled, Integer checkpoint) {
                 var failure = new Failure("FUNDAMENTALS", "RATE_LIMITED", "Daily limit");
                 return new Run(State.PARTIAL, null, null, null, null, 17, 0, failure);
             }
         };
         jobs.pending = claim(STOCK_DATA, 0, null);
-        new MarketDataBatch(catalog, sync, null, null, jobs).processPending();
+        new MarketDataBatch(catalog, sync, null, null, jobs, direct).processPending();
         assertEquals(new Outcome("test", ItemState.FAILED, 17, "Daily limit"), jobs.outcome);
         assertTrue(jobs.stopped);
     }

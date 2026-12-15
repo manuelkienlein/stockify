@@ -49,6 +49,32 @@ func (sample) Quotes(ctx context.Context, f market.Filter, visit func(market.Quo
 	return visit(market.Quote{ListingID: 1, ISIN: "US0378331005", Symbol: "AAPL", Currency: "USD", Exchange: "XNAS", Source: "EODHD.AAPL.US", Updated: updated, Price: market.Price{Date: "2026-01-02", Close: "93.233456789012345678", Volume: "0"}})
 }
 
+func TestBearerAuthentication(t *testing.T) {
+	router := New(sample{}, "read", "admin", Options{})
+	for _, tc := range []struct {
+		authorization []string
+		want          int
+	}{
+		{[]string{"bearer read"}, 200},
+		{[]string{"Bearer   admin"}, 200},
+		{[]string{"Bearer ADMIN"}, 401},
+		{[]string{"Bearer Bearer admin"}, 401},
+		{[]string{"Basic admin"}, 401},
+		{[]string{"Bearer read", "Bearer admin"}, 401},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/organizations", nil)
+		req.Header["Authorization"] = tc.authorization
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != tc.want {
+			t.Errorf("Authorization %q: got %d, want %d", tc.authorization, w.Code, tc.want)
+		}
+		if w.Code == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") != "Bearer" {
+			t.Error("missing Bearer challenge")
+		}
+	}
+}
+
 func TestReadAPI(t *testing.T) {
 	h := New(sample{}, "test", "", Options{})
 	for _, tc := range []struct {

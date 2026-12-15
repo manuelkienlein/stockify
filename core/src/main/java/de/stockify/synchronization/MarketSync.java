@@ -25,6 +25,7 @@ public class MarketSync {
     private static final int OVERLAP_DAYS = 14;
 
     private final PriceProvider provider;
+    private final MarketDataClient remote;
     private final InstrumentRepository market;
     private final FeedRepository feeds;
     private final PriceRepository prices;
@@ -33,7 +34,8 @@ public class MarketSync {
 
     @Inject
     MarketSync(FeedRepository feeds, PriceRepository prices, PriceProvider provider, InstrumentRepository market,
-               FundamentalsImport fundamentals, InstrumentSyncStatus status) {
+               FundamentalsImport fundamentals, InstrumentSyncStatus status, MarketDataClient remote) {
+        this.remote = remote;
         this.status = status;
         this.provider = provider;
         this.market = market;
@@ -43,7 +45,7 @@ public class MarketSync {
     }
 
     boolean pricesEnabled() {
-        return provider.enabled();
+        return remote.enabled() || provider.enabled();
     }
 
     Status status(String id) {
@@ -54,7 +56,8 @@ public class MarketSync {
     Run runConfigured(String id, Request request) {
         requirePrices();
         var mapping = mapping(id);
-        return run(id, request == null ? new Request(null, null, null) : request, mapping, market.instrument(id).kind(), null);
+        var instrument = market.instrument(id);
+        return run(id, request == null ? new Request(null, null, null) : request, mapping, instrument.kind(), instrument.isin(), null);
     }
 
     private void requirePrices() {
@@ -70,19 +73,19 @@ public class MarketSync {
             throw ApiProblem.conflict("Die Anbieterzuordnung wurde seit dem Start geändert.");
         }
         boolean reportsDue = mapping.fundamentals() && feeds.reportsDue(id, mapping.source());
-        return run(id, new Request(null, null, reportsDue), mapping, instrument.kind(), pricesCheckpoint);
+        return run(id, new Request(null, null, reportsDue), mapping, instrument.kind(), instrument.isin(), pricesCheckpoint);
     }
 
-    private Run run(String id, Request request, FeedMapping mapping, InstrumentKind kind, Integer pricesCheckpoint) {
+    private Run run(String id, Request request, FeedMapping mapping, InstrumentKind kind, String isin, Integer pricesCheckpoint) {
         boolean includeFundamentals = request.includeFundamentals(mapping, kind);
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         LocalDate lastPrice = request.from() == null && request.to() == null
                 ? prices.latestPriceDate(id, mapping.source(), mapping.currency(), today) : null;
-        return fetchAndSave(id, mapping, range(request, lastPrice, today), includeFundamentals, today, pricesCheckpoint);
+        return fetchAndSave(id, mapping, range(request, lastPrice, today), includeFundamentals, today, isin, pricesCheckpoint);
     }
 
     private Run fetchAndSave(String id, FeedMapping mapping, Range range, boolean includeFundamentals,
-                             LocalDate today, Integer pricesCheckpoint) {
+                             LocalDate today, String isin, Integer pricesCheckpoint) {
         Instant startedAt = Instant.now();
         var execution = status.start(id, range, startedAt);
         int prices = pricesCheckpoint == null ? 0 : pricesCheckpoint;
@@ -91,10 +94,7 @@ public class MarketSync {
         String stage = "PRICES";
         try {
             if (pricesCheckpoint == null) {
-                var priceRows = provider.prices(mapping, range.from(), range.to());
-                if (!priceRows.isEmpty()) {
-                    prices = this.prices.upsertPrices(id, new PriceBatchInput(mapping.source(), mapping.currency(), priceRows)).upserted();
-                }
+                prices = fetchPrices(id, isin, mapping, range);
             }
             if (includeFundamentals) {
                 stage = "FUNDAMENTALS";
@@ -103,7 +103,7 @@ public class MarketSync {
         } catch (ProviderError error) {
             failure = new Failure(stage, error.code(), error.getMessage());
         } catch (ApiProblem exception) {
-            failure = new Failure(stage, "INVALID_UPSTREAM_DATA", "EODHD returned data that could not be stored.");
+            failure = new Failure(stage, "INVALID_UPSTREAM_DATA", "Die abgerufenen Daten konnten nicht gespeichert werden.");
         } catch (RuntimeException exception) {
             LOG.errorf(exception, "Could not store %s during market sync for instrument %s", stage, id);
             failure = new Failure(stage, "STORAGE_ERROR", "Could not store market data.");
@@ -115,6 +115,18 @@ public class MarketSync {
         var result = new Run(state, range.from(), range.to(), startedAt, Instant.now(), prices, periods, failure);
         status.finish(id, execution, result);
         return result;
+    }
+
+    private int fetchPrices(String id, String isin, FeedMapping mapping, Range range) {
+        if (remote.enabled()) {
+            var data = MarketDataReader.prices(remote, isin, mapping, range.from(), range.to());
+            if (data.prices().isEmpty()) return 0;
+            var input = new PriceBatchInput(mapping.source(), mapping.currency(), data.prices());
+            return prices.importRevisions(id, input, data.revisions()).upserted();
+        }
+        var rows = provider.prices(mapping, range.from(), range.to());
+        if (rows.isEmpty()) return 0;
+        return prices.upsertPrices(id, new PriceBatchInput(mapping.source(), mapping.currency(), rows)).upserted();
     }
 
     private FeedMapping mapping(String id) {

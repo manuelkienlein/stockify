@@ -64,10 +64,19 @@ const scope = computed(() => selectedInstruments(eligible.value, visibleEligible
 const order = computed(() => scope.value.all)
 const visibleOrder = computed(() => scope.value.visible)
 const visibleSelected = computed(() => visibleOrder.value.length)
-const busy = computed(() => starting.value || run.value?.state === 'RUNNING')
+const remote = computed(() => overview.value?.marketData)
+const pulling = computed(() => remote.value?.state === 'QUEUED' || remote.value?.state === 'RUNNING')
+const pullLabel = {
+  IDLE: 'Noch kein Abgleich',
+  QUEUED: 'Abgleich vorgemerkt',
+  RUNNING: 'Daten werden übernommen',
+  SUCCEEDED: 'Abgleich abgeschlossen',
+  FAILED: 'Abgleich fehlgeschlagen',
+}
+const busy = computed(() => starting.value || pulling.value || run.value?.state === 'RUNNING')
 const quota = computed(() => overview.value?.eodhd)
 const cost = computed(() =>
-  mode.value === 'SEC_REPORTS'
+  remote.value || mode.value === 'SEC_REPORTS'
     ? 0
     : ((mode.value === 'PRICES' ? quota.value?.pricesCost : quota.value?.fundamentalsCost) ?? 0),
 )
@@ -113,12 +122,16 @@ async function load() {
 
 function schedulePoll() {
   window.clearTimeout(timer)
-  if (controller.signal.aborted || run.value?.state !== 'RUNNING') return
+  if (controller.signal.aborted || (!pulling.value && run.value?.state !== 'RUNNING')) return
   timer = window.setTimeout(poll, 1800)
 }
 
 async function poll() {
   try {
+    if (pulling.value) {
+      await load()
+      return
+    }
     if (!run.value) return
     run.value = await api('getMarketDataRun', { path: { runId: run.value.id }, signal: controller.signal })
     pollingIssue.value = ''
@@ -133,6 +146,23 @@ async function poll() {
       pollingIssue.value = 'Der Fortschritt ist gerade nicht erreichbar. Die Anzeige versucht es erneut.'
   } finally {
     schedulePoll()
+  }
+}
+
+async function pullMarketData() {
+  if (busy.value || !overview.value?.marketData) return
+  starting.value = true
+  issue.value = ''
+  try {
+    const marketData = await api('pullMarketData', { signal: controller.signal })
+    overview.value = { ...overview.value, marketData }
+    schedulePoll()
+  } catch (e) {
+    if (controller.signal.aborted) return
+    await load()
+    issue.value = apiError(e)
+  } finally {
+    starting.value = false
   }
 }
 
@@ -182,6 +212,7 @@ function resumeSelection() {
 }
 
 function reason(row: Instrument) {
+  if (remote.value && !row.isin) return 'ISIN fehlt'
   if (mode.value !== 'PRICES' && row.kind !== 'STOCK') return 'Berichte nur für Aktien'
   if (mode.value === 'SEC_REPORTS') return row.ambiguousSecCik ? 'Mehrere SEC-Zuordnungen' : 'SEC-Zuordnung fehlt'
   return 'EODHD-Symbol fehlt'
@@ -216,6 +247,33 @@ onBeforeUnmount(() => {
     <p v-if="loading && !overview" class="surface empty-state" role="status">Datenstand wird geladen …</p>
 
     <template v-if="overview">
+      <section v-if="remote" class="surface run-panel" aria-label="Market Data">
+        <div class="run-head">
+          <div>
+            <h2>Market Data · {{ pullLabel[remote.state] }}</h2>
+            <p class="text-muted">
+              {{
+                remote.watermark
+                  ? 'Letzter Datenstand ' + dateTime.format(new Date(remote.watermark))
+                  : 'Beim ersten Abgleich wird der verfügbare Katalog übernommen.'
+              }}
+              <span v-if="remote.state === 'SUCCEEDED'"> · {{ remote.changed }} Änderungen</span>
+            </p>
+          </div>
+          <UButton
+            icon="i-lucide-cloud-download"
+            :loading="pulling"
+            :disabled="busy || loading"
+            @click="pullMarketData"
+          >
+            {{ remote.state === 'FAILED' ? 'Erneut versuchen' : 'Katalog abgleichen' }}
+          </UButton>
+        </div>
+        <p v-if="remote.error" role="alert" class="text-error">{{ remote.error }}</p>
+        <p class="text-muted">
+          Der Abgleich übernimmt Stammdaten, Kurse, Wechselkurse und Berichte. Manuelle Werte bleiben erhalten.
+        </p>
+      </section>
       <section v-if="run" class="surface run-panel" aria-label="Letzter Abruf">
         <div class="run-head">
           <div>
@@ -308,7 +366,10 @@ onBeforeUnmount(() => {
             <p v-if="cost && quota" class="text-muted">
               Tageskontingent erneuert sich {{ dateTime.format(new Date(quota.resetsAt)) }}.
             </p>
-            <p v-if="!configured" class="text-muted">
+            <p v-if="remote" class="text-muted">
+              Einzelabrufe lesen die gespeicherten Daten des Microservice. Es werden keine Anbieteranfragen gestartet.
+            </p>
+            <p v-else-if="!configured" class="text-muted">
               {{ mode === 'SEC_REPORTS' ? 'SEC-Kontakt-E-Mail' : 'EODHD-API-Token' }} im Backend hinterlegen.
             </p>
             <p v-else-if="cost && quota?.blockedUntil" class="text-muted">

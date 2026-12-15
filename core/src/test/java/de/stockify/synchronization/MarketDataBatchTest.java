@@ -14,13 +14,64 @@ import static org.junit.jupiter.api.Assertions.*;
 class MarketDataBatchTest {
     private static final Instant RETRY = Instant.parse("2026-01-02T03:04:05Z");
     private static final MarketData STOCK_DATA = stock("TEST.US");
-    private final MarketDataPull direct = new MarketDataPull(null, null, null) {
+    private final MarketDataPull direct = new MarketDataPull(null, null, null, null, false) {
         @Override boolean enabled() { return false; }
     };
     private final Jobs jobs = new Jobs();
     private final FeedRepository catalog = new FeedRepository(null) {
         @Override public Optional<MarketData> findMarketData(String id) { return Optional.of(STOCK_DATA); }
     };
+
+    @Test
+    void bothSchedulesUseTheCatalogQueueWhenMarketDataIsEnabled() {
+        var remote = new MarketDataPull(null, null, null, null, true) {
+            int scheduled;
+            @Override boolean enabled() { return true; }
+            @Override void schedule() { scheduled++; }
+        };
+        var batch = new MarketDataBatch(null, null, null, null, jobs, remote);
+        batch.schedulePrices();
+        assertEquals(1, remote.scheduled);
+        batch.scheduleSecReports();
+        assertEquals(2, remote.scheduled);
+    }
+
+    @Test
+    void priceLookupByIsinKeepsAmbiguousAndUnchangedOutcomesSeparateWithoutStoppingTheBatch() {
+        var instrument = stock(null);
+        assertFalse(MarketDataBatch.eligible(Mode.PRICES, instrument));
+        var imported = new FeedRepository(null) {
+            @Override public Optional<MarketData> findMarketData(String id) { return Optional.of(instrument); }
+        };
+        var remote = new MarketDataPull(null, null, null, null, false) {
+            @Override boolean enabled() { return true; }
+        };
+        var sync = new MarketSync(null, null, null, null, null, null, null) {
+            @Override Run runPrices(MarketData item, boolean scheduled, Integer checkpoint) {
+                assertFalse(scheduled);
+                assertNull(item.providerSymbol());
+                return result;
+            }
+            Run result;
+        };
+        var batch = new MarketDataBatch(imported, sync, null, null, jobs, remote);
+        var pending = new SyncJobs.Claim(UUID.randomUUID(), UUID.randomUUID(), Mode.PRICES, false,
+                instrument.id(), SyncJobs.mappingHash(Mode.PRICES, instrument), 0, null);
+        jobs.pending = pending;
+        var failure = new MarketSync.Failure("PRICES", "MARKET_DATA_AMBIGUOUS", "Mehrere Kursreihen");
+        sync.result = new MarketSync.Run(MarketSync.State.FAILED, null, null, null, null, 0, 0, failure);
+        batch.processPending();
+        assertEquals(new Outcome("test", ItemState.FAILED, 0, failure.message()), jobs.outcome);
+        assertFalse(jobs.stopped);
+        jobs.pending = pending;
+        sync.result = new MarketSync.Run(MarketSync.State.SUCCESS, null, null, null, null, 0, 0, null);
+        batch.processPending();
+        assertEquals(new Outcome("test", ItemState.SAVED, 0, null), jobs.outcome);
+        jobs.pending = pending;
+        sync.result = new MarketSync.Run(MarketSync.State.NO_DATA, null, null, null, null, 0, 0, null);
+        batch.processPending();
+        assertEquals(new Outcome("test", ItemState.NO_DATA, 0, null), jobs.outcome);
+    }
 
     @Test
     void changedMappingFailsWithoutUsingTheNewSymbol() {

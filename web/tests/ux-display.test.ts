@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { fromInstrument } from '../app/features/catalog/api/instruments.ts'
 import { selectedInstruments } from '../app/features/catalog/utils/sync-selection.ts'
+import { catalogProgress, syncProgress } from '../app/features/catalog/utils/sync-progress.ts'
 import { bookingAmount, valuationDisplay } from '../app/features/portfolio/utils/display.ts'
 import { estimatedExpiry } from '../app/features/auth/utils/api-keys.ts'
 import { changedFields } from '../app/features/transactions/utils/import-conflicts.ts'
@@ -19,6 +20,28 @@ const asset = fromInstrument({
   quoteCurrency: 'USD',
   close: '217.43',
   quoteDate: '2026-12-10',
+})
+
+test('catalog progress follows the reported stage and only counts committed changes', () => {
+  const pending = { stage: null, changed: 0 }
+  assert.equal(catalogProgress({ ...pending, state: 'QUEUED' }), 'Abgleich vorgemerkt')
+  assert.match(catalogProgress({ state: 'RUNNING', stage: 'DOWNLOADING', changed: 0 }), /heruntergeladen/)
+  assert.match(catalogProgress({ state: 'RUNNING', stage: 'IMPORTING', changed: 0 }), /übernommen/)
+  assert.equal(catalogProgress({ ...pending, state: 'SUCCEEDED' }), 'Bereits aktuell')
+  assert.equal(catalogProgress({ ...pending, state: 'SUCCEEDED', changed: 3 }), '3 Änderungen übernommen')
+  assert.equal(catalogProgress({ ...pending, state: 'FAILED' }), 'Abgleich fehlgeschlagen')
+})
+
+test('instrument progress distinguishes up-to-date and empty data and retains partial saves', () => {
+  const counts = syncProgress({
+    outcomes: [
+      { instrumentId: 'updated', state: 'SAVED', saved: 8, message: null },
+      { instrumentId: 'current', state: 'SAVED', saved: 0, message: null },
+      { instrumentId: 'missing', state: 'NO_DATA', saved: 0, message: null },
+      { instrumentId: 'partial', state: 'FAILED', saved: 2, message: 'Berichte fehlen' },
+    ],
+  })
+  assert.deepEqual(counts, { saved: 1, current: 1, empty: 1, failed: 1, records: 10 })
 })
 
 test('catalog prices never stand in for a missing EUR portfolio mark', () => {

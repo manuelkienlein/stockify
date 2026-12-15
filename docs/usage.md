@@ -80,9 +80,19 @@ Wähle beim Bearbeiten eines Berichts zwischen **Unternehmenszahlen** und **Akti
 
 Unter **Unternehmensberichte → Berichte per API laden** können Admins die verfügbaren Zahlen von SEC EDGAR oder EODHD prüfen und ausgewählte Berichte speichern. Die Zugangseinstellungen stehen im [Backend-README](../core/README.md#unternehmensberichte-per-api-importieren).
 
-Unter **Einstellungen → Admin → Datenabrufe** sehen Admins je Instrument den letzten gespeicherten Kurs, die EODHD-Zuordnung und die letzten Berichtsperioden. Sie können Kurs- oder Berichtsabrufe einzeln oder für eine Auswahl starten. Die Seite zeigt Fortschritt und Ergebnis. Beim Direktabruf zeigt sie auch das verbleibende EODHD-Kontingent. Unter **Letzte Abrufe** stehen die zehn jüngsten manuellen und geplanten Sammelabrufe. Unterbrochene Sammelabrufe werden nach einem Neustart automatisch fortgesetzt. [Kontingent einstellen](../core/README.md#eodhd-kontingent)
+### Datenabrufe
 
-Bei [angebundener Market-Data-API](installation.md#core-mit-market-data-verbinden) startet **Katalog abgleichen** den Import aller verfügbaren Anbieterreihen in den gemeinsamen Katalog. Der Bereich **Market Data** zeigt den letzten erfolgreichen Datenstand und Fehler an. **Erneut versuchen** setzt beim letzten erfolgreichen Stand an. Einzelabrufe lesen bereits im Dienst gespeicherte Daten. Neue Abfragen bei den Anbietern startest du [in Market Data](../market-data/README.md#synchronisierungen-starten-und-prüfen).
+Unter **Einstellungen → Admin → Datenabrufe** siehst du die zuletzt gespeicherten Kurse und Berichtsperioden. Das Pfeilsymbol **Ansicht aktualisieren** lädt nur die Anzeige neu.
+
+Bei [angebundener Market-Data-API](installation.md#core-mit-market-data-verbinden) beziehen alle folgenden Aktionen ausschließlich bereits gespeicherte Anbieterdaten. Wenn Werte fehlen, kannst du neue Anbieterabfragen [in Market Data](../market-data/README.md#synchronisierungen-starten-und-prüfen) starten.
+
+- **Mit Market Data synchronisieren** übernimmt Stammdaten, Kurse, Wechselkurse und Berichte des gesamten Katalogs. Der erste Lauf liest die volle Historie ein. Später kannst du **Gesamte Historie erneut einlesen** wählen, um auch ältere Lücken zu schließen. Andernfalls übernimmt Core die Änderungen seit dem letzten erfolgreichen Abgleich. Manuelle Korrekturen bleiben erhalten. Die Seite zeigt den Fortschritt und den nächsten [geplanten Abgleich](configuration.md#market-data) in deiner lokalen Zeitzone.
+- **Abrufen** in einer Zeile übernimmt ausschließlich die ausgewählte Datenart für dieses Instrument. Andere gesetzte Häkchen spielen dabei keine Rolle. Ohne lokale EODHD-Zuordnung muss die ISIN im Abrufzeitraum eine eindeutige Kursreihe liefern. Gibt es mehrere Reihen, nutze den Katalogabgleich.
+- **Auswahl abrufen** verarbeitet die markierten Instrumente. Liegen einzelne davon außerhalb des Filters, kannst du nur die sichtbare Auswahl abrufen. Der Fortschrittsbalken zählt die bearbeiteten Instrumente.
+
+**Bereits aktuell** bedeutet, dass es keine Änderungen zu speichern gab. **Keine passenden Daten in Market Data** bedeutet, dass für die Datenart und den abgefragten Zeitraum keine passenden Anbieterwerte vorliegen. Vorhandene Werte bleiben erhalten. Nach Abschluss aktualisiert sich die Tabelle automatisch.
+
+Unter **Letzte Abrufe** stehen die zehn jüngsten Instrumentenabrufe. Unterbrochene Läufe werden nach einem Neustart automatisch fortgesetzt. Im Direktbetrieb zeigt die Seite das verbleibende [EODHD-Kontingent](../core/README.md#eodhd-kontingent).
 
 ### Bevorzugte Kursquelle
 

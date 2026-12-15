@@ -2,15 +2,16 @@ package de.stockify.synchronization;
 
 import de.stockify.auth.AccountContext;
 import de.stockify.auth.TokenAccess;
+import de.stockify.shared.ApiProblem;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
-import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.UriInfo;
@@ -41,10 +42,17 @@ public class MarketDataAdminResource {
         return batches.overview();
     }
 
-    @POST @Path("/pull")
-    public RestResponse<MarketDataPull.PullStatus> pull() {
+    @GET @Path("/pull")
+    public MarketDataPull.PullStatus pullStatus() {
         account.requireAdmin();
-        return RestResponse.ResponseBuilder.accepted(pull.enqueue(false)).build();
+        if (!pull.enabled()) throw ApiProblem.conflict("Market Data ist nicht konfiguriert.");
+        return pull.status();
+    }
+
+    @POST @Path("/pull")
+    public RestResponse<MarketDataPull.PullStatus> pull(@QueryParam("full") @DefaultValue("false") boolean full) {
+        account.requireAdmin();
+        return RestResponse.ResponseBuilder.accepted(pull.start(full)).build();
     }
 
     @GET @Path("/runs")

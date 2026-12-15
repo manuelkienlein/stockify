@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import SyncHistory from '~/features/catalog/components/SyncHistory.vue'
 import { selectedInstruments } from '~/features/catalog/utils/sync-selection'
+import { catalogProgress, syncProgress } from '~/features/catalog/utils/sync-progress'
 import { pagePaths } from '~/shared/utils/page-paths'
 import { catalogClient } from '~/features/catalog/api/catalog'
 import { apiError } from '~/shared/api/http'
@@ -25,8 +26,11 @@ const api = catalogClient(useApiBase())
 const controller = new AbortController()
 const overview = shallowRef<Overview>()
 const run = shallowRef<Run | null>(null)
-const loading = ref(true)
-const starting = ref(false)
+const refresh = ref<'manual' | 'background' | null>('manual')
+const toast = useToast()
+const starting = ref<'catalog' | 'selection' | 'filtered' | 'row' | null>(null)
+const startingRow = ref<string>()
+const full = ref(false)
 const mode = ref<Mode>('PRICES')
 const search = ref('')
 const filter = ref('all')
@@ -66,14 +70,15 @@ const visibleOrder = computed(() => scope.value.visible)
 const visibleSelected = computed(() => visibleOrder.value.length)
 const remote = computed(() => overview.value?.marketData)
 const pulling = computed(() => remote.value?.state === 'QUEUED' || remote.value?.state === 'RUNNING')
-const pullLabel = {
-  IDLE: 'Noch kein Abgleich',
-  QUEUED: 'Abgleich vorgemerkt',
-  RUNNING: 'Daten werden übernommen',
-  SUCCEEDED: 'Abgleich abgeschlossen',
-  FAILED: 'Abgleich fehlgeschlagen',
-}
-const busy = computed(() => starting.value || pulling.value || run.value?.state === 'RUNNING')
+const catalogBusy = computed(() => starting.value === 'catalog' || pulling.value)
+const busy = computed(
+  () => refresh.value !== null || starting.value !== null || pulling.value || run.value?.state === 'RUNNING',
+)
+const activeRow = computed(() => {
+  if (startingRow.value) return startingRow.value
+  const job = run.value
+  return job?.state === 'RUNNING' && job.mode === mode.value && job.instrumentIds.length === 1 ? job.currentId : null
+})
 const quota = computed(() => overview.value?.eodhd)
 const cost = computed(() =>
   remote.value || mode.value === 'SEC_REPORTS'
@@ -83,12 +88,34 @@ const cost = computed(() =>
 const estimate = computed(() => cost.value * order.value.length)
 const insufficient = computed(() => cost.value > 0 && cost.value > (quota.value?.callsRemaining ?? 0))
 const outcomes = computed(() => new Map(run.value?.outcomes.map((outcome) => [outcome.instrumentId, outcome])))
-const runIds = computed(() => new Set(run.value?.instrumentIds))
-const successCount = computed(() => run.value?.outcomes.filter((row) => row.state === 'SAVED').length ?? 0)
-const noDataCount = computed(() => run.value?.outcomes.filter((row) => row.state === 'NO_DATA').length ?? 0)
-const failedCount = computed(() => run.value?.outcomes.filter((row) => row.state === 'FAILED').length ?? 0)
+const rowResults = computed(() => (run.value?.mode === mode.value ? outcomes.value : undefined))
+const runIds = computed(() => new Set(run.value?.mode === mode.value ? run.value.instrumentIds : []))
+const progress = computed(() => run.value && syncProgress(run.value))
 const currentName = computed(() => items.value.find((row) => row.id === run.value?.currentId)?.name)
-const runAmount = computed(() => run.value?.outcomes.reduce((total, row) => total + row.saved, 0) ?? 0)
+
+watch(remote, (current, previous) => {
+  if (!current) return
+  if (!previous) {
+    full.value = current.state === 'FAILED' && current.full
+    return
+  }
+  if (!['QUEUED', 'RUNNING'].includes(previous.state)) return
+  if (current.state === 'SUCCEEDED' || current.state === 'FAILED') {
+    toast.add({ title: catalogProgress(current), color: current.state === 'FAILED' ? 'error' : 'success' })
+    full.value = current.state === 'FAILED' && current.full
+  }
+})
+
+watch(run, (current, previous) => {
+  if (previous?.state !== 'RUNNING' || !current || current.id !== previous.id || current.state === 'RUNNING') return
+  const counts = syncProgress(current)
+  const failed = current.state === 'STOPPED' || counts.failed > 0
+  toast.add({
+    title: failed ? 'Abruf mit Fehlern beendet' : 'Abruf abgeschlossen',
+    description: `${counts.saved} aktualisiert · ${counts.current} bereits aktuell · ${counts.empty} ohne Daten · ${counts.failed} fehlgeschlagen`,
+    color: failed ? 'error' : counts.empty ? 'warning' : 'success',
+  })
+})
 
 watch(mode, () => {
   filter.value = 'all'
@@ -104,73 +131,84 @@ function selectIds(ids: string[], checked: boolean) {
   selected.value = next
 }
 
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  window.clearTimeout(timer)
+  refresh.value = silent ? 'background' : 'manual'
   issue.value = ''
   try {
     const data = await api('getMarketDataOverview', { signal: controller.signal })
+    if (!overview.value && data.latest?.state === 'RUNNING') mode.value = data.latest.mode
     overview.value = data
     run.value = data.latest
     pollingIssue.value = ''
     schedulePoll()
   } catch (e) {
-    if (!controller.signal.aborted) issue.value = apiError(e)
+    if (controller.signal.aborted) return
+    issue.value = apiError(e)
+    if (silent && overview.value) timer = window.setTimeout(() => load(true), 30_000)
   } finally {
-    loading.value = false
+    refresh.value = null
   }
 }
 
 function schedulePoll() {
   window.clearTimeout(timer)
-  if (controller.signal.aborted || (!pulling.value && run.value?.state !== 'RUNNING')) return
-  timer = window.setTimeout(poll, 1800)
+  if (controller.signal.aborted) return
+  if (pulling.value || run.value?.state === 'RUNNING') {
+    timer = window.setTimeout(poll, 1800)
+  } else if (remote.value?.nextScheduledAt) {
+    const delay = Date.parse(remote.value.nextScheduledAt) - Date.now() + 2000
+    timer = window.setTimeout(() => load(true), Math.max(5000, Math.min(delay, 2_147_483_647)))
+  }
 }
 
 async function poll() {
   try {
-    if (pulling.value) {
-      await load()
-      return
+    if (pulling.value && overview.value) {
+      const marketData = await api('getMarketDataPull', { signal: controller.signal })
+      overview.value = { ...overview.value, marketData }
+      pollingIssue.value = ''
+      if (!pulling.value) return load(true)
     }
-    if (!run.value) return
-    run.value = await api('getMarketDataRun', { path: { runId: run.value.id }, signal: controller.signal })
-    pollingIssue.value = ''
-    if (run.value?.state !== 'RUNNING') await load()
+    if (run.value?.state === 'RUNNING') {
+      run.value = await api('getMarketDataRun', { path: { runId: run.value.id }, signal: controller.signal })
+      pollingIssue.value = ''
+      if (run.value.state !== 'RUNNING') return load(true)
+    }
   } catch (e) {
     if ((e as { status?: number })?.status === 404 && !controller.signal.aborted) {
       run.value = null
-      await load()
-      return
+      return load(true)
     }
     if (!controller.signal.aborted)
       pollingIssue.value = 'Der Fortschritt ist gerade nicht erreichbar. Die Anzeige versucht es erneut.'
-  } finally {
-    schedulePoll()
   }
+  schedulePoll()
 }
 
 async function pullMarketData() {
   if (busy.value || !overview.value?.marketData) return
-  starting.value = true
+  window.clearTimeout(timer)
+  starting.value = 'catalog'
   issue.value = ''
   try {
-    const marketData = await api('pullMarketData', { signal: controller.signal })
+    const marketData = await api('pullMarketData', { query: { full: full.value }, signal: controller.signal })
     overview.value = { ...overview.value, marketData }
     schedulePoll()
   } catch (e) {
     if (controller.signal.aborted) return
-    await load()
+    await load(true)
     issue.value = apiError(e)
   } finally {
-    starting.value = false
+    starting.value = null
   }
 }
 
 function calls(n: number) {
   return `${n} ${n === 1 ? 'Credit' : 'Credits'}`
 }
-async function start(ids: string[]) {
-  if (busy.value || loading.value || insufficient.value || !configured.value || !ids.length) return
+async function start(ids: string[], origin: 'row' | 'selection' | 'filtered') {
+  if (busy.value || insufficient.value || !configured.value || !ids.length) return
   const hidden = ids.filter((id) => !scope.value.visibleIds.has(id)).length
   const total = ids.length * cost.value
   const available = quota.value?.callsRemaining ?? 0
@@ -182,7 +220,9 @@ async function start(ids: string[]) {
     if (!window.confirm(parts.join(' '))) return
   }
   issue.value = ''
-  starting.value = true
+  window.clearTimeout(timer)
+  starting.value = origin
+  startingRow.value = origin === 'row' ? ids[0] : undefined
   try {
     run.value = await api('createMarketDataRun', {
       body: { mode: mode.value, instrumentIds: ids },
@@ -191,10 +231,11 @@ async function start(ids: string[]) {
     schedulePoll()
   } catch (e) {
     if (controller.signal.aborted) return
-    await load()
+    await load(true)
     issue.value = apiError(e)
   } finally {
-    starting.value = false
+    starting.value = null
+    startingRow.value = undefined
   }
 }
 
@@ -218,7 +259,7 @@ function reason(row: Instrument) {
   return 'EODHD-Symbol fehlt'
 }
 
-onMounted(load)
+onMounted(() => load())
 onBeforeUnmount(() => {
   controller.abort()
   window.clearTimeout(timer)
@@ -232,49 +273,76 @@ onBeforeUnmount(() => {
         <h1>Datenabrufe</h1>
         <p>Letzte gespeicherte Kurse und Berichte ansehen und für ausgewählte Instrumente aktualisieren.</p>
       </div>
-      <UButton
-        icon="i-lucide-refresh-cw"
-        variant="outline"
-        color="neutral"
-        :loading="loading"
-        :disabled="busy"
-        @click="load"
-        >Datenstand aktualisieren</UButton
-      >
+      <UTooltip text="Ansicht aktualisieren">
+        <UButton
+          icon="i-lucide-refresh-cw"
+          variant="outline"
+          color="neutral"
+          aria-label="Ansicht aktualisieren"
+          :loading="refresh === 'manual'"
+          :disabled="busy"
+          @click="load()"
+        />
+      </UTooltip>
     </header>
 
     <UAlert v-if="issue" color="error" variant="subtle" icon="i-lucide-circle-alert" :description="issue" />
-    <p v-if="loading && !overview" class="surface empty-state" role="status">Datenstand wird geladen …</p>
+    <p v-if="pollingIssue" role="alert" class="text-muted">{{ pollingIssue }}</p>
+    <p v-if="refresh && !overview" class="surface empty-state" role="status">Datenstand wird geladen …</p>
 
     <template v-if="overview">
-      <section v-if="remote" class="surface run-panel" aria-label="Market Data">
+      <section v-if="remote" class="surface run-panel" aria-label="Gesamter Katalog">
         <div class="run-head">
           <div>
-            <h2>Market Data · {{ pullLabel[remote.state] }}</h2>
+            <h2>Gesamter Katalog</h2>
             <p class="text-muted">
-              {{
-                remote.watermark
-                  ? 'Letzter Datenstand ' + dateTime.format(new Date(remote.watermark))
-                  : 'Beim ersten Abgleich wird der verfügbare Katalog übernommen.'
-              }}
-              <span v-if="remote.state === 'SUCCEEDED'"> · {{ remote.changed }} Änderungen</span>
+              Stammdaten, Kurse, Wechselkurse und Berichte aus Market Data. Manuelle Werte bleiben erhalten.
             </p>
           </div>
-          <UButton
-            icon="i-lucide-cloud-download"
-            :loading="pulling"
-            :disabled="busy || loading"
-            @click="pullMarketData"
-          >
-            {{ remote.state === 'FAILED' ? 'Erneut versuchen' : 'Katalog abgleichen' }}
-          </UButton>
+          <div class="catalog-action">
+            <label v-if="remote.watermark && !catalogBusy">
+              <input v-model="full" type="checkbox" :disabled="busy" />
+              Gesamte Historie erneut einlesen
+            </label>
+            <UButton icon="i-lucide-cloud-download" :loading="catalogBusy" :disabled="busy" @click="pullMarketData">
+              {{ catalogBusy ? 'Synchronisierung läuft' : 'Mit Market Data synchronisieren' }}
+            </UButton>
+          </div>
         </div>
-        <p v-if="remote.error" role="alert" class="text-error">{{ remote.error }}</p>
-        <p class="text-muted">
-          Der Abgleich übernimmt Stammdaten, Kurse, Wechselkurse und Berichte. Manuelle Werte bleiben erhalten.
+        <div class="catalog-info text-muted">
+          <span>{{
+            remote.watermark
+              ? 'Datenstand ' + dateTime.format(new Date(remote.watermark))
+              : 'Erster Import mit vollständiger Historie'
+          }}</span>
+          <span v-if="remote.nextScheduledAt"
+            >Nächster Abgleich {{ dateTime.format(new Date(remote.nextScheduledAt)) }} ·
+            {{ remote.scheduledFull || !remote.watermark ? 'gesamte Historie' : 'Änderungen' }}</span
+          >
+          <span v-else>Zeitplan deaktiviert</span>
+        </div>
+        <ol v-if="pulling" class="catalog-steps" aria-label="Fortschritt der Katalogsynchronisierung">
+          <li
+            :aria-current="remote.state === 'QUEUED' ? 'step' : undefined"
+            :class="{ complete: remote.state === 'RUNNING' }"
+          >
+            Vorgemerkt
+          </li>
+          <li
+            :aria-current="remote.stage === 'DOWNLOADING' ? 'step' : undefined"
+            :class="{ complete: remote.stage === 'IMPORTING' }"
+          >
+            Download
+          </li>
+          <li :aria-current="remote.stage === 'IMPORTING' ? 'step' : undefined">Import</li>
+        </ol>
+        <p role="status" :class="{ 'text-error': remote.state === 'FAILED' }">
+          {{ starting === 'catalog' ? 'Abgleich wird gestartet …' : catalogProgress(remote) }}
+          <span v-if="pulling"> · {{ remote.full ? 'Gesamte Historie' : 'Änderungen seit dem letzten Abgleich' }}</span>
         </p>
+        <p v-if="remote.error" role="alert" class="text-error">{{ remote.error }}</p>
       </section>
-      <section v-if="run" class="surface run-panel" aria-label="Letzter Abruf">
+      <section v-if="run && progress" class="surface run-panel" aria-label="Letzter Instrumentenabruf">
         <div class="run-head">
           <div>
             <h2>
@@ -289,7 +357,8 @@ onBeforeUnmount(() => {
             <p class="text-muted">{{ modeLabel[run.mode] }} · {{ dateTime.format(new Date(run.startedAt)) }}</p>
           </div>
           <UButton
-            v-if="run.state === 'STOPPED' || (run.state === 'FINISHED' && failedCount > 0)"
+            v-if="run.state === 'STOPPED' || (run.state === 'FINISHED' && progress.failed > 0)"
+            :disabled="busy"
             type="button"
             variant="outline"
             color="neutral"
@@ -298,33 +367,38 @@ onBeforeUnmount(() => {
           >
         </div>
         <progress
-          v-if="run.state === 'RUNNING'"
+          v-if="run.state === 'RUNNING' && run.instrumentIds.length > 1"
           class="progress"
           :value="run.outcomes.length"
           :max="run.instrumentIds.length"
           aria-label="Fortschritt des Datenabrufs"
         />
         <p role="status">
-          {{ run.outcomes.length }} von {{ run.instrumentIds.length }} bearbeitet · {{ successCount }} gespeichert ·
-          {{ noDataCount }} ohne Daten · {{ failedCount }} fehlgeschlagen ·
-          {{ run.instrumentIds.length - run.outcomes.length }} offen<span v-if="runAmount">
-            · {{ runAmount }} {{ run.mode === 'PRICES' ? 'Datensätze' : 'Berichte' }} gespeichert</span
+          {{ run.outcomes.length }} von {{ run.instrumentIds.length }} bearbeitet · {{ progress.saved }} aktualisiert ·
+          {{ progress.current }} bereits aktuell · {{ progress.empty }} ohne Daten ·
+          {{ progress.failed }} fehlgeschlagen
+          <span v-if="run.instrumentIds.length > run.outcomes.length">
+            · {{ run.instrumentIds.length - run.outcomes.length }} offen</span
+          >
+          <span v-if="progress.records">
+            · {{ progress.records }} {{ run.mode === 'PRICES' ? 'Kurse' : 'Berichte' }} gespeichert</span
           ><span v-if="run.waitingUntil">
             · Minutenlimit, wartet bis {{ dateTime.format(new Date(run.waitingUntil)) }}</span
           ><span v-else-if="currentName"> · aktuell {{ currentName }}</span>
         </p>
-        <p v-if="run.stopReason || pollingIssue" role="alert" class="text-muted">
-          {{ run.stopReason || pollingIssue }}
+        <p v-if="run.stopReason" role="alert" class="text-error">
+          {{ run.stopReason }}
         </p>
       </section>
 
       <SyncHistory v-if="run" :latest="run" :labels="modeLabel" />
 
       <section class="surface data-panel" aria-label="Marktdaten je Instrument">
+        <h2 class="px-4 pt-4">Einzelne Instrumente</h2>
         <div class="panel-controls">
           <label
-            >Abrufen
-            <select v-model="mode" :disabled="busy || loading">
+            >Datenart
+            <select v-model="mode" :disabled="busy">
               <option v-for="(label, value) in modeLabel" :key="value" :value="value">{{ label }}</option>
             </select>
           </label>
@@ -332,7 +406,7 @@ onBeforeUnmount(() => {
             >Instrumente filtern
             <select v-model="filter">
               <option value="all">Alle Instrumente</option>
-              <option value="eligible">Für diesen Abruf zugeordnet</option>
+              <option value="eligible">Abrufbar</option>
               <option value="unavailable">Nicht abrufbar</option>
               <template v-if="mode === 'PRICES'"
                 ><option value="missing">Ohne gespeicherten Kurs</option>
@@ -366,9 +440,7 @@ onBeforeUnmount(() => {
             <p v-if="cost && quota" class="text-muted">
               Tageskontingent erneuert sich {{ dateTime.format(new Date(quota.resetsAt)) }}.
             </p>
-            <p v-if="remote" class="text-muted">
-              Einzelabrufe lesen die gespeicherten Daten des Microservice. Es werden keine Anbieteranfragen gestartet.
-            </p>
+            <p v-if="remote" class="text-muted">Abrufe übernehmen ausschließlich in Market Data gespeicherte Daten.</p>
             <p v-else-if="!configured" class="text-muted">
               {{ mode === 'SEC_REPORTS' ? 'SEC-Kontakt-E-Mail' : 'EODHD-API-Token' }} im Backend hinterlegen.
             </p>
@@ -400,8 +472,9 @@ onBeforeUnmount(() => {
             >
             <UButton
               v-if="order.length > visibleSelected && visibleSelected"
-              :disabled="busy || loading || !configured || insufficient"
-              @click="start(visibleOrder)"
+              :disabled="busy || !configured || insufficient"
+              :loading="starting === 'filtered'"
+              @click="start(visibleOrder, 'filtered')"
             >
               Nur {{ visibleSelected }} im Filter abrufen{{
                 cost ? ' · ' + calls(cost * visibleSelected) : ''
@@ -410,9 +483,9 @@ onBeforeUnmount(() => {
             <UButton
               icon="i-lucide-download"
               :variant="order.length > visibleSelected ? 'outline' : 'solid'"
-              :loading="starting"
-              :disabled="busy || loading || !configured || insufficient || !order.length"
-              @click="start(order)"
+              :loading="starting === 'selection'"
+              :disabled="busy || !configured || insufficient || !order.length"
+              @click="start(order, 'selection')"
               >{{
                 order.length
                   ? order.length + (order.length === 1 ? ' Instrument' : ' Instrumente') + ' abrufen'
@@ -448,7 +521,7 @@ onBeforeUnmount(() => {
                 </th>
                 <th scope="col">Instrument</th>
                 <th scope="col">Letzter gespeicherter Kurs</th>
-                <th scope="col">EODHD-Anschluss</th>
+                <th scope="col">{{ remote ? 'Zuordnung' : 'EODHD-Anschluss' }}</th>
                 <th scope="col">Letzte Berichte</th>
                 <th scope="col">Abruf</th>
               </tr>
@@ -477,7 +550,11 @@ onBeforeUnmount(() => {
                   <span v-else class="text-muted">Kein Kurs</span>
                 </td>
                 <td>
-                  <template v-if="row.providerSymbol">
+                  <template v-if="remote">
+                    {{ row.isin || 'ISIN fehlt' }}
+                    <small v-if="mode === 'PRICES' && row.isin">{{ row.providerSymbol || 'Suche per ISIN' }}</small>
+                  </template>
+                  <template v-else-if="row.providerSymbol">
                     {{ row.providerSymbol }} · {{ row.providerCurrency }}
                     <small
                       >{{ row.latestProviderQuote ? longDate(row.latestProviderQuote) : 'Kein Anbieterkurs' }} ·
@@ -498,19 +575,21 @@ onBeforeUnmount(() => {
                 </td>
                 <td>
                   <small
-                    v-if="outcomes.get(row.id)?.state === 'SAVED' && !outcomes.get(row.id)?.saved"
+                    v-if="rowResults?.get(row.id)?.state === 'SAVED' && !rowResults.get(row.id)?.saved"
                     class="result-positive"
                     >Bereits aktuell</small
                   >
-                  <small v-else-if="outcomes.get(row.id)?.state === 'SAVED'" class="result-positive"
-                    >{{ outcomes.get(row.id)?.saved }}
+                  <small v-else-if="rowResults?.get(row.id)?.state === 'SAVED'" class="result-positive"
+                    >{{ rowResults.get(row.id)?.saved }}
                     {{ run?.mode === 'PRICES' ? 'Datensätze' : 'Berichte' }} gespeichert</small
                   >
-                  <small v-else-if="outcomes.get(row.id)?.state === 'FAILED'" class="text-error">{{
-                    outcomes.get(row.id)?.message
+                  <small v-else-if="rowResults?.get(row.id)?.state === 'FAILED'" class="text-error">{{
+                    rowResults.get(row.id)?.message
                   }}</small>
-                  <small v-else-if="outcomes.get(row.id)">Keine Daten vom Anbieter</small>
-                  <small v-else-if="run?.currentId === row.id">Abruf läuft …</small>
+                  <small v-else-if="rowResults?.get(row.id)">{{
+                    remote ? 'Keine passenden Daten in Market Data' : 'Keine Daten vom Anbieter'
+                  }}</small>
+                  <small v-else-if="run?.mode === mode && run.currentId === row.id">Abruf läuft …</small>
                   <small v-else-if="runIds.has(row.id)">{{
                     run?.state === 'RUNNING' ? 'Ausstehend' : 'Ausgelassen'
                   }}</small>
@@ -519,9 +598,10 @@ onBeforeUnmount(() => {
                     type="button"
                     size="xs"
                     variant="ghost"
-                    :disabled="busy || loading || !configured || insufficient"
+                    :disabled="busy || !configured || insufficient"
                     :aria-label="`${modeLabel[mode]} für ${row.name} abrufen`"
-                    @click="start([row.id])"
+                    :loading="activeRow === row.id"
+                    @click="start([row.id], 'row')"
                     >Abrufen</UButton
                   >
                   <small v-else>{{ reason(row) }}</small>
@@ -592,6 +672,36 @@ onBeforeUnmount(() => {
 }
 .run-head {
   justify-content: space-between;
+}
+.catalog-action,
+.catalog-info,
+.catalog-action label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+.catalog-action label {
+  gap: 0.4rem;
+}
+.catalog-steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.catalog-steps li {
+  border-top: 4px solid var(--line);
+  padding-top: 0.3rem;
+}
+.catalog-steps .complete,
+.catalog-steps [aria-current] {
+  border-color: var(--ui-primary);
+}
+.catalog-steps [aria-current] {
+  color: var(--ui-text-highlighted);
+  font-weight: 650;
 }
 h2 {
   font-size: 1rem;

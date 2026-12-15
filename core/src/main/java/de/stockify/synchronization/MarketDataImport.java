@@ -29,7 +29,7 @@ class MarketDataImport {
     void commit(Path file, String endpoint, UUID lease, Instant through) {
         var changed = exchange.loadMarketData(file);
         var completed = Jdbc.rows(db, """
-                UPDATE market_data_pull SET state='SUCCEEDED',finished_at=now(),watermark=?,changed=?,
+                UPDATE market_data_pull SET state='SUCCEEDED',stage=NULL,finished_at=now(),watermark=?,changed=?,
                     lease=NULL,lease_until=NULL WHERE endpoint=? AND lease=? RETURNING endpoint
                 """, row -> row.getString(1), Timestamp.from(through), changed, endpoint, lease);
         if (completed.isEmpty()) throw new IllegalStateException("Market Data lease expired");

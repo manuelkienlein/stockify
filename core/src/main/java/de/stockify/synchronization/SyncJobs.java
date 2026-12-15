@@ -92,6 +92,7 @@ class SyncJobs {
                 SELECT id, mode, scheduled, lease_id FROM market_sync_run
                 WHERE state = 'RUNNING' AND (waiting_until IS NULL OR waiting_until <= now())
                   AND (lease_until IS NULL OR lease_until <= now())
+                  AND NOT EXISTS (SELECT FROM market_data_pull WHERE state = 'RUNNING' AND lease_until > now())
                 FOR UPDATE SKIP LOCKED
                 """); var row = query.executeQuery()) {
             if (!row.next()) return null;

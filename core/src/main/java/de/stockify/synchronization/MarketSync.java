@@ -11,6 +11,7 @@ import jakarta.inject.Inject;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.OptionalInt;
 import org.jboss.logging.Logger;
 
 import static de.stockify.marketdata.MarketModels.InstrumentKind;
@@ -67,6 +68,11 @@ public class MarketSync {
     Run runPrices(FeedRepository.MarketData instrument, boolean scheduled, Integer pricesCheckpoint) {
         requirePrices();
         String id = instrument.id();
+        if (remote.enabled() && !scheduled && instrument.providerSymbol() == null) {
+            LocalDate today = LocalDate.now(ZoneOffset.UTC);
+            return fetchAndSave(id, null, range(new Request(null, null, false), null, today),
+                    false, today, instrument.isin(), pricesCheckpoint);
+        }
         var mapping = scheduled ? mapping(id)
                 : FeedMapping.of(instrument.providerSymbol(), instrument.providerCurrency(), false);
         if (!mapping.symbol().equals(instrument.providerSymbol()) || !mapping.currency().equals(instrument.providerCurrency())) {
@@ -89,12 +95,15 @@ public class MarketSync {
         Instant startedAt = Instant.now();
         var execution = status.start(id, range, startedAt);
         int prices = pricesCheckpoint == null ? 0 : pricesCheckpoint;
+        boolean received = prices > 0;
         int periods = 0;
         Failure failure = null;
         String stage = "PRICES";
         try {
             if (pricesCheckpoint == null) {
-                prices = fetchPrices(id, isin, mapping, range);
+                var result = fetchPrices(id, isin, mapping, range);
+                received = result.isPresent();
+                prices = result.orElse(0);
             }
             if (includeFundamentals) {
                 stage = "FUNDAMENTALS";
@@ -110,23 +119,24 @@ public class MarketSync {
         }
         int upserted = prices + periods;
         State state = failure == null
-                ? (upserted == 0 ? State.NO_DATA : State.SUCCESS)
+                ? (received || periods > 0 ? State.SUCCESS : State.NO_DATA)
                 : (upserted == 0 ? State.FAILED : State.PARTIAL);
         var result = new Run(state, range.from(), range.to(), startedAt, Instant.now(), prices, periods, failure);
         status.finish(id, execution, result);
         return result;
     }
 
-    private int fetchPrices(String id, String isin, FeedMapping mapping, Range range) {
+    // Empty means no quotes. A count of zero means the revisions were already present.
+    private OptionalInt fetchPrices(String id, String isin, FeedMapping mapping, Range range) {
         if (remote.enabled()) {
             var data = MarketDataReader.prices(remote, isin, mapping, range.from(), range.to());
-            if (data.prices().isEmpty()) return 0;
-            var input = new PriceBatchInput(mapping.source(), mapping.currency(), data.prices());
-            return prices.importRevisions(id, input, data.revisions()).upserted();
+            if (data.isEmpty()) return OptionalInt.empty();
+            var quotes = data.get();
+            return OptionalInt.of(prices.importRevisions(id, quotes.batch(), quotes.revisions()).upserted());
         }
         var rows = provider.prices(mapping, range.from(), range.to());
-        if (rows.isEmpty()) return 0;
-        return prices.upsertPrices(id, new PriceBatchInput(mapping.source(), mapping.currency(), rows)).upserted();
+        if (rows.isEmpty()) return OptionalInt.empty();
+        return OptionalInt.of(prices.upsertPrices(id, new PriceBatchInput(mapping.source(), mapping.currency(), rows)).upserted());
     }
 
     private FeedMapping mapping(String id) {

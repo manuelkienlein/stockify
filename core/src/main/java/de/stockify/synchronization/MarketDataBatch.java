@@ -22,6 +22,8 @@ import org.jboss.logging.Logger;
 
 @ApplicationScoped
 class MarketDataBatch {
+    static final String PRICE_SCHEDULE = "market-prices";
+    static final String SEC_SCHEDULE = "market-sec";
     private static final Logger LOG = Logger.getLogger(MarketDataBatch.class);
     private final FeedRepository catalog;
     private final MarketSync sync;
@@ -46,10 +48,10 @@ class MarketDataBatch {
         return new Overview(instruments, sync.pricesEnabled(), fundamentals.secEnabled(), quota.snapshot(), jobs.latest(), pull.status());
     }
 
-    @Scheduled(cron = "${stockify.market.sync-cron:off}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    @Scheduled(identity = PRICE_SCHEDULE, cron = "${stockify.market.sync-cron:off}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     void schedulePrices() {
         if (pull.enabled()) {
-            pull.enqueue(true);
+            pull.schedule();
             return;
         }
         if (!sync.pricesEnabled()) return;
@@ -57,10 +59,10 @@ class MarketDataBatch {
                 .filter(item -> eligible(Mode.PRICES, item)).toList());
     }
 
-    @Scheduled(cron = "${stockify.market.sec-report-cron:off}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    @Scheduled(identity = SEC_SCHEDULE, cron = "${stockify.market.sec-report-cron:off}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     void scheduleSecReports() {
         if (pull.enabled()) {
-            pull.enqueue(true);
+            pull.schedule();
             return;
         }
         if (!fundamentals.secEnabled()) return;
@@ -111,7 +113,7 @@ class MarketDataBatch {
         if (!pull.enabled()) return eligible(mode, instrument);
         if (instrument.isin() == null || instrument.isin().isBlank()) return false;
         return switch (mode) {
-            case PRICES -> instrument.providerSymbol() != null;
+            case PRICES -> true;
             case SEC_REPORTS -> instrument.kind() == MarketModels.InstrumentKind.STOCK && !instrument.ambiguousSecCik();
             case EODHD_REPORTS -> instrument.kind() == MarketModels.InstrumentKind.STOCK;
         };
@@ -167,12 +169,12 @@ class MarketDataBatch {
                     }
                     return error;
                 }
-                return saved(id, result.pricesUpserted() + result.fundamentalsUpserted());
+                return completed(id, result.state() == MarketSync.State.SUCCESS,
+                        result.pricesUpserted() + result.fundamentalsUpserted());
             }
             var provider = mode == Mode.SEC_REPORTS ? ProviderId.SEC : ProviderId.EODHD;
             var reports = fundamentals.importReports(instrument, provider, companies);
-            if (reports.isEmpty()) return saved(id, 0);
-            return new Result(new Outcome(id, ItemState.SAVED, reports.getAsInt(), null), false, null);
+            return completed(id, reports.isPresent(), reports.orElse(0));
         } catch (ProviderError error) {
             return providerFailure(id, error.code(), error.getMessage());
         } catch (ApiProblem error) {
@@ -183,12 +185,14 @@ class MarketDataBatch {
         }
     }
 
-    private static Result saved(String id, int count) {
-        return new Result(new Outcome(id, count == 0 ? ItemState.NO_DATA : ItemState.SAVED, count, null), false, null);
+    private static Result completed(String id, boolean received, int count) {
+        return new Result(new Outcome(id, received ? ItemState.SAVED : ItemState.NO_DATA, count, null), false, null);
     }
 
     private Result providerFailure(String id, String code, String message) {
-        if (code.startsWith("MARKET_DATA_")) return failed(id, message, !code.equals("MARKET_DATA_INVALID"));
+        if (code.startsWith("MARKET_DATA_")) {
+            return failed(id, message, !code.equals("MARKET_DATA_INVALID") && !code.equals("MARKET_DATA_AMBIGUOUS"));
+        }
         return switch (code) {
             case "MINUTE_LIMIT" -> {
                 var next = quota.snapshot().nextMinuteRequestAt();

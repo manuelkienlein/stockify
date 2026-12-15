@@ -11,8 +11,10 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static de.stockify.marketdata.MarketModels.*;
 
@@ -20,24 +22,44 @@ import static de.stockify.marketdata.MarketModels.*;
 final class MarketDataReader {
     private MarketDataReader() {}
 
-    record Quotes(List<PriceInput> prices, Map<LocalDate, Instant> revisions) {}
+    record Quotes(PriceBatchInput batch, Map<LocalDate, Instant> revisions) {}
+    private record Series(String source, String currency, long listingId) {}
 
-    static Quotes prices(MarketDataClient client, String isin, FeedMapping mapping, LocalDate from, LocalDate to) {
+    static Optional<Quotes> prices(MarketDataClient client, String isin, FeedMapping mapping, LocalDate from, LocalDate to) {
         var revisions = new HashMap<LocalDate, Instant>();
         var prices = new ArrayList<PriceInput>();
+        var series = new HashSet<Series>();
         try {
             client.rows("prices", isin, "&from=" + from + "&to=" + to, row -> {
-                if (!mapping.source().equals(row.path("source").asText())) return;
+                String source = row.path("source").asText();
+                if (!source.startsWith("EODHD.") || (mapping != null && !mapping.source().equals(source))) return;
+                String currency = row.path("currency").asText();
+                if (mapping != null && !mapping.currency().equals(currency)) throw MarketDataClient.invalid();
+                // An imported instrument may have no direct EODHD mapping. Never mix listings.
+                var listing = row.path("listingId");
+                if (!listing.isIntegralNumber() || !listing.canConvertToLong() || listing.longValue() <= 0) {
+                    throw MarketDataClient.invalid();
+                }
+                series.add(new Series(source, currency, listing.longValue()));
+                if (series.size() > 1) {
+                    throw new ProviderError("MARKET_DATA_AMBIGUOUS",
+                            "Mehrere Kursreihen gefunden. Bitte den gesamten Katalog synchronisieren.");
+                }
                 LocalDate date = LocalDate.parse(row.path("date").asText());
-                if (date.isBefore(from) || date.isAfter(to) || !mapping.currency().equals(row.path("currency").asText())
+                if (date.isBefore(from) || date.isAfter(to)
                         || revisions.put(date, Instant.parse(row.path("updatedAt").asText())) != null) {
                     throw MarketDataClient.invalid();
                 }
                 prices.add(new PriceInput(date, amount(row,"open"), amount(row,"high"), amount(row,"low"),
                         amount(row,"close"), amount(row,"volume"), null, amount(row,"adjustedClose")));
             });
-            if (!prices.isEmpty()) MarketValidation.priceBatch(new PriceBatchInput(mapping.source(), mapping.currency(), prices));
-            return new Quotes(List.copyOf(prices), Map.copyOf(revisions));
+            if (prices.isEmpty()) return Optional.empty();
+            var selected = series.iterator().next();
+            var feed = FeedMapping.of(selected.source().substring("EODHD.".length()), selected.currency(), false);
+            if (!selected.source().equals(feed.source()) || !selected.currency().equals(feed.currency())) throw MarketDataClient.invalid();
+            var batch = new PriceBatchInput(feed.source(), feed.currency(), List.copyOf(prices));
+            MarketValidation.priceBatch(batch);
+            return Optional.of(new Quotes(batch, Map.copyOf(revisions)));
         } catch (ApiProblem | java.time.DateTimeException | IllegalArgumentException e) {
             throw MarketDataClient.invalid();
         }

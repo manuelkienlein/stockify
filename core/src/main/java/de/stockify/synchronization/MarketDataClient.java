@@ -118,16 +118,16 @@ class MarketDataClient {
 
     // Use the source clock before opening the export snapshot. Replay an overlap
     // on the next pull so writes in flight are read again.
-    Instant download(Path file, Instant since, long maxBytes) {
+    Instant download(Path file, Instant watermark, boolean full, long maxBytes) {
         Instant start;
         try {
             start = Instant.parse(json("status").path("asOf").asText());
         } catch (java.time.DateTimeException e) {
             throw invalid();
         }
-        if (since != null && start.isBefore(since)) throw invalid();
-        String query = since == null ? "" : "?updatedSince=" + URLEncoder.encode(
-                since.minus(Duration.ofHours(1)).toString(), StandardCharsets.UTF_8);
+        if (watermark != null && start.isBefore(watermark)) throw invalid();
+        String query = full || watermark == null ? "" : "?updatedSince=" + URLEncoder.encode(
+                watermark.minus(Duration.ofHours(1)).toString(), StandardCharsets.UTF_8);
         get("exports/market-data.zip" + query, "application/zip", HttpResponse.BodySubscribers.limiting(
                 HttpResponse.BodySubscribers.ofFile(file), maxBytes), Duration.ofMinutes(5));
         return start;

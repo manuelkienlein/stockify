@@ -686,12 +686,18 @@ export type Profile = {
 
 export type Provider = "SEC" | "EODHD"
 
+export type PullStage = "DOWNLOADING" | "IMPORTING"
+
 export type PullState = "IDLE" | "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED"
 
 export type PullStatus = {
   changed: number
   error: string | null
   finishedAt: string | null
+  full: boolean
+  nextScheduledAt: string | null
+  scheduledFull: boolean
+  stage: PullStage | null
   startedAt: string | null
   state: PullState
   watermark: string | null
@@ -939,6 +945,7 @@ export type Warning = {
 
 export const operations = {
   getMarketDataOverview: { method: 'GET', path: '/api/v1/admin/market-data' },
+  getMarketDataPull: { method: 'GET', path: '/api/v1/admin/market-data/pull' },
   pullMarketData: { method: 'POST', path: '/api/v1/admin/market-data/pull' },
   listMarketDataRuns: { method: 'GET', path: '/api/v1/admin/market-data/runs' },
   createMarketDataRun: { method: 'POST', path: '/api/v1/admin/market-data/runs' },
@@ -1057,7 +1064,8 @@ export const operations = {
 
 export interface ApiRequests {
   getMarketDataOverview: { path?: never; query?: never; body?: never }
-  pullMarketData: { path?: never; query?: never; body?: never }
+  getMarketDataPull: { path?: never; query?: never; body?: never }
+  pullMarketData: { path?: never; query?: { full?: boolean }; body?: never }
   listMarketDataRuns: { path?: never; query?: { limit?: number }; body?: never }
   createMarketDataRun: { path?: never; query?: never; body: BatchRequest }
   getMarketDataRun: { path: { runId: UUID }; query?: never; body?: never }
@@ -1175,6 +1183,7 @@ export interface ApiRequests {
 
 export interface ApiResponses {
   getMarketDataOverview: Overview
+  getMarketDataPull: PullStatus
   pullMarketData: PullStatus
   listMarketDataRuns: Array<SyncJobSummary>
   createMarketDataRun: BatchRun

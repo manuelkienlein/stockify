@@ -14,11 +14,12 @@ Compose liest die lokale `.env` neben [compose.yaml](../compose.yaml). Verwende 
 | `STOCKIFY_CORS_ORIGINS` | lokale Ursprünge auf Port 3000 | Erlaubte Ursprünge mit Protokoll und ggf. Port, durch Kommas getrennt |
 | `STOCKIFY_MARKET_DATA_URL` | leer | Basis-URL für Core, im gemeinsamen Compose-Netz `http://market-data:8080`. Auch mit `/api/v1` möglich. |
 | `STOCKIFY_MARKET_DATA_API_KEY` | leer | Leseschlüssel der Zielinstanz ohne `Bearer`. Nur zusammen mit der URL setzen. |
+| `STOCKIFY_MARKET_DATA_FULL_SYNC` | `false` | Mit `true` übernimmt Core bei jedem geplanten Katalogabgleich die gesamte verfügbare Historie aus Market Data. |
 | `STOCKIFY_MARKET_EODHD_API_TOKEN` | leer | Optionaler Schlüssel für Kurse und Unternehmensberichte |
 | `STOCKIFY_MARKET_EODHD_DAILY_CALLS` | `20` | Tagesbudget in Credits |
 | `STOCKIFY_MARKET_EODHD_REQUESTS_PER_MINUTE` | `20` | Anfragelimit pro Minute und Core-Instanz |
 | `STOCKIFY_MARKET_SEC_CONTACT` | leer | Kontaktadresse für SEC EDGAR |
-| `STOCKIFY_MARKET_SYNC_CRON` | `0 30 22 * * ?` | Kursabgleich täglich um 22:30 UTC. `off` deaktiviert ihn. |
+| `STOCKIFY_MARKET_SYNC_CRON` | `0 0 23 * * ?` | Täglich um 23:00 UTC den Katalog aus Market Data abgleichen oder im Direktbetrieb Kurse abrufen. `off` deaktiviert diesen Zeitplan. |
 | `STOCKIFY_MARKET_SEC_REPORT_CRON` | `off` | Optionaler Zeitplan für SEC-Berichte in UTC |
 
 Web erreicht Core intern über `NUXT_BACKEND_BASE=http://core:8080`. Core verwendet `STOCKIFY_JDBC_URL=jdbc:postgresql://db:5432/stockify` und `STOCKIFY_DB_USER=stockify`. Diese internen Adressen sind unabhängig von den veröffentlichten Ports. Nur Core erhält die `STOCKIFY_MARKET_*`-Werte. Symbole, Handelswährungen, SEC-CIK und aktive Feeds verwaltest du im [Instrumentenkatalog](usage.md#gemeinsamer-instrumentenkatalog).
@@ -45,4 +46,6 @@ Die Konfigurationsdatei und der Startordner werden schreibgeschützt eingebunden
 
 Ohne [Anbindung von Core](installation.md#core-mit-market-data-verbinden) planen beide Dienste ihre Anbieterabrufe unabhängig voneinander und zählen ihre Anfragen getrennt. Das Compose-Profil allein ändert den Abrufweg in Core nicht.
 
-Mit Anbindung lösen beide aktiven Core-Zeitpläne jeweils einen gemeinsamen Katalogabgleich aus. Plane ihn nach den Anbieterabrufen des Go-Dienstes, z. B. mit `STOCKIFY_MARKET_SYNC_CRON="0 30 23 * * ?"` um 23:30 UTC. Für ausschließlich manuelle Starts setze `STOCKIFY_MARKET_SYNC_CRON` und `STOCKIFY_MARKET_SEC_REPORT_CRON` auf `off`.
+Mit Anbindung löst jeder aktive Core-Zeitplan einen Abgleich des gesamten Katalogs aus. Plane ihn nach den Anbieterabrufen des Go-Dienstes. Ein in der `.env` gesetzter Zeitplan hat Vorrang vor dem Standard. Für ausschließlich manuelle Starts setze `STOCKIFY_MARKET_SYNC_CRON` und `STOCKIFY_MARKET_SEC_REPORT_CRON` auf `off`.
+
+Der erste Import enthält die gesamte Historie. Danach übernimmt Core standardmäßig die Änderungen seit dem letzten erfolgreichen Abgleich mit einer Stunde Überlappung. Für einen regelmäßigen Vollimport setze `STOCKIFY_MARKET_DATA_FULL_SYNC=true`. Einen einmaligen Vollimport kannst du unabhängig davon unter [Datenabrufe](usage.md#datenabrufe) starten. Core liest dabei nur gespeicherte Daten.

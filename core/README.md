@@ -189,9 +189,11 @@ SEC-Berichte können den Buchwert je Aktie aus Eigenkapital und ausstehenden Sta
 
 Ohne `STOCKIFY_MARKET_DATA_URL` und `STOCKIFY_MARKET_DATA_API_KEY` bleiben die direkten Anbieter aktiv. Mit [beiden Werten](../docs/installation.md#core-mit-market-data-verbinden) liest Core Kurse und Berichte einschließlich Vorschau per ISIN aus der REST-API. Auch bei Ausfällen bleiben Direktaufrufe und das lokale EODHD-Kontingent deaktiviert.
 
-Admins starten über `POST /api/v1/admin/market-data/pull` einen Katalogabgleich (202). Bei deaktivierter Anbindung oder laufendem Abgleich antwortet Core mit 409. `GET /api/v1/admin/market-data` liefert unter `marketData` den Status, den letzten erfolgreichen Datenstand, die Zahl der Änderungen und ggf. einen Fehler. Im Direktbetrieb ist das Feld leer.
+Admins starten über `POST /api/v1/admin/market-data/pull` einen Katalogabgleich (202). Mit `?full=true` liest Core die gesamte verfügbare Historie erneut. Bei deaktivierter Anbindung oder laufendem Abgleich antwortet Core mit 409. `GET /api/v1/admin/market-data/pull` liefert den aktuellen Schritt, den letzten erfolgreichen Datenstand, die Zahl der Änderungen, mögliche Fehler und den nächsten geplanten Start. Die Übersicht unter `GET /api/v1/admin/market-data` enthält dieselben Angaben im Feld `marketData`. Im Direktbetrieb ist dieses Feld leer.
 
-Jeder konfigurierte Zeitplan startet denselben Abgleich. Der erste Lauf pro Dienstadresse importiert den gesamten Katalog mit Kursen, Berichten und Wechselkursen. Folgeläufe verwenden `updatedSince` mit einer Stunde Überlappung. Core schreibt den Datenstand zusammen mit dem Import in einer Transaktion. Bei einem Abbruch kann ein Worker den Auftrag nach Ablauf der Reservierung wieder aufnehmen.
+Jeder konfigurierte Zeitplan startet denselben Abgleich. Der erste Lauf pro Dienstadresse importiert den gesamten Katalog mit Kursen, Berichten und Wechselkursen. Folgeläufe verwenden standardmäßig `updatedSince` mit einer Stunde Überlappung. Mit `STOCKIFY_MARKET_DATA_FULL_SYNC=true` importiert jeder geplante Lauf die vollständige Historie. Core schreibt den Datenstand zusammen mit dem Import in einer Transaktion. Bei einem Abbruch kann ein Worker den Auftrag nach Ablauf der Reservierung wieder aufnehmen.
+
+Für einen gezielten Kursabruf sendest du `{"mode":"PRICES","instrumentIds":["<Instrument-ID>"]}` an `POST /api/v1/admin/market-data/runs`. Mit `SEC_REPORTS` oder `EODHD_REPORTS` rufst du Berichte ab. Ohne lokale EODHD-Zuordnung sucht Core per ISIN nach einer eindeutigen EODHD-Kursreihe der letzten 365 Tage. Bei mehreren Reihen bricht Core den Abruf für dieses Instrument ab. Der gemeinsame Katalogzeitstempel bleibt bei Einzelabrufen unverändert. `NO_DATA` steht für fehlende Anbieterwerte, `SAVED` mit `saved: 0` für bereits vorhandene Daten ohne Änderungen.
 
 Der automatische Import übernimmt keine Löschungen und überspringt Messwerte und Berichte der Quelle `MANUAL`. Dafür bleibt der [manuelle ZIP-Import](../market-data/README.md#manueller-import-in-stockify) verfügbar. Neuere Anbieterstände korrigieren nur versionierte Kurse und Wechselkurse. Eigene Berichtskorrekturen bleiben erhalten.
 
@@ -232,7 +234,7 @@ Depotbuchungen bleiben in PostgreSQL. EODHD erhält die konfigurierten Anbieters
 |---|---|
 | `STOCKIFY_MARKET_EODHD_API_TOKEN` | API-Token des gewählten EODHD-Zugangs |
 | `STOCKIFY_MARKET_SEC_REPORT_CRON` | Optionaler SEC-Zeitplan in UTC (Standard `off`). Verwendet die CIK aus den Unternehmensstammdaten, auch ohne Kursfeed. Erfolgreich gespeicherte Berichte werden frühestens nach sieben Tagen erneut angefordert. Der letzte Import je Instrument und Quelle steht in `api_report_sync`. |
-| `STOCKIFY_MARKET_SYNC_CRON` | Quarkus-Cron-Ausdruck in UTC, beispielsweise `0 30 22 * * ?`. Standard ist täglich 22:30 UTC. `off` deaktiviert automatische Abfragen. |
+| `STOCKIFY_MARKET_SYNC_CRON` | Quarkus-Cron-Ausdruck in UTC. Standard ist täglich 23:00 UTC (`0 0 23 * * ?`). `off` deaktiviert diesen Zeitplan. |
 
 Verwende die tatsächliche Handelswährung der Anbieterreihe. Für Pence ist `GBX` möglich. Der Abgleich speichert die gehandelten Kurse im Original. Fremdwährungskurse erscheinen in Research. Für Depotwerte in EUR kann Stockify ab V19 einen passenden Wechselkurs verwenden. Wechselkurse werden manuell oder über die API gepflegt.
 

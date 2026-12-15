@@ -58,7 +58,7 @@ docker compose -f compose.yaml -f compose.dev.yaml --profile market-data up -d -
 
 Bei einer separaten Instanz trägst du ihre von Core aus erreichbare URL und direkt ihren Leseschlüssel ein. Für externe Verbindungen verwende HTTPS. `127.0.0.1` in einem Container bezeichnet den Container selbst. Das Profil ist bei einem externen Dienst entbehrlich.
 
-Starte unter **Einstellungen → Admin → Datenabrufe → Katalog abgleichen** den ersten Import oder warte auf den nächsten [Zeitplan](configuration.md#market-data). Core verwendet den Dienst auch für Einzelabrufe. Bei einem Fehler erscheint eine Meldung und Core löst keinen kostenpflichtigen Direktabruf aus.
+Starte unter **Einstellungen → Admin → Datenabrufe → Mit Market Data synchronisieren** den ersten Import oder warte auf den nächsten [geplanten Abgleich](configuration.md#market-data). Core verwendet den Dienst auch für Einzelabrufe. Bei einem Fehler erscheint eine Meldung und Core löst keinen kostenpflichtigen Direktabruf aus.
 
 Für den Wechsel zurück entferne beide `STOCKIFY_MARKET_DATA_*`-Werte und erstelle den Core-Container mit den bisherigen Anbieterzugängen neu. Ein einzelner gesetzter Wert verhindert den Core-Start. Die bereits gespeicherten Daten bleiben erhalten.
 

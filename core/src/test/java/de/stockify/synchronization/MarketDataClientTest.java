@@ -39,7 +39,7 @@ class MarketDataClientTest {
     private static final FeedMapping MAPPING = new FeedMapping("AMZN.US","USD",false);
     private static final LocalDate DATE = LocalDate.parse("2026-01-02");
     private static final String PRICE = """
-            {"isin":"US0231351067","currency":"USD","source":"EODHD.AMZN.US","date":"2026-01-02",
+            {"isin":"US0231351067","listingId":12,"currency":"USD","source":"EODHD.AMZN.US","date":"2026-01-02",
              "close":"12.123456789012345678","volume":"0","updatedAt":"2026-01-02T18:00:00Z"}
             """;
     private final Transport http = new Transport();
@@ -102,6 +102,51 @@ class MarketDataClientTest {
     }
 
     @Test
+    void priceLookupWithoutLocalMappingReadsOnlyOneStoredSeriesAndDistinguishesUnchangedFromEmpty() {
+        var date = LocalDate.now(java.time.ZoneOffset.UTC).minusDays(1);
+        var quote = PRICE.replace(DATE.toString(), date.toString());
+        http.json("[" + quote + "]");
+        http.json("[" + quote.replace("EODHD.AMZN.US", "MANUAL") + "]");
+        http.json("[]");
+        var prices = new PriceRepository(null) {
+            @Override public PriceBatchResult importRevisions(String id, PriceBatchInput batch, Map<LocalDate,Instant> times) {
+                assertEquals("amzn", id);
+                assertEquals("EODHD.AMZN.US", batch.source());
+                assertEquals("USD", batch.currency());
+                assertEquals(date, batch.prices().getFirst().date());
+                assertTrue(times.containsKey(date));
+                return new PriceBatchResult(0);
+            }
+        };
+        var status = new InstrumentSyncStatus(null) {
+            @Override UUID start(String id, MarketSync.Range range, Instant started) { return UUID.randomUUID(); }
+            @Override void finish(String id, UUID key, MarketSync.Run run) {}
+        };
+        var instrument = new FeedRepository.MarketData("amzn", "Amazon", "AMZN", ISIN, InstrumentKind.STOCK,
+                null, null, false, null, null, null, null, null, false, null);
+        var sync = new MarketSync(null, prices, null, null, null, status, client);
+        var unchanged = sync.runPrices(instrument, false, null);
+        assertEquals(MarketSync.State.SUCCESS, unchanged.state());
+        assertEquals(0, unchanged.pricesUpserted());
+        assertEquals(MarketSync.State.NO_DATA, sync.runPrices(instrument, false, null).state());
+        assertEquals(MarketSync.State.NO_DATA, sync.runPrices(instrument, false, null).state());
+        assertEquals(3, http.paths.size());
+        assertTrue(http.paths.stream().allMatch(path -> path.startsWith("/api/v1/prices?isin=" + ISIN + "&")));
+    }
+
+    @Test
+    void priceLookupByIsinRejectsAmbiguousListingsEvenOnDisjointDates() {
+        var next = PRICE.replace(DATE.toString(), DATE.plusDays(1).toString());
+        for (String other : List.of(next.replace("AMZN.US", "AMZN.F"), next.replace("USD", "EUR"),
+                next.replace("\"listingId\":12", "\"listingId\":13"))) {
+            http.json("[" + PRICE + "," + other + "]");
+            var failure = assertThrows(ProviderError.class,
+                    () -> MarketDataReader.prices(client, ISIN, null, DATE, DATE.plusDays(1)));
+            assertEquals("MARKET_DATA_AMBIGUOUS", failure.code());
+        }
+    }
+
+    @Test
     void mixedIdentifiersAndWrongCurrenciesCannotEnterTheFeed() {
         for (String data : List.of(PRICE.replace(ISIN,"US0378331005"), PRICE.replace("USD","GBP"),
                 PRICE.replace("2026-01-02","2026-01-03"), PRICE + "," + PRICE)) {
@@ -134,7 +179,7 @@ class MarketDataClientTest {
             http.json("{\"asOf\":\"2026-01-03T18:00:00Z\"}");
             http.replies.add(new Reply(200,"application/zip","data"));
             var file = temp.resolve("sample.zip");
-            assertEquals(through,client.download(file,since,100));
+            assertEquals(through,client.download(file,since,false,100));
             assertEquals("data",Files.readString(file));
         }
         assertEquals(List.of("/api/v1/status","/api/v1/exports/market-data.zip",
@@ -142,10 +187,22 @@ class MarketDataClientTest {
     }
 
     @Test
+    void fullDownloadOmitsIncrementalFilterButStillChecksTheWatermark(@TempDir Path temp) {
+        var watermark = Instant.parse("2026-01-03T18:00:00Z");
+        http.json("{\"asOf\":\"2026-01-03T18:00:00Z\"}");
+        http.replies.add(new Reply(200, "application/zip", "data"));
+        http.json("{\"asOf\":\"2026-01-03T17:59:59Z\"}");
+        var file = temp.resolve("data.zip");
+        assertEquals(watermark, client.download(file, watermark, true, 100));
+        assertThrows(ProviderError.class, () -> client.download(file, watermark, true, 100));
+        assertEquals(List.of("/api/v1/status", "/api/v1/exports/market-data.zip", "/api/v1/status"), http.paths);
+    }
+
+    @Test
     void sourceClockCannotMoveBehindTheCheckpoint(@TempDir Path temp) {
         http.json("{\"asOf\":\"2026-01-03T17:59:59Z\"}");
         var since = Instant.parse("2026-01-03T18:00:00Z");
-        var ex = assertThrows(ProviderError.class, () -> client.download(temp.resolve("data.zip"), since, 100));
+        var ex = assertThrows(ProviderError.class, () -> client.download(temp.resolve("data.zip"), since, false, 100));
         assertEquals("MARKET_DATA_INVALID", ex.code());
         assertEquals(List.of("/api/v1/status"), http.paths);
     }

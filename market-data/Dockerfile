@@ -9,8 +9,13 @@ ARG REVISION=unknown
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w -X stockify/market-data/internal/buildinfo.Version=${VERSION} -X stockify/market-data/internal/buildinfo.Revision=${REVISION}" -o /market-data ./cmd/market-data
 
 FROM alpine:3.23
-RUN apk add --no-cache ca-certificates && addgroup -S market && adduser -S -G market -u 10001 market \
-    && mkdir -p /data/archive && chown market:market /data/archive
+# Pick up security fixes published since the base image was built.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates \
+    && addgroup -S market \
+    && adduser -S -G market -u 10001 market \
+    && mkdir -p /data/archive \
+    && chown market:market /data/archive
 WORKDIR /app
 COPY --from=build /market-data /usr/local/bin/market-data
 COPY config.yaml ./

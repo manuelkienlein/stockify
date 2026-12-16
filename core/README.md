@@ -135,6 +135,9 @@ Die [Flyway-Migrationen](src/main/resources/db/migration/) definieren das Datenm
 | `currency`, `country`, `sector`, `industry` | Lokale numerische Primärschlüssel. Währungen haben Code, Namen und Symbol. Länder haben Namen und Ländercode. Sektoren und Branchen haben eigene Codes, die Branche verweist über `sector_id` auf ihren Sektor. |
 | `organization`, `organization_identifier` | Interne ID, öffentliche UUID und eindeutige externe Kennungen wie SEC-CIK. Die Sicht `organization_profile` ergänzt die CIK zum Profil. |
 | `exchange`, `market_listing` | Handelsplatz, lokales Symbol und Handelswährung. Bei Anbieterkürzeln wie US bleibt der MIC bis zur fachlichen Zuordnung offen. |
+| `instrument`, `fund_profile` | Wertpapier oder Coin, optionaler Verweis auf den Emittenten und zusätzliche Angaben für Fonds. |
+| `market_price_feed`, `market_price` | Quelle einer Notierung und Tageskurse je Feed. Die Sicht `instrument_price` ergänzt Währung, Instrument, Quelle und Priorität. |
+| `watchlist_entry`, `ledger_entry` | Beobachtete Instrumente und einzelne Buchungen eines Depots. Der Bestand ergibt sich aus den Buchungen und wirksamen Splits. |
 | `data_provider`, `data_source` | Anbieter und optionaler externer Schlüssel einer Reihe. `source_catalog` liefert das bisherige API-Format, etwa `EODHD.EX.XETRA`. |
 | `corporate_action` | Ein Splitverhältnis pro Instrument und Ex-Tag. Core berücksichtigt den Split automatisch. Eine Brokerbuchung am selben Tag hat Vorrang. |
 | `fx_rate`, `fx_conversion` | Währungspaare und stichtagsbezogene Umrechnung in die Depotwährung. |

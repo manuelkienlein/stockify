@@ -1,6 +1,6 @@
 # Architektur und Datenfluss
 
-[Dokumentation](README.md) · [Lokal entwickeln](development.md) · [API verwenden](api.md)
+[Dokumentation](README.md) · [Datenmodell](data-model.md) · [Lokal entwickeln](development.md) · [API verwenden](api.md)
 
 Stockify kann mit drei Diensten ein Depot verwalten. **Web** zeigt die Oberfläche und leitet Anfragen weiter. **Core** prüft Rechte, verbucht Transaktionen und berechnet das Depot. **PostgreSQL** speichert die Daten. Der optionale Dienst **Market Data** sammelt Marktdaten unabhängig von Nutzerkonten und Depots.
 
@@ -70,6 +70,8 @@ Mit den Standardzeiten startet Market Data den Kursabruf um **22:30 UTC**. Um **
 | **Abrufen** für ein Instrument in Core | Der [Leser](../core/src/main/java/de/stockify/synchronization/MarketDataReader.java) sucht nach ISIN oder Krypto-Kürzel und filtert nach Quelle und gegebenenfalls Anbietersymbol. Der Zeitstempel des gesamten Katalogs bleibt gleich. |
 
 [MarketDataImport](../core/src/main/java/de/stockify/synchronization/MarketDataImport.java) speichert Katalogänderungen und den neuen Datenstand in derselben Transaktion. Bei einem Fehler bleibt der vorige Stand gültig. Beim automatischen Import werden Löschungen ausgelassen. Manuelle Splits kommen mit, manuelle Kurse, Wechselkurse und Berichte lassen sich über die [ZIP-Vorschau](../market-data/README.md#manueller-import-in-stockify) übernehmen.
+
+Das [Datenmodell beider Dienste](data-model.md#wie-gelangen-die-daten-nach-core) ordnet die Tabellen einander zu. Mit dem [Rundgang durch die Market-Data-API](../market-data/docs/trace-a-price.md) kannst du vor dem Abgleich prüfen, welche Kurse in der Quelle vorliegen.
 
 ## Im Code weitergehen
 

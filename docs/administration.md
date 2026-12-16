@@ -36,6 +36,8 @@ Bei einer gewöhnlichen Stockify-CSV kann die Vorschau ein fehlendes Wertpapier 
 
 ## Gemeinsamer Instrumentenkatalog
 
+Eine weitere Börsennotierung derselben Aktie gehört zum vorhandenen Instrument. Eine andere Aktiengattung mit eigener ISIN bekommt einen eigenen Eintrag. Das [Beispiel mit zwei Handelsplätzen](data-model.md#von-der-firma-zum-tageskurs) zeigt, wann du eine neue Notierung oder Kursquelle brauchst.
+
 Unter **Einstellungen → Admin → Instrumentenkatalog** öffnen Admins ein Instrument aus der Tabelle oder wählen **Instrument anlegen**. Auf der Detailseite bearbeiten sie Emittent, Branche, Beschreibungen, Fondsprofil und EODHD-Zuordnung. Bei Aktien erfassen Admins Jahres- und Quartalsberichte. Research berechnet das historische Jahres-KGV aus Schlusskurs und Jahresgewinn je Aktie. Auch Wertpapiere außerhalb des eigenen Depots lassen sich in Research öffnen und beobachten.
 
 Wähle bei mehreren Aktienklassen unter **Gesellschaft zuordnen** dieselbe Gesellschaft. Um sie umzubenennen, ändere bei einer schon verknüpften Aktie den **Namen der Gesellschaft**. Das wirkt sich auf alle verknüpften Instrumente aus. Bei vorhandenen Berichten schützt Stockify die Zuordnung vor einem versehentlichen Wechsel.

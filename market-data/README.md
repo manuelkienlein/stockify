@@ -8,6 +8,8 @@ Der eigenständige Go-Dienst speichert Kurse, [Aktiensplits](#aktiensplits-und-r
 
 | Aufgabe | Abschnitte |
 | --- | --- |
+| Die Begriffe kennenlernen | [Instrument, Listing und Feed am Beispiel](../docs/data-model.md#von-der-firma-zum-tageskurs) · [Beziehungen in PostgreSQL](docs/schema.md) |
+| Einen Kurs finden oder eine Lücke erklären | [API-Rundgang mit Apple](docs/trace-a-price.md) · [Letzter Kurs je Feed mit SQL](docs/schema.md#vom-instrument-zum-letzten-kurs) |
 | Dienst starten | [Mit Stockify](#betrieb-mit-stockify) · [Eigenständig](#eigenständiger-betrieb) · [Initialisierung](#einmalige-initialisierung) |
 | Katalog aufbauen | [Instrumente](#instrumente-in-der-startdatei) · [Bitcoin und Ether](#bitcoin-und-ether) · [Stammdaten per API](#stammdaten-per-api-verwalten) |
 | Dateien importieren und exportieren | [CSV-Formate](#dateiformate-und-korrekturen) · [Jahresbericht als Beispiel](#beispiel-für-einen-jahresbericht) · [ZIP für Stockify](#manueller-import-in-stockify) |
@@ -316,7 +318,7 @@ In Stockify unter **Einstellungen → Admin → Import & Export** das ZIP auswä
 | Datei | Inhalt |
 | --- | --- |
 | `currencies.csv` | Verwendete Währungen aus Notierungen, Kursen, Berichten und Wechselkursen. Fehlt der Name, dient der Code als Name. |
-| `instruments.csv` | Eine Zeile je ISIN mit Symbol, Name, Typ, Währung, optionalen Profilfeldern sowie `eodhd_symbol` und `eodhd_currency` für den aktiven Anschluss. Stockify kann damit neue Instrumente vor den Kursen anlegen. |
+| `instruments.csv` | Eine Zeile je exportiertem Instrument mit ISIN oder Coin-Kürzel, Symbol, Name, Typ, Währung, optionalen Profilfeldern sowie `eodhd_symbol` und `eodhd_currency` für den aktiven Anschluss. Stockify kann damit neue Instrumente vor den Kursen anlegen. |
 | `organizations.csv` | Ein Eintrag je zugehörigem Unternehmen, sofern vorhanden. |
 | `exchanges.csv` | Die Handelsplätze der exportierten Kurse, sofern vorhanden. |
 | `prices.csv` | Tageskurse mit Handelsplatz und Anbieterschlüssel, z. B. `XNAS` und `EODHD.AMZN.US`. Große Dateien werden in nummerierte Teile aufgeteilt. |
@@ -348,6 +350,8 @@ Manuelle Wertpapier- und Wechselkurse haben im kombinierten ZIP ein leeres `sour
 `--from` und `--to` grenzen den Zeitraum inklusive beider Tage ein. Beim kombinierten Export wirkt `--isin` auf Instrumente, Unternehmen, Berichte, Splits und Wertpapierkurse oder alternativ `--asset-code BTC` auf das gewählte Krypto-Instrument. `--base-currency` und `--quote-currency` filtern nur die Wechselkurse. Bei Docker über `--output` einen beschreibbaren Pfad wie `/tmp/market-data.zip` angeben. Die CLI schützt die YAML-Datei und beide Startdateien vor Überschreiben. Der Stockify-Export und die Instrumentenliste für Market Data haben unterschiedliche Spalten.
 
 ## REST-API
+
+Beim ersten Aufruf hilft der [Rundgang von der ISIN bis zum Schlusskurs](docs/trace-a-price.md). Er zeigt, wie du die lokalen IDs findest und bei einer leeren Antwort den letzten Abruf prüfst.
 
 Die [OpenAPI-Datei](openapi.yaml) bietet `http://127.0.0.1:8081` als Standard und Port `8082` für eine zweite lokale Instanz an. Der Präfix `/api/v1` ist bereits in den API-Pfaden enthalten. Bei einem abweichenden `MARKET_DATA_PORT` passe den Port im API-Client an. Setze für diese Beispiele `MARKET_DATA_API_KEY` in der aufrufenden Shell auf denselben Wert wie in der Compose-Konfiguration.
 
@@ -539,6 +543,8 @@ ISIN, Krypto-Kürzel, Instrumententyp und Währungscode sind unveränderlich. F�
 - Überwache `/api/v1/status`, `/api/v1/metrics` und den freien Platz für temporäre Exporte. Ein erfolgreicher Healthcheck bestätigt die Erreichbarkeit der Datenbank. Die Aktualität der Daten erkennst du an den Kursdaten und den letzten erfolgreichen Aufträgen.
 
 ## Entwicklung und Tests
+
+Die [Datenbankreferenz](docs/schema.md) beschreibt Schlüssel, Beziehungen, Splitbereinigung und Aufträge. Der [Weg durch den Go-Code](docs/trace-a-price.md#wo-lässt-sich-das-im-code-nachvollziehen) verknüpft die wichtigsten Arbeitsschritte mit den zuständigen Paketen.
 
 Go 1.26.12 oder neuer und eine eigene PostgreSQL-Datenbank mit direkter Verbindung verwenden. Das Binary liest die Prozessumgebung. Die lokale `.env` wird von Docker Compose geladen. Beim direkten Aufruf `DATABASE_URL` (PostgreSQL-URL oder pgx-Verbindungsparameter) und benötigte Schlüssel in der Shell setzen. Für die API gilt `MARKET_DATA_API_KEY`, für Anbieter gelten `EODHD_API_TOKEN` und `SEC_CONTACT`. Für ein getrenntes PostgreSQL-Passwort verwende `PGPASSWORD`.
 

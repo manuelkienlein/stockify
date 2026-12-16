@@ -56,6 +56,8 @@ Der letzte Aufruf sollte `UP` melden. Bei geändertem Web-Port passe die Adresse
 
 ### Ein Kurs oder Bericht fehlt
 
+Bei angebundenem Market Data kannst du mit dem Leseschlüssel [das Instrument, die Notierung und den letzten Kurs prüfen](../market-data/docs/trace-a-price.md). So erkennst du, ob der Wert schon vor dem Import in Core fehlt.
+
 | Beobachtung | Was du prüfen kannst |
 | --- | --- |
 | **Bereits aktuell** | Die gefundenen Daten sind bereits gespeichert. Vergleiche das Datum beim Anbieterabruf mit dem letzten Core-Import. |

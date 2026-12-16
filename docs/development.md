@@ -1,6 +1,20 @@
 # Lokal entwickeln
 
-Verwende Docker Compose v2, Node.js 24 LTS ab 24.15 sowie für lokale Core-Builds JDK 25 und Maven. Lege im Hauptverzeichnis eine `.env` nach [.env.example](../.env.example) mit `STOCKIFY_DB_PASSWORD` an. Behalte das Passwort eines bestehenden Volumes bei. Hinweise für frühere Installationen stehen unter [Umstieg](installation.md#umstieg-von-frontend-und-backend-auf-web-und-core).
+[Dokumentation](README.md) · [Mitwirken](../CONTRIBUTING.md) · [Architektur](architecture.md) · [Prüfungen](#prüfungen) · [Integrationstests](#integrationstests)
+
+## Welche Werkzeuge brauche ich?
+
+Wähle die Zeile für deine Aufgabe. Für den kompletten Start in Containern genügt Docker. Bei der Arbeit an einem einzelnen Dienst kannst du die übrigen Komponenten in Compose laufen lassen.
+
+| Aufgabe | Werkzeuge auf dem Rechner | Einstieg |
+| --- | --- | --- |
+| Anwendung aus dem Quellcode starten | Docker mit Compose ab v2, Linux-Container | [Lokaler Stack](#lokaler-stack) |
+| Web mit automatischem Neuladen | Node.js 24 LTS ab 24.15, npm, laufender Core | [Web starten](#web-starten) |
+| Core mit automatischem Neuladen | JDK 25, Maven und PostgreSQL 17 | [Core starten](#core-starten) |
+| Go-Dienst entwickeln | Go gemäß [go.mod](../market-data/go.mod), PostgreSQL 17 für den Betrieb und Datenbanktests | [Market Data starten](#market-data-starten) |
+| Compose-Vorlagen testen | Python 3 und Docker Compose, kein laufender Container erforderlich | [Prüfungen](#prüfungen) |
+
+Die Beispiele beginnen im Hauptverzeichnis, wenn kein anderer Ordner angegeben ist. Die Shell-Beispiele mit `read -rsp` verwenden Bash. Lege für Compose eine `.env` nach [.env.example](../.env.example) mit `STOCKIFY_DB_PASSWORD` an. Behalte das Passwort eines bestehenden Volumes bei. Hinweise für frühere Installationen stehen unter [Umstieg](installation.md#umstieg-von-frontend-und-backend-auf-web-und-core).
 
 ## Lokaler Stack
 
@@ -8,19 +22,23 @@ Die Entwicklungsdatei ergänzt die [Release-Konfiguration](../compose.yaml) um l
 
 ```sh
 docker compose -f compose.yaml -f compose.dev.yaml up --build --wait
-docker compose -f compose.yaml -f compose.dev.yaml down
+curl -fsS http://127.0.0.1:3000/backend/q/health/ready
 ```
+
+Bei `UP` erreichst du die [Oberfläche](http://localhost:3000) und die [direkte Core-API](http://127.0.0.1:8080/q/swagger-ui/). Bei Änderungen am Code wiederhole den Build. Für automatisches Neuladen starte [einzelne Dienste lokal](#einzelne-dienste-ohne-compose).
 
 Für [Market Data](../market-data/README.md) setze zusätzlich `MARKET_DATA_API_KEY` in der `.env` im Hauptverzeichnis. Für den [Abruf aus Core](installation.md#core-mit-market-data-verbinden) ergänze die beiden Core-Variablen. Mit `compose.dev.yaml` verwenden Core und Market Data denselben PostgreSQL-Benutzer `stockify` und dasselbe `STOCKIFY_DB_PASSWORD`. In deinem Datenbank-Client erreichst du beide Datenbanken über `localhost:5432` oder den konfigurierten `STOCKIFY_DB_PORT`. Wähle als Datenbank `stockify` für Core und `marketdata` für den Go-Dienst.
 
 ```sh
 docker compose -f compose.yaml -f compose.dev.yaml --profile market-data up --build --wait
-docker compose -f compose.yaml -f compose.dev.yaml --profile market-data down
+curl -fsS http://127.0.0.1:8081/health/ready
 ```
 
 Der Start legt die Datenbank `marketdata` bei Bedarf an. Vorhandene Datenbanken und Rollen bleiben erhalten. Die gemeinsame Rolle hat Administratorrechte auf dem PostgreSQL-Server. Verwende für das [Self-Hosting](installation.md#market-data-aktivieren) ein eigenes Volume mit der dort vorgesehenen separaten Rolle. Eine in der Entwicklung neu angelegte Datenbank gehört `stockify` und wird beim Wechsel zur Release-Konfiguration nicht automatisch umgeschrieben.
 
 Mit dem zusätzlichen Argument `market-data` am Ende des Startbefehls laufen nur der Go-Dienst und seine Abhängigkeiten. Den eigenständigen Stack unter `market-data/` kannst du unabhängig davon starten. Bei gleichzeitigem Betrieb braucht einer der beiden Dienste einen anderen `MARKET_DATA_PORT`.
+
+**Stoppen.** Verwende nach der Arbeit `docker compose -f compose.yaml -f compose.dev.yaml down`. Mit aktiviertem Profil verwende `docker compose -f compose.yaml -f compose.dev.yaml --profile market-data down`. Die Daten bleiben im Volume erhalten.
 
 ## Einzelne Dienste ohne Compose
 
@@ -32,7 +50,9 @@ Die `.env` im Hauptverzeichnis konfiguriert Compose. Gib direkt gestarteten Proz
 | Core → PostgreSQL (`STOCKIFY_JDBC_URL`) | `jdbc:postgresql://127.0.0.1:5432/stockify` | `jdbc:postgresql://db:5432/stockify` |
 | Core → Market Data (`STOCKIFY_MARKET_DATA_URL`, optional) | `http://127.0.0.1:8081` | `http://market-data:8080` |
 
-**Web.** Für Hot Reload starte nur PostgreSQL und Core. Falls Web bereits im Container läuft, gib den Port zuerst mit `docker compose -f compose.yaml -f compose.dev.yaml stop web` frei.
+### Web starten
+
+Für Hot Reload starte nur PostgreSQL und Core. Falls Web bereits im Container läuft, gib den Port zuerst mit `docker compose -f compose.yaml -f compose.dev.yaml stop web` frei.
 
 ```sh
 docker compose -f compose.yaml -f compose.dev.yaml up --build --wait db core
@@ -43,9 +63,33 @@ npm run dev
 
 Bei `STOCKIFY_API_PORT=9080` starte Nuxt mit `NUXT_BACKEND_BASE=http://127.0.0.1:9080 npm run dev`. Der Browser verwendet weiterhin `/backend`. [Nuxt-Konfiguration](../web/nuxt.config.ts)
 
-**Core.** Starte in Compose nur `db`. Setze in der Prozessumgebung `STOCKIFY_DB_PASSWORD` auf das vorhandene Passwort und bei abweichendem Port auch `STOCKIFY_JDBC_URL`. Core verwendet kein eingebautes Datenbankpasswort mehr. Starte dann `mvn quarkus:dev` in `core/`. Die [Anwendungseinstellungen](../core/src/main/resources/application.properties) verwenden lokal `STOCKIFY_HTTP_HOST=127.0.0.1`, `STOCKIFY_HTTP_PORT=8080` und `STOCKIFY_DB_USER=stockify`. Bei einer Verbindung zu Market Data gib auch den Leseschlüssel `STOCKIFY_MARKET_DATA_API_KEY` mit.
+### Core starten
 
-**Market Data.** Das [Go-Programm](../market-data/README.md#entwicklung-und-tests) erwartet `DATABASE_URL` und die Prozessvariablen aus dem [eigenständigen Betrieb](configuration.md#zugänge-und-dateien-des-go-dienstes). Mit `--config` wählst du die YAML-Datei. Der Startordner `init/` liegt beim direkten Aufruf neben dieser Datei.
+Wenn bereits ein Core-Container läuft, stoppe ihn zuerst mit `docker compose -f compose.yaml -f compose.dev.yaml stop core`. Das folgende Bash-Beispiel startet PostgreSQL und fragt das vorhandene Passwort aus `.env` verdeckt ab. Es setzt die Standardports voraus. Die Variable gilt nur im Unterprozess.
+
+```bash
+docker compose -f compose.yaml -f compose.dev.yaml up --wait db
+(
+  set -e
+  read -rsp 'Datenbankpasswort: ' STOCKIFY_DB_PASSWORD
+  printf '\n'
+  export STOCKIFY_DB_PASSWORD
+  cd core
+  mvn quarkus:dev
+)
+```
+
+Prüfe in einem zweiten Terminal mit `curl -fsS http://127.0.0.1:8080/q/health/ready` die Verbindung. Der lokal gestartete Webserver nutzt dieses Ziel standardmäßig. Bei abweichendem Datenbankport setze auch `STOCKIFY_JDBC_URL`. Die [Anwendungseinstellungen](../core/src/main/resources/application.properties) verwenden lokal `STOCKIFY_HTTP_HOST=127.0.0.1`, `STOCKIFY_HTTP_PORT=8080` und `STOCKIFY_DB_USER=stockify`. Bei einer Verbindung zu Market Data gib auch den Leseschlüssel `STOCKIFY_MARKET_DATA_API_KEY` mit.
+
+### Market Data starten
+
+Das [Go-Programm](../market-data/README.md#entwicklung-und-tests) erwartet `DATABASE_URL` und die Prozessvariablen aus dem [eigenständigen Betrieb](configuration.md#zugänge-und-dateien-des-go-dienstes). Mit `--config` wählst du die YAML-Datei. Der Startordner `init/` liegt beim direkten Aufruf neben dieser Datei.
+
+Für eine schnelle Prüfung der Konfiguration ohne Datenbank oder Anbieterzugriff genügt der folgende Aufruf. Bei Erfolg erscheint `Valid configuration`.
+
+```sh
+(cd market-data && go run ./cmd/market-data validate-config)
+```
 
 ## Prüfungen
 
@@ -59,7 +103,8 @@ Die Befehle laufen im Hauptverzeichnis. Für die Webprüfungen zuerst `npm --pre
 | Frontend-Tests | `npm --prefix web test` |
 | TypeScript und Vue | `npm --prefix web run typecheck` |
 | Produktionsbuild der Weboberfläche | `npm --prefix web run build` |
-| Backend-Tests und Build (JDK 25 und Maven) | `mvn -Pquality -f core/pom.xml verify` |
+| Core-Tests ohne Anwendungsstart | `mvn -f core/pom.xml test` |
+| Core-Tests, Formatprüfung und Build | `mvn -Pquality -f core/pom.xml verify` |
 | Market Data (Go ab 1.26.12) | `(cd market-data && go vet ./... && go test -race ./... && go run ./cmd/market-data validate-config)` |
 | Market Data als eigenständiger Dienst mit PostgreSQL 17, CLI und HTTP-API | `python3 tests/integration/test_deployment.py -v Standalone` |
 | Generierten API-Client prüfen | `npm --prefix web run api:check` |
@@ -88,6 +133,8 @@ Auf der Transaktionsseite öffnen `?action=new` und `?action=import` den jeweili
 
 ## API-Vertrag ändern
 
+### Core und Web
+
 Für eine neue Funktion zuerst den [OpenAPI-Vertrag](../core/src/main/resources/META-INF/openapi.json) ändern. Quarkus liefert ihn direkt unter `/q/openapi` aus. Der [Generator](../web/scripts/generate-api.mjs) liest dieselbe Datei und funktioniert ohne laufendes Backend und ohne Maven-Build.
 
 1. Methode, Ressourcenpfad und eindeutige `operationId` festlegen. Parameter, Medientypen, Statuscodes, Antworten, `security` und die benötigte Rolle dokumentieren. Mit `required` die Anwesenheit eines Feldes und mit dem JSON-Typ `null` seine möglichen Werte beschreiben.
@@ -104,9 +151,27 @@ mvn -Pquality -f core/pom.xml clean verify
 
 [ApiContractTest](../core/src/test/java/de/stockify/ApiContractTest.java) gleicht die kompilierten Ressourcen und Java-Datenklassen mit den dokumentierten Operationen ab. Die HTTP-Prüfungen im [Smoke-Test](../tests/integration/check-api.mjs) kontrollieren den veröffentlichten Vertrag, Berechtigungen, Fehlerformat und ausgewählte Statuscodes in einer isolierten Datenbank. [Beispiele für externe Clients](api.md)
 
+### Market Data
+
+Der Go-Dienst hat einen [eigenen Vertrag](../market-data/openapi.yaml). Änderungen an seinen Endpunkten betreffen die [HTTP-Handler](../market-data/internal/api/), die [Vertragstests](../market-data/internal/api/contract_test.go) und bei gemeinsam genutzten Antworten den [Java-Client](../core/src/main/java/de/stockify/synchronization/MarketDataClient.java). Prüfe auch die [Vertragsversion](../market-data/internal/buildinfo/build.go) und die [Beispiele](../market-data/README.md#rest-api). Der Web-Generator liest ausschließlich den Core-Vertrag.
+
+```sh
+(cd market-data && go test ./internal/api -run '^TestOpenAPIResponses$')
+mvn -f core/pom.xml -Dtest=MarketDataClientTest test
+```
+
+## Schemaänderungen
+
+| Dienst | Migrationen | Wann angewendet? |
+| --- | --- | --- |
+| Core | [Flyway](../core/src/main/resources/db/migration/) mit `V<Nummer>__<beschreibung>.sql` | Beim Start von Quarkus |
+| Market Data | [Goose](../market-data/internal/postgres/migrations/) mit `<Nummer>_<beschreibung>.sql` | Bei `serve` und `sync` |
+
+Lege für Änderungen an einem veröffentlichten Schema die nächste freie Migration im jeweiligen Dienst an. Prüfe sowohl eine leere Datenbank als auch ein Upgrade mit synthetischen Bestandsdaten. Wenn sich das Schema auf [Backups](backup.md) oder den Austausch von Daten auswirkt, aktualisiere die zugehörigen Prüfungen. Änderungen der Go-Startdateien wirken nur beim [Erstimport](../market-data/README.md#einmalige-initialisierung).
+
 ## Modulgrenzen
 
-Stockify bleibt ein modularer Monolith. Die Java-Pakete unter [de.stockify](../core/src/main/java/de/stockify/) trennen Buchungen und Importe (`ledger`), Depotbewertung und Berichte (`portfolio`), Katalog, Kurse, Unternehmensdaten, Synchronisation, Watchlist und Katalogaustausch. [ModuleDependenciesTest](../core/src/test/java/de/stockify/ModuleDependenciesTest.java) prüft Paketabhängigkeiten und direkte JDBC-Zugriffe in REST-Ressourcen. Das Maven-Profil `quality` ergänzt die Prüfung von Leerzeichen und Dateiende mit Spotless.
+Core ist ein modularer Monolith. Der optionale Go-Dienst hat eine eigene Datenbank und API. Das [Architekturbild](architecture.md) zeigt die Verbindungen und den Datenfluss. Die Java-Pakete unter [de.stockify](../core/src/main/java/de/stockify/) trennen Buchungen und Importe (`ledger`), Depotbewertung und Berichte (`portfolio`), Katalog, Kurse, Unternehmensdaten, Synchronisation, Watchlist und Katalogaustausch. [ModuleDependenciesTest](../core/src/test/java/de/stockify/ModuleDependenciesTest.java) prüft Paketabhängigkeiten und direkte JDBC-Zugriffe in REST-Ressourcen. Das Maven-Profil `quality` ergänzt die Prüfung von Leerzeichen und Dateiende mit Spotless.
 
 Im Frontend bleiben die Routen unter `web/app/pages`. Fachliche Komponenten, Composables und Datenzugriffe stehen in `web/app/features`. Nuxt registriert die Komponentenverzeichnisse in [nuxt.config.ts](../web/nuxt.config.ts). Neue Feature-Verzeichnisse mit Komponenten dort ergänzen. Gemeinsame Infrastruktur und Datenmodelle liegen unter `web/app/shared`.
 
@@ -118,7 +183,11 @@ Das Transaktionsbuch lädt zehn Zeilen je Seite. Der CSV-Export läuft in urspr�
 
 ## Integrationstests
 
+### Market Data mit PostgreSQL
+
 Für die [Go-Integrationstests](../market-data/README.md#entwicklung-und-tests) setzt die CI `TEST_DATABASE_URL` auf eine eigene PostgreSQL-Instanz. Mit gesetzter Testverbindung vergleicht `(cd market-data && go test -run '^$' -bench=CatalogDelta -benchtime=1x ./cmd/market-data)` den gesamten Katalog mit einem Einzelupdate bei 10.000 Instrumenten und einer Million Kursen. Der separate Test `Standalone` aus der Tabelle startet die Container selbst. Er braucht nur Docker Compose und Python 3 mit der Standardbibliothek.
+
+### Core mit eigener Testdatenbank
 
 Für die folgenden Core-Integrationstests muss ein lokales Backend mit einer **ausschließlich für Tests vorgesehenen Datenbank** laufen. Lege dafür eine leere Datenbank wie `stockify_test_integration` an. Richte `STOCKIFY_JDBC_URL` und die Verbindungsparameter von `psql` auf dieselbe Datenbank aus. Die HTTP-Tests verwenden standardmäßig `http://127.0.0.1:8080`. Bei einem anderen Port setze zusätzlich `STOCKIFY_API_URL`.
 
@@ -138,6 +207,8 @@ Der [Kurstest](../tests/integration/portfolio-prices.sql) braucht ein migriertes
 Der [Wiederaufnahmetest](../tests/integration/sync-recovery.sql) akzeptiert lokal nur Datenbanknamen mit dem Präfix `stockify_test_`. Er speichert einen unterbrochenen Testlauf und prüft, ob der Worker nur die offenen Instrumente bearbeitet. Die Test-IDs lösen keine Anbieteranfragen aus. Der Lauf bleibt für den anschließenden API-Test erhalten. Die HTTP-Tests ändern auch gemeinsame Katalogdaten.
 
 Der [Verwaltungstest](../tests/integration/check-administration.mjs) prüft Nutzer- und Katalogpflege, abgewiesene Löschungen und den Widerruf von Zugängen. Der API-Test vergleicht den veröffentlichten OpenAPI-Vertrag mit der Projektdatei und prüft Ausstellung, Berechtigungen und Widerruf von Tokens. Er legt separate Depots mit synthetischen Testbuchungen an und ruft `check-market-events.mjs` für Fremdwährungsabrechnung, Stichtagsbewertung, Splitkonkurrenz, Reverse Splits und Brokerduplikate auf. Der enthaltene GitHub-Actions-Workflow führt Frontend- und Backend-Prüfungen, Docker-Smoke-Test und Wiederherstellungsprobe in einer temporären Umgebung aus.
+
+### Deployment mit Docker
 
 Die [Deployment-Tests](../tests/integration/test_deployment.py) prüfen in der CI auch zwei Varianten des Gesamtprojekts. `Development` testet die ZIP-Vorschau in Core mit dem temporären Testkonto. `Installation` startet die Release-Images mit einem frischen Volume und prüft die erste Registrierung vor der Aktivierung von Market Data. Anschließend prüft der Test den ersten Katalogabgleich, einen wiederholten Einzelabruf per ISIN, inkrementelle Änderungen und einen erneuten Vollimport mit historischen Daten und lokalen Korrekturen. Beide Varianten prüfen die wiederholte Datenbankeinrichtung, die Trennung der Daten und die Zugriffsrechte. Externe Anbieterabrufe sind deaktiviert.
 

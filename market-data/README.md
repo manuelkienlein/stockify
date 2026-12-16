@@ -2,6 +2,22 @@
 
 Der eigenständige Go-Dienst speichert Kurse, [Aktiensplits](#aktiensplits-und-reverse-splits), Unternehmensprofile und Finanzberichte in einer eigenen PostgreSQL-Datenbank. Du kannst [eigene CSV-Dateien importieren](#csv-import-in-market-data) oder Daten von EODHD, SEC EDGAR und der EZB abrufen. Über die REST-API kannst du den Katalog verwalten, [Abrufe starten und überwachen](#synchronisierungen-starten-und-prüfen) und Daten lesen. Für den [Import in Stockify](#manueller-import-in-stockify) gibt es einen gemeinsamen ZIP-Export. Der Dienst benötigt weder eine Stockify-Installation noch Zugriff auf deren Datenbank.
 
+[Stockify-Dokumentation](../docs/README.md) · [Datenfluss](../docs/architecture.md#woher-kommen-die-marktdaten) · [Konfiguration](../docs/configuration.md#market-data) · [OpenAPI](openapi.yaml)
+
+## Wegweiser
+
+| Aufgabe | Abschnitte |
+| --- | --- |
+| Dienst starten | [Mit Stockify](#betrieb-mit-stockify) · [Eigenständig](#eigenständiger-betrieb) · [Initialisierung](#einmalige-initialisierung) |
+| Katalog aufbauen | [Instrumente](#instrumente-in-der-startdatei) · [Bitcoin und Ether](#bitcoin-und-ether) · [Stammdaten per API](#stammdaten-per-api-verwalten) |
+| Dateien importieren und exportieren | [CSV-Formate](#dateiformate-und-korrekturen) · [Jahresbericht als Beispiel](#beispiel-für-einen-jahresbericht) · [ZIP für Stockify](#manueller-import-in-stockify) |
+| Abrufe einrichten | [Zeitpläne](#zeitplanung) · [Intervall je Quelle](#abrufintervall-pro-kursquelle) · [Kontingent und Reihenfolge](#eodhd-kontingent) |
+| Daten verstehen | [Splits und Kursänderungen](#aktiensplits-und-reverse-splits) · [Unternehmensprofile und Berichte](#unternehmensprofile-und-berichte) |
+| Schnittstelle nutzen | [REST-API](#rest-api) · [Filter](#anbieter-und-kennungen) · [Seiteneinteilung](#seiteneinteilung) · [Aufträge](#synchronisierungen-starten-und-prüfen) |
+| Betrieb und Entwicklung | [Status und Prometheus](#status-und-prometheus) · [Sicherung](../docs/backup.md#market-data-sichern) · [Release](#release-und-betrieb) · [Tests](#entwicklung-und-tests) |
+
+**Arbeitsordner für die Beispiele.** Die kurzen Befehle mit `docker compose` verwenden den eigenständigen Stack in `market-data/`. Im gemeinsamen Stack führe sie im Hauptverzeichnis mit deinen Compose-Dateien und dem Profil `market-data` aus. Ein Beispiel für den lokalen Build ist `docker compose -f compose.yaml -f compose.dev.yaml --profile market-data logs market-data`.
+
 ## Betrieb mit Stockify
 
 Das [Compose-Profil `market-data`](../docs/installation.md#market-data-aktivieren) startet den Dienst aus dem Stockify-Hauptverzeichnis. Es verwendet den vorhandenen PostgreSQL-Container mit der eigenen Datenbank `marketdata`. In der [Entwicklung](../docs/development.md#lokaler-stack) gilt derselbe Login wie für Core (`stockify`). Beim Self-Hosting gilt die separate Rolle `marketdata`. Zugangsdaten und Dateipfade stehen in der [Stockify-Konfiguration](../docs/configuration.md#market-data). Die [Anbindung von Core](../docs/installation.md#core-mit-market-data-verbinden) ist optional. Core benötigt dafür nur Lesezugriff.
@@ -11,18 +27,21 @@ Das [Compose-Profil `market-data`](../docs/installation.md#market-data-aktiviere
 Die folgenden Befehle laufen im Verzeichnis `market-data/`. Die dortige Compose-Datei startet den Go-Dienst mit einem eigenen PostgreSQL-Container. [config.yaml](config.yaml) und die [Startdaten](init/) sind sofort einsatzbereit. Kopiere bei der Ersteinrichtung nur die Vorlage für die Zugangsdaten.
 
 ```sh
-cp .env.example .env
+cp -n .env.example .env
 ```
 
 Erzeuge mit `openssl rand -hex 32` je einen eigenen Wert für `POSTGRES_PASSWORD` und `MARKET_DATA_API_KEY`. Für Schreibzugriffe über die API setze zusätzlich `MARKET_DATA_ADMIN_KEY`. Die Vorlage enthält den Testwert `EODHD_API_TOKEN=demo` für Apple und Amazon. [Alle Variablen im Vergleich mit dem Stockify-Profil](../docs/configuration.md#zugänge-und-dateien-des-go-dienstes)
 
+Für den [reinen CSV-Betrieb](../docs/configuration.md#nur-csv-und-api) deaktiviere die Anbieter vor dem Start.
+
 ```sh
 docker compose up --build --wait
 curl -fsS http://127.0.0.1:8081/health/ready
-docker compose exec market-data market-data sync
 ```
 
-Der letzte Befehl startet die konfigurierten Abrufe sofort. Überspringe ihn beim [reinen CSV-Betrieb](../docs/configuration.md#nur-csv-und-api). Ohne ihn wartet der Dienst auf die geplanten Termine. Für den alleinigen Betrieb mit der EZB setze `providers.eodhd.enabled` auf `false`. Der EZB-Abruf braucht keinen Anbieterschlüssel.
+Bei `{"status":"ready"}` ist der Dienst mit seiner Datenbank verbunden.
+
+Mit `docker compose exec market-data market-data sync` startest du die konfigurierten Abrufe sofort. Das kann Anbieterkontingent verbrauchen. Ohne diesen Aufruf wartet der Dienst auf die geplanten Termine. Für den alleinigen Betrieb mit der EZB setze `providers.eodhd.enabled` auf `false`. Der EZB-Abruf braucht keinen Anbieterschlüssel.
 
 Der Hostport ist mit `MARKET_DATA_PORT` einstellbar. Compose bindet die API lokal an 127.0.0.1. Der Container erwartet `server.port: 8080`. Mit `MARKET_DATA_CONFIG_FILE` kannst du anstelle von `./config.yaml` eine andere Konfigurationsdatei einbinden. PostgreSQL hat keinen veröffentlichten Port. Das Volume `database` bleibt bei `docker compose down` erhalten.
 
@@ -65,7 +84,7 @@ docker compose -f compose.yaml -f compose.dev.yaml --profile market-data exec -T
 
 Der Import lässt vorhandene Aktivierungen unverändert. Eine deaktivierte Zuordnung kannst du mit `PUT /api/v1/listings/{id}/feeds/eodhd/BTC-USD.CC` und `{"interval":"DAILY"}` aktivieren. Verwende für Ether `ETH-USD.CC`. Mit `GET /api/v1/prices?assetCode=BTC` kannst du die gespeicherten Werte prüfen.
 
-In Stockify übernimmt **Katalog abgleichen** die Instrumente und verfügbare Anbieterkurse. Der Einzelabruf im verbundenen Core liest gespeicherte Anbieterdaten aus Market Data und startet keinen Anbieterauftrag. Für manuell importierte Werte verwende den [ZIP-Import mit Vorschau](#manueller-import-in-stockify). Automatische Abgleiche überspringen die Quelle `MANUAL`.
+In Stockify übernimmt **Mit Market Data synchronisieren** die Instrumente und verfügbare Anbieterkurse. Der Einzelabruf im verbundenen Core liest gespeicherte Anbieterdaten aus Market Data und startet keinen Anbieterauftrag. Für manuell importierte Werte verwende den [ZIP-Import mit Vorschau](#manueller-import-in-stockify). Automatische Abgleiche überspringen manuelle Kurse, Wechselkurse und Berichte. Manuelle Splits werden übernommen.
 
 ### Instrumente in der Startdatei
 
@@ -372,6 +391,8 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/exports/market-d
 | `/api/v1/exports/prices.csv`, `/api/v1/exports/prices.zip` | Nur Wertpapierkurse |
 | `/api/v1/exports/fx-rates.csv` | Wechselkurse mit Basis- und Zielwährung |
 
+### Anbieter und Kennungen
+
 Bei einer Abfrage mit Instrument- oder Notierungs-ID ergibt sich die Identität aus dem Pfad. Zusätzliche Filter `isin` oder `assetCode` führen dort zu HTTP 400. Bei einer übergreifenden Suche verwende für Wertpapiere `isin` und für native Coins `assetCode`. Antworten enthalten jeweils nur die zutreffende Kennung.
 
 Zeitreihen verwenden in JSON das Feld `provider`. Kurse und Berichte von externen Anbietern enthalten zusätzlich `providerSymbol`. Die Filter haben dieselben Namen. Für ein konkretes Symbol ist der passende Anbieter erforderlich. Bei SEC entspricht das Symbol der zehnstelligen CIK mit führenden Nullen. In CSV und ZIP bleibt die Spalte `source` erhalten.
@@ -385,15 +406,25 @@ Zeitreihen verwenden in JSON das Feld `provider`. Kurse und Berichte von externe
 
 Ohne Anbieterfilter liefern die Listen alle passenden Reihen einschließlich historischer Kurse aus deaktivierten Feeds. Bei `prices/latest` entscheidet zuerst das Datum, dann haben manuelle Kurse und anschließend aktive Feeds Vorrang. Filter gelten vor dieser Auswahl. Alle Lesewege greifen ausschließlich auf gespeicherte Daten zu.
 
+### Seiteneinteilung
+
+| Antwort | Zum Weiterlesen |
+| --- | --- |
+| Kataloglisten | `limit` und `offset` oder dem nächsten Link folgen |
+| Zeitreihen | Dem nächsten Link mit unverändertem `cursor` folgen |
+| CSV- oder ZIP-Export | Gesamte Datei herunterladen |
+
 Die Kataloglisten `instruments`, `listings` und `organizations` liefern standardmäßig 1.000 Einträge. Verwende `limit` (1 bis 10.000) und `offset` (ab 0), um alle Seiten zu lesen. Anbieterzuordnungen eines Eintrags bleiben zusammen. `q` sucht ohne Beachtung der Großschreibung nach Namen und bei Instrumenten und Notierungen auch nach Symbolen. `kind` filtert nach Typ, `enabled` nach aktiver EODHD-Kursquelle. Beispiel für eine Suche ist `GET /api/v1/listings?q=btc&kind=CRYPTO&enabled=true&limit=20`.
 
 Enthält eine gefilterte Liste weitere Treffer, verweist der HTTP-Header `Link` mit `rel="next"` auf die nächste Seite. Die relative URL enthält weiterhin die Filter und die Seitengröße. Die Antwort selbst ist ein JSON-Array. Eine leere Seite liefert `200` mit `[]`. Bei einem unbekannten Elternobjekt, etwa `/listings/999999/prices`, erhältst du `404`. Auch `/prices/latest` liefert `404`, wenn kein passender Kurs existiert.
 
-Fehlerantworten verwenden `application/problem+json` mit `type`, `title`, `status`, `detail` und `code`. Werte für die Programmlogik den HTTP-Status und den maschinenlesbaren Code aus. `detail` beschreibt das Problem. Für JSON-Anfragen gilt eine Grenze von 1 MiB, für CSV-Importe 16 MiB. Bei Überschreitung erhältst du `413`. Beim Export begrenzt `server.max_exports` die parallelen HTTP-Downloads pro Prozess auf standardmäßig zwei. Bei `429` die in `Retry-After` angegebene Anzahl Sekunden warten und erneut anfragen.
-
 Kurs- und Berichtsabfragen sowie Exporte akzeptieren inklusive Datumsgrenzen `from` und `to` im Format YYYY-MM-DD. `updatedSince` filtert inklusive nach dem Änderungszeitpunkt in RFC 3339. Für Berichte beziehen sich Datumsgrenzen auf das Periodenende. Tageskurse, Splits, Wechselkurse und Berichte liefern standardmäßig 1.000, maximal 10.000 Zeilen je Anfrage.
 
 Für Zeitreihen folge der vollständigen URL aus `Link` mit `rel="next"`, bis der Header fehlt. Der `cursor` ist an Pfad, Filter und Seitengröße gebunden. Geänderte Parameter oder `offset` führen bei Zeitreihen zu HTTP 400. Jede Seite beginnt nach dem letzten gelieferten Sortierschlüssel. Nachträglich eingefügte ältere Zeilen vor dieser Position erscheinen erst bei einer neuen Abfrage. Für einen konsistenten Gesamtdatenstand verwende den gemeinsamen ZIP-Export.
+
+### Fehler und Größenlimits
+
+Fehlerantworten verwenden `application/problem+json` mit `type`, `title`, `status`, `detail` und `code`. Werte für die Programmlogik den HTTP-Status und den maschinenlesbaren Code aus. `detail` beschreibt das Problem. Für JSON-Anfragen gilt eine Grenze von 1 MiB, für CSV-Importe 16 MiB. Bei Überschreitung erhältst du `413`. Beim Export begrenzt `server.max_exports` die parallelen HTTP-Downloads pro Prozess auf standardmäßig zwei. Bei `429` die in `Retry-After` angegebene Anzahl Sekunden warten und erneut anfragen.
 
 Dezimalwerte werden als Strings ohne Gleitkommarundung übertragen. Die Ausgabe unterscheidet fehlendes Volumen von null gehandelten Stücken. ZIP und CSV werden vor dem Download temporär erzeugt. Das Limit beträgt 512 MiB pro Download und 4 GiB entpackt. Bei HTTP 422 den Zeitraum verkleinern.
 
@@ -456,7 +487,6 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/metrics"
 - `duePriceFeeds` zählt fällige automatische Kursquellen, `dueSplitChecks` fällige ISINs. Je Bereich liefert `sync` den nächsten Start des aktiven Zeitplans (`nextScheduledAt`), den letzten erfolgreichen Einzelabruf (`lastSuccessfulRun`) und die Anzahl fehlgeschlagener Einzelabrufe (`failedRuns`) im gespeicherten Verlauf. Auch ein teilweise abgeschlossener Auftrag kann erfolgreiche Einzelabrufe enthalten.
 - Verwende für Prometheus `metrics_path: /api/v1/metrics` und den Leseschlüssel als Bearer-Token. `market_data_sync_jobs{scope="prices",status="failed"}` zählt alle gespeicherten fehlgeschlagenen Kursaufträge. `market_data_sync_last_success_seconds` und `market_data_sync_last_failure_seconds` liefern Unix-Zeitstempel pro Bereich, vor dem ersten solchen Abschluss jeweils `0`.
 - `market_data_eodhd_units_today` und `market_data_eodhd_daily_limit` beziehen sich auf das Tagesbudget in Einheiten. `market_data_eodhd_requests_last_minute` zählt HTTP-Anfragen der vergangenen 60 Sekunden. Eine aktive Sperrfrist steht in `market_data_eodhd_blocked_until_seconds`, sonst gilt `0`.
-
 - `stalePriceFeeds` und `market_data_stale_price_feeds` zählen aktive, automatisch abrufbare Quellen ohne Kurs innerhalb der letzten 4, 11 oder 35 Tage für `DAILY`, `WEEKLY` bzw. `MONTHLY`. Unter `listings` findest du pro EODHD-Quelle die verfügbaren Zeitpunkte `lastAttemptAt`, `lastSuccessAt` und `nextSyncAt` sowie bei Fehlern `consecutiveFailures`.
 - Die Metriken umfassen außerdem HTTP-Anzahlen je Statusklasse, ein Histogramm der HTTP-Laufzeiten (`market_data_http_request_duration_seconds`), Datenbankverbindungen, aktive Exporte, Auftragsdauer und Build-Informationen. `eodhd.remaining` berücksichtigt die Reserve. `priceUnits` und `fundamentalUnits` zählen die lokal reservierten Einheiten pro Datensatz.
 
@@ -520,9 +550,9 @@ go build -o market-data ./cmd/market-data
 
 Der Standardpfad ist `config.yaml` im aktuellen Verzeichnis. Mit `--config` kannst du eine andere Datei wählen. Die Konfigurationsprüfung benötigt keine Datenbank und keine Anbieteraufrufe. `serve` und `sync` initialisieren die Datenbank mit den eingebetteten Migrationen. `import` und `export` setzen eine initialisierte Datenbank voraus. `sync_job` speichert Aufträge, `sync_run` die einzelnen Abrufe und deren Ergebnisse.
 
-Ergänze Schemaänderungen nach dem Release als neue, fortlaufend nummerierte Goose-Migrationen unter [internal/postgres/migrations/](internal/postgres/migrations/). Die nächste Datei beginnt mit `002_`. Bereits veröffentlichte Migrationen bleiben unverändert.
+Ergänze Schemaänderungen nach dem Release als neue, fortlaufend nummerierte Goose-Migrationen unter [internal/postgres/migrations/](internal/postgres/migrations/). Verwende die nächste freie Nummer nach der letzten vorhandenen Migration. Bereits veröffentlichte Migrationen bleiben unverändert.
 
-Alle folgenden Befehle laufen im Verzeichnis `market-data/`. Die Go-Tests prüfen die HTTP-Routen, Zugriffsrechte und Antwortschemas aller Operationen gegen [OpenAPI](openapi.yaml). Die CI prüft außerdem mit `govulncheck` den Go-Code und mit Trivy das getestete Image. Core, Web und Market Data werden gemeinsam über einen Tag der Form `vX.Y.Z` veröffentlicht. Die API-Vertragsversion ist davon unabhängig. Ohne `TEST_DATABASE_URL` überspringen sie die PostgreSQL-Tests.
+Alle folgenden Befehle laufen im Verzeichnis `market-data/`. Die Go-Tests prüfen die HTTP-Routen, Zugriffsrechte und Antwortschemas aller Operationen gegen [OpenAPI](openapi.yaml). Die CI prüft außerdem mit `govulncheck` den Go-Code und mit Trivy das getestete Image. Core, Web und Market Data werden gemeinsam über einen Tag der Form `vX.Y.Z` veröffentlicht. Die API-Vertragsversion ist davon unabhängig. Ohne `TEST_DATABASE_URL` überspringt der lokale Testlauf die PostgreSQL-Tests.
 
 ```sh
 go vet ./...

@@ -1,0 +1,76 @@
+# Fehlersuche
+
+[Dokumentation](README.md) · [Start und Anmeldung](#start-und-anmeldung) · [Import und Bewertung](#import-und-bewertung) · [Marktdaten](#marktdaten) · [API](#api-und-berechtigungen)
+
+## Start und Anmeldung
+
+Führe die Prüfungen im selben Ordner und mit denselben Compose-Dateien und Profilen wie beim Start aus. Die folgenden Beispiele passen zum [lokalen Schnellstart](../README.md#lokal-ausprobieren). Bei Release-Images entfallen beide `-f`-Angaben. Verwende bei Bedarf zusätzlich `--profile market-data` vor dem Unterbefehl.
+
+```sh
+docker compose -f compose.yaml -f compose.dev.yaml config --quiet
+docker compose -f compose.yaml -f compose.dev.yaml ps -a
+docker compose -f compose.yaml -f compose.dev.yaml logs --tail=100 web core db
+curl -fsS http://127.0.0.1:3000/backend/q/health/ready
+```
+
+Der letzte Aufruf sollte `UP` melden. Bei geändertem Web-Port passe die Adresse an. Mit `python3 scripts/check-config.py -f compose.yaml -f compose.dev.yaml` kannst du zusätzlich die wirksamen Optionen prüfen, ohne Schlüssel auszugeben.
+
+| Symptom | So grenzt du es ein |
+| --- | --- |
+| Compose meldet ein fehlendes Passwort | Prüfe, ob die Datei neben `compose.yaml` wirklich `.env` heißt und `STOCKIFY_DB_PASSWORD` gesetzt ist. Beim eigenständigen Go-Dienst gilt stattdessen `market-data/.env` mit `POSTGRES_PASSWORD`. |
+| Image fehlt oder die Registry verweigert den Zugriff | Prüfe Registry, Version ohne führendes `v` und Plattform. Für den lokalen Build werden beide Compose-Dateien und der vollständige Quellcode benötigt. |
+| Ein Port ist belegt | Ändere den betroffenen [Hostport](configuration.md#startart-und-ports). Passe bei einem anderen Web-Port auch den Browser-Ursprung an. Die Ports im Compose-Netz bleiben gleich. |
+| Web meldet Fehler, die Datenbank läuft | Prüfe zuerst die Core-Logs. Beim lokalen Build teste zusätzlich `http://127.0.0.1:8080/q/health/ready`. Funktioniert nur dieser Aufruf, prüfe die Verbindung von Nuxt zu Core. |
+| PostgreSQL lehnt das Passwort nach einer Änderung ab | Die Initialisierung setzt Passwörter nur für neue Rollen. Verwende für ein bestehendes Volume die bisherigen Zugangsdaten. Lösche das Volume nicht. |
+| Anmeldung hinter dem Proxy funktioniert nicht | Vergleiche Protokoll, Host und Port mit `STOCKIFY_CORS_ORIGINS`. Bei `STOCKIFY_AUTH_SECURE_COOKIE=true` über HTTPS anmelden. Der Proxy muss auch `/backend/` weiterleiten. [Zugriff von außen](installation.md#zugriff-von-außen) |
+| Einstellungen aus der Datei greifen nicht | Prüfe Startverzeichnis, exportierte Shell-Variablen und aktive Profile. Erstelle die betroffenen Container mit [Compose neu](configuration.md#prüfen-und-übernehmen). |
+
+### Nach dem Update ist das Depot leer
+
+1. Prüfe in **Einstellungen → Konto & Sicherheit** die E-Mail-Adresse und das aktive Depot.
+2. Erscheint eine unerwartet leere Installation, pausiere neue Registrierungen und Importe. Prüfe mit `docker compose ls` und `docker volume ls` den früheren Projektnamen und das Volume. Ein anderer Ordnername kann ein neues Compose-Projekt erzeugen.
+3. Vergleiche Datenbankname und Compose-Dateien mit dem Stand vor dem Update. Stelle die bisherige Zuordnung wieder her. Fehlen Daten auch dort, prüfe die [Sicherung in einer neuen Datenbank](backup.md).
+
+**Verwende zur Fehlersuche kein `docker compose down -v`.** Das kann im gemeinsamen Stack beide Datenbanken entfernen.
+
+## Import und Bewertung
+
+| Symptom | Nächster Schritt |
+| --- | --- |
+| Die Demo erkennt nur die Einzahlung | Prüfe, ob [Apple mit der richtigen ISIN](getting-started.md#apple-im-katalog-prüfen) im Katalog steht. Öffne die CSV danach erneut. |
+| Die CSV wird abgelehnt | Prüfe die Zeichenkodierung UTF-8 und die Depotwährung. Pro Import verarbeitet Core bis zu 20.000 Buchungen und 2.000 mitgelieferte Instrumente. Brokerbuchungen gehören zu **Transaktionen**, eine Kursdatei zu **Admin → Import & Export**. |
+| HTTP 413 beim Upload | Vergleiche die Grenzen des Proxys mit der Anwendung. Eine Datei mit Depotbuchungen darf bis zu 10 MiB groß sein. Für den Marktdatenimport in Core gelten bis zu 512 MiB pro Datei. Die [Go-API](../market-data/README.md#rest-api) hat eigene Grenzen. |
+| Der Brokerimport wartet auf die Verwaltung | Unter **Admin → Zuordnungen** die [Kennung klären](administration.md#offene-zuordnungen). Danach im betroffenen Depot **Transaktionen → Vorgemerkte Importe → Status prüfen** wählen. |
+| Die Verbindung brach beim Import ab | Im Dialog **Buchungsstand prüfen** wählen. Bei bereits gespeichertem Original kannst du die [fehlenden Buchungen übernehmen](usage.md#trade-republic-regelmäßig-importieren). |
+| Die Aktienzahl ist nach einem Split unerwartet | Prüfe Vorbestand, Ex-Tag und Brokerdatum. Eine Buchung ersetzt die automatische Anpassung nur beim selben Instrument und Ex-Tag. [Splits verstehen](usage.md#aktiensplits-und-reverse-splits) |
+| Research zeigt einen Kurs, die Performance hat Lücken | Prüfe die Währung des Kurses und einen verfügbaren Wechselkurs bis zum Kurstag. Für jede offene Position werden ein bekannter Bestand und ein nutzbarer Marktkurs benötigt. [Bewertung im Detail](usage.md#welcher-kurs-zählt) |
+
+## Marktdaten
+
+### Der Dienst läuft, aber der Katalog ist leer
+
+1. Prüfe, ob du den Katalog in **Stockify** oder in **Market Data** meinst. Beide haben eigene Datenbanken. Das Compose-Profil allein startet nur den Go-Dienst.
+2. Prüfe lokal `curl -fsS http://127.0.0.1:8081/health/ready`. Der Dienst sollte `{"status":"ready"}` melden. Fehlt bei der gemeinsamen Installation der Abschnitt **Gesamter Katalog** unter **Admin → Datenabrufe**, prüfe [URL und Leseschlüssel in Core](installation.md#core-mit-market-data-verbinden).
+3. Sind Instrumente in Market Data vorhanden, wähle **Mit Market Data synchronisieren**. Das lädt den gespeicherten Stand. Prüfe das Datum neben **Importierter Datenstand** und suche in Research nach der ISIN.
+4. Fehlen Instrumente schon in Market Data, prüfe den [Erstimport](../market-data/README.md#einmalige-initialisierung). Nach seiner erfolgreichen Ausführung wirken spätere Änderungen an `init/` nur auf neue Installationen. Ergänze vorhandene Kataloge per [CSV-Import](../market-data/README.md#csv-import-in-market-data) oder [API](../market-data/README.md#stammdaten-per-api-verwalten).
+
+### Ein Kurs oder Bericht fehlt
+
+| Beobachtung | Was du prüfen kannst |
+| --- | --- |
+| **Bereits aktuell** | Die gefundenen Daten sind bereits gespeichert. Vergleiche das Datum beim Anbieterabruf mit dem letzten Core-Import. |
+| **Keine passenden Daten in Market Data** | Prüfe Zeitraum, ISIN oder Coin-Kürzel, Quelle und Anbietersymbol. Erst in Market Data den [Anbieterabruf](../market-data/README.md#synchronisierungen-starten-und-prüfen) prüfen, danach in Core erneut übernehmen. |
+| Mehrere Kursreihen passen | Synchronisiere den gesamten Katalog. Prüfe anschließend [Notierung und Kurspräferenz](administration.md#bevorzugte-kursquelle). |
+| Nur manche Instrumente werden aktualisiert | Prüfe [Abrufintervall](../market-data/README.md#abrufintervall-pro-kursquelle), letzte Versuche und [Tagesbudget](../market-data/README.md#eodhd-kontingent). Splits, Wiederholungen und Berichte können zusätzliche Einheiten verbrauchen. |
+| SEC-Berichte fehlen | Prüfe die CIK der Gesellschaft, die [Kontaktvariable für die Startart](configuration.md#welche-zugangsdaten-gehören-wohin) und den Zeitplan. In der Go-Vorlage ist der Berichtszeitplan deaktiviert. |
+| Manuelle Kurse fehlen nach dem Abgleich | Verwende für manuelle Kurse, Wechselkurse und Berichte den [ZIP-Import mit Vorschau](../market-data/README.md#manueller-import-in-stockify). Manuelle Splits nimmt der automatische Abgleich mit. |
+
+## API und Berechtigungen
+
+- **401** – Prüfe, ob der Schlüssel zum angesprochenen Dienst gehört und noch gültig ist. Ein fehlerhafter Authorization-Header hat in Core Vorrang vor einem gültigen Cookie.
+- **403** – Prüfe die Rolle und ob die Operation eine Sitzung voraussetzt. Für Änderungen mit Sitzung braucht Core `X-Stockify-Request: 1`. Für schreibende Zugriffe auf Market Data brauchst du dessen Admin-Schlüssel.
+- **404** – Prüfe den Pfad. Über Web beginnt die Core-API mit `/backend/api/v1`. Eine fremde Depot-ID liefert ebenfalls 404.
+- **409** – Lies die Fehlerdetails. Prüfe bei Abrufen laufende Aufträge, bei Buchungen die Referenz und bei Berichten die aktuelle Revision.
+- **429** – Warte vor dem nächsten Versuch. Berücksichtige `Retry-After`, falls angegeben, und prüfe beim Anbieterabruf das verbleibende Kontingent.
+
+Falls das Problem bleibt, helfen ein [reproduzierbares Beispiel und bereinigte Fehlermeldungen](../CONTRIBUTING.md#einen-fehler-melden). Entferne persönliche Daten, Tokens, Cookies und Zugangsdaten vor dem Teilen.

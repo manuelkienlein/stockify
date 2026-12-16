@@ -1,41 +1,46 @@
 # Stockify
 
-Stockify ist eine selbst gehostete Portfolio- und Research-Anwendung. Importiere dein Trade-Republic-Depot per CSV, werte Käufe und Verkäufe nach FIFO aus und untersuche Aktien anhand von Kursen und Unternehmensberichten. Jedes Konto hat ein privates Depot. Instrumentenkatalog, Kursreihen und Kennzahlen teilen sich alle Konten einer Installation.
+Mit Stockify verwaltest du dein Depot auf einem eigenen Server oder deinem Rechner. Importiere Buchungen von Trade Republic, erfasse Käufe und Verkäufe von Hand und verfolge, wie sich dein Vermögen entwickelt. In **Research** kannst du Kurse, Dividenden und Unternehmensberichte mit deinen eigenen Transaktionen vergleichen.
 
-## Schnellstart
+Jedes Konto verwaltet eigene Depots mit jeweils einer Watchlist. Den Wertpapierkatalog, Kurse und Unternehmensdaten teilen sich alle Konten einer Installation. Für den Einstieg genügen deine Buchungen. Kurse kannst du später von Hand, per Datei oder automatisch ergänzen.
 
-Für eine neue Installation brauchst du Docker mit Compose v2. Kopiere bei der Ersteinrichtung [.env.example](.env.example) als `.env` neben [compose.yaml](compose.yaml). **Nur `STOCKIFY_DB_PASSWORD` ist Pflicht.** Erzeuge ein eigenes Passwort, etwa mit `openssl rand -hex 32`. Behalte bei einem Update die vorhandene Datei und das bisherige Passwort bei.
+**[Dokumentation](docs/README.md)** · [Erste Schritte](docs/getting-started.md) · [Self-Hosting](docs/installation.md) · [Mitwirken](CONTRIBUTING.md)
 
-**Aus dem Quellcode** kannst du direkt Web, Core und PostgreSQL starten.
+## Lokal ausprobieren
+
+Du brauchst den vollständigen Quellcode und Docker mit Compose ab Version 2 für Linux-Container. Führe die Befehle im Hauptverzeichnis aus. Node.js, Java und Go werden für diesen Start auf dem Rechner nicht benötigt.
+
+1. Kopiere bei der **ersten Einrichtung** [.env.example](.env.example) als `.env`, zum Beispiel mit `cp -n .env.example .env` unter Linux oder macOS. Behalte bei einer bestehenden Installation die Datei und das bisherige Datenbankpasswort.
+2. Trage in der Zeile `STOCKIFY_DB_PASSWORD=` ein eigenes Passwort ein. Mit `openssl rand -hex 32` kannst du eines erzeugen. Das ist die einzige Pflichtangabe.
+3. Starte die Weboberfläche, die API und PostgreSQL aus dem Quellcode.
 
 ```sh
 docker compose -f compose.yaml -f compose.dev.yaml up --build --wait
 ```
 
-**Mit veröffentlichten Images** genügen die Compose-Datei und die Konfiguration. Wähle eine verfügbare `STOCKIFY_VERSION` und starte mit `docker compose up --wait`. Die Images werden beim ersten erfolgreichen [Release](.github/workflows/release.yml) bereitgestellt.
+Öffne [Stockify auf localhost:3000](http://localhost:3000) und wähle **Konto erstellen**. **Das erste Konto erhält Adminrechte.** Lege es an, bevor du anderen Zugriff gibst. Die [Bereitschaftsprüfung](http://localhost:3000/backend/q/health/ready) sollte `UP` melden. Bei Problemen hilft die [Fehlersuche](docs/troubleshooting.md).
 
-Öffne [Stockify](http://localhost:3000) und erstelle das erste Konto. Es erhält Administratorrechte. Richte es vor dem Freigeben der Anwendung ein. Weitere Konten erhalten Benutzerrechte. Für den Einstieg ist kein Marktdatenzugang erforderlich.
+Im leeren Depot kannst du **Beispiel ohne Buchung ansehen** öffnen oder mit der [Demo-Anleitung](docs/getting-started.md#beispieldepot-mit-drei-buchungen) drei Buchungen in einem separaten Depot ausprobieren.
 
-Mit dem optionalen [Compose-Profil `market-data`](docs/installation.md#market-data-aktivieren) kannst du außerdem Kurse in einer eigenen Datenbank auf demselben PostgreSQL-Server sammeln. Der Go-Dienst läuft auch eigenständig. Core kann [Daten über die API abrufen](docs/installation.md#core-mit-market-data-verbinden). Der manuelle ZIP-Import bleibt verfügbar.
+Mit diesem Befehl beendest du die lokale Installation. Die Datenbank bleibt im Docker-Volume erhalten.
 
-Unter **Transaktionen → CSV importieren** kannst du den Brokerexport prüfen und anschließend übernehmen. Zum Ausprobieren gibt es eine [synthetische Demo-CSV](web/public/demo-transaktionen.csv). Private Dateien gehören außerhalb von `web/` und `core/`, beispielsweise in den lokal ignorierten Ordner `private/`.
+```sh
+docker compose -f compose.yaml -f compose.dev.yaml down
+```
 
-## Einstellungen ändern
+## Welche Daten brauche ich?
 
-Die [Konfiguration](docs/configuration.md) zeigt, welche Datei für welchen Dienst gilt. Für den gemeinsamen Stack genügt die `.env` im Hauptverzeichnis. Auch das optionale Profil liest seine Zugänge dort. Die Datei `market-data/.env` gilt ausschließlich für den eigenständigen Start aus diesem Unterordner.
-
-Für [Zeitpläne und Limits](docs/configuration.md#einstellungen-in-market-data-überschreiben) haben gesetzte Umgebungsvariablen in Market Data Vorrang vor der YAML-Datei. Mit `python3 scripts/check-config.py` kannst du die [aktiven Einstellungen prüfen](docs/configuration.md#prüfen-und-übernehmen), ohne Container zu starten oder Schlüssel anzuzeigen.
-
-## Orientierung
-
-| Bereich | Inhalt |
+| Was du tun möchtest | Was du dafür brauchst |
 | --- | --- |
-| [Web](web/README.md) | Nuxt-Oberfläche und Weiterleitung der Browseranfragen unter `/backend` |
-| [Core](core/README.md) | Quarkus-API, Geschäftslogik, Hintergrundaufgaben und PostgreSQL-Migrationen |
-| [Market Data](market-data/README.md) | Go-Dienst für Tageskurse und Wechselkurse mit REST-API und ZIP-Export |
-| [Installation](docs/installation.md) | Self-Hosting, Umstieg von der alten Verzeichnisstruktur und Updates |
-| [Konfiguration](docs/configuration.md) | Ports, Zugänge und Zeitpläne |
-| [Datensicherung](docs/backup.md) | Sicherung und Wiederherstellungsprobe mit den [Betriebsskripten](scripts/) |
-| [Bedienung](docs/usage.md) | Depot, Auswertungen und Marktdaten |
-| [REST-API](docs/api.md) | Externe Systeme anbinden und persönliche API-Schlüssel verwenden |
-| [Entwicklung](docs/development.md) | Lokale Umgebung, API-Vertrag und [Integrationstests](tests/integration/) |
+| Einzahlungen, Bestände, Dividenden und realisierte Gewinne prüfen | [Buchungen importieren oder erfassen](docs/usage.md) |
+| Depotwert und Performance im Zeitverlauf sehen | [Historische Kurse](docs/administration.md#kurse-aus-einer-anderen-anwendung-importieren) und bei Fremdwährungen [Wechselkurse](docs/usage.md#fremdwährungen) |
+| Kurse und Berichte automatisch aktualisieren | [Anbieter direkt in Core einrichten](docs/configuration.md#direkte-anbieter-in-core) oder den [optionalen Dienst Market Data anbinden](docs/installation.md#core-mit-market-data-verbinden) |
+| Ein eigenes Skript anbinden | [Persönlicher API-Schlüssel und erste Abfrage](docs/api.md#erste-abfrage) |
+
+## Projektaufbau
+
+[Web](web/README.md) liefert die Nuxt-Oberfläche. [Core](core/README.md) verwaltet Konten, Buchungen und Bewertungen mit Quarkus und PostgreSQL. [Market Data](market-data/README.md) ist ein eigenständig nutzbarer Go-Dienst für Kurse, Splits, Wechselkurse und Berichte. Das [Architekturbild](docs/architecture.md) zeigt, wie die Teile zusammenarbeiten.
+
+Für den dauerhaften Betrieb findest du Anleitungen zu [Konfiguration](docs/configuration.md), [Administration](docs/administration.md), [Sicherungen](docs/backup.md) und [Updates](docs/installation.md#updates). Wer am Projekt arbeitet, findet hier die [lokale Entwicklungsumgebung und Tests](docs/development.md).
+
+**Private Daten schützen.** Lege echte Brokerexporte außerhalb von Web und Core ab, zum Beispiel im lokal ignorierten Ordner `private/`. Alles unter `web/public/` ist öffentlich abrufbar. Teile keine Zugangsdaten, Datenbanksicherungen oder persönlichen Depotdaten in Issues und Pull Requests.

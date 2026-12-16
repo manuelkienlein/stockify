@@ -1,12 +1,38 @@
 # Stockify an externe Systeme anbinden
 
-Über Web erreichst du die API unter `http://127.0.0.1:3000/backend/api/v1`. Der [OpenAPI-Vertrag](../core/src/main/resources/META-INF/openapi.json) enthält bereits den Präfix `/api/v1`. Für generierte Clients lautet die Basisadresse über Web daher `http://127.0.0.1:3000/backend`. Im [Entwicklungsbetrieb](development.md) stehen zusätzlich die direkte API unter `http://127.0.0.1:8080/api/v1`, [OpenAPI als JSON](http://127.0.0.1:8080/q/openapi?format=json) und [Swagger UI](http://127.0.0.1:8080/q/swagger-ui/) bereit.
+[Dokumentation](README.md) · [Core-Endpunkte](../core/README.md#rest-api) · [API-Verträge ändern](development.md#api-vertrag-ändern) · [HTTP-Fehler](troubleshooting.md#api-und-berechtigungen)
+
+Für dein Depot und deine Buchungen verwende die **Core-API**. Der optionale Dienst **Market Data** hat eine eigene API mit eigenen Schlüsseln. Die Beispiele auf dieser Seite verwenden Core.
+
+| Zugang | Basis für die folgenden Pfade | Authentifizierung |
+| --- | --- | --- |
+| Core über Web | `http://127.0.0.1:3000/backend/api/v1` | [Persönlicher Schlüssel](usage.md#api-schlüssel) oder Sitzung |
+| Core direkt, lokal mit Entwicklungsports | `http://127.0.0.1:8080/api/v1` | Derselbe Schlüssel oder Sitzung |
+| [Market Data](../market-data/README.md#rest-api) | `http://127.0.0.1:8081/api/v1` | Leseschlüssel oder Admin-Schlüssel des Go-Dienstes |
+
+Der [OpenAPI-Vertrag für Core](../core/src/main/resources/META-INF/openapi.json) enthält bereits `/api/v1`. Für generierte Clients lautet die Basisadresse über Web daher `http://127.0.0.1:3000/backend`. Im [Entwicklungsbetrieb](development.md) erreichst du am direkten Core-Port [OpenAPI als JSON](http://127.0.0.1:8080/q/openapi?format=json) und [Swagger UI](http://127.0.0.1:8080/q/swagger-ui/).
+
+## Erste Abfrage
+
+Erstelle unter **Einstellungen → API-Schlüssel** einen persönlichen Schlüssel mit Benutzerrechten. Das folgende Beispiel fragt mit Bash, curl und jq die ID deines aktiven Depots ab. Gib den Schlüssel ohne das Wort `Bearer` ein, sobald die Eingabeaufforderung erscheint. Die Eingabe bleibt unsichtbar. Die Funktion leitet den Header über die Standardeingabe an curl weiter.
+
+```bash
+api=http://127.0.0.1:3000/backend/api/v1
+read -rsp 'Stockify-Schlüssel: ' token
+printf '\n'
+stockify_request() {
+  printf 'Authorization: Bearer %s\n' "$token" | curl -fsS -H @- "$@"
+}
+stockify_request "$api/users/me" | jq '{role, portfolioId}'
+```
+
+Bei Erfolg erhältst du deine wirksame Rolle und eine Depot-ID. Mit diesem Schlüssel kannst du direkt zum [Abruf von Buchungen](#depot-und-buchungen-abrufen) springen. Die Beispiele bauen auf derselben Bash-Sitzung auf. Entferne den Schlüssel danach mit `unset token`. Verwende außerhalb des lokalen Rechners HTTPS.
 
 ## Ein Token ausstellen
 
-Unter **Einstellungen → API-Schlüssel** kannst du ein persönliches Token [direkt in Stockify erstellen](usage.md#api-schlüssel). Melde dich zur Einrichtung einmal mit einem bestehenden Konto an. Nutze außerhalb des lokalen Rechners HTTPS. Bewahre das Token im Secret Store der Integration auf und verwende für jedes System ein eigenes Token.
+Alternativ zur Weboberfläche kannst du einen neuen Schlüssel über die API ausstellen. Dafür brauchst du eine Sitzung mit einem bestehenden Konto. Bewahre den Schlüssel im geschützten Speicher der Integration auf und verwende für jedes System einen eigenen Schlüssel.
 
-Das folgende Beispiel läuft mit Bash, curl und jq. Es fragt das Passwort verdeckt ab, legt ein Token mit Benutzerrechten für 30 Tage an und beendet die Anmeldesitzung. Der geheime Wert bleibt in der Shell-Variablen `token`. Die Ausgabe enthält nur die Kennung für den späteren Widerruf.
+Für dieses Bash-Skript brauchst du jq und eine curl-Version, die `--json` unterstützt. Es fragt das Passwort verdeckt ab, legt ein Token mit Benutzerrechten für 30 Tage an und beendet die Anmeldesitzung. Der geheime Wert bleibt in der Shell-Variablen `token`. Die Ausgabe enthält nur die Kennung für den späteren Widerruf.
 
 ```bash
 set -euo pipefail
@@ -55,7 +81,7 @@ Ein Token bleibt nach dem Abmelden bis zum Ablauf oder Widerruf gültig. Mit dem
 
 ## Depot und Buchungen abrufen
 
-Mit dem Token aus dem Beispiel kannst du ohne Sitzungscookie das Standarddepot lesen. Die Funktion gibt den Header über die Standardeingabe an curl weiter. So bleibt das Token aus der Prozessliste.
+Verwende diesen Block in derselben Bash-Sitzung wie die [erste Abfrage](#erste-abfrage) oder hänge ihn direkt an das Skript für die Token-Ausstellung an. `GET /users/me` liefert die ID des aktuell ausgewählten Depots. Wenn eine Integration dauerhaft dasselbe Depot bearbeiten soll, wähle dessen ID einmal aus `GET /portfolios` und verwende sie ausdrücklich. Ein Depotwechsel in der Oberfläche kann sonst das Ziel des nächsten Laufs ändern.
 
 ```bash
 stockify_request() {
@@ -78,7 +104,7 @@ stockify_request "$api/portfolios/$portfolio/transactions?limit=100&offset=0" | 
 
 ## Eine Buchung übertragen
 
-Für diesen Aufruf genügen Benutzerrechte. Das Beispiel erzeugt eine echte Einzahlung und gehört in ein Testdepot.
+**Dieser Aufruf bucht eine echte Einzahlung.** Prüfe zuerst, dass `portfolio` auf ein eigenes EUR-Testdepot verweist. Benutzerrechte genügen.
 
 ```bash
 stockify_request -i --json '{
@@ -104,11 +130,27 @@ Als Admin setzt du die Präferenz mit `PUT /catalog/instruments/{id}/preferred-p
 
 ## Längere Abrufe und Fehler
 
-Als Admin kannst du für ein aktiviertes Instrument mit `POST /catalog/instruments/{id}/sync-runs` einen EODHD-Abruf starten. Ohne `fundamentals` gilt die Einstellung des Feeds. Mit `{"from":"2025-01-01","to":"2025-12-31","fundamentals":false}` lädst du nur Kurse für den gewählten Zeitraum. `GET` auf demselben Pfad liefert die Zuordnung und den letzten gespeicherten Lauf, auch nach einem Neustart. Bei `PARTIAL` zeigen `failure` und die Ergebniszähler, welche Daten verfügbar sind. Beide Aufrufe akzeptieren eine Admin-Sitzung oder ein persönliches Token mit der Rolle `ADMIN`.
+### Einzelabruf und Sammelabruf
+
+Als Admin kannst du für ein aktiviertes Instrument mit `POST /catalog/instruments/{id}/sync-runs` einen Abruf starten. Im Direktbetrieb fragt Core EODHD ab. Mit [aktiver Verbindung](installation.md#core-mit-market-data-verbinden) liest Core gespeicherte Anbieterdaten aus Market Data. Ohne `fundamentals` gilt die Einstellung des Feeds. Mit `{"from":"2025-01-01","to":"2025-12-31","fundamentals":false}` lädst du Kurse für den gewählten Zeitraum ohne Berichte. Bei Wertpapieren prüft Core auch die Split-Historie. `GET` auf demselben Pfad liefert die Zuordnung und den letzten gespeicherten Lauf, auch nach einem Neustart. Bei `PARTIAL` zeigen `failure` und die Ergebniszähler, welche Daten verfügbar sind. Beide Aufrufe akzeptieren eine Admin-Sitzung oder ein persönliches Token mit der Rolle `ADMIN`.
 
 `POST /admin/market-data/runs` startet einen Sammelabruf mit `202 Accepted`. Frage die URL aus `Location` ab, solange `state` den Wert `RUNNING` hat. Prüfe danach `outcomes` pro Instrument. Die Ergebnisse bleiben nach einem Neustart über `GET /admin/market-data/runs/{runId}` verfügbar. Eine unbekannte ID liefert `404`. Während ein Lauf aktiv ist, liefert ein weiterer Start `409`. Bei einem Abbruch setzt der Worker nach Ablauf der Reservierung am ersten offenen Instrument fort.
 
 `GET /admin/market-data/runs?limit=10` liefert die jüngsten Sammelabrufe mit Auslöser (`scheduled`), Fortschritt und Fehlerzahl. Das Limit reicht von 1 bis 100 und beträgt standardmäßig 10. Die Übersicht unter `GET /admin/market-data` enthält den aktuellen Stand. `GET /admin/metrics` liefert [Betriebsmetriken](../core/README.md#betriebsmetriken) im Prometheus-Textformat. Alle diese Endpunkte benötigen Adminrechte.
+
+### Katalogabgleich mit Market Data
+
+Diese Core-Endpunkte benötigen eine Admin-Sitzung oder ein persönliches Admin-Token. Sie setzen eine aktive Verbindung zum Go-Dienst voraus.
+
+| Aufruf | Bedeutung |
+| --- | --- |
+| `GET /admin/market-data/status` | Anbieterstatus des verbundenen Dienstes, z. B. Kontingent und fällige Abrufe |
+| `POST /admin/market-data/pull` | Abgleich mit den bereits gespeicherten Daten anfordern. Bei `202` ist der Auftrag angenommen. Mit `?full=true` die gesamte Historie einlesen. |
+| `GET /admin/market-data/pull` | Status und Fortschritt abfragen. Bei `QUEUED` oder `RUNNING` später erneut prüfen. Bei `SUCCEEDED` den Datenstand `watermark`, bei `FAILED` das Feld `error` auswerten. |
+
+Für einen neuen Abruf bei den externen Anbietern dient die [Auftrags-API von Market Data](../market-data/README.md#synchronisierungen-starten-und-prüfen). Sie benötigt den dortigen Admin-Schlüssel. Der Core-Abgleich löst diesen Schritt nicht aus.
+
+### Fehler auswerten
 
 Die REST-API liefert Fehler als `application/problem+json`. Ein Beispiel für eine ungültige Seitengröße ist
 
@@ -137,7 +179,7 @@ Alle Pfade in diesem Abschnitt sind relativ zu `/api/v1`. Wer sich selbst regist
 | Eigenes Passwort ändern | `PUT /users/me/password` | Erfordert Sitzungscookie, `X-Stockify-Request: 1` und die JSON-Felder `currentPassword` und `newPassword` (12 bis 128 Zeichen). Bei Erfolg liefert die API `204` mit einem neuen Sitzungscookie. Alle bisherigen Sitzungen enden. Persönliche Tokens bleiben gültig. |
 | Nutzer auflisten | `GET /users?offset=0&limit=100` | Liefert bis zu 1.000 Einträge pro Seite, sortiert nach E-Mail. `q` sucht einen Teil der E-Mail unabhängig von der Großschreibung. `role` filtert nach `ADMIN` oder `USER`. Beide Filter greifen vor der Seiteneinteilung. |
 | Nutzer anlegen | `POST /users` | Erwartet `email`, `password` mit 12 bis 128 Zeichen und optional `role`. Standard ist `USER`. Antwort mit `201` und `Location`, ohne Sitzung für den neuen Nutzer. |
-| Nutzer lesen | `GET /users/{userId}` | Liefert UUID, E-Mail, Rolle und ID des Standarddepots. |
+| Nutzer lesen | `GET /users/{userId}` | Liefert UUID, E-Mail, Rolle und ID des aktiven Depots. |
 | Nutzer bearbeiten | `PUT /users/{userId}` | Erwartet E-Mail und Rolle, etwa `{"email":"team@example.org","role":"USER"}`. Das Passwort bleibt erhalten. Bei einer Änderung verfallen alle Sitzungen und Tokens des betroffenen Kontos. |
 | Nutzer löschen | `DELETE /users/{userId}` | Löscht ein ungenutztes Konto mit seinem leeren Standarddepot. Weitere Depots, Buchungen, Importe, Watchlist-Einträge oder Protokollverweise verhindern die Löschung mit `409`. |
 

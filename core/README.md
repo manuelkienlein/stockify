@@ -2,6 +2,18 @@
 
 Quarkus mit Java 25, PostgreSQL 17 und Flyway. Core verwaltet private Depots pro Konto und den gemeinsamen Katalog. Die erste Registrierung erhält die Rolle `ADMIN`, weitere Konten erhalten `USER`.
 
+[Dokumentation](../docs/README.md) · [Architektur](../docs/architecture.md) · [Lokale Entwicklung](../docs/development.md#core-starten) · [API-Beispiele](../docs/api.md)
+
+## Wegweiser
+
+| Thema | Referenz |
+| --- | --- |
+| Anwendung starten | [Konfiguration](#start-und-konfiguration) · [REST-Endpunkte](#rest-api) |
+| Depot verstehen | [Datenmodell und Berechnung](#datenmodell-und-berechnung) · [Splits und Währungen](#splits-und-wechselkurse-ab-v19) · [Kurswahl](#stammdaten-und-kurswahl) |
+| Unternehmen auswerten | [Berichtsmodell](#berichte-schreiben-und-lesen) · [Import per API](#unternehmensberichte-per-api-importieren) |
+| Daten aktualisieren | [Market Data anbinden](#abruf-über-market-data) · [Direktabruf](#optionaler-eodhd-abgleich) · [Kontingent](#eodhd-kontingent) |
+| Betrieb und Austausch | [Hintergrundaufträge](#datenabrufe-im-admin-bereich) · [Metriken](#betriebsmetriken) · [CSV und ZIP](#katalog-zwischen-instanzen-übertragen) |
+
 ## Start und Konfiguration
 
 Starte PostgreSQL wie unter [Lokale Entwicklung](../docs/development.md) beschrieben. Mit einer passenden Datenbankverbindung startet `mvn quarkus:dev` aus `core/` den Entwicklungsserver. `mvn verify` baut und testet Core ohne laufenden Webserver. `docker build .` erzeugt das Image aus diesem Verzeichnis.
@@ -10,15 +22,23 @@ Im Entwicklungsbetrieb erreichst du [Swagger UI](http://127.0.0.1:8080/q/swagger
 
 ## REST-API
 
-Die [OpenAPI-Beschreibung](src/main/resources/META-INF/openapi.json) definiert die Schnittstelle unter `/api/v1`. Der [Leitfaden für externe Systeme](../docs/api.md) zeigt Anmeldung, Token-Ausstellung, Abfragen und Buchungen. Die folgenden Pfade sind relativ zu `/api/v1`. Für `{portfolioId}` liefert `GET /users/me` das Standarddepot.
+Die [OpenAPI-Beschreibung](src/main/resources/META-INF/openapi.json) definiert die Schnittstelle unter `/api/v1`. Der [Leitfaden für externe Systeme](../docs/api.md) zeigt Anmeldung, Token-Ausstellung, Abfragen und Buchungen. Die folgenden Pfade sind relativ zu `/api/v1`. Für `{portfolioId}` liefert `GET /users/me` das aktuell ausgewählte Depot.
+
+### Konten und Zugänge
 
 | Methode und Pfad | Funktion |
 |---|---|
 | `POST /registrations`, `POST /sessions` | Eigenes Konto registrieren oder anmelden |
 | `GET`, `POST /users`, `GET`, `PUT`, `DELETE /users/{userId}` | Als Admin Nutzer verwalten, ohne die eigene Sitzung zu wechseln. Tokens benötigen dafür die Rolle `ADMIN`. |
-| `GET /users/me`, `DELETE /sessions/current` | Angemeldetes Konto lesen oder Sitzung beenden |
+| `GET /users/me`, `GET`, `DELETE /sessions/current` | Angemeldetes Konto lesen, Sitzung prüfen oder beenden |
 | `PUT /users/me/password` | Mit aktuellem Passwort das eigene Passwort ändern. Ersetzt alle Sitzungen durch eine neue Sitzung. Persönliche Tokens bleiben gültig. |
 | `GET`, `POST /users/me/access-tokens`, `GET`, `DELETE /users/me/access-tokens/{tokenId}` | In der Kontositzung persönliche Tokens ausstellen und widerrufen sowie aktive und abgelaufene Tokens auflisten, abrufen und entfernen |
+| `GET`, `PUT /users/me/portfolio` | Aktives Depot und zusätzliche Anzeigewährung in einer Sitzung lesen oder ändern |
+
+### Depots und Buchungen
+
+| Methode und Pfad | Funktion |
+|---|---|
 | `GET`, `POST /portfolios` | Depots auflisten oder anlegen |
 | `GET /portfolios/{portfolioId}` | Depot und Basiswährung lesen |
 | `GET`, `POST /portfolios/{portfolioId}/transactions` | Buchungen filtern oder manuell erfassen. `GET` unterstützt `from`, `to`, `type`, `instrumentId`, `q`, `limit`, `offset` und `newestFirst` (Standard `false`). |
@@ -26,47 +46,69 @@ Die [OpenAPI-Beschreibung](src/main/resources/META-INF/openapi.json) definiert d
 | `POST /portfolios/{portfolioId}/foreign-transactions` | Fremdwährungsbuchung mit Originalwerten und verbindlichem Abrechnungskurs anlegen |
 | `GET /portfolios/{portfolioId}/corporate-actions` | Splitvorschläge, Vorbestand, Zielbestand und Buchungsstatus lesen |
 | `PUT /portfolios/{portfolioId}/corporate-actions/{actionId}/booking` | Split mit geprüftem Vorbestand buchen |
-| `GET`, `POST /catalog/corporate-actions`, `DELETE /catalog/corporate-actions/{id}` | Splits lesen, als Admin anlegen oder ungenutzte Einträge entfernen |
-| `GET`, `POST /catalog/fx-rates` | Wechselkurse lesen und als Admin pro Währung, Datum und Quelle pflegen |
-| `GET /portfolios/{portfolioId}/transactions/{id}` | Aktive Buchung lesen |
-| `POST /portfolios/{portfolioId}/transactions/{id}/cancellations` | Buchung stornieren, optional mit `{"reason":"Doppelte Erfassung"}` bis 500 Zeichen |
+| `GET /portfolios/{portfolioId}/transactions/{transactionId}` | Aktive Buchung lesen |
+| `POST /portfolios/{portfolioId}/transactions/{transactionId}/cancellations` | Buchung stornieren, optional mit `{"reason":"Doppelte Erfassung"}` bis 500 Zeichen |
+| `POST /portfolios/{portfolioId}/uploads` | Originaldatei mit dem Abfrageparameter `filename` speichern und Upload-ID erhalten |
 | `POST /portfolios/{portfolioId}/import-previews` | Normalisierte Buchungen prüfen |
 | `GET`, `POST /portfolios/{portfolioId}/imports` | Importläufe abrufen oder einen Import speichern |
 | `GET /portfolios/{portfolioId}/imports/{id}`, `POST /portfolios/{portfolioId}/imports/{id}/attempts` | Status prüfen oder nach einer Zuordnung ausstehende Buchungen übernehmen |
+| `GET /portfolios/{portfolioId}/pending-imports` | Vorgemerkte Buchungen und offene Zuordnungen je Datei prüfen |
 | `GET /portfolios/{portfolioId}/summary` | Cash, Positionen, FIFO-Ergebnisse und Bewertung zum Stichtag |
+| `GET /portfolios/{portfolioId}/stock-comparison` | Depotpositionen und gemeinsame Bewertungsdaten vergleichen |
 | `GET /portfolios/{portfolioId}/history?from=2025-12-31&to=2026-03-31` | Tägliche Depotwerte mit Rendite, Drawdown und Kennzeichnung von Datenlücken |
 | `GET /portfolios/{portfolioId}/reports` | Jahresvergleich mit Stichtagsvermögen, Wertänderung, Ein- und Auszahlungen, Kursgewinn/-verlust, Rendite und Steuern |
 | `GET /portfolios/{portfolioId}/reports/{year}` | Gebuchte Jahres- und Monatsergebnisse mit realisierten Trades |
+| `GET /portfolios/{portfolioId}/watchlist` | Beobachtete Instrumente abrufen |
+| `PUT`, `DELETE /portfolios/{portfolioId}/watchlist/{instrumentId}` | Instrument auf die Watchlist setzen oder entfernen |
+
+### Katalog und Instrumente
+
+| Methode und Pfad | Funktion |
+|---|---|
+| `GET`, `POST /catalog/corporate-actions`, `DELETE /catalog/corporate-actions/{id}` | Splits lesen, als Admin anlegen oder ungenutzte Einträge entfernen |
+| `GET`, `POST /catalog/fx-rates` | Wechselkurse lesen und als Admin pro Währung, Datum und Quelle pflegen |
 | `GET /instruments` | Instrumente mit Kurs und prozentualer Tagesänderung abfragen |
 | `POST /instruments/lookup` | Katalogeinträge für 1 bis 500 exakte IDs als JSON-Array lesen. Bei Cookie-Anmeldung benötigt die Abfrage den Header `X-Stockify-Request: 1`. |
+| `GET /catalog/references` | Auswahllisten für die Stammdatenpflege lesen |
 | `GET`, `POST /catalog/instruments`, `GET`, `PUT`, `DELETE /catalog/instruments/{id}` | Vollständige Instrumentenprofile suchen und pflegen |
 | `GET`, `POST /catalog/organizations`, `GET`, `PUT`, `DELETE /catalog/organizations/{id}` | Gesellschaften über eine öffentliche UUID verwalten |
 | `GET`, `POST /catalog/{sammlung}`, `GET`, `PUT`, `DELETE /catalog/{sammlung}/{code}` | [Katalog pflegen](../docs/api.md#katalog-pflegen) für `currencies`, `countries`, `sectors`, `industries`, `providers` und `exchanges` |
+| `GET /catalog/pending-identifiers` | Als Admin die offenen Zuordnungen aus Importen auflisten |
 | `POST /catalog/instruments/{id}/identifier-mappings` | Brokerkennung zuordnen |
+| `GET`, `POST /catalog/instruments/{id}/valuations` | Bewertungen eines Instruments lesen oder als Admin speichern |
 | `GET /catalog/instruments/{id}/price-feeds` | Lokale Notierungen mit Handelsplatz, Währung, Quelle, Anbietersymbol, letztem Kurstag und Auswahl lesen |
 | `PUT`, `DELETE /catalog/instruments/{id}/preferred-price-feed` | Als Admin die bevorzugte Kursreihe festlegen oder zur [automatischen Auswahl](../docs/api.md#kursquelle-auswählen) zurückkehren |
 | `GET`, `POST /catalog/instruments/{id}/sync-runs` | Als Admin die Feed-Konfiguration und den letzten Lauf lesen oder einen Abruf starten |
-| `GET /instruments/{id}` | Instrument lesen |
-| `GET`, `POST /instruments/{id}/prices` | Gemeinsame Kursreihen lesen. Mit `preferred=true` je Währung und Tag den bevorzugten Feed wählen. Admins können manuelle und Anbieterkurse speichern. |
-| `GET`, `POST /instruments/{id}/fundamentals` | Jahres- und Quartalskennzahlen lesen oder als Admin speichern |
-| `GET /instruments/{id}/fundamentals/history?year=2024&period=FY&currency=EUR&source=MANUAL` | Als Admin die Fassungen beider Berichtsteile mit Herkunft und Belegen abrufen |
-| `POST /instruments/{id}/fundamentals/import-previews` | Unternehmenszahlen vom Anbieter abrufen und als Admin prüfen |
-| `POST /instruments/{id}/fundamentals/imports` | Als Admin ausgewählte Berichte aus der Vorschau speichern |
+| `GET /instruments/{instrumentId}` | Instrument lesen |
+| `GET`, `POST /instruments/{instrumentId}/prices` | Gemeinsame Kursreihen lesen. Mit `preferred=true` je Währung und Tag den bevorzugten Feed wählen. Admins können manuelle und Anbieterkurse speichern. |
+| `GET`, `POST /instruments/{instrumentId}/fundamentals` | Jahres- und Quartalskennzahlen lesen oder als Admin speichern |
+| `GET /instruments/{instrumentId}/fundamentals/history?year=2024&period=FY&currency=EUR&source=MANUAL` | Als Admin die Fassungen beider Berichtsteile mit Herkunft und Belegen abrufen |
+| `POST /instruments/{instrumentId}/fundamentals/import-previews` | Unternehmenszahlen vom Anbieter abrufen und als Admin prüfen |
+| `POST /instruments/{instrumentId}/fundamentals/imports` | Als Admin ausgewählte Berichte aus der Vorschau speichern |
 | `GET /catalog/exchange/templates.zip` | CSV-Vorlagen für alle Marktdatenarten |
 | `POST /catalog/exchange/export/{format}` | Auswahl als `zip` oder `csv` herunterladen |
 | `POST /catalog/exchange/import/{format}` | Marktdaten als `zip` oder `csv` einlesen. `?preview=true` prüft ohne Übernahme. |
+
+### Administration und Abrufe
+
+| Methode und Pfad | Funktion |
+|---|---|
 | `GET /admin/market-data`, `GET`, `POST /admin/market-data/runs`, `GET /admin/market-data/runs/{runId}` | Als Admin Datenstand und Historie prüfen, Sammelabruf starten und verfolgen |
+| `GET /admin/market-data/status` | Als Admin den Anbieterstatus aus dem verbundenen Market Data lesen |
+| `GET`, `POST /admin/market-data/pull` | Als Admin den [Katalogabgleich](../docs/api.md#katalogabgleich-mit-market-data) prüfen oder starten |
 | `GET /admin/metrics` | Als Admin Betriebsmetriken im Prometheus-Textformat abrufen |
-| `GET /portfolios/{portfolioId}/watchlist` | Beobachtete Instrumente abrufen |
-| `PUT`, `DELETE /portfolios/{portfolioId}/watchlist/{instrumentId}` | Instrument auf die Watchlist setzen oder entfernen |
+
+### Beträge und Dateiuploads
 
 Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa `"123.45"`. Die Buchungsbeträge sind positiv und der Buchungstyp bestimmt das Vorzeichen. Beim Split beschreibt die Stückzahl eine vorzeichenbehaftete Bestandsänderung. Gebühren sind eigene Buchungen oder Teil einer Handelsbuchung. Die Weboberfläche archiviert die Originaldatei nach Bestätigung über `POST /portfolios/{portfolioId}/uploads?filename=…` als Binärdaten. Beim Buchen übergibt sie normalisierte JSON-Daten und die erhaltene `uploadId`.
 
 ## Datenmodell und Berechnung
 
+### Buchungen und Bewertung
+
 - `portfolio` bestimmt die Basiswährung. `instrument` verwaltet Stammdaten mit eindeutiger ISIN, soweit vorhanden.
 - `ledger_entry` ist die Quelle für den Buchungsbestand, mit stabiler Sequenz, Buchungsdatum, optionaler Uhrzeit, Referenz, Quelle und Importherkunft. Stornos erhalten den Datensatz mit `voided_at`, dem ausführenden Konto in `voided_by` und dem optionalen Grund in `void_reason`.
-- Bei Käufen und Verkäufen ohne übermittelten Bruttobetrag multipliziert das Backend Stückzahl und Stückpreis und rundet kaufmännisch auf Cent. Ein angegebener Abrechnungsbetrag behält seine Genauigkeit.
+- Bei Käufen und Verkäufen ohne übermittelten Bruttobetrag multipliziert das Backend Stückzahl und Stückpreis und rundet kaufmännisch auf die Nachkommastellen der Depotwährung. Ein angegebener Abrechnungsbetrag behält seine Genauigkeit.
 - Bei CSV-Zeilen ohne Referenz oder Buchungs-ID erzeugt der Client `csv:sha256:<Hash>:<Nummer>`. Der Hash enthält Datum, UTC-Zeitstempel in Mikrosekunden, Buchungstyp, Instrument und exakte Dezimalwerte. Die Nummer unterscheidet identische Buchungen derselben Datei.
 - `import_batch` protokolliert jeden abgeschlossenen Import. Ein Fremdschlüssel bindet Buchungen an Depot, Import-ID und Quelle. Aktive Importreferenzen mit `tr:` und `stockify:` sind je Depot quellenübergreifend eindeutig. Ein Import prüft Referenzen beim Speichern erneut und legt neue Buchungen in einer Transaktion an. Ein widersprüchlicher Trade sperrt auch seine zugehörige Steuerbuchung im selben Importlauf.
 - `market_price` speichert eine Beobachtung je Feed und Tag. Die Notierung bestimmt Handelsplatz und Währung. `watchlist_entry` verbindet Depots mit beobachteten Instrumenten.
@@ -79,11 +121,13 @@ Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa
 
 V13 übernimmt bekannte Namen und Codes wie Deutschland und DE in denselben Länderdatensatz. Für nicht zuordenbare Länder bleibt der Code offen. Das ZIP enthält portable Codes, für individuelle Freitexte bleibt der ursprüngliche Name erhalten. Ab V14 speichern Fachtabellen nur die Währungs-ID. API und ZIP lesen den Code aus dem Währungsstamm.
 
+### Tabellen und Sichten
+
 Die [Flyway-Migrationen](src/main/resources/db/migration/) definieren das Datenmodell. Erstelle vor einem Upgrade eine [geprüfte Sicherung](../docs/backup.md).
 
 | Tabellen | Aufgabe |
 | --- | --- |
-| `"user"`, `sessions` | Konto, Standarddepot und Anmeldesitzungen |
+| `"user"`, `sessions` | Konto, aktives Depot und Anmeldesitzungen |
 | `access_token` | Persönliche API-Zugänge mit Name, Inhaber, Rolle, Hash und optionaler Ablaufzeit |
 | `import_batch` | Ein Datensatz je Depot-Upload mit Eingangszeit, Originaldatei (`bytea`), Status und Ergebniszählern. Offene Buchungen bleiben bis zum Fortsetzen in `pending_payload`. Alte und reine JSON-Importe haben keine Originaldatei. |
 | `import_instrument_match` | Zuordnung eines im konkreten Import fehlenden Wertpapiers. Die Import-ID bindet sie an das Depot. |
@@ -129,7 +173,7 @@ Der Buchungsendpunkt bleibt für vorhandene Clients verfügbar. Er prüft `expec
 
 **Bewertung.** `POST /catalog/fx-rates` akzeptiert bis zu 5.000 verschiedene Tage je Anfrage, etwa `{"baseCurrency":"USD","quoteCurrency":"EUR","source":"MANUAL","rates":[{"date":"2025-01-06","rate":"0.92"}]}`. GET liefert maximal 500 Zeilen mit optionalen Filtern `baseCurrency`, `quoteCurrency` und `to`. Für jedes Paar, jede Quelle und jeden Tag darf nur eine Richtung vorliegen. EZB-Reihen verwenden EUR als Basis. Der Gegenkurs wird bei der Bewertung berechnet.
 
-Die Funktion `portfolio_prices` liest für den Stichtag den letzten Kurs je Kursquelle. Für Zeitreihen ermittelt sie den Wechselkurs einmal pro Währungspaar und Kurstag. Die Kurspräferenz des Depots gilt bei gleichem Kurstag.
+Die Funktion `portfolio_prices` liest für den Stichtag den letzten Kurs je Kursquelle. Für Zeitreihen ermittelt sie den Wechselkurs einmal pro Währungspaar und Kurstag. Die gemeinsame Kurspräferenz je Instrument gilt bei gleichem Kurstag.
 
 Die Funktion `fx_conversion` vergleicht direkte Kurse, Kehrwerte und Kreuzkurse über EUR oder USD bis einschließlich Handelstag. Der ältere Teilkurs bestimmt das Datum eines Kreuzkurses. Das aktuellste Datum gewinnt, bei Gleichstand die direkte Verbindung. Innerhalb eines Paars hat MANUAL am selben Tag Vorrang. GBP und GBX benötigen eigene Reihen. Für mehr als vier Kalendertage alte Wechselkurse melden Stichtag und Verlauf `STALE_FX_RATE`, der Jahresvergleich `staleFx`. Die Berechnung läuft weiter. Bei Umrechnung enthält `valuation.fx` Originalkurs, Währung, Wechselkurs, Datum und Quelle. Die Stichtagsansicht kann auf den letzten Buchungskurs zurückgreifen. Die Zeitreihe markiert Tage ohne verwendbaren Marktkurs als unvollständig.
 
@@ -220,7 +264,7 @@ Der automatische Import übernimmt keine Löschungen und überspringt Kurse, Wec
 
 ## Datenabrufe im Admin-Bereich
 
-Unter **Einstellungen → Admin → Datenabrufe** lassen sich Tageskurse von EODHD und Unternehmensberichte von SEC EDGAR oder EODHD getrennt starten. Eine Auswahl kann aus einzelnen Instrumenten oder allen sichtbaren, zugeordneten Instrumenten bestehen. Der Abruf speichert Anbieterwerte direkt und läuft auch beim Verlassen der Seite weiter. Unter **Letzte Abrufe** sind die zehn jüngsten manuellen und geplanten Läufe sichtbar. `GET /api/v1/admin/market-data/runs?limit=10` liefert bis zu 100 Einträge. Die Ergebnisse pro Instrument bleiben über die Lauf-ID abrufbar.
+Je nach [Datenquelle](../docs/architecture.md#woher-kommen-die-marktdaten) liest Core beim Anbieter oder aus dem verbundenen Go-Dienst. Unter **Einstellungen → Admin → Datenabrufe** lassen sich Tageskurse von EODHD und Unternehmensberichte von SEC EDGAR oder EODHD getrennt starten. Eine Auswahl kann aus einzelnen Instrumenten oder allen sichtbaren, zugeordneten Instrumenten bestehen. Der Abruf speichert Anbieterwerte direkt und läuft auch beim Verlassen der Seite weiter. Unter **Letzte Abrufe** sind die zehn jüngsten manuellen und geplanten Läufe sichtbar. `GET /api/v1/admin/market-data/runs?limit=10` liefert bis zu 100 Einträge. Die Ergebnisse pro Instrument bleiben über die Lauf-ID abrufbar.
 
 Pro Datenbank ist ein Sammelabruf gleichzeitig möglich. Ein weiterer manueller Start liefert HTTP 409. Überschneidet sich ein Zeitplan mit einem laufenden Abruf, entfällt dieser Termin mit einer Warnung im Log. Plane die beiden Zeitpläne deshalb zeitversetzt.
 

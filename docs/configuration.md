@@ -1,5 +1,7 @@
 # Konfiguration
 
+[Dokumentation](README.md) · [Installation](installation.md) · [Datenquellen im Vergleich](architecture.md#woher-kommen-die-marktdaten) · [Konfiguration prüfen](#prüfen-und-übernehmen)
+
 Für Stockify genügt **eine `.env` im Hauptverzeichnis**. Kopiere bei der Ersteinrichtung [.env.example](../.env.example) und setze `STOCKIFY_DB_PASSWORD`. Für Web, Core und PostgreSQL brauchst du sonst keine Angaben. Auch ein manueller CSV-Import funktioniert ohne Anbieterzugang.
 
 | Was möchtest du ändern? | Wo? |
@@ -8,7 +10,7 @@ Für Stockify genügt **eine `.env` im Hauptverzeichnis**. Kopiere bei der Erste
 | [Zugänge für Market Data](#zugänge-und-dateien-des-go-dienstes) beim eigenständigen Start aus `market-data/` | [`market-data/.env`](../market-data/.env.example) |
 | Anbieter, Zeitpläne und Limits des Go-Dienstes in beiden Startarten | [`market-data/config.yaml`](../market-data/config.yaml) oder [gezielte ENV-Überschreibungen](#einstellungen-in-market-data-überschreiben) |
 | Instrumente und Währungen für die erste Initialisierung | [`market-data/init/`](../market-data/init/) |
-| Bestehende Stammdaten, Notierungen und Feeds | [Instrumentenkatalog in Core](usage.md#gemeinsamer-instrumentenkatalog) oder [Market-Data-API](../market-data/README.md#stammdaten-per-api-verwalten) |
+| Bestehende Stammdaten, Notierungen und Feeds | [Instrumentenkatalog in Core](administration.md#gemeinsamer-instrumentenkatalog) oder [Market-Data-API](../market-data/README.md#stammdaten-per-api-verwalten) |
 
 Mit `python3 scripts/check-config.py` kannst du die [aktiven Einstellungen prüfen](#prüfen-und-übernehmen), ohne Dienste zu starten.
 
@@ -36,7 +38,7 @@ STOCKIFY_WEB_PORT=3100
 STOCKIFY_CORS_ORIGINS=http://localhost:3100,http://127.0.0.1:3100
 ```
 
-**Beispiel für einen [Reverse Proxy](installation.md#neue-installation) mit HTTPS.** Trage die öffentliche Adresse ohne Pfad und ohne abschließenden Schrägstrich ein.
+**Beispiel für einen [Reverse Proxy](installation.md#zugriff-von-außen) mit HTTPS.** Trage die öffentliche Adresse ohne Pfad und ohne abschließenden Schrägstrich ein.
 
 ```dotenv
 STOCKIFY_AUTH_SECURE_COOKIE=true
@@ -64,6 +66,18 @@ STOCKIFY_MARKET_DATA_API_KEY=${MARKET_DATA_API_KEY}
 
 Die URL darf auf `/api/v1` enden. Trage den Schlüssel ohne `Bearer` ein. Ist nur einer der beiden Werte gesetzt, startet Core nicht. Mit aktiver Verbindung liest Core ausschließlich gespeicherte Daten aus Market Data. Auch bei einem Ausfall erfolgt kein direkter Anbieterabruf. Ohne Verbindung können beide Dienste getrennt Kontingent verbrauchen.
 
+### Welche Zugangsdaten gehören wohin?
+
+Die ähnlich benannten Variablen gelten für verschiedene Prozesse. Verwende nur die Spalte deiner Startart.
+
+| Zweck | Core mit direktem Anbieterzugriff | Market Data im Profil | Market Data eigenständig |
+| --- | --- | --- | --- |
+| Datei | `.env` im Hauptverzeichnis | `.env` im Hauptverzeichnis | `market-data/.env` |
+| EODHD | `STOCKIFY_MARKET_EODHD_API_TOKEN` | `MARKET_DATA_EODHD_API_TOKEN` | `EODHD_API_TOKEN` |
+| SEC EDGAR | `STOCKIFY_MARKET_SEC_CONTACT` | `MARKET_DATA_SEC_CONTACT` | `SEC_CONTACT` |
+
+Bei verbundenem Core liegen die Anbieterzugänge beim Go-Dienst. Core erhält als `STOCKIFY_MARKET_DATA_API_KEY` den **Leseschlüssel** des Dienstes. Der [persönliche API-Schlüssel](api.md#erste-abfrage) aus der Weboberfläche gilt nur für die Core-API.
+
 ### Zeitpläne in Core
 
 Die Zeitpläne verwenden **sechs Felder mit Sekunden in UTC**. In der YAML-Datei des Go-Dienstes gelten [fünf Felder ohne Sekunden](../market-data/README.md#zeitplanung) und die dort gewählte Zeitzone.
@@ -75,7 +89,7 @@ Die Zeitpläne verwenden **sechs Felder mit Sekunden in UTC**. In der YAML-Datei
 
 Für ausschließlich manuelle Starts in Core setze beide Werte auf `off`. Die Zeitpläne des Go-Dienstes laufen unabhängig. Die Vorlage lädt Kurse um 22:30 UTC, eine Stunde vor dem regulären Abgleich in Core.
 
-Der erste Abgleich übernimmt die gesamte Historie, danach nur Änderungen seit dem letzten Erfolg mit einer Stunde Überlappung. Mit `STOCKIFY_MARKET_DATA_FULL_SYNC=true` führt jeder Termin einen Vollimport aus (Standard `false`). Einmalig geht das unter [Datenabrufe](usage.md#datenabrufe).
+Der erste Abgleich übernimmt die gesamte Historie, danach nur Änderungen seit dem letzten Erfolg mit einer Stunde Überlappung. Mit `STOCKIFY_MARKET_DATA_FULL_SYNC=true` führt jeder Termin einen Vollimport aus (Standard `false`). Einmalig geht das unter [Datenabrufe](administration.md#datenabrufe).
 
 ### Zugänge und Dateien des Go-Dienstes
 
@@ -170,19 +184,19 @@ docker compose config --services
 Mit dem optionalen [Konfigurationscheck](../scripts/check-config.py) und Python 3 prüfst du zusätzlich die Verbindungseinstellungen, getrennte Schlüssel und die Pfade der eingebundenen Dateien. Er zeigt die Namen aktiver ENV-Überschreibungen für Market Data an, startet keine Container und gibt keine Zugangsdaten aus. Führe die passende Variante aus.
 
 ```sh
-# Use the current .env at the project root
+# Im Hauptverzeichnis mit der aktuellen .env
 python3 scripts/check-config.py
 
-# Select the local build and Market Data profile explicitly
+# Lokaler Build mit Market-Data-Profil
 python3 scripts/check-config.py -f compose.yaml -f compose.dev.yaml --profile market-data
 
-# Run from market-data/ for the standalone deployment
+# Für den eigenständigen Betrieb aus market-data/ starten
 python3 ../scripts/check-config.py
 ```
 
 Der Check prüft keine laufenden Verbindungen. `docker compose config` ohne Ausgabeoption kann Passwörter und Schlüssel anzeigen. Teile diese Ausgabe nicht.
 
-Nach Änderungen der `.env` führe `docker compose up --wait` für Release-Images oder `docker compose up --build --wait` für lokale Builds aus. Ein bloßer Neustart übernimmt keine neuen Umgebungsvariablen. Mit `validate-config` prüfst du die aus ENV und YAML ermittelten Einstellungen sowie beide Startdateien. Dafür braucht der Dienst keine Datenbank oder Anbieterabfragen. Bei bereits eingerichteter, laufender Datenbank erstelle anschließend den Go-Container neu.
+Nach Änderungen der `.env` führe `docker compose up --wait` für Release-Images oder `docker compose -f compose.yaml -f compose.dev.yaml up --build --wait` für lokale Builds im Hauptverzeichnis aus. Ein bloßer Neustart übernimmt keine neuen Umgebungsvariablen. Mit `validate-config` prüfst du die aus ENV und YAML ermittelten Einstellungen sowie beide Startdateien. Dafür braucht der Dienst keine Datenbank oder Anbieterabfragen. Bei bereits eingerichteter, laufender Datenbank erstelle anschließend den Go-Container neu.
 
 ```sh
 docker compose run --rm --no-deps market-data validate-config

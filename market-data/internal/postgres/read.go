@@ -99,14 +99,14 @@ func (s *Store) Listings(ctx context.Context, filter market.CatalogFilter) ([]ma
  f.last_attempt_at,f.last_success_at,f.next_sync_at,coalesce(f.consecutive_failures,0)
  FROM (
     SELECT l.*,d.isin,d.asset_code FROM listing l JOIN instrument_details d ON d.id=l.instrument_id
-    WHERE ($1='' OR instrument_key(d.isin,d.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2)
+    WHERE ($1='' OR instrument_key(d.isin,d.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2) AND ($8::bigint=0 OR l.instrument_id=$8)
       AND ($3='' OR strpos(lower(d.name),lower($3))>0 OR strpos(l.symbol,upper($3))>0 OR
         EXISTS(SELECT FROM price_feed p WHERE p.listing_id=l.id AND p.provider='EODHD' AND strpos(p.provider_symbol,upper($3))>0))
       AND ($4='' OR d.kind=$4)
       AND ($5::boolean IS NULL OR $5=EXISTS(SELECT FROM price_feed p WHERE p.listing_id=l.id AND p.provider='EODHD' AND p.enabled))
     ORDER BY l.id LIMIT nullif($6::bigint,0) OFFSET $7
  ) l LEFT JOIN price_feed f ON f.listing_id=l.id
- ORDER BY l.id,f.enabled DESC,(f.provider='EODHD') DESC,f.id DESC`, filter.Key, filter.ID, filter.Search, filter.Kind, filter.Enabled, filter.Limit, filter.Offset)
+ ORDER BY l.id,f.enabled DESC,(f.provider='EODHD') DESC,f.id DESC`, filter.Key, filter.ID, filter.Search, filter.Kind, filter.Enabled, filter.Limit, filter.Offset, filter.InstrumentID)
 	if err != nil {
 		return nil, err
 	}
@@ -225,21 +225,23 @@ func (s reader) Quotes(ctx context.Context, f market.Filter, visit func(market.Q
         ) adj `
 	}
 	query := `
- SELECT l.id,coalesce(i.isin,''),coalesce(i.asset_code,''),l.symbol,l.exchange_mic,l.currency,CASE WHEN f.provider='MANUAL' THEN 'MANUAL' ELSE f.provider||'.'||f.provider_symbol END,
+ SELECT f.id,p.updated_at,l.id,coalesce(i.isin,''),coalesce(i.asset_code,''),l.symbol,l.exchange_mic,l.currency,CASE WHEN f.provider='MANUAL' THEN 'MANUAL' ELSE f.provider||'.'||f.provider_symbol END,
  to_char(p.trading_date,'YYYY-MM-DD'),coalesce(p.open::text,''),coalesce(p.high::text,''),coalesce(p.low::text,''),
  p.close::text,coalesce(p.adjusted_close::text,''),coalesce(p.volume::text,''),` + projection + `
  FROM price_feed f JOIN listing l ON f.listing_id=l.id JOIN instrument i ON l.instrument_id=i.id
  ` + prices + adjustment + `
  WHERE ($1='' OR instrument_key(i.isin,i.asset_code)=$1) AND ($5::bigint=0 OR l.id=$5)
- ` + order + " LIMIT nullif($6::bigint,0) OFFSET $7"
-	rows, err := s.db.QueryContext(ctx, query, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.ListingID, f.Limit, f.Offset)
+ AND ($7='' OR f.provider=$7) AND ($8='' OR f.provider_symbol=$8)
+ AND (p.feed_id,p.trading_date)>($9::bigint,coalesce(nullif($10,'')::date,'-infinity'::date))
+ ` + order + " LIMIT nullif($6::bigint,0)"
+	rows, err := s.db.QueryContext(ctx, query, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.ListingID, f.Limit, f.Provider, f.ProviderSymbol, f.After.FeedID, f.After.Date)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var q market.Quote
-		if err := rows.Scan(&q.ListingID, &q.ISIN, &q.AssetCode, &q.Symbol, &q.Exchange, &q.Currency, &q.Source, &q.Date, &q.Open, &q.High, &q.Low, &q.Close, &q.AdjustedClose, &q.Volume, &q.Updated, &q.SplitAdjustedClose); err != nil {
+		if err := rows.Scan(&q.FeedID, &q.SourceUpdated, &q.ListingID, &q.ISIN, &q.AssetCode, &q.Symbol, &q.Exchange, &q.Currency, &q.Source, &q.Date, &q.Open, &q.High, &q.Low, &q.Close, &q.AdjustedClose, &q.Volume, &q.Updated, &q.SplitAdjustedClose); err != nil {
 			return err
 		}
 		if err := visit(q); err != nil {

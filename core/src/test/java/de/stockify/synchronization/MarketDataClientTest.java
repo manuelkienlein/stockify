@@ -41,10 +41,10 @@ class MarketDataClientTest {
     private static final FeedMapping MAPPING = new FeedMapping("AMZN.US","USD",false);
     private static final LocalDate DATE = LocalDate.parse("2026-01-02");
     private static final String PRICE = """
-            {"isin":"US0231351067","listingId":12,"currency":"USD","source":"EODHD.AMZN.US","date":"2026-01-02",
-             "close":"12.123456789012345678","volume":"0","updatedAt":"2026-01-02T18:00:00Z"}
+            {"isin":"US0231351067","listingId":12,"currency":"USD","provider":"EODHD","providerSymbol":"AMZN.US","date":"2026-01-02",
+             "close":"12.123456789012345678","volume":"0","sourceUpdatedAt":"2026-01-02T18:00:00Z","updatedAt":"2026-01-02T22:00:00Z"}
             """;
-    private static final String BITCOIN = PRICE.replace("\"isin\":\"US0231351067\"", "\"isin\":\"\",\"assetCode\":\"BTC\"")
+    private static final String BITCOIN = PRICE.replace("\"isin\":\"US0231351067\"", "\"assetCode\":\"BTC\"")
             .replace("AMZN.US", "BTC-USD.CC");
     private static final FeedMapping BTC_EUR = FeedMapping.of("BTC-EUR.CC", "EUR", false);
     private final Transport http = new Transport();
@@ -80,9 +80,9 @@ class MarketDataClientTest {
     @Test
     void configuredClientBypassesDirectProviderAndPreservesPriceRevision() {
         String recent = PRICE.replace(DATE.toString(), LocalDate.now(java.time.ZoneOffset.UTC).minusDays(1).toString());
-        http.json("[" + recent + "," + recent.replace("EODHD.AMZN.US","MANUAL") + "]");
+        http.json("[" + recent + "]");
         http.json("""
-                [{"isin":"US0231351067","exDate":"2021-05-04","newUnits":2,"oldUnits":1,"source":"EODHD"}]
+                [{"isin":"US0231351067","exDate":"2021-05-04","newUnits":2,"oldUnits":1,"provider":"EODHD"}]
                 """);
         var events = new MarketEventsService(null) {
             @Override public Changes register(ActionInput action, UUID userId) {
@@ -113,6 +113,7 @@ class MarketDataClientTest {
                 new MarketDataImport(null, null, prices, events));
         assertTrue(sync.pricesEnabled());
         var run = sync.runPrices(instrument, false, null);
+        assertTrue(http.paths.getFirst().contains("&provider=EODHD&providerSymbol=AMZN.US&"));
         assertEquals(1, run.pricesUpserted());
         assertEquals(1, run.splitsUpserted());
         http.replies.add(new Reply(401,"text/plain","secret"));
@@ -126,7 +127,7 @@ class MarketDataClientTest {
         var quote = PRICE.replace(DATE.toString(), date.toString());
         http.json("[" + quote + "]");
         http.json("[]");
-        http.json("[" + quote.replace("EODHD.AMZN.US", "MANUAL") + "]");
+        http.json("[]");
         http.json("[]");
         http.json("[]");
         http.json("[]");
@@ -163,7 +164,7 @@ class MarketDataClientTest {
     @Test
     void splitsAreInstrumentWideAndRejectBadRatiosBeforeWriting() {
         String split = """
-                {"isin":"US0231351067","exDate":"2020-05-04","newUnits":1,"oldUnits":10,"source":"EODHD"}
+                {"isin":"US0231351067","exDate":"2020-05-04","newUnits":1,"oldUnits":10,"provider":"EODHD"}
                 """;
         http.json("[" + split + "," + split.replace("EODHD", "MANUAL").replace("2020-", "2019-") + "]");
         var actions = MarketDataReader.splits(client, KEY, "amzn");
@@ -175,7 +176,7 @@ class MarketDataClientTest {
         assertEquals(BigDecimal.ONE, action.newUnits());
         assertEquals(BigDecimal.TEN, action.oldUnits());
         assertEquals("EODHD", action.source());
-        assertEquals("/api/v1/splits?isin=" + ISIN + "&limit=1000&offset=0", http.paths.getFirst());
+        assertEquals("/api/v1/splits?isin=" + ISIN + "&limit=1000", http.paths.getFirst());
         for (String invalid : List.of(split + "," + split, split.replace("EODHD", "OTHER"),
                 split.replace(ISIN, "US0378331005"), split.replace("2020-05-04", "2020-02-31"),
                 split.replace(":10,", ":0,"), split.replace(":10,", ":1,"),
@@ -213,6 +214,7 @@ class MarketDataClientTest {
     void aRecentEuroQuoteDoesNotShortenTheFirstDollarImportForBitcoin() {
         var today = LocalDate.now(java.time.ZoneOffset.UTC);
         var older = today.minusDays(300);
+        http.json("[]");
         http.json("[" + BITCOIN.replace(DATE.toString(), older.toString()) + "," + BITCOIN.replace(DATE.toString(), today.toString()) + "]");
         var prices = new PriceRepository(null) {
             @Override public LocalDate latestPriceDate(String id, String source, String currency, LocalDate through) {
@@ -238,7 +240,9 @@ class MarketDataClientTest {
         assertEquals(MarketSync.State.SUCCESS, result.state());
         assertEquals(2, result.pricesUpserted());
         assertEquals(today.minusDays(364), result.from());
-        assertEquals(1, http.paths.size());
+        assertEquals(2, http.paths.size());
+        assertTrue(http.paths.getFirst().contains("&provider=EODHD&providerSymbol=BTC-EUR.CC&"));
+        assertTrue(http.paths.getLast().contains("&provider=EODHD&from="));
     }
 
     @Test
@@ -246,24 +250,28 @@ class MarketDataClientTest {
         var key = MarketDataClient.Key.forInstrument(InstrumentKind.CRYPTO, null, "BTC");
         var euro = BITCOIN.replace("USD", "EUR").replace("\"listingId\":12", "\"listingId\":13");
         var pound = BITCOIN.replace("USD", "GBP").replace("\"listingId\":12", "\"listingId\":14");
-        http.json("[" + BITCOIN + "," + pound + "," + euro + "]");
+        http.json("[" + euro + "]");
         var selected = MarketDataReader.prices(client, key, BTC_EUR, DATE, DATE).orElseThrow().batch();
         assertEquals(BTC_EUR.source(), selected.source());
         assertEquals("EUR", selected.currency());
         assertEquals(1, selected.prices().size());
 
+        http.json("[]");
         http.json("[" + BITCOIN + "," + pound + "]");
         var error = assertThrows(ProviderError.class, () -> MarketDataReader.prices(client, key, BTC_EUR, DATE, DATE));
         assertEquals("MARKET_DATA_AMBIGUOUS", error.code());
-        http.json("[" + BITCOIN.replace("EODHD.BTC-USD.CC", "MANUAL") + "]");
+        http.json("[]");
+        http.json("[]");
         assertTrue(MarketDataReader.prices(client, key, BTC_EUR, DATE, DATE).isEmpty());
-        http.json("[" + PRICE.replace("AMZN.US", "AMZN.F") + "]");
+        http.json("[]");
         assertTrue(MarketDataReader.prices(client, KEY, MAPPING, DATE, DATE).isEmpty());
     }
 
     @Test
     void mixedIdentifiersAndWrongCurrenciesCannotEnterTheFeed() {
         for (String data : List.of(PRICE.replace(ISIN,"US0378331005"), PRICE.replace("USD","GBP"),
+                PRICE.replace("AMZN.US", "AMZN.F"), PRICE.replace("EODHD", "MANUAL"),
+                PRICE.replace("sourceUpdatedAt","legacy"), PRICE.replace("T18:", "T23:"),
                 PRICE.replace("2026-01-02","2026-01-03"), PRICE + "," + PRICE)) {
             http.json("[" + data + "]");
             assertThrows(ProviderError.class, () -> MarketDataReader.prices(client, KEY, MAPPING, DATE, DATE));
@@ -275,11 +283,12 @@ class MarketDataClientTest {
         var input = new InstrumentInput("amzn",ISIN,"AMZN","Amazon",InstrumentKind.STOCK,"USD",null,"US");
         var profile = new Profile(input,null,"Amazon",null,null,null,null,null,null,null,"AMZN.US","USD",true,true,"0001018724",null);
         String report = """
-                {"isin":"US0231351067","source":"SEC.0001018724","fiscalYear":2025,"fiscalPeriod":"FY",
+                {"isin":"US0231351067","provider":"SEC","providerSymbol":"0001018724","fiscalYear":2025,"fiscalPeriod":"FY",
                  "currency":"USD","periodEnd":"2025-12-31","periodStart":"2025-01-01","revenue":"125.08"}
                 """;
-        http.json("[" + report + "," + report.replace("SEC.0001018724","EODHD.AMZN.US") + "]");
+        http.json("[" + report + "]");
         var result = MarketDataReader.reports(client, profile, ProviderId.SEC, null, DATE);
+        assertTrue(http.paths.getFirst().contains("&provider=SEC&providerSymbol=0001018724&"));
         assertEquals("SEC.0001018724", result.source());
         assertEquals(1, result.periods().size());
         assertEquals(new BigDecimal("125.08"),result.periods().getFirst().revenue());
@@ -350,9 +359,100 @@ class MarketDataClientTest {
         }
     }
 
-    private record Reply(int statusCode, String type, String payload) implements HttpResponse.ResponseInfo {
+    @Test
+    void followsRelativeCursorLinksAndStopsAtTheFinalPage() {
+        var next = DATE.plusDays(1);
+        String query = "from=" + DATE + "&isin=" + ISIN + "&limit=1000&provider=EODHD&providerSymbol=AMZN.US&to=" + next;
+        String link = "</api/v1/prices?cursor=abc-123_z&" + query + ">; rel=\"next\"";
+        http.replies.add(new Reply(200, "application/json", "[" + PRICE + "]", "Link", link));
+        http.json("[" + PRICE.replace(DATE.toString(), next.toString()) + "]");
+        var quotes = MarketDataReader.prices(client, KEY, MAPPING, DATE, next).orElseThrow();
+        assertEquals(List.of(DATE, next), quotes.batch().prices().stream().map(PriceInput::date).toList());
+        assertEquals(Instant.parse("2026-01-02T18:00:00Z"), quotes.revisions().get(DATE));
+        assertEquals(List.of(http.paths.getFirst(), http.paths.getFirst() + "&cursor=abc-123_z"), http.paths);
+        assertFalse(http.paths.getFirst().contains("offset="));
+    }
+
+    @Test
+    void cursorCannotChangeHostDatasetFiltersOrLoop() {
+        String link = "</api/v1/splits?cursor=next&isin=" + ISIN + "&limit=1000>; rel=\"next\"";
+        String row = "[{\"isin\":\"" + ISIN + "\",\"provider\":\"EODHD\"}]";
+        for (String invalid : List.of(link.replace("</", "<https://other.invalid/"), link.replace("splits", "prices"),
+                link.replace(ISIN, "US0378331005"), link.replace("&limit", "&cursor=other&limit"),
+                link.replace("next&", "bad%26filter&"))) {
+            http.replies.add(new Reply(200, "application/json", row, "Link", invalid));
+            assertThrows(ProviderError.class, () -> client.rows("splits", KEY, "", _ -> {}));
+        }
+        for (int i = 0; i < 2; i++) http.replies.add(new Reply(200, "application/json", row, "Link", link));
+        assertThrows(ProviderError.class, () -> client.rows("splits", KEY, "", _ -> {}));
+        assertEquals(7, http.paths.size());
+    }
+
+    @Test
+    void fullPageWithoutLinkDoesNotTriggerAnExtraRequest() {
+        http.json("[" + String.join(",", java.util.Collections.nCopies(1000, PRICE)) + "]");
+        var dates = new ArrayList<String>();
+        client.rows("prices", KEY, "", row -> dates.add(row.path("date").asText()));
+        assertEquals(1000, dates.size());
+        assertEquals(1, http.paths.size());
+    }
+
+    @Test
+    void problemDetailsAreMappedLocallyAndAnErrorNeverTriggersCryptoFallback() {
+        var key = new MarketDataClient.Key(null, "BTC");
+        for (var entry : Map.of(400, "bad_request", 404, "not_found", 503, "service_unavailable").entrySet()) {
+            http.replies.add(new Reply(entry.getKey(), "application/problem+json",
+                    "{\"status\":" + entry.getKey() + ",\"code\":\"" + entry.getValue() + "\",\"detail\":\"private\"}"));
+            var ex = assertThrows(ProviderError.class, () -> MarketDataReader.prices(client, key, BTC_EUR, DATE, DATE));
+            assertEquals(switch (entry.getKey()) {
+                case 400 -> "MARKET_DATA_QUERY";
+                case 404 -> "MARKET_DATA_NOT_FOUND";
+                default -> "MARKET_DATA_UNAVAILABLE";
+            }, ex.code());
+            assertFalse(ex.getMessage().contains("private"));
+        }
+        http.replies.add(new Reply(403, "application/problem+json", "malformed"));
+        assertEquals("MARKET_DATA_FORBIDDEN", assertThrows(ProviderError.class,
+                () -> MarketDataReader.prices(client, key, BTC_EUR, DATE, DATE)).code());
+        assertEquals(4, http.paths.size());
+    }
+
+    @Test
+    void retriesOnlyOnceForShortRetryAfterAndNeverSleepsForLongDelays() {
+        var busy = new Reply(429, "application/problem+json", "{}", "Retry-After", "0");
+        http.replies.add(busy);
+        http.json("[]");
+        assertTrue(MarketDataReader.prices(client, KEY, MAPPING, DATE, DATE).isEmpty());
+        assertEquals(http.paths.getFirst(), http.paths.getLast());
+        http.replies.add(busy);
+        http.replies.add(busy);
+        assertEquals("RATE_LIMITED", assertThrows(ProviderError.class,
+                () -> MarketDataReader.prices(client, KEY, MAPPING, DATE, DATE)).code());
+        http.replies.add(new Reply(429, "text/plain", "private", "Retry-After", "120"));
+        var ex = assertThrows(ProviderError.class, () -> MarketDataReader.prices(client, KEY, MAPPING, DATE, DATE));
+        assertTrue(ex.getMessage().contains("120"));
+        assertEquals(5, http.paths.size());
+    }
+
+    @Test
+    void busyExportRetriesTheDownloadWithoutChangingTheCheckpoint(@TempDir Path temp) throws Exception {
+        http.json("{\"asOf\":\"2026-01-03T18:00:00Z\"}");
+        http.replies.add(new Reply(429, "application/problem+json", "{}", "Retry-After", "0"));
+        http.replies.add(new Reply(200, "application/zip", "archive"));
+        Path file = temp.resolve("retry.zip");
+        assertEquals(Instant.parse("2026-01-03T18:00:00Z"), client.download(file, null, true, 100));
+        assertEquals("archive", Files.readString(file));
+        assertEquals(List.of("/api/v1/status", "/api/v1/exports/market-data.zip",
+                "/api/v1/exports/market-data.zip"), http.paths);
+    }
+
+    private record Reply(int statusCode, String type, String payload, String header, String value) implements HttpResponse.ResponseInfo {
+        Reply(int status, String type, String payload) { this(status, type, payload, null, null); }
         public HttpClient.Version version() { return HttpClient.Version.HTTP_1_1; }
-        public HttpHeaders headers() { return HttpHeaders.of(Map.of("Content-Type",List.of(type)), (_,_) -> true); }
+        public HttpHeaders headers() {
+            return HttpHeaders.of(header == null ? Map.of("Content-Type", List.of(type))
+                    : Map.of("Content-Type", List.of(type), header, List.of(value)), (_, _) -> true);
+        }
     }
 
     private static class Transport extends ProviderHttp {

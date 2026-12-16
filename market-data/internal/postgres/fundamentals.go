@@ -116,7 +116,16 @@ func (s *Store) SaveFundamentals(ctx context.Context, item market.Subscription, 
 }
 
 func saveReports(ctx context.Context, tx *sql.Tx, id int64, reports []market.Report) (int, error) {
-	data, err := json.Marshal(reports)
+	// The database bulk input uses the full internal source key.
+	type storedReport struct {
+		*market.Report
+		Source string `json:"source"`
+	}
+	rows := make([]storedReport, len(reports))
+	for i := range reports {
+		rows[i] = storedReport{&reports[i], reports[i].Source}
+	}
+	data, err := json.Marshal(rows)
 	if err != nil {
 		return 0, err
 	}
@@ -166,8 +175,13 @@ func (s reader) Reports(ctx context.Context, f market.Filter, visit func(market.
     coalesce(trim_scale(r.free_cash_flow)::text,''),coalesce(trim_scale(r.eps)::text,''),r.updated_at
  FROM financial_report r JOIN instrument i ON i.id=r.instrument_id
  WHERE ($1='' OR i.isin=$1) AND `+reportWindow+`
+ AND ($6::bigint=0 OR i.id=$6)
+ AND ($7='' OR split_part(r.source,'.',1)=$7) AND ($8='' OR r.source=$7||'.'||$8)
+ AND ($9='' OR r.period_end<nullif($9,'')::date OR
+      (r.period_end=nullif($9,'')::date AND (i.isin,r.fiscal_year,r.fiscal_period,r.source,r.currency)>($10,$11,$12,$13,$14)))
  ORDER BY r.period_end DESC,i.isin,r.fiscal_year,r.fiscal_period,r.source,r.currency
- LIMIT nullif($5::bigint,0) OFFSET $6`, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.Limit, f.Offset)
+ LIMIT nullif($5::bigint,0)`, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.Limit, f.InstrumentID,
+		f.Provider, f.ProviderSymbol, f.After.Date, f.After.ISIN, f.After.Year, f.After.Period, f.After.Source, f.After.Currency)
 	if err != nil {
 		return err
 	}

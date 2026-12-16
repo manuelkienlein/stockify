@@ -179,6 +179,22 @@ func (h handler) source(w http.ResponseWriter, r *http.Request) {
 	writeResult(w, r, id, "", err)
 }
 
+func (h handler) feeds(w http.ResponseWriter, r *http.Request) {
+	id, err := identifier(r)
+	if err != nil || r.URL.RawQuery != "" {
+		problem(w, "invalid listing id or query", 400)
+		return
+	}
+	listings, err := h.store.Listings(r.Context(), market.CatalogFilter{ID: id, Limit: 1})
+	if err != nil {
+		fail(w, err)
+	} else if len(listings) == 0 {
+		problem(w, "listing not found", 404)
+	} else {
+		listResponse(w, r, listings[0].Feeds, pagination{})
+	}
+}
+
 // Reuse the same projection as the parent resource, including disabled feeds.
 func (h handler) readSource(w http.ResponseWriter, r *http.Request, id int64, provider, symbol string) {
 	ctx := r.Context()

@@ -52,8 +52,7 @@ func listResponse[T any](w http.ResponseWriter, r *http.Request, items []T, p pa
 	if p.limit > 0 && len(items) > p.limit {
 		q := r.URL.Query()
 		q.Set("offset", strconv.Itoa(p.offset+p.limit))
-		next := url.URL{Path: r.URL.Path, RawQuery: q.Encode()}
-		w.Header().Set("Link", "<"+next.RequestURI()+`>; rel="next"`)
+		setNext(w, r, q)
 		items = items[:p.limit]
 	}
 	if items == nil {
@@ -71,7 +70,13 @@ func catalogFilter(r *http.Request) (market.CatalogFilter, error) {
 	}
 	f.ID = id
 	q, err := parseQuery(r)
-	if err != nil || id != 0 && len(q) > 0 || q.Has("isin") && q.Has("assetCode") {
+	if id != 0 && strings.HasSuffix(r.URL.Path, "/listings") {
+		f.InstrumentID, f.ID = id, 0
+		if q.Has("isin") || q.Has("assetCode") || q.Has("kind") {
+			return f, errors.New("instrument already specified by path")
+		}
+	}
+	if err != nil || f.ID != 0 && len(q) > 0 || q.Has("isin") && q.Has("assetCode") {
 		return f, errors.New("invalid catalog filters")
 	}
 	p, err := parsePage(q, 1000, 10000)
@@ -114,4 +119,9 @@ func catalogFilter(r *http.Request) (market.CatalogFilter, error) {
 		}
 	}
 	return f, nil
+}
+
+func setNext(w http.ResponseWriter, r *http.Request, q url.Values) {
+	next := url.URL{Path: r.URL.Path, RawQuery: q.Encode()}
+	w.Header().Set("Link", "<"+next.RequestURI()+`>; rel="next"`)
 }

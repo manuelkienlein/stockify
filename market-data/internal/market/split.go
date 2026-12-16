@@ -13,7 +13,7 @@ type Split struct {
 	ExDate   string    `json:"exDate"`
 	NewUnits int32     `json:"newUnits"`
 	OldUnits int32     `json:"oldUnits"`
-	Source   string    `json:"source"`
+	Source   string    `json:"provider"`
 	Updated  time.Time `json:"updatedAt"`
 }
 

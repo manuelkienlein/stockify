@@ -28,7 +28,7 @@ func (contractStore) Instruments(_ context.Context, f market.CatalogFilter) ([]m
 }
 
 func (contractStore) Listings(context.Context, market.CatalogFilter) ([]market.Listing, error) {
-	return []market.Listing{{ID: 1, InstrumentID: 1, Symbol: "BTC", Exchange: "XOFF", Currency: "USD", Feeds: []market.ProviderMapping{{Provider: "EODHD", ProviderSymbol: "BTC-USD.CC", Interval: "WEEKLY", Enabled: true}}}}, nil
+	return []market.Listing{{ID: 1, InstrumentID: 1, AssetCode: "BTC", Symbol: "BTC", Exchange: "XOFF", Currency: "USD", Feeds: []market.ProviderMapping{{Provider: "EODHD", ProviderSymbol: "BTC-USD.CC", Interval: "WEEKLY", Enabled: true}}}}, nil
 }
 
 func (contractStore) DeletePriceSource(context.Context, int64, string, string) error { return nil }

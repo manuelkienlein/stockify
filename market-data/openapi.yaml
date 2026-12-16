@@ -1,12 +1,14 @@
 openapi: 3.0.3
 info:
   title: Market Data
-  version: 1.9.0
+  version: 1.10.0
   description: |
     Local instrument and issuer profiles, annual and quarterly financial statements, end-of-day prices and ECB reference rates. All amounts and volumes are exact decimal strings.
 
     The read and admin tokens both grant read access. Catalog writes, CSV imports and sync requests require the admin token.
     Collection responses remain JSON arrays. Follow the optional Link header with rel="next" for the next page. Filters and page size are preserved.
+    Time series use cursors. Catalog and job lists use offsets. Each page is a new read. Earlier inserts are visible on a fresh traversal.
+    Provider filters select stored data, including old and disabled feeds. No read triggers a provider sync.
     Errors use application/problem+json. The code extension identifies the HTTP error in machine-readable form.
 tags:
   - name: Catalog
@@ -20,7 +22,7 @@ tags:
   - name: Exchange
     description: CSV uploads, previews and CSV or ZIP downloads
   - name: Operations
-    description: Health checks, version, status and metrics
+    description: Health checks, status and metrics
 servers:
   - url: http://127.0.0.1:8081
     description: Local Market Data service (default port)
@@ -327,6 +329,48 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /api/v1/instruments/{id}/listings:
+    get:
+      operationId: listInstrumentListings
+      tags: [Catalog]
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/ID'
+        - $ref: '#/components/parameters/Enabled'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        default: {$ref: '#/components/responses/Failure'}
+        '200':
+          headers:
+            Link: {$ref: '#/components/headers/NextPage'}
+          description: Listings
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Listing'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/listings/{id}/feeds:
+    get:
+      operationId: listListingFeeds
+      tags: [Sources]
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        default: {$ref: '#/components/responses/Failure'}
+        '200':
+          description: All feeds of this listing including historical and manual feeds
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ListingFeed'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/v1/listings/{id}/feeds/{provider}/{symbol}:
     get:
       operationId: getPriceSource
@@ -541,11 +585,12 @@ paths:
       description: One ratio per ISIN and ex-date, ordered by ISIN then ex-date. Dates select ex-dates.
       parameters:
         - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/PriceProvider'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
         - $ref: '#/components/parameters/Limit'
-        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Cursor'
       responses:
         default: {$ref: '#/components/responses/Failure'}
         '200':
@@ -559,6 +604,33 @@ paths:
                 items: {$ref: '#/components/schemas/Split'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/instruments/{id}/splits:
+    get:
+      operationId: listInstrumentSplits
+      tags: [Market data]
+      description: One ratio per ISIN and ex-date, ordered by ISIN then ex-date. Dates select ex-dates.
+      parameters:
+        - $ref: '#/components/parameters/ID'
+        - $ref: '#/components/parameters/PriceProvider'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default: {$ref: '#/components/responses/Failure'}
+        '200':
+          headers:
+            Link: {$ref: '#/components/headers/NextPage'}
+          description: Stock splits and reverse splits
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Split'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/v1/reports:
     get:
       operationId: listReports
@@ -566,11 +638,13 @@ paths:
       description: Stored annual and quarterly financial statements, newest period end first. Dates select period ends. Each source and currency is a separate series.
       parameters:
         - $ref: '#/components/parameters/ISIN'
+        - $ref: '#/components/parameters/ReportProvider'
+        - $ref: '#/components/parameters/ReportSymbol'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
         - $ref: '#/components/parameters/Limit'
-        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Cursor'
       responses:
         default: {$ref: '#/components/responses/Failure'}
         '200':
@@ -584,6 +658,34 @@ paths:
                 items: {$ref: '#/components/schemas/Report'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/v1/instruments/{id}/reports:
+    get:
+      operationId: listInstrumentReports
+      tags: [Market data]
+      description: Stored annual and quarterly financial statements, newest period end first. Dates select period ends. Each source and currency is a separate series.
+      parameters:
+        - $ref: '#/components/parameters/ID'
+        - $ref: '#/components/parameters/ReportProvider'
+        - $ref: '#/components/parameters/ReportSymbol'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/UpdatedSince'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        default: {$ref: '#/components/responses/Failure'}
+        '200':
+          headers:
+            Link: {$ref: '#/components/headers/NextPage'}
+          description: Financial statements
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Report'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /api/v1/prices:
     get:
       operationId: listPrices
@@ -591,11 +693,13 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ISIN'
         - $ref: '#/components/parameters/AssetCode'
+        - $ref: '#/components/parameters/PriceProvider'
+        - $ref: '#/components/parameters/PriceSymbol'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
         - $ref: '#/components/parameters/Limit'
-        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Cursor'
       responses:
         default: {$ref: '#/components/responses/Failure'}
         '200': {$ref: '#/components/responses/Prices'}
@@ -607,13 +711,13 @@ paths:
       tags: [Market data]
       parameters:
         - $ref: '#/components/parameters/ID'
-        - $ref: '#/components/parameters/ISIN'
-        - $ref: '#/components/parameters/AssetCode'
+        - $ref: '#/components/parameters/PriceProvider'
+        - $ref: '#/components/parameters/PriceSymbol'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
         - $ref: '#/components/parameters/Limit'
-        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Cursor'
       responses:
         default: {$ref: '#/components/responses/Failure'}
         '200': {$ref: '#/components/responses/Prices'}
@@ -626,8 +730,8 @@ paths:
       tags: [Market data]
       parameters:
         - $ref: '#/components/parameters/ID'
-        - $ref: '#/components/parameters/ISIN'
-        - $ref: '#/components/parameters/AssetCode'
+        - $ref: '#/components/parameters/PriceProvider'
+        - $ref: '#/components/parameters/PriceSymbol'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
@@ -771,11 +875,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/BaseCurrency'
         - $ref: '#/components/parameters/QuoteCurrency'
+        - $ref: '#/components/parameters/RateProvider'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
         - $ref: '#/components/parameters/UpdatedSince'
         - $ref: '#/components/parameters/Limit'
-        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Cursor'
       responses:
         default: {$ref: '#/components/responses/Failure'}
         '200': {$ref: '#/components/responses/Rates'}
@@ -978,26 +1083,6 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-  /api/v1/version:
-    get:
-      operationId: getVersion
-      tags: [Operations]
-      responses:
-        default: {$ref: '#/components/responses/Failure'}
-        '200':
-          description: Shared release tag, git revision, Go toolchain and API version
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [version, revision, apiVersion, goVersion]
-                properties:
-                  version: {type: string}
-                  revision: {type: string}
-                  goVersion: {type: string}
-                  apiVersion: {type: string}
-        '400': {$ref: '#/components/responses/BadRequest'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
   /api/v1/status:
     get:
       operationId: getStatus
@@ -1106,6 +1191,33 @@ components:
       name: limit
       in: query
       schema: {type: integer, minimum: 1, maximum: 10000, default: 1000}
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque position from the previous Link. Reuse the complete URL including filters and page size.
+      schema: {type: string, pattern: '^[A-Za-z0-9_-]+$', maxLength: 1024}
+    PriceProvider:
+      name: provider
+      in: query
+      schema: {type: string, enum: [EODHD, MANUAL]}
+    RateProvider:
+      name: provider
+      in: query
+      schema: {type: string, enum: [ECB, MANUAL]}
+    ReportProvider:
+      name: provider
+      in: query
+      schema: {type: string, enum: [SEC, EODHD, MANUAL]}
+    PriceSymbol:
+      name: providerSymbol
+      in: query
+      description: Exact symbol. Requires provider=EODHD.
+      schema: {type: string, pattern: '^[A-Z0-9][A-Z0-9._-]{0,40}[.][A-Z0-9]{1,10}$', example: AAPL.US}
+    ReportSymbol:
+      name: providerSymbol
+      in: query
+      description: Exact symbol for provider=EODHD or ten-digit CIK for provider=SEC. Requires provider.
+      schema: {type: string, example: '0000320193'}
     Offset:
       name: offset
       in: query
@@ -1114,7 +1226,7 @@ components:
     NextPage:
       description: Present only if more results exist. Follow the relative URI to retrieve the next page.
       schema: {type: string}
-      example: '</api/v1/prices?limit=1000&offset=1000>; rel="next"'
+      example: '</api/v1/listings?limit=1000&offset=1000>; rel="next"'
   responses:
     SourceCreated:
       description: Source created
@@ -1409,10 +1521,11 @@ components:
           required: [code, fxEnabled]
     Report:
       type: object
-      required: [isin, source, fiscalYear, fiscalPeriod, periodEnd, currency, updatedAt]
+      required: [isin, provider, fiscalYear, fiscalPeriod, periodEnd, currency, updatedAt]
       properties:
         isin: {type: string}
-        source: {type: string, example: SEC.0001018724}
+        provider: {type: string, enum: [SEC, EODHD, MANUAL]}
+        providerSymbol: {type: string, example: '0001018724', description: SEC CIK or EODHD symbol. Omitted for MANUAL.}
         fiscalYear: {type: integer, minimum: 1900, maximum: 2100}
         fiscalPeriod: {type: string, enum: [FY, Q1, Q2, Q3, Q4]}
         periodStart: {type: string, format: date}
@@ -1428,10 +1541,13 @@ components:
         updatedAt: {type: string, format: date-time}
     Instrument:
       type: object
-      required: [id, isin, name, kind, fundamentals]
+      oneOf:
+        - required: [isin]
+        - required: [assetCode]
+      required: [id, name, kind, fundamentals]
       properties:
         id: {type: integer, format: int64}
-        isin: {type: string, description: Empty for native crypto}
+        isin: {type: string, description: Omitted for native crypto}
         assetCode: {type: string, example: BTC}
         name: {type: string}
         kind: {type: string, enum: [STOCK, ETF, BOND_ETF, FUND, ETC, CRYPTO]}
@@ -1464,7 +1580,7 @@ components:
       description: Defaults to the configured interval on creation. MANUAL requires an explicit symbol. DISABLED prevents all price requests.
     ListingFeed:
       type: object
-      required: [provider, providerSymbol, enabled]
+      required: [provider, enabled]
       properties:
         provider: {type: string}
         providerSymbol: {type: string}
@@ -1476,11 +1592,14 @@ components:
         consecutiveFailures: {type: integer}
     Listing:
       type: object
-      required: [id, instrumentId, isin, symbol, exchange, currency, feeds]
+      oneOf:
+        - required: [isin]
+        - required: [assetCode]
+      required: [id, instrumentId, symbol, exchange, currency, feeds]
       properties:
         id: {type: integer, format: int64}
         instrumentId: {type: integer, format: int64}
-        isin: {type: string, description: Empty for native crypto}
+        isin: {type: string, description: Omitted for native crypto}
         assetCode: {type: string, example: BTC}
         symbol: {type: string}
         exchange: {type: string}
@@ -1491,15 +1610,20 @@ components:
           items: {$ref: '#/components/schemas/ListingFeed'}
     Quote:
       type: object
-      required: [listingId, isin, symbol, exchange, currency, source, date, close, updatedAt]
+      oneOf:
+        - required: [isin]
+        - required: [assetCode]
+      required: [listingId, symbol, exchange, currency, provider, date, close, sourceUpdatedAt, updatedAt]
       properties:
         listingId: {type: integer, format: int64}
-        isin: {type: string, description: Empty for native crypto}
+        isin: {type: string, description: Omitted for native crypto}
         assetCode: {type: string, example: BTC}
         symbol: {type: string}
         exchange: {type: string}
         currency: {type: string}
-        source: {type: string}
+        provider: {type: string, enum: [EODHD, MANUAL]}
+        providerSymbol: {type: string, example: AAPL.US, description: Omitted for MANUAL.}
+        sourceUpdatedAt: {type: string, format: date-time, description: Revision of the raw observation. Use for merging with ZIP data.}
         date: {type: string, format: date}
         open: {type: string}
         high: {type: string}
@@ -1511,17 +1635,17 @@ components:
         updatedAt: {type: string, format: date-time, description: Latest raw price revision or effective split change at UTC midnight on the ex-date or the later time of recording}
     Split:
       type: object
-      required: [isin, exDate, newUnits, oldUnits, source, updatedAt]
+      required: [isin, exDate, newUnits, oldUnits, provider, updatedAt]
       properties:
         isin: {type: string}
         exDate: {type: string, format: date}
         newUnits: {type: integer, format: int32, minimum: 1}
         oldUnits: {type: integer, format: int32, minimum: 1}
-        source: {type: string, enum: [MANUAL, EODHD]}
+        provider: {type: string, enum: [MANUAL, EODHD]}
         updatedAt: {type: string, format: date-time}
     Rate:
       type: object
-      required: [baseCurrency, quoteCurrency, date, rate, source, updatedAt]
+      required: [baseCurrency, quoteCurrency, date, rate, provider, updatedAt]
       properties:
         baseCurrency: {type: string, pattern: '^[A-Z]{3}$'}
         quoteCurrency: {type: string, pattern: '^[A-Z]{3}$', example: USD}
@@ -1530,5 +1654,5 @@ components:
           type: string
           description: Units of quote currency per one base unit
           example: '1.25'
-        source: {type: string, enum: [ECB, MANUAL]}
+        provider: {type: string, enum: [ECB, MANUAL]}
         updatedAt: {type: string, format: date-time}

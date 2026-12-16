@@ -41,7 +41,7 @@ type Instrument struct {
 	Metadata
 	Fundamentals []ProviderMapping `json:"fundamentals"`
 	ID           int64             `json:"id"`
-	ISIN         string            `json:"isin"`
+	ISIN         string            `json:"isin,omitempty"`
 	Name         string            `json:"name"`
 	Kind         string            `json:"kind"`
 }
@@ -53,7 +53,7 @@ type ProviderMapping struct {
 	NextSync       *time.Time `json:"nextSyncAt,omitempty"`
 	Failures       int        `json:"consecutiveFailures,omitempty"`
 	Provider       string     `json:"provider"`
-	ProviderSymbol string     `json:"providerSymbol"`
+	ProviderSymbol string     `json:"providerSymbol,omitempty"`
 	Enabled        bool       `json:"enabled"`
 }
 
@@ -62,7 +62,7 @@ type Listing struct {
 	Feeds        []ProviderMapping `json:"feeds"`
 	ID           int64             `json:"id"`
 	InstrumentID int64             `json:"instrumentId"`
-	ISIN         string            `json:"isin"`
+	ISIN         string            `json:"isin,omitempty"`
 	Symbol       string            `json:"symbol"`
 	Exchange     string            `json:"exchange"`
 	Currency     string            `json:"currency"`
@@ -129,29 +129,48 @@ func (p Price) ValidRange() bool {
 }
 
 type Quote struct {
-	SplitAdjustedClose string `json:"splitAdjustedClose,omitempty"`
-	AssetCode          string `json:"assetCode,omitempty"`
-	ListingID          int64  `json:"listingId"`
-	ISIN               string `json:"isin"`
-	Symbol             string `json:"symbol"`
-	Exchange           string `json:"exchange"`
-	Currency           string `json:"currency"`
-	Source             string `json:"source"`
+	FeedID             int64     `json:"-"`
+	SourceUpdated      time.Time `json:"sourceUpdatedAt"`
+	SplitAdjustedClose string    `json:"splitAdjustedClose,omitempty"`
+	AssetCode          string    `json:"assetCode,omitempty"`
+	ListingID          int64     `json:"listingId"`
+	ISIN               string    `json:"isin,omitempty"`
+	Symbol             string    `json:"symbol"`
+	Exchange           string    `json:"exchange"`
+	Currency           string    `json:"currency"`
+	Source             string    `json:"-"`
 	Price
 	Updated time.Time `json:"updatedAt"`
 }
 
+// Position contains the last emitted row's complete ordering key. A zero
+// position starts at the beginning, including for unpaginated file exports.
+type Position struct {
+	Date     string `json:"date"`
+	FeedID   int64  `json:"feed,omitempty"`
+	ISIN     string `json:"isin,omitempty"`
+	Source   string `json:"source,omitempty"`
+	Year     int    `json:"year,omitempty"`
+	Period   string `json:"period,omitempty"`
+	Currency string `json:"currency,omitempty"`
+	Base     string `json:"base,omitempty"`
+	Quote    string `json:"quote,omitempty"`
+}
+
 type Filter struct {
-	AssetCode, BaseCurrency string
-	QuoteCurrency           string
-	ISIN                    string
-	ListingID               int64
-	From, To                string
-	UpdatedSince            *time.Time
-	Limit, Offset           int
-	Latest                  bool
-	CatalogOnly             bool // Combined ZIP files must be self-contained.
-	RawOnly                 bool // The CSV contract exports actions separately from traded prices.
+	AssetCode, BaseCurrency  string
+	QuoteCurrency            string
+	ISIN                     string
+	ListingID                int64
+	From, To                 string
+	UpdatedSince             *time.Time
+	Limit                    int
+	Provider, ProviderSymbol string
+	InstrumentID             int64
+	After                    Position
+	Latest                   bool
+	CatalogOnly              bool // Combined ZIP files must be self-contained.
+	RawOnly                  bool // The CSV contract exports actions separately from traded prices.
 }
 
 var isinFormat = regexp.MustCompile("^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
@@ -216,7 +235,7 @@ type Rate struct {
 	Quote   string    `json:"quoteCurrency"`
 	Date    string    `json:"date"`
 	Rate    string    `json:"rate"`
-	Source  string    `json:"source"`
+	Source  string    `json:"provider"`
 	Updated time.Time `json:"updatedAt"`
 }
 

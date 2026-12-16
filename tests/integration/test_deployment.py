@@ -98,14 +98,14 @@ class MarketDataChecks:
         self.assertEqual(self.market.request("/health/ready"), {"status": "ready"})
         error = self.market.request(API + "/prices", status=401)
         self.assertEqual((error["status"], error["code"]), (401, "unauthorized"))
-        build = self.read("/version")
-        self.assertTrue(all(build[key] for key in ("version", "revision", "goVersion", "apiVersion")))
         self.read("/currencies/CHF", method="DELETE", status=403)
         self.assertEqual(self.read("/reports"), [])
         self.assertEqual(self.read("/prices"), [])
         self.assertEqual(self.read("/sync-jobs"), [])
         self.assertIn("asOf", self.read("/status"))
-        self.assertIn(b'market_data_sync_jobs{scope="prices",status="queued"} 0', self.read("/metrics"))
+        metrics = self.read("/metrics")
+        self.assertIn(b'market_data_sync_jobs{scope="prices",status="queued"} 0', metrics)
+        self.assertRegex(metrics, rb'(?m)^market_data_build_info\{version="[^"]+",revision="[^"]+",go_version="[^"]+",api_version="[^"]+"\} 1$')
         admin = self.stack.env.get("MARKET_DATA_ADMIN_KEY")
         if admin:
             self.assertIn("asOf", self.market.request(API + "/status", token=admin))
@@ -123,8 +123,12 @@ class MarketDataChecks:
         self.assertEqual(self.read("/listings?isin=US0231351067")[0]["feeds"][0]["providerSymbol"], "AMZN.US")
         for code in ("BTC", "ETH"):
             coin, = self.read("/instruments?assetCode=" + code)
-            self.assertEqual((coin["kind"], coin["isin"], coin["assetCode"]), ("CRYPTO", "", code))
+            self.assertEqual((coin["kind"], coin["assetCode"]), ("CRYPTO", code))
+            self.assertNotIn("isin", coin)
             listing, = self.read("/listings?assetCode=" + code)
+            self.assertNotIn("isin", listing)
+            self.assertEqual(self.read(f"/instruments/{coin['id']}/listings"), [listing])
+            self.assertEqual(self.read(f"/listings/{listing['id']}/feeds"), listing["feeds"])
             self.assertEqual(listing["currency"], "USD")
             self.assertEqual(listing["feeds"][0]["providerSymbol"], code + "-USD.CC")
             self.assertTrue(listing["feeds"][0]["enabled"])
@@ -183,6 +187,8 @@ class Standalone(MarketDataChecks, unittest.TestCase):
         self.assertEqual(self.read("/status")["latestRateDate"], "2025-01-03")
         rate, = self.read("/fx-rates?baseCurrency=USD&quoteCurrency=EUR")
         self.assertEqual((rate["baseCurrency"], rate["quoteCurrency"], rate["rate"]), ("USD", "EUR", amount))
+        self.assertEqual(rate["provider"], "MANUAL")
+        self.assertNotIn("source", rate)
         self.assertEqual(self.read("/fx-rates?baseCurrency=EUR&quoteCurrency=USD"), [])
         self.assertEqual(json.loads(self.cli(*command, data=data))["changes"], 0)
         with zipfile.ZipFile(io.BytesIO(self.read("/exports/market-data.zip"))) as archive:
@@ -232,9 +238,10 @@ class Development(StockifyChecks, unittest.TestCase):
         cls.stack = Compose(ROOT, os.environ, "--profile", "market-data")
 
     def test_market_data_build_matches_checkout(self):
-        build = self.read("/version")
-        self.assertEqual(build["version"], self.stack.env.get("STOCKIFY_VERSION") or "dev")
-        self.assertEqual(build["revision"], self.stack.env.get("STOCKIFY_REVISION") or "unknown")
+        version = self.stack.env.get("STOCKIFY_VERSION") or "dev"
+        revision = self.stack.env.get("STOCKIFY_REVISION") or "unknown"
+        expected = f'market_data_build_info{{version="{version}",revision="{revision}",'
+        self.assertIn(expected.encode(), self.read("/metrics"))
 
     def test_core_previews_market_data_archive(self):
         api = Client(self.stack.url("core", 8080) + API)
@@ -437,6 +444,23 @@ class Installation(StockifyChecks, unittest.TestCase):
         self.assertEqual(sql("stockify", """SELECT p.source FROM instrument_price_preference pref
                         JOIN instrument_price p USING (instrument_id,feed_id) WHERE pref.instrument_id='tr-btc'"""),
                          b"EODHD.BTC-EUR.CC")
+
+        # A new split changes the JSON projection, while the raw revision must
+        # stay identical after both the targeted read and the full ZIP import.
+        revision = """SELECT extract(epoch FROM p.source_updated_at) FROM market_price p
+                      JOIN price_feed_details v ON v.feed_id=p.feed_id
+                      WHERE v.source='EODHD.AMZN.US' AND p.quote_date=CURRENT_DATE-1"""
+        raw = sql("marketdata", """SELECT extract(epoch FROM p.updated_at) FROM daily_price p
+                                    JOIN price_feed f ON f.id=p.feed_id
+                                    WHERE f.provider_symbol='AMZN.US' AND p.trading_date=CURRENT_DATE-1""")
+        self.assertTrue(raw)
+        self.assertEqual(sql("stockify", revision), raw)
+        sql("marketdata", """INSERT INTO corporate_action(instrument_id,ex_date,new_units,old_units,source)
+                             SELECT id,CURRENT_DATE,2,1,'EODHD' FROM instrument WHERE isin='US0231351067'""")
+        single(instrument, "PRICES", "SAVED", 1)
+        self.assertEqual(sql("stockify", revision), raw)
+        self.assertTrue(pull(full=True)["full"])
+        self.assertEqual(sql("stockify", revision), raw)
 
     def test_catalog_crud_survives_reinitialization(self):
         currency = {"code": "CAD", "name": "Dollar", "fxEnabled": True}

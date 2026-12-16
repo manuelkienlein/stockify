@@ -167,7 +167,7 @@ func TestHTTPMetrics(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w.Body.String()
 	}
-	get("version")
+	get("status")
 	get("unknown?symbol=private")
 	metrics := get("metrics")
 	for _, fragment := range []string{
@@ -193,8 +193,9 @@ func TestProblemDetails(t *testing.T) {
 		want               int
 	}{
 		{"GET", "/api/v1/unknown", "", 404},
+		{"GET", "/api/v1/version", "", 404},
 		{"PUT", "/api/v1/listings/18", "{}", 405},
-		{"GET", "/api/v1/version?extra=1", "", 400},
+		{"GET", "/api/v1/status?extra=1", "", 400},
 		{"GET", "/api/v1/prices?isin=", "", 400},
 		{"GET", "/api/v1/reports?from=2025-01-02&from=2025-01-03", "", 400},
 		{"GET", "/api/v1/exports/organizations.csv?assetCode=BTC", "", 400},
@@ -251,8 +252,8 @@ func (pagedStore) Quotes(_ context.Context, f market.Filter, visit func(market.Q
 	if f.Limit != 2 || f.AssetCode != "BTC" {
 		return errors.New("bad pagination or asset")
 	}
-	if f.Offset == 0 {
-		if err := visit(market.Quote{ListingID: 1}); err != nil {
+	if f.After.FeedID == 0 {
+		if err := visit(market.Quote{ListingID: 1, FeedID: 7, Price: market.Price{Date: "2020-01-01"}}); err != nil {
 			return err
 		}
 	}
@@ -275,7 +276,11 @@ func TestNextPageLink(t *testing.T) {
 			link := w.Header().Get("Link")
 			if page == 0 {
 				next, ok := strings.CutSuffix(link, `>; rel="next"`)
-				if !ok || !strings.HasPrefix(next, "</api/v1/") || !strings.Contains(next, "offset=1") {
+				parameter := "offset=1"
+				if strings.HasPrefix(resource, "prices") {
+					parameter = "cursor="
+				}
+				if !ok || !strings.HasPrefix(next, "</api/v1/") || !strings.Contains(next, parameter) {
 					t.Fatalf("invalid next link %q", link)
 				}
 				target = next[1:]

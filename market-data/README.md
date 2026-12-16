@@ -196,7 +196,7 @@ Eine Datei darf pro ISIN und Ex-Tag nur eine Zeile enthalten. Market Data kürzt
 
 Die CSV-Dateien behalten die ursprünglichen Kurse. Übernimm `splits.csv` zusammen mit den Kursen, um die Bereinigung in Core zu berechnen. Der automatische Abgleich übernimmt EODHD-Splits und manuell in Market Data erfasste Splits. Core [berechnet die Bestände](../docs/usage.md#aktiensplits-und-reverse-splits) automatisch und berücksichtigt vorhandene Brokerbuchungen genau einmal.
 
-Bei JSON-Kursen berücksichtigt `updatedAt` auch Änderungen an `splitAdjustedClose`. Wenn ein Split vorab eingetragen wurde, liefert `updatedSince` die betroffenen Kurse ab 00:00 UTC am Ex-Tag erneut. Bei einem nachgetragenen Split zählt der Zeitpunkt der Speicherung. Der Ex-Tag selbst und spätere Kurse bleiben von diesem Split unberührt. Für CSV und ZIP gilt weiterhin der Änderungszeitpunkt des Rohkurses. Ein reines Split-Update erscheint im gemeinsamen ZIP als Ereignis ohne erneute Übertragung der gesamten Kurshistorie.
+JSON-Kurse enthalten zwei UTC-Zeitstempel. `sourceUpdatedAt` ist der Änderungszeitpunkt des Rohkurses. Core vergleicht ihn beim Einzelabruf mit derselben Revision wie `source_updated_at` aus dem gemeinsamen ZIP. `updatedAt` berücksichtigt zusätzlich Änderungen an `splitAdjustedClose`. Wenn ein Split vorab eingetragen wurde, liefert `updatedSince` die betroffenen Kurse ab 00:00 UTC am Ex-Tag erneut. Bei einem nachgetragenen Split zählt der Zeitpunkt der Speicherung. Der Ex-Tag selbst und spätere Kurse bleiben von diesem Split unberührt. Für CSV und ZIP gilt weiterhin der Änderungszeitpunkt des Rohkurses. Ein reines Split-Update erscheint im gemeinsamen ZIP als Ereignis ohne erneute Übertragung der gesamten Kurshistorie.
 
 Neue Splits und Änderungen bereits gespeicherter bereinigter Kurse im Überlappungszeitraum lösen einen erneuten Abruf älterer EODHD-Kurse aus. Jede Notierung holt die betroffenen Daten bei ihrem nächsten regulären Lauf in Schritten von bis zu 730 Tagen nach. Bereits geladene Zeiträume des aktuellen Laufs werden ausgespart. Ein Auftrag mit explizitem `--to` verschiebt die Nachlieferung auf den nächsten regulären Lauf. Zusätzliche Anfragen zählen zum Kontingent. Der Dienst speichert den Fortschritt je Kursquelle. Fehlen in einer Nachlieferung bereits bekannte Handelstage, bleibt der Abschnitt zum erneuten Abruf vorgemerkt. Bis zum Abschluss können ältere Anbieterwerte noch den vorherigen Stand zeigen.
 
@@ -336,10 +336,11 @@ Die API verwendet `Authorization: Bearer <Schlüssel>`. Für alle GET-Abfragen e
 
 ```sh
 api=http://127.0.0.1:8081/api/v1
-curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/reports?isin=US0231351067&limit=10"
+curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/reports?isin=US0231351067&provider=SEC&providerSymbol=0001018724&limit=10"
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/organizations?isin=US0231351067"
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/listings?isin=US0378331005"
-curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/prices?isin=US0378331005&limit=10"
+curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/prices?isin=US0378331005&provider=EODHD&providerSymbol=AAPL.US&limit=10"
+curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/prices?assetCode=BTC&provider=EODHD&providerSymbol=BTC-USD.CC"
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/fx-rates?baseCurrency=EUR&quoteCurrency=USD&from=2025-01-02"
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/exports/market-data.zip" -o market-data.zip
 ```
@@ -347,7 +348,6 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/exports/market-d
 | GET | Ergebnis |
 | --- | --- |
 | `/health/live`, `/health/ready` | Prozess bzw. Datenbank erreichbar, ohne Schlüssel |
-| `/api/v1/version` | Gemeinsame Stockify-Version, Git-Revision, Go-Version und Version des API-Vertrags |
 | `/api/v1/status`, `/api/v1/metrics` | [Betriebsdaten](#status-und-prometheus) als JSON bzw. Prometheus-Text |
 | `/api/v1/sync-jobs`, `/api/v1/sync-jobs/{id}` | [Auftragshistorie](#synchronisierungen-starten-und-prüfen) bzw. einzelner Auftrag mit Ergebnis |
 | `/api/v1/sync-jobs/{id}/runs` | Einzelne Abrufe eines Auftrags |
@@ -355,9 +355,13 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/exports/market-d
 | `/api/v1/organizations`, `/api/v1/organizations/{id}` | Alle Unternehmen. Die Liste lässt sich über `isin` filtern. |
 | `/api/v1/currencies`, `/api/v1/currencies/{code}` | Währungscode, Name und Status des EZB-Abrufs |
 | `/api/v1/listings`, `/api/v1/listings/{id}` | Notierungen mit Handelsplatz, Währung und `feeds` mit Anbieter, Symbol und Aktivierungsstatus |
+| `/api/v1/instruments/{id}/listings` | Notierungen dieses Instruments, optional nach `q` und `enabled` gefiltert |
+| `/api/v1/instruments/{id}/splits` | Alle Splits dieses Instruments |
+| `/api/v1/instruments/{id}/reports` | Finanzberichte dieses Instruments |
+| `/api/v1/listings/{id}/feeds` | Alle zugehörigen Kursquellen einschließlich manueller und deaktivierter Reihen |
 | `/api/v1/listings/{id}/prices` | Tageskurse einer Notierung |
 | `/api/v1/listings/{id}/prices/latest` | Jüngster passender Tageskurs. Am selben Tag hat `MANUAL` Vorrang. |
-| `/api/v1/splits` | Splitverhältnisse nach ISIN und Ex-Tag. Filter über `isin`, `from`, `to`, `updatedSince`, `limit` und `offset` |
+| `/api/v1/splits` | Splitverhältnisse nach ISIN und Ex-Tag. Filter über `isin`, `provider`, `from`, `to`, `updatedSince`, `limit` und `cursor` |
 | `/api/v1/exports/splits.csv` | Splits im Stockify-Format, ohne Seiteneinteilung |
 | `/api/v1/reports` | Finanzkennzahlen, jüngstes Periodenende zuerst, optional nach ISIN gefiltert |
 | `/api/v1/exports/reports.csv` | Berichte im Stockify-Format |
@@ -368,13 +372,28 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/exports/market-d
 | `/api/v1/exports/prices.csv`, `/api/v1/exports/prices.zip` | Nur Wertpapierkurse |
 | `/api/v1/exports/fx-rates.csv` | Wechselkurse mit Basis- und Zielwährung |
 
+Bei einer Abfrage mit Instrument- oder Notierungs-ID ergibt sich die Identität aus dem Pfad. Zusätzliche Filter `isin` oder `assetCode` führen dort zu HTTP 400. Bei einer übergreifenden Suche verwende für Wertpapiere `isin` und für native Coins `assetCode`. Antworten enthalten jeweils nur die zutreffende Kennung.
+
+Zeitreihen verwenden in JSON das Feld `provider`. Kurse und Berichte von externen Anbietern enthalten zusätzlich `providerSymbol`. Die Filter haben dieselben Namen. Für ein konkretes Symbol ist der passende Anbieter erforderlich. Bei SEC entspricht das Symbol der zehnstelligen CIK mit führenden Nullen. In CSV und ZIP bleibt die Spalte `source` erhalten.
+
+| Zeitreihe | Mögliche Werte für `provider` | Beispiel für `providerSymbol` |
+| --- | --- | --- |
+| Kurse | `EODHD`, `MANUAL` | `AAPL.US` |
+| Berichte | `SEC`, `EODHD`, `MANUAL` | `0000320193` |
+| Splits | `EODHD`, `MANUAL` | entfällt |
+| Wechselkurse | `ECB`, `MANUAL` | entfällt |
+
+Ohne Anbieterfilter liefern die Listen alle passenden Reihen einschließlich historischer Kurse aus deaktivierten Feeds. Bei `prices/latest` entscheidet zuerst das Datum, dann haben manuelle Kurse und anschließend aktive Feeds Vorrang. Filter gelten vor dieser Auswahl. Alle Lesewege greifen ausschließlich auf gespeicherte Daten zu.
+
 Die Kataloglisten `instruments`, `listings` und `organizations` liefern standardmäßig 1.000 Einträge. Verwende `limit` (1 bis 10.000) und `offset` (ab 0), um alle Seiten zu lesen. Anbieterzuordnungen eines Eintrags bleiben zusammen. `q` sucht ohne Beachtung der Großschreibung nach Namen und bei Instrumenten und Notierungen auch nach Symbolen. `kind` filtert nach Typ, `enabled` nach aktiver EODHD-Kursquelle. Beispiel für eine Suche ist `GET /api/v1/listings?q=btc&kind=CRYPTO&enabled=true&limit=20`.
 
 Enthält eine gefilterte Liste weitere Treffer, verweist der HTTP-Header `Link` mit `rel="next"` auf die nächste Seite. Die relative URL enthält weiterhin die Filter und die Seitengröße. Die Antwort selbst ist ein JSON-Array. Eine leere Seite liefert `200` mit `[]`. Bei einem unbekannten Elternobjekt, etwa `/listings/999999/prices`, erhältst du `404`. Auch `/prices/latest` liefert `404`, wenn kein passender Kurs existiert.
 
 Fehlerantworten verwenden `application/problem+json` mit `type`, `title`, `status`, `detail` und `code`. Werte für die Programmlogik den HTTP-Status und den maschinenlesbaren Code aus. `detail` beschreibt das Problem. Für JSON-Anfragen gilt eine Grenze von 1 MiB, für CSV-Importe 16 MiB. Bei Überschreitung erhältst du `413`. Beim Export begrenzt `server.max_exports` die parallelen HTTP-Downloads pro Prozess auf standardmäßig zwei. Bei `429` die in `Retry-After` angegebene Anzahl Sekunden warten und erneut anfragen.
 
-Kurs- und Berichtsabfragen sowie Exporte akzeptieren inklusive Datumsgrenzen `from` und `to` im Format YYYY-MM-DD. `updatedSince` filtert inklusive nach dem Änderungszeitpunkt in RFC 3339. Für Berichte beziehen sich Datumsgrenzen auf das Periodenende. Die Listen der Tageskurse, Wechselkurse und Berichte liefern standardmäßig 1.000, maximal 10.000 Zeilen je Anfrage. Für die nächste Seite kannst du dem Link folgen oder `offset` erhöhen. Bei parallelen Änderungen können sich Seitengrenzen verschieben.
+Kurs- und Berichtsabfragen sowie Exporte akzeptieren inklusive Datumsgrenzen `from` und `to` im Format YYYY-MM-DD. `updatedSince` filtert inklusive nach dem Änderungszeitpunkt in RFC 3339. Für Berichte beziehen sich Datumsgrenzen auf das Periodenende. Tageskurse, Splits, Wechselkurse und Berichte liefern standardmäßig 1.000, maximal 10.000 Zeilen je Anfrage.
+
+Für Zeitreihen folge der vollständigen URL aus `Link` mit `rel="next"`, bis der Header fehlt. Der `cursor` ist an Pfad, Filter und Seitengröße gebunden. Geänderte Parameter oder `offset` führen bei Zeitreihen zu HTTP 400. Jede Seite beginnt nach dem letzten gelieferten Sortierschlüssel. Nachträglich eingefügte ältere Zeilen vor dieser Position erscheinen erst bei einer neuen Abfrage. Für einen konsistenten Gesamtdatenstand verwende den gemeinsamen ZIP-Export.
 
 Dezimalwerte werden als Strings ohne Gleitkommarundung übertragen. Die Ausgabe unterscheidet fehlendes Volumen von null gehandelten Stücken. ZIP und CSV werden vor dem Download temporär erzeugt. Das Limit beträgt 512 MiB pro Download und 4 GiB entpackt. Bei HTTP 422 den Zeitraum verkleinern.
 
@@ -482,7 +501,7 @@ ISIN, Krypto-Kürzel, Instrumententyp und Währungscode sind unveränderlich. F�
 
 ## Release und Betrieb
 
-- Verwende für Core, Web und Market Data dieselbe veröffentlichte Versionsnummer. Vergleiche nach dem Start `version` und `revision` von `GET /api/v1/version` mit Tag und Commit. `apiVersion` bezeichnet den OpenAPI-Vertrag.
+- Verwende für Core, Web und Market Data dieselbe veröffentlichte Versionsnummer. Vergleiche nach dem Start die Labels `version` und `revision` der Metrik `market_data_build_info` unter `GET /api/v1/metrics` mit Tag und Commit. `api_version` bezeichnet den OpenAPI-Vertrag.
 - Verwende eine eigene PostgreSQL-Datenbank und eine direkte Verbindung oder einen Pool mit fester Sitzungszuordnung. Eine Auftragssperre muss über mehrere Transaktionen hinweg auf derselben Datenbanksitzung bleiben. Ein Pool mit wechselnden Sitzungen pro Transaktion ist dafür ungeeignet.
 - Für den ersten Betrieb empfiehlt sich eine Instanz mit aktivem Zeitplan. Bei mehreren Instanzen startet jede ihren eigenen Zeitplan. Die Datenbanksperren verhindern gleichzeitige Aufträge desselben Bereichs. Ein verspäteter zweiter Start nach Abschluss des ersten Auftrags kann erneut Anbieterkontingent verbrauchen.
 - Beende vor einem Schemawechsel laufende Aufträge und alte Instanzen. Starte zuerst eine Instanz mit `sync --only catalog` oder `serve`. Der Dienst lehnt neuere Datenbankschemata ab. Ein älteres Image allein macht eine Migration nicht rückgängig. Prüfe vor dem Update die Wiederherstellung des bisherigen Datenbankstands.

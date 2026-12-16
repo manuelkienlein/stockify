@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"stockify/market-data/internal/buildinfo"
 	"stockify/market-data/internal/export"
 	"stockify/market-data/internal/market"
 )
@@ -113,13 +112,6 @@ func (h handler) registerRoutes(mux, api routeRegistrar) {
 		jsonResponse(w, map[string]string{"status": "ready"})
 	})
 	api.HandleFunc("POST /api/v1/imports/{dataset}", h.importCSV)
-	api.HandleFunc("GET /api/v1/version", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.RawQuery != "" {
-			problem(w, "unexpected query", http.StatusBadRequest)
-			return
-		}
-		jsonResponse(w, buildinfo.Current())
-	})
 	api.HandleFunc("POST /api/v1/sync-jobs/{id}/cancel", h.cancel)
 	api.HandleFunc("POST /api/v1/sync-jobs", h.enqueue)
 	api.HandleFunc("GET /api/v1/sync-jobs", h.jobs)
@@ -146,6 +138,10 @@ func (h handler) registerRoutes(mux, api routeRegistrar) {
 	api.HandleFunc("POST /api/v1/currencies", h.currencies)
 	api.HandleFunc("PUT /api/v1/currencies/{code}", h.currencies)
 	api.HandleFunc("DELETE /api/v1/currencies/{code}", h.currencies)
+	api.HandleFunc("GET /api/v1/instruments/{id}/listings", h.catalog)
+	api.HandleFunc("GET /api/v1/instruments/{id}/reports", h.marketData)
+	api.HandleFunc("GET /api/v1/instruments/{id}/splits", h.marketData)
+	api.HandleFunc("GET /api/v1/listings/{id}/feeds", h.feeds)
 	api.HandleFunc("GET /api/v1/listings/{id}/prices", h.marketData)
 	api.HandleFunc("GET /api/v1/listings/{id}/prices/latest", h.marketData)
 	api.HandleFunc("GET /api/v1/splits", h.marketData)
@@ -195,8 +191,11 @@ func (h handler) catalog(w http.ResponseWriter, r *http.Request) {
 	p := pagination{f.Limit, f.Offset}
 	f.Limit++
 	switch {
-	case strings.HasPrefix(r.URL.Path, "/api/v1/listings"):
+	case f.InstrumentID != 0 || strings.HasPrefix(r.URL.Path, "/api/v1/listings"):
 		items, err := h.store.Listings(r.Context(), f)
+		if err == nil && len(items) == 0 && f.InstrumentID != 0 && !h.parentExists(w, r, market.Filter{InstrumentID: f.InstrumentID}) {
+			return
+		}
 		respond(w, r, items, f.ID != 0, err, p)
 	case strings.HasPrefix(r.URL.Path, "/api/v1/organizations"):
 		items, err := h.store.Organizations(r.Context(), f)
@@ -221,100 +220,6 @@ func respond[T any](w http.ResponseWriter, r *http.Request, items []T, single bo
 		return
 	}
 	listResponse(w, r, items, p)
-}
-
-func filter(r *http.Request, file bool) (market.Filter, error) {
-	q, err := parseQuery(r)
-	if err != nil {
-		return market.Filter{}, err
-	}
-	id, err := identifier(r)
-	if err != nil {
-		return market.Filter{}, err
-	}
-	fx := strings.HasPrefix(path.Base(r.URL.Path), "fx-rates")
-	combined := path.Base(r.URL.Path) == "market-data.zip"
-	if q.Has("assetCode") {
-		switch path.Base(r.URL.Path) {
-		case "prices", "prices.csv", "prices.zip", "latest", "instruments.csv", "market-data.zip":
-		default:
-			return market.Filter{}, errors.New("invalid assetCode filter")
-		}
-	}
-	if !combined && (fx && q.Has("isin") || !fx && (q.Has("baseCurrency") || q.Has("quoteCurrency"))) {
-		return market.Filter{}, errors.New("invalid filter for this dataset")
-	}
-	f := market.Filter{BaseCurrency: q.Get("baseCurrency"), QuoteCurrency: q.Get("quoteCurrency"), AssetCode: q.Get("assetCode"), ListingID: id, ISIN: q.Get("isin"), From: q.Get("from"), To: q.Get("to"), Latest: strings.HasSuffix(r.URL.Path, "/latest")}
-	if t := q.Get("updatedSince"); t != "" {
-		since, err := time.Parse(time.RFC3339, t)
-		if err != nil {
-			return f, errors.New("expected RFC3339 updatedSince")
-		}
-		f.UpdatedSince = &since
-	}
-	if !file && !f.Latest {
-		p, err := parsePage(q, 1000, 10000)
-		if err != nil {
-			return f, err
-		}
-		f.Limit, f.Offset = p.limit, p.offset
-	}
-	for name := range q {
-		switch name {
-		case "isin", "assetCode", "baseCurrency", "quoteCurrency", "from", "to", "updatedSince":
-		case "limit", "offset":
-			if file || f.Latest {
-				return f, errors.New("pagination is only available for data lists")
-			}
-		default:
-			return f, errors.New("unknown query parameter")
-		}
-	}
-	return f, f.Validate()
-}
-
-func (h handler) marketData(w http.ResponseWriter, r *http.Request) {
-	file := strings.Contains(r.URL.Path, "/exports/")
-	f, err := filter(r, file)
-	if err != nil {
-		problem(w, err.Error(), 400)
-		return
-	}
-	if file {
-		h.download(w, r, f, path.Base(r.URL.Path))
-		return
-	}
-	switch r.URL.Path {
-	case "/api/v1/splits":
-		series(w, r, f, h.store.Splits)
-	case "/api/v1/reports":
-		series(w, r, f, h.store.Reports)
-	case "/api/v1/fx-rates":
-		series(w, r, f, h.store.Rates)
-	default:
-		var rows []market.Quote
-		p := pagination{f.Limit, f.Offset}
-		f.Limit++
-		err := h.store.Quotes(r.Context(), f, func(row market.Quote) error { rows = append(rows, row); return nil })
-		// Only empty pages need an extra lookup to distinguish a missing parent.
-		if err == nil && len(rows) == 0 && f.ListingID != 0 && !f.Latest {
-			var listings []market.Listing
-			listings, err = h.store.Listings(r.Context(), market.CatalogFilter{ID: f.ListingID, Limit: 1})
-			if err == nil && len(listings) == 0 {
-				problem(w, "listing not found", http.StatusNotFound)
-				return
-			}
-		}
-		respond(w, r, rows, f.Latest, err, p)
-	}
-}
-
-func series[T any](w http.ResponseWriter, r *http.Request, f market.Filter, read func(context.Context, market.Filter, func(T) error) error) {
-	p := pagination{f.Limit, f.Offset}
-	f.Limit++
-	var rows []T
-	err := read(r.Context(), f, func(row T) error { rows = append(rows, row); return nil })
-	respond(w, r, rows, false, err, p)
 }
 
 // Stage to disk so failed exports cannot be mistaken for successful downloads.

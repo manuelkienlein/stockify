@@ -44,8 +44,8 @@ func saveRates(ctx context.Context, s executor, rates []market.Rate) (int, error
 	}
 	res, err := s.ExecContext(ctx, `
  INSERT INTO exchange_rate AS e(base_currency,quote_currency,rate_date,source,rate)
- SELECT "baseCurrency","quoteCurrency",date,source,rate
- FROM jsonb_to_recordset($1::jsonb) AS t("baseCurrency" text,"quoteCurrency" text,date date,source text,rate numeric)
+ SELECT "baseCurrency","quoteCurrency",date,provider,rate
+ FROM jsonb_to_recordset($1::jsonb) AS t("baseCurrency" text,"quoteCurrency" text,date date,provider text,rate numeric)
  ON CONFLICT(base_currency,quote_currency,source,rate_date)
  DO UPDATE SET rate=excluded.rate,updated_at=now()
  WHERE e.rate IS DISTINCT FROM excluded.rate`, string(data))
@@ -63,8 +63,10 @@ func (s reader) Rates(ctx context.Context, f market.Filter, visit func(market.Ra
  AND rate_date>=coalesce(nullif($2,'')::date,'-infinity'::date)
  AND rate_date<=coalesce(nullif($3,'')::date,'infinity'::date)
  AND ($4::timestamptz IS NULL OR updated_at >= $4)
- ORDER BY base_currency,quote_currency,rate_date,source LIMIT nullif($5::bigint,0) OFFSET $6`,
-		f.QuoteCurrency, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset, f.BaseCurrency)
+ AND ($6='' OR source=$6)
+ AND ($8='' OR (base_currency,quote_currency,rate_date,source)>($8,$9,nullif($10,'')::date,$11))
+ ORDER BY base_currency,quote_currency,rate_date,source LIMIT nullif($5::bigint,0)`,
+		f.QuoteCurrency, f.From, f.To, f.UpdatedSince, f.Limit, f.Provider, f.BaseCurrency, f.After.Base, f.After.Quote, f.After.Date, f.After.Source)
 	if err != nil {
 		return err
 	}

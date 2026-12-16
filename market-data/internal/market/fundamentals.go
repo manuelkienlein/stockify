@@ -28,7 +28,7 @@ type Fundamentals struct {
 
 type Report struct {
 	ISIN            string    `json:"isin"`
-	Source          string    `json:"source"`
+	Source          string    `json:"-"`
 	FiscalYear      int       `json:"fiscalYear"`
 	FiscalPeriod    string    `json:"fiscalPeriod"`
 	PeriodStart     string    `json:"periodStart,omitempty"`

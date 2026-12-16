@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,7 +48,7 @@ func (sample) Quotes(ctx context.Context, f market.Filter, visit func(market.Quo
 	if f.ListingID == 99 || (f.ISIN != "" && f.ISIN != "US0378331005") {
 		return nil
 	}
-	return visit(market.Quote{ListingID: 1, ISIN: "US0378331005", Symbol: "AAPL", Currency: "USD", Exchange: "XNAS", Source: "EODHD.AAPL.US", Updated: updated, Price: market.Price{Date: "2026-01-02", Close: "93.233456789012345678", Volume: "0"}})
+	return visit(market.Quote{ListingID: 1, ISIN: "US0378331005", Symbol: "AAPL", Currency: "USD", Exchange: "XNAS", Source: "EODHD.AAPL.US", SourceUpdated: updated, Updated: updated, Price: market.Price{Date: "2026-01-02", Close: "93.233456789012345678", Volume: "0"}})
 }
 
 func TestBearerAuthentication(t *testing.T) {
@@ -85,7 +86,7 @@ func TestReadAPI(t *testing.T) {
 		{"/health/live", "", 200},
 		{"/api/v1/prices", "bad", 401},
 		{"/api/v1/splits", "", 401},
-		{"/api/v1/splits?isin=US0378331005&limit=1&offset=0&from=2018-01-01", "test", 200},
+		{"/api/v1/splits?isin=US0378331005&limit=1&from=2018-01-01", "test", 200},
 		{"/api/v1/splits?assetCode=BTC", "test", 400},
 		{"/api/v1/exports/splits.csv?offset=1", "test", 400},
 		{"/api/v1/reports", "", 401},
@@ -387,6 +388,31 @@ func TestAssetAndCurrencyFilters(t *testing.T) {
 	for _, path := range []string{"prices?assetCode=BTC&isin=US0378331005", "prices?assetCode=btc", "fx-rates?assetCode=BTC", "reports?assetCode=ETH", "fx-rates?currency=USD&quoteCurrency=CHF"} {
 		if _, err := parse(path); err == nil {
 			t.Error("accepted", path)
+		}
+	}
+}
+
+func TestSeriesFilterBoundaries(t *testing.T) {
+	router := New(contractStore{}, "read", "admin", Options{})
+	for _, path := range []string{
+		"listings/1/prices?isin=US0378331005", "listings/1/prices/latest?assetCode=BTC",
+		"listings/1/prices/latest?cursor=x", "listings/1/feeds?limit=1",
+		"instruments/1/listings?assetCode=BTC", "instruments/1/splits?isin=US0378331005",
+		"instruments/1/reports?isin=US0378331005", "instruments/1/reports?assetCode=BTC",
+		"prices?provider=ECB", "prices?providerSymbol=AAPL.US", "prices?provider=MANUAL&providerSymbol=AAPL.US",
+		"prices?provider=EODHD&providerSymbol=AAPL", "prices?provider=EODHD&provider=MANUAL",
+		"reports?provider=SEC&providerSymbol=123", "reports?provider=SEC&providerSymbol=AAPL.US",
+		"splits?provider=SEC", "splits?provider=EODHD&providerSymbol=AAPL.US", "fx-rates?provider=EODHD",
+		"prices?cursor=abc", "prices?cursor=" + strings.Repeat("x", 1025), "prices?offset=0",
+		"reports?offset=1", "splits?offset=0", "fx-rates?offset=0",
+		"exports/prices.csv?provider=EODHD", "exports/market-data.zip?cursor=abc",
+	} {
+		r := httptest.NewRequest("GET", "/api/v1/"+path, nil)
+		r.Header.Set("Authorization", "Bearer read")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != 400 || w.Header().Get("Content-Type") != problemMediaType {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}
 	}
 }

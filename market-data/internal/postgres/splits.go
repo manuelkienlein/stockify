@@ -110,7 +110,10 @@ func (s reader) Splits(ctx context.Context, f market.Filter, visit func(market.S
  WHERE ($1='' OR i.isin=$1) AND `+splitWindow+`
  AND (NOT $7::boolean OR EXISTS (SELECT FROM listing l WHERE l.instrument_id=i.id)
       OR EXISTS (SELECT FROM financial_report r WHERE r.instrument_id=i.id))
- ORDER BY i.isin,a.ex_date LIMIT nullif($5::bigint,0) OFFSET $6`, f.ISIN, f.From, f.To, f.UpdatedSince, f.Limit, f.Offset, f.CatalogOnly)
+ AND ($6::bigint=0 OR i.id=$6) AND ($8='' OR a.source=$8)
+ AND ($9='' OR (i.isin,a.ex_date)>($9,nullif($10,'')::date))
+ ORDER BY i.isin,a.ex_date LIMIT nullif($5::bigint,0)`, f.ISIN, f.From, f.To, f.UpdatedSince,
+		f.Limit, f.InstrumentID, f.CatalogOnly, f.Provider, f.After.ISIN, f.After.Date)
 	if err != nil {
 		return err
 	}

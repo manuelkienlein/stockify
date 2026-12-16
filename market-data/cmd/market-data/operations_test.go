@@ -215,6 +215,22 @@ func TestManualValuesCoexistWithProviderData(t *testing.T) {
 			t.Fatal(got, err)
 		}
 	}
+	reader := reads(t, db)
+	listings, err := db.Listings(ctx, market.CatalogFilter{Key: items[0].ISIN})
+	if err != nil || len(listings) != 1 {
+		t.Fatal(listings, err)
+	}
+	path := "listings/" + strconv.FormatInt(listings[0].ID, 10) + "/prices"
+	manual := reader.one(path + "?provider=MANUAL")
+	if _, present := manual["providerSymbol"]; present || manual["provider"] != "MANUAL" || manual["close"] != "101" {
+		t.Fatal(manual)
+	}
+	for _, tc := range []struct{ filter, close string }{{"", "101"}, {"?provider=EODHD&providerSymbol=AAPL.US", "100"}} {
+		var price map[string]any
+		if err := json.Unmarshal(reader.get(path+"/latest"+tc.filter, 200).Body.Bytes(), &price); err != nil || price["close"] != tc.close {
+			t.Fatal(price, err)
+		}
+	}
 	prices, rates, reports := map[string]string{}, map[string]string{}, map[string]string{}
 	if err := db.Quotes(ctx, market.Filter{}, func(q market.Quote) error {
 		prices[q.Source] = q.Close

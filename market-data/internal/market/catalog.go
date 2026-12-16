@@ -112,6 +112,7 @@ func ValidInterval(value string) bool {
 }
 
 type CatalogFilter struct {
+	InstrumentID  int64
 	Key           string
 	ID            int64
 	Search, Kind  string

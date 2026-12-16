@@ -11,15 +11,20 @@ import jakarta.inject.Inject;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /** Read-only access to the configured service. Never forward the key on redirects. */
@@ -27,7 +32,8 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 @ApplicationScoped
 class MarketDataClient {
     private static final int PAGE_SIZE = 1000;
-    private static final int MAX_PAGES = 20;
+    private static final int MAX_RETRY_SECONDS = 5;
+    private static final Pattern NEXT = Pattern.compile("</api/v1/([a-z-]+)[?]([^>]+)>; rel=\"next\"");
     private final ProviderHttp http;
     private final ObjectReader json;
     private final URI base;
@@ -66,22 +72,43 @@ class MarketDataClient {
 
     String endpoint() { return base.toString(); }
 
-    private <T> T get(String path, String media, HttpResponse.BodySubscriber<T> body, Duration timeout) {
+    private record Body<T>(T value, String problem) {}
+    private record Page(JsonNode rows, HttpHeaders headers) {}
+
+    private <T> HttpResponse<Body<T>> get(String path, String media,
+            Supplier<HttpResponse.BodySubscriber<T>> body, Duration timeout) {
         var request = HttpRequest.newBuilder(base.resolve(path)).timeout(timeout)
-                .header("Accept", media).header("Authorization", "Bearer " + key).GET().build();
+                .header("Accept", media + ", application/problem+json").header("Authorization", "Bearer " + key).GET().build();
         try {
-            var response = http.sendMarketData(request, info -> info.statusCode() == 200
-                    ? body : HttpResponse.BodySubscribers.replacing(null));
-            return switch (response.statusCode()) {
-                case 200 -> {
-                    String format = response.headers().firstValue("Content-Type").orElse("").split(";", 2)[0].strip();
-                    if (!media.equalsIgnoreCase(format)) throw invalid();
-                    yield response.body();
+            for (int attempt = 0; ; attempt++) {
+                HttpResponse<Body<T>> response = http.sendMarketData(request, info -> {
+                    if (info.statusCode() == 200) {
+                        return HttpResponse.BodySubscribers.mapping(body.get(), value -> new Body<>(value, ""));
+                    }
+                    if (info.statusCode() == 401 || info.statusCode() == 403 || info.statusCode() == 429
+                            || !hasType(info.headers(), "application/problem+json")) {
+                        return HttpResponse.BodySubscribers.replacing(new Body<>(null, ""));
+                    }
+                    var bytes = HttpResponse.BodySubscribers.limiting(HttpResponse.BodySubscribers.ofByteArray(), 16 * 1024);
+                    return HttpResponse.BodySubscribers.mapping(bytes, data -> new Body<>(null, problemCode(data, info.statusCode())));
+                });
+                int status = response.statusCode();
+                if (status == 200) {
+                    if (!hasType(response.headers(), media)) throw invalid();
+                    return response;
                 }
-                case 401, 403 -> throw new ProviderError("MARKET_DATA_AUTH", "Market Data lehnt den Zugriff ab. Bitte den Leseschlüssel prüfen.");
-                case 429 -> throw new ProviderError("RATE_LIMITED", "Market Data begrenzt derzeit die Anfragen.");
-                default -> throw new ProviderError("MARKET_DATA_HTTP", "Market Data antwortet mit HTTP " + response.statusCode() + ".");
-            };
+                if (status == 429) {
+                    String delay = response.headers().firstValue("Retry-After").orElse("");
+                    int seconds = delay.matches("[0-9]{1,9}") ? Integer.parseInt(delay) : -1;
+                    if (attempt == 0 && seconds >= 0 && seconds <= MAX_RETRY_SECONDS) {
+                        Thread.sleep(Duration.ofSeconds(seconds));
+                        continue;
+                    }
+                    String hint = seconds > 0 ? " In " + seconds + " Sekunden erneut versuchen." : "";
+                    throw new ProviderError("RATE_LIMITED", "Market Data begrenzt derzeit die Anfragen." + hint);
+                }
+                throw failure(status, response.body().problem());
+            }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new ProviderError("INTERRUPTED", "Market-Data-Abruf unterbrochen.");
@@ -90,16 +117,46 @@ class MarketDataClient {
         }
     }
 
-    private JsonNode json(String path) {
-        byte[] bytes = get(path, "application/json", HttpResponse.BodySubscribers.limiting(
+    private static boolean hasType(HttpHeaders headers, String media) {
+        return media.equalsIgnoreCase(headers.firstValue("Content-Type").orElse("").split(";", 2)[0].strip());
+    }
+
+    private String problemCode(byte[] bytes, int status) {
+        try {
+            JsonNode problem = json.readTree(bytes);
+            if (problem != null && problem.path("status").asInt() == status) return problem.path("code").asText("");
+        } catch (IOException ignored) {
+            // Malformed error bodies must not mask the HTTP status.
+        }
+        return "";
+    }
+
+    // Only local messages and recognized codes may reach logs, sync history and the UI.
+    private static ProviderError failure(int status, String code) {
+        if (status == 401) return new ProviderError("MARKET_DATA_AUTH", "Market Data lehnt den Leseschlüssel ab.");
+        if (status == 403) return new ProviderError("MARKET_DATA_FORBIDDEN", "Der Schlüssel hat keine Leseberechtigung für diese Market-Data-Ressource.");
+        return switch (code) {
+            case "bad_request" -> new ProviderError("MARKET_DATA_QUERY", "Market Data lehnt die Abfrage ab. Bitte die API-Version prüfen.");
+            case "not_found" -> new ProviderError("MARKET_DATA_NOT_FOUND", "Die angefragte Market-Data-Ressource wurde nicht gefunden.");
+            case "service_unavailable" -> new ProviderError("MARKET_DATA_UNAVAILABLE", "Market Data ist vorübergehend nicht verfügbar.");
+            default -> new ProviderError("MARKET_DATA_HTTP", "Market Data antwortet mit HTTP " + status + ".");
+        };
+    }
+
+    private Page page(String path) {
+        var response = get(path, "application/json", () -> HttpResponse.BodySubscribers.limiting(
                 HttpResponse.BodySubscribers.ofByteArray(), 8L << 20), Duration.ofSeconds(15));
         try {
-            JsonNode result = json.readTree(bytes);
+            JsonNode result = json.readTree(response.body().value());
             if (result == null || result.isMissingNode()) throw invalid();
-            return result;
+            return new Page(result, response.headers());
         } catch (IOException e) {
             throw invalid();
         }
+    }
+
+    private JsonNode json(String path) {
+        return page(path).rows();
     }
 
     MarketDataStatus status() {
@@ -119,22 +176,50 @@ class MarketDataClient {
         }
     }
 
-    void rows(String dataset, Key key, String range, Consumer<JsonNode> accept) {
+    void rows(String dataset, Key key, String filters, Consumer<JsonNode> accept) {
         if (!key.valid()) throw new ProviderError("MISSING_IDENTIFIER", "ISIN oder Kryptokürzel fehlt.");
         String field = key.assetCode() == null ? "isin" : "assetCode";
         String value = key.assetCode() == null ? key.isin() : key.assetCode();
         String other = key.assetCode() == null ? "assetCode" : "isin";
-        for (int page = 0; page < MAX_PAGES; page++) {
-            JsonNode rows = json(dataset + "?" + field + "=" + value + range + "&limit=" + PAGE_SIZE + "&offset=" + (page * PAGE_SIZE));
+        String query = field + "=" + value + filters + "&limit=" + PAGE_SIZE;
+        String first = dataset + "?" + query;
+        var seen = new HashSet<String>();
+        String path = first;
+        while (true) {
+            Page page = page(path);
+            JsonNode rows = page.rows();
             if (!rows.isArray() || rows.size() > PAGE_SIZE) throw invalid();
             for (var row : rows) {
-                if (!value.equals(row.path(field).textValue()) || !row.path(other).asText("").isEmpty()
-                        || !row.path("source").isTextual()) throw invalid();
+                if (!value.equals(row.path(field).textValue()) || row.has(other)
+                        || !row.path("provider").isTextual()) throw invalid();
                 accept.accept(row);
             }
-            if (rows.size() < PAGE_SIZE) return;
+            var links = page.headers().allValues("Link");
+            if (links.isEmpty()) return;
+            if (rows.isEmpty() || links.size() != 1) throw invalid();
+            String cursor = nextCursor(links.getFirst(), dataset, query);
+            if (!seen.add(cursor)) throw invalid();
+            path = first + "&cursor=" + cursor;
         }
-        throw invalid();
+    }
+
+    // Rebuild on our configured base (including a reverse proxy prefix). A link
+    // must not redirect bearer credentials or change instrument, filters or limit.
+    private static String nextCursor(String link, String dataset, String query) {
+        var next = NEXT.matcher(link);
+        if (!next.matches() || !dataset.equals(next.group(1))) throw invalid();
+        var expected = new HashSet<>(Arrays.asList(query.split("&")));
+        String cursor = null;
+        for (String part : next.group(2).split("&", -1)) {
+            if (part.startsWith("cursor=") && cursor == null) {
+                cursor = part.substring("cursor=".length());
+                if (!cursor.matches("[a-zA-Z0-9_-]{1,1024}")) throw invalid();
+            } else if (!expected.remove(part)) {
+                throw invalid();
+            }
+        }
+        if (cursor == null || !expected.isEmpty()) throw invalid();
+        return cursor;
     }
 
     // Use the source clock before opening the export snapshot. Replay an overlap
@@ -149,7 +234,7 @@ class MarketDataClient {
         if (watermark != null && start.isBefore(watermark)) throw invalid();
         String query = full || watermark == null ? "" : "?updatedSince=" + URLEncoder.encode(
                 watermark.minus(Duration.ofHours(1)).toString(), StandardCharsets.UTF_8);
-        get("exports/market-data.zip" + query, "application/zip", HttpResponse.BodySubscribers.limiting(
+        get("exports/market-data.zip" + query, "application/zip", () -> HttpResponse.BodySubscribers.limiting(
                 HttpResponse.BodySubscribers.ofFile(file), maxBytes), Duration.ofMinutes(5));
         return start;
     }

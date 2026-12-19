@@ -5,6 +5,11 @@ on:
     branches: ['**']
   pull_request:
   workflow_call:
+    inputs:
+      save_images:
+        description: Save the tested Docker images for publishing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -134,7 +139,7 @@ jobs:
       - name: Embed the shared version and revision
         run: |
           echo "STOCKIFY_REVISION=$GITHUB_SHA" >> "$GITHUB_ENV"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then
             echo "STOCKIFY_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           fi
       - name: Configure disposable database and test account
@@ -196,13 +201,14 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
-      - name: Save tested release images
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Save tested images for publishing
+        if: inputs.save_images
         run: docker save stockify-core:dev stockify-web:dev stockify-market-data:dev | gzip -1 > "$RUNNER_TEMP/images.tar.gz"
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: inputs.save_images
         with:
           name: stockify-images
           path: ${{ runner.temp }}/images.tar.gz
+          if-no-files-found: error
           compression-level: 0
           retention-days: 1

@@ -1,8 +1,15 @@
 name: Publish Stockify images
 
 on:
+  workflow_dispatch:
   push:
+    # To publish :dev automatically later, also enable the desired branches.
+    # branches: [dev, main]
     tags: ['v*.*.*']
+
+concurrency:
+  group: stockify-images-${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref || 'dev' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -10,6 +17,8 @@ permissions:
 jobs:
   checks:
     uses: ./.github/workflows/ci.yml
+    with:
+      save_images: true
 
   publish:
     needs: checks
@@ -18,11 +27,6 @@ jobs:
       contents: read
       packages: write
     steps:
-      - name: Validate release version
-        run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-          echo "REGISTRY=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           name: stockify-images
@@ -31,10 +35,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          tags=(dev)
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Expected a release tag in the format v1.2.3"
+              exit 1
+            fi
+            tags=("${GITHUB_REF_NAME#v}" latest)
+          fi
+          registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for tag in "$VERSION" latest; do
+          for tag in "${tags[@]}"; do
             for service in core web market-data; do
-              image="$REGISTRY/stockify-$service:$tag"
+              image="$registry/stockify-$service:$tag"
               docker tag "stockify-$service:dev" "$image"
               docker push "$image"
             done

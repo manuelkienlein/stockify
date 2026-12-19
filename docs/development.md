@@ -212,6 +212,12 @@ Der [Verwaltungstest](../tests/integration/check-administration.mjs) prüft Nutz
 
 Die [Deployment-Tests](../tests/integration/test_deployment.py) prüfen in der CI auch zwei Varianten des Gesamtprojekts. `Development` testet die ZIP-Vorschau in Core mit dem temporären Testkonto. `Installation` startet die Release-Images mit einem frischen Volume und prüft die erste Registrierung vor der Aktivierung von Market Data. Anschließend prüft der Test den ersten Katalogabgleich, einen wiederholten Einzelabruf per ISIN, inkrementelle Änderungen und einen erneuten Vollimport mit historischen Daten und lokalen Korrekturen. Beide Varianten prüfen die wiederholte Datenbankeinrichtung, die Trennung der Daten und die Zugriffsrechte. Externe Anbieterabrufe sind deaktiviert.
 
+## Test-Images ohne Release veröffentlichen
+
+Öffne in GitHub **Actions → Publish Stockify images → Run workflow**, wähle den Branch und starte den Lauf. Der [Workflow](../.github/workflows/release.yml) führt die vollständigen CI-Prüfungen aus und veröffentlicht die getesteten Images für Core, Web und Market Data unter `:dev`. Alle Branches teilen sich diesen Tag. Jeder erfolgreiche manuelle Lauf ersetzt die vorherigen Test-Images. Versions-Tags und `latest` bleiben unverändert.
+
+Setze für eine [separate Testinstallation](installation.md#neue-installation) `STOCKIFY_VERSION=dev` in der `.env` und verwende nur `compose.yaml`. Mit `docker compose up -d --pull always --wait` lädst du beim Start den aktuellen Stand. Für den optionalen Marktdatendienst aktiviere zusätzlich das [Profil Market Data](installation.md#market-data-aktivieren).
+
 ## Release
 
 Ein Git-Tag im Format `v1.2.3` startet den [Release-Workflow](../.github/workflows/release.yml). Nach den [CI-Prüfungen](../.github/workflows/ci.yml) überträgt er die getesteten Linux-Images für AMD64 unter der Versionsnummer und `latest` nach `ghcr.io/<owner>/stockify-core`, `ghcr.io/<owner>/stockify-web` und `ghcr.io/<owner>/stockify-market-data`. Die Metrik `market_data_build_info` unter `GET /api/metrics` liefert mit Leseschlüssel die Versionsnummer und die Git-Revision des Market-Data-Images. Der Deployment-Test vergleicht beide Werte mit dem Build. Der Go-Job prüft erreichbare Schwachstellen mit `govulncheck`. Trivy prüft das getestete Market-Data-Image vor dem Veröffentlichen und blockiert behebbare Befunde der Stufen `HIGH` und `CRITICAL`.

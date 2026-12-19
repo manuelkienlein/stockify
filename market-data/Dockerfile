@@ -9,7 +9,7 @@ ARG VERSION=dev
 ARG REVISION=unknown
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w -X stockify/market-data/internal/buildinfo.Version=${VERSION} -X stockify/market-data/internal/buildinfo.Revision=${REVISION}" -o /market-data ./cmd/market-data
 
-FROM alpine:3.23
+FROM alpine:3.25
 # Pick up security fixes published since the base image was built.
 RUN apk upgrade --no-cache \
     && apk add --no-cache ca-certificates \

@@ -237,7 +237,7 @@ func TestCatalogDeltaWithoutPrices(t *testing.T) {
 	check(2)
 	d := market.Fundamentals{Profile: market.Profile{Organization: market.Organization{Name: company.Name, IndustryName: "Retail"}}}
 	for _, want := range []int{2, 0} {
-		if _, err := db.SaveFundamentals(ctx, items[0], "sec", d); err != nil {
+		if _, err := db.SaveMetadata(ctx, items[0].ISIN, d.Profile, market.FillMissing); err != nil {
 			t.Fatal(err)
 		}
 		check(want)

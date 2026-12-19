@@ -133,9 +133,15 @@ In beiden Compose-Varianten gilt für die überschreibbaren YAML-Einstellungen d
 | `sync.prices.default_interval` | `MARKET_DATA_SYNC_PRICES_DEFAULT_INTERVAL` | `DAILY` |
 | `sync.prices.cron` | `MARKET_DATA_SYNC_PRICES_CRON` | `"15 21 * * 1-5"` |
 | `sync.fundamentals.providers` | `MARKET_DATA_SYNC_FUNDAMENTALS_PROVIDERS` | `sec` |
+| `sync.metadata.enabled` | `MARKET_DATA_SYNC_METADATA_ENABLED` | `false` |
+| `sync.metadata.cron` | `MARKET_DATA_SYNC_METADATA_CRON` | `"0 3 1 * *"` |
+| `sync.metadata.providers` | `MARKET_DATA_SYNC_METADATA_PROVIDERS` | `eodhd` |
+| `sync.metadata.mode` | `MARKET_DATA_SYNC_METADATA_MODE` | `fill_missing` |
 | `sync.fx.timeout` | `MARKET_DATA_SYNC_FX_TIMEOUT` | `45s` |
 
 Das [Abrufintervall pro Kursquelle](../market-data/README.md#abrufintervall-pro-kursquelle) greift beim Anlegen einer Quelle ohne eigenes Intervall. Änderungen am Standard lassen vorhandene Zuordnungen unberührt. Für EODHD bleibt der [Kontingentabgleich](../market-data/README.md#eodhd-kontingent) optional. Die mitgelieferte Konfiguration nutzt EODHD für Kurse und [Splits](../market-data/README.md#aktiensplits-und-reverse-splits). Eine Split-Prüfung verbraucht eine zusätzliche Einheit je ISIN. Sie erfolgt beim ersten Abruf, danach alle sieben Tage oder vorzeitig nach einem Kurssprung ab 30 %.
+
+Für die monatliche [Ergänzung der Stammdaten](../market-data/README.md#stammdaten-einmalig-ergänzen) setze `MARKET_DATA_SYNC_METADATA_ENABLED=true`. Der Zeitplan unterstützt `eodhd`, `sec` oder `eodhd,sec`. Der Modus `overwrite` kann auch manuell gepflegte Werte ersetzen.
 
 Für wöchentliche SEC-Berichte setze `MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED=true`. Trage deine Kontaktadresse im Hauptverzeichnis als `MARKET_DATA_SEC_CONTACT` oder beim eigenständigen Start in `market-data/.env` als `SEC_CONTACT` ein. Die Vorlage verwendet ausschließlich SEC für Berichte und startet sonntags um 05:00 UTC. Dieser Abruf verbraucht keine EODHD-Einheiten.
 
@@ -145,12 +151,13 @@ Compose verwendet im Container den Port `8080`. Ändere den veröffentlichten Po
 
 ### Nur CSV und API
 
-Für den Betrieb ohne automatische Anbieterabrufe ergänze in der jeweiligen `.env` diese vier Zeilen. Die mitgelieferte YAML-Datei bleibt unverändert.
+Für den Betrieb ohne automatische Anbieterabrufe ergänze in der jeweiligen `.env` diese fünf Zeilen. Die mitgelieferte YAML-Datei bleibt unverändert.
 
 ```dotenv
 MARKET_DATA_PROVIDERS_EODHD_ENABLED=false
 MARKET_DATA_SYNC_PRICES_ENABLED=false
 MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED=false
+MARKET_DATA_SYNC_METADATA_ENABLED=false
 MARKET_DATA_SYNC_FX_ENABLED=false
 ```
 

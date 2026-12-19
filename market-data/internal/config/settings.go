@@ -24,11 +24,19 @@ type Config struct {
 		Prices       Schedule
 		FX           FXSchedule
 		Fundamentals FundamentalsSchedule
+		Metadata     MetadataSchedule
 	}
 	Retention struct {
 		Runs int `yaml:"run_days"`
 		Jobs int `yaml:"job_days"`
 	}
+}
+
+type MetadataSchedule struct {
+	Enabled   bool
+	Cron      string
+	Providers []string
+	Mode      string
 }
 
 type FundamentalsSchedule struct {
@@ -102,6 +110,11 @@ func settings() *viper.Viper {
 	v.SetDefault("sync.fundamentals.providers", []string{"sec"})
 	v.SetDefault("sync.fundamentals.history_years", 5)
 
+	v.SetDefault("sync.metadata.enabled", false)
+	v.SetDefault("sync.metadata.cron", "0 3 1 * *")
+	v.SetDefault("sync.metadata.providers", []string{"eodhd"})
+	v.SetDefault("sync.metadata.mode", "fill_missing")
+
 	v.SetDefault("sync.fx.enabled", true)
 	v.SetDefault("sync.fx.cron", "15 16 * * 1-5")
 	v.SetDefault("sync.fx.initial_history_days", 365)
@@ -135,8 +148,10 @@ func readSettings(r io.Reader) (Config, error) {
 		return Config{}, fmt.Errorf("invalid configuration: %w", err)
 	}
 	c.Sync.Prices.DefaultInterval = strings.ToUpper(strings.TrimSpace(c.Sync.Prices.DefaultInterval))
-	for i, provider := range c.Sync.Fundamentals.Providers {
-		c.Sync.Fundamentals.Providers[i] = strings.TrimSpace(provider)
+	for _, providers := range [][]string{c.Sync.Fundamentals.Providers, c.Sync.Metadata.Providers} {
+		for i, provider := range providers {
+			providers[i] = strings.TrimSpace(provider)
+		}
 	}
 	return c, nil
 }

@@ -199,7 +199,7 @@ func TestManualValuesCoexistWithProviderData(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := market.Report{Source: "SEC.0000320193", FiscalYear: 2025, FiscalPeriod: "FY", PeriodEnd: "2025-12-31", Currency: "USD", Revenue: "300"}
-	if _, err := db.SaveFundamentals(ctx, items[0], "sec", market.Fundamentals{Reports: []market.Report{report}}); err != nil {
+	if _, err := db.SaveReports(ctx, items[0].ISIN, []market.Report{report}); err != nil {
 		t.Fatal(err)
 	}
 	for dataset, body := range map[string]string{
@@ -341,7 +341,7 @@ func TestScopedJobsAndRecovery(t *testing.T) {
 		t.Fatal(jobs, err)
 	}
 	v, err := db.Status(ctx)
-	if err != nil || v.Instruments != 2 || v.ActiveFeeds != 2 || len(v.Sync) != 4 {
+	if err != nil || v.Instruments != 2 || v.ActiveFeeds != 2 || len(v.Sync) != 6 {
 		t.Fatal(v, err)
 	}
 }

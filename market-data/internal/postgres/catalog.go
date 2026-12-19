@@ -59,16 +59,23 @@ func (s *Store) edit(ctx context.Context, fn func(*sql.Tx) error, scopes ...stri
 
 func (s *Store) SaveOrganization(ctx context.Context, id int64, o market.Organization) (int64, error) {
 	err := s.edit(ctx, func(tx *sql.Tx) error {
-		args := []any{o.Name, o.SECCIK, o.CountryCode, o.IndustryName, o.Description, o.Website}
-		query := `INSERT INTO organization(name,sec_cik,country_code,industry_name,description,website)
-            VALUES($1,nullif($2,''),nullif($3,''),nullif($4,''),nullif($5,''),nullif($6,'')) RETURNING id`
-		if id != 0 {
-			query = `UPDATE organization SET name=$1,sec_cik=nullif($2,''),country_code=nullif($3,''),
-                industry_name=nullif($4,''),description=nullif($5,''),website=nullif($6,'') WHERE id=$7 RETURNING id`
-			args = append(args, id)
-		}
-		return tx.QueryRowContext(ctx, query, args...).Scan(&id)
+		var err error
+		id, err = writeOrganization(ctx, tx, id, o)
+		return err
 	}, "sec", "eodhd")
+	return id, err
+}
+
+func writeOrganization(ctx context.Context, tx *sql.Tx, id int64, o market.Organization) (int64, error) {
+	args := []any{o.Name, o.SECCIK, o.CountryCode, o.IndustryName, o.Description, o.Website}
+	query := `INSERT INTO organization(name,sec_cik,country_code,industry_name,description,website)
+            VALUES($1,nullif($2,''),nullif($3,''),nullif($4,''),nullif($5,''),nullif($6,'')) RETURNING id`
+	if id != 0 {
+		query = `UPDATE organization SET name=$1,sec_cik=nullif($2,''),country_code=nullif($3,''),
+                industry_name=nullif($4,''),description=nullif($5,''),website=nullif($6,'') WHERE id=$7 RETURNING id`
+		args = append(args, id)
+	}
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&id)
 	return id, err
 }
 

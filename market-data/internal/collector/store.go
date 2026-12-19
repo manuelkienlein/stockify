@@ -37,5 +37,6 @@ type FundamentalsStore interface {
 	RunStore
 	Targets(context.Context, string, string, string) ([]market.Target, error)
 	StartFundamentals(context.Context, int64, string) (int64, error)
-	SaveFundamentals(context.Context, market.Subscription, string, market.Fundamentals) (int, error)
+	SaveReports(context.Context, string, []market.Report) (int, error)
+	SaveMetadata(context.Context, string, market.Profile, string) (int, error)
 }

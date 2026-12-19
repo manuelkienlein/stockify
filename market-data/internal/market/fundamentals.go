@@ -17,8 +17,9 @@ type Profile struct {
 }
 
 type Target struct {
-	InstrumentID int64
-	Item         Subscription
+	MetadataComplete bool
+	InstrumentID     int64
+	Item             Subscription
 }
 
 type Fundamentals struct {
@@ -71,4 +72,38 @@ func CIK(raw string) string {
 		return ""
 	}
 	return strings.Repeat("0", 10-len(raw)) + raw
+}
+
+// Merge considers only descriptive fields. A provider can supply a missing
+// CIK, but cannot change a known one or clear existing data with empty values.
+func (p Profile) Merge(in Profile, mode string) (Profile, error) {
+	if mode != FillMissing && mode != Overwrite {
+		return p, ErrInvalid
+	}
+	put := func(field *string, value string) {
+		if v := strings.TrimSpace(value); v != "" && (mode == Overwrite || *field == "") {
+			*field = v
+		}
+	}
+	put(&p.Name, in.Name)
+	put(&p.CountryCode, in.CountryCode)
+	put(&p.SectorCode, in.SectorCode)
+	if len([]rune(p.Name)) > 200 {
+		return p, errors.New("instrument name too long")
+	}
+	if err := (InstrumentFields{CountryCode: p.CountryCode, SectorCode: p.SectorCode}).Validate("STOCK"); err != nil {
+		return p, err
+	}
+	o, src := &p.Organization, in.Organization
+	if src.SECCIK != "" && o.SECCIK != "" && o.SECCIK != src.SECCIK {
+		return p, errors.New("provider CIK disagrees with issuer")
+	}
+	put(&o.Name, src.Name)
+	put(&o.SECCIK, src.SECCIK)
+	put(&o.CountryCode, src.CountryCode)
+	put(&o.IndustryName, src.IndustryName)
+	put(&o.Description, src.Description)
+	put(&o.Website, src.Website)
+	err := o.Normalize()
+	return p, err
 }

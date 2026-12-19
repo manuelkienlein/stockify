@@ -19,7 +19,7 @@ func (a Service) Work(ctx context.Context) {
 	defer workers.Wait()
 	var active sync.Map
 	for {
-		pending, err := a.Store.Jobs(ctx, 0, "queued", 4, 0)
+		pending, err := a.Store.Jobs(ctx, 0, "queued", 6, 0)
 		if err != nil && ctx.Err() == nil {
 			slog.Error("read job queue", "error", err)
 		}

@@ -107,6 +107,8 @@ class Configuration(unittest.TestCase):
             with self.subTest(folder=folder):
                 required["MARKET_DATA_SEC_CONTACT" if folder == ROOT else "SEC_CONTACT"] = "ops@example.org"
                 self.example(folder, **required, MARKET_DATA_API_KEY=SECRET + "-read",
+                             MARKET_DATA_SYNC_METADATA_ENABLED="true", MARKET_DATA_SYNC_METADATA_MODE="overwrite",
+                             MARKET_DATA_SYNC_METADATA_CRON='"0 3 1 * *"', MARKET_DATA_SYNC_METADATA_PROVIDERS="sec,eodhd",
                              MARKET_DATA_SYNC_PRICES_SPLIT_INTERVAL_DAYS="8", MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED="true",
                              MARKET_DATA_SYNC_PRICES_ENABLED="false", MARKET_DATA_SYNC_FX_OVERLAP_DAYS="0",
                              MARKET_DATA_SYNC_PRICES_CRON='"0 6 * * *"', MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT="81",
@@ -123,6 +125,8 @@ class Configuration(unittest.TestCase):
                 self.assertEqual(market["MARKET_DATA_SYNC_PRICES_CRON"], "0 6 * * *")
                 self.assertEqual(market["MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT"], "81")
                 for name, value in {
+                    "SYNC_METADATA_ENABLED": "true", "SYNC_METADATA_MODE": "overwrite",
+                    "SYNC_METADATA_CRON": "0 3 1 * *", "SYNC_METADATA_PROVIDERS": "sec,eodhd",
                     "SYNC_PRICES_DEFAULT_INTERVAL": "WEEKLY", "SERVER_MAX_EXPORTS": "4",
                     "RETENTION_RUN_DAYS": "60", "RETENTION_JOB_DAYS": "400",
                     "PROVIDERS_EODHD_RESERVE": "5", "PROVIDERS_EODHD_CHECK_USAGE": "true",

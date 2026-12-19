@@ -52,7 +52,8 @@ func (s *Store) Status(ctx context.Context) (market.Status, error) {
         (SELECT count(*) FROM sync_run r WHERE r.status='failed'
            AND (r.dataset=s.scope OR (s.scope='prices' AND r.dataset='splits')))
         FROM (VALUES ('prices','prices','eodhd'), ('fx','fx','ecb'),
-                     ('sec','fundamentals','sec'), ('eodhd','fundamentals','eodhd')) s(scope,dataset,provider)
+                     ('sec','fundamentals','sec'), ('eodhd','fundamentals','eodhd'),
+                     ('metadata_sec','metadata','sec'), ('metadata_eodhd','metadata','eodhd')) s(scope,dataset,provider)
         LEFT JOIN sync_job USING(scope) GROUP BY s.scope,s.dataset,s.provider ORDER BY s.scope`)
 	if err != nil {
 		return v, err

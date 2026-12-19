@@ -45,6 +45,8 @@ func (s *operationsStore) Runs(context.Context, int64, int, int) ([]market.Run, 
 
 func (s *operationsStore) Status(context.Context) (market.Status, error) {
 	return market.Status{Instruments: 2, DueFeeds: 3, DueSplits: 1, EODHD: market.Quota{Used: 7}, Sync: []market.SyncStatus{
+		{Scope: "metadata_sec", Dataset: "metadata", Provider: "sec"},
+		{Scope: "metadata_eodhd", Dataset: "metadata", Provider: "eodhd"},
 		{Scope: "prices", Dataset: "prices", Provider: "eodhd", Failed: 1},
 		{Scope: "fx", Dataset: "fx", Provider: "ecb"},
 		{Scope: "sec", Dataset: "fundamentals", Provider: "sec"},
@@ -55,7 +57,7 @@ func (s *operationsStore) Status(context.Context) (market.Status, error) {
 func TestStatusSeparatesProviderSchedules(t *testing.T) {
 	next := time.Date(2026, 1, 1, 22, 30, 0, 0, time.UTC)
 	router := New(new(operationsStore), "read", "", Options{Schedule: func(scope string) (bool, *time.Time) {
-		if scope == "eodhd" {
+		if scope == "eodhd" || scope == "metadata_sec" {
 			return false, nil
 		}
 		return true, &next
@@ -65,10 +67,10 @@ func TestStatusSeparatesProviderSchedules(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	var data struct{ Sync []map[string]any }
-	if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || w.Code != 200 || len(data.Sync) != 4 {
+	if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || w.Code != 200 || len(data.Sync) != 6 {
 		t.Fatal(err, w.Body.String())
 	}
-	want := map[string]bool{"prices/eodhd": true, "fx/ecb": true, "fundamentals/sec": true, "fundamentals/eodhd": false}
+	want := map[string]bool{"prices/eodhd": true, "fx/ecb": true, "fundamentals/sec": true, "fundamentals/eodhd": false, "metadata/sec": false, "metadata/eodhd": true}
 	for _, row := range data.Sync {
 		key := row["dataset"].(string) + "/" + row["provider"].(string)
 		enabled, ok := want[key]
@@ -77,7 +79,7 @@ func TestStatusSeparatesProviderSchedules(t *testing.T) {
 		if !ok || hasScope || row["enabled"] != enabled || hasNext != enabled {
 			t.Fatal(row)
 		}
-		if !enabled && row["succeeded"] != float64(3) {
+		if key == "fundamentals/eodhd" && row["succeeded"] != float64(3) {
 			t.Fatal("disabled schedules must retain history", row)
 		}
 		delete(want, key)
@@ -325,6 +327,35 @@ func TestNextPageLink(t *testing.T) {
 			} else if link != "" {
 				t.Fatalf("unexpected link on final page: %q", link)
 			}
+		}
+	}
+}
+
+func TestMetadataJob(t *testing.T) {
+	for _, tc := range []struct {
+		body   string
+		status int
+		mode   string
+	}{
+		{`{"dataset":"metadata","provider":"eodhd","isin":"US0231351067"}`, 202, "fill_missing"},
+		{`{"dataset":"metadata","provider":"sec","mode":"overwrite"}`, 202, "overwrite"},
+		{`{"dataset":"metadata"}`, 400, ""},
+		{`{"dataset":"metadata","provider":"ecb"}`, 400, ""},
+		{`{"dataset":"metadata","provider":"sec","mode":"replace"}`, 400, ""},
+		{`{"dataset":"metadata","provider":"sec","from":"2025-01-01"}`, 400, ""},
+		{`{"dataset":"metadata","provider":"eodhd","symbol":"AMZN.US","isin":"US0231351067"}`, 400, ""},
+		{`{"dataset":"fundamentals","provider":"sec","mode":"overwrite"}`, 400, ""},
+	} {
+		db := new(operationsStore)
+		api := New(db, "read", "admin", Options{Check: func(market.SyncRequest) error { return nil }})
+		r := httptest.NewRequest("POST", "/api/sync-jobs", strings.NewReader(tc.body))
+		r.Header.Set("Authorization", "Bearer admin")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, r)
+		req := db.job.Request
+		if w.Code != tc.status || req.Mode != tc.mode || tc.status == 202 && req.Scope() != "metadata_"+req.Provider {
+			t.Fatal(tc.body, w.Code, w.Body.String())
 		}
 	}
 }

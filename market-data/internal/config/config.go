@@ -47,18 +47,18 @@ func (c Config) validate() error {
 		return errors.New("invalid scheduler.timezone")
 	}
 	fund := c.Sync.Fundamentals
-	if _, err := cron.ParseStandard(fund.Cron); err != nil || len(strings.Fields(fund.Cron)) != 5 || fund.HistoryYears < 1 || fund.HistoryYears > 20 {
-		return errors.New("invalid sync.fundamentals cron or history_years (1..20)")
+	if fund.HistoryYears < 1 || fund.HistoryYears > 20 {
+		return errors.New("invalid sync.fundamentals.history_years (1..20)")
 	}
-	if len(fund.Providers) == 0 {
-		return errors.New("choose sec or eodhd in sync.fundamentals.providers")
+	if err := c.validateSchedule("fundamentals", fund.Enabled, fund.Cron, fund.Providers); err != nil {
+		return err
 	}
-	sources := map[string]bool{}
-	for _, p := range fund.Providers {
-		if sources[p] || (p != "sec" && p != "eodhd") || (fund.Enabled && p == "eodhd" && !c.Providers.EODHD.Enabled) {
-			return errors.New("invalid, disabled or duplicate fundamentals provider")
-		}
-		sources[p] = true
+	meta := c.Sync.Metadata
+	if meta.Mode != market.FillMissing && meta.Mode != market.Overwrite {
+		return errors.New("sync.metadata.mode must be fill_missing or overwrite")
+	}
+	if err := c.validateSchedule("metadata", meta.Enabled, meta.Cron, meta.Providers); err != nil {
+		return err
 	}
 	s := c.Sync.Prices
 	if s.SplitIntervalDays < 1 || s.SplitIntervalDays > 365 {
@@ -80,6 +80,23 @@ func (c Config) validate() error {
 	p := c.Providers.EODHD
 	if p.Timeout <= 0 || p.Timeout > 5*time.Minute || p.Reserve < 0 || p.Reserve >= p.Daily || p.Daily > 2147483647 || p.Daily < 1 || p.Minute < 1 || p.Minute > 1000 {
 		return errors.New("invalid EODHD timeout or limits")
+	}
+	return nil
+}
+
+func (c Config) validateSchedule(dataset string, enabled bool, expr string, providers []string) error {
+	if _, err := cron.ParseStandard(expr); err != nil || len(strings.Fields(expr)) != 5 {
+		return errors.New("expected a five-field sync." + dataset + ".cron")
+	}
+	if len(providers) == 0 {
+		return errors.New("choose sec or eodhd in sync." + dataset + ".providers")
+	}
+	seen := map[string]bool{}
+	for _, p := range providers {
+		if seen[p] || (p != "sec" && p != "eodhd") || (enabled && p == "eodhd" && !c.Providers.EODHD.Enabled) {
+			return errors.New("invalid, disabled or duplicate " + dataset + " provider")
+		}
+		seen[p] = true
 	}
 	return nil
 }

@@ -41,6 +41,8 @@ func New(ctx context.Context, a jobs.Service, selected jobs.Selection) (*Schedul
 	for _, j := range a.Requests(selected, collector.Request{}, "cron") {
 		spec := a.Config.Sync.Fundamentals.Cron
 		switch j.Request.Dataset {
+		case "metadata":
+			spec = a.Config.Sync.Metadata.Cron
 		case "fx":
 			spec = a.Config.Sync.FX.Cron
 		case "prices":

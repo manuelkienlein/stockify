@@ -5,9 +5,15 @@ import (
 	"time"
 )
 
+const (
+	FillMissing = "fill_missing"
+	Overwrite   = "overwrite"
+)
+
 // Each request operates on one source and consumes only its own quota.
 type SyncRequest struct {
 	Dataset  string `json:"dataset"`
+	Mode     string `json:"mode,omitempty"`
 	Provider string `json:"provider,omitempty"`
 	Symbol   string `json:"symbol,omitempty"`
 	ISIN     string `json:"isin,omitempty"`
@@ -16,6 +22,9 @@ type SyncRequest struct {
 }
 
 func (r SyncRequest) Scope() string {
+	if r.Dataset == "metadata" {
+		return "metadata_" + r.Provider
+	}
 	if r.Dataset == "fundamentals" {
 		return r.Provider
 	}
@@ -36,6 +45,9 @@ func (r *SyncRequest) Normalize(today time.Time) error {
 	if r.To > now || r.From > now {
 		return errors.New("cannot sync future dates")
 	}
+	if r.Dataset != "metadata" && r.Mode != "" {
+		return errors.New("mode requires metadata")
+	}
 	switch r.Dataset {
 	case "prices":
 		if r.Provider == "" {
@@ -51,6 +63,17 @@ func (r *SyncRequest) Normalize(today time.Time) error {
 		if r.Provider != "ecb" || r.ISIN != "" || r.Symbol != "" {
 			return errors.New("fx requires ecb without instrument filters")
 		}
+	case "metadata":
+		if r.Mode == "" {
+			r.Mode = FillMissing
+		}
+		if r.Mode != FillMissing && r.Mode != Overwrite {
+			return errors.New("expected fill_missing or overwrite")
+		}
+		if r.Provider == "" {
+			return errors.New("metadata requires an explicit provider")
+		}
+		fallthrough
 	case "fundamentals":
 		if r.Provider == "" {
 			r.Provider = "sec"
@@ -59,7 +82,7 @@ func (r *SyncRequest) Normalize(today time.Time) error {
 			return errors.New("choose sec or eodhd with at most one symbol or isin and no dates")
 		}
 	default:
-		return errors.New("expected dataset prices, fx or fundamentals")
+		return errors.New("expected dataset prices, fx, fundamentals or metadata")
 	}
 	return nil
 }

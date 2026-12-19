@@ -25,7 +25,7 @@ type Service struct {
 	FX       collector.FX
 }
 
-type Selection struct{ Prices, FX, Fundamentals bool }
+type Selection struct{ Prices, FX, Fundamentals, Metadata bool }
 
 func (a Service) Available(r market.SyncRequest) error {
 	switch r.Provider {
@@ -49,6 +49,9 @@ func (a Service) Requests(selected Selection, req collector.Request, origin stri
 	var list []market.Job
 	add := func(dataset, provider string) {
 		r := market.SyncRequest{Dataset: dataset, Provider: provider, Symbol: req.Symbol, ISIN: req.ISIN}
+		if dataset == "metadata" {
+			r.Mode = a.Config.Sync.Metadata.Mode
+		}
 		if !req.From.IsZero() {
 			r.From = req.From.Format(time.DateOnly)
 		}
@@ -68,6 +71,11 @@ func (a Service) Requests(selected Selection, req collector.Request, origin stri
 			add("fundamentals", p)
 		}
 	}
+	if selected.Metadata {
+		for _, p := range a.Config.Sync.Metadata.Providers {
+			add("metadata", p)
+		}
+	}
 	return list
 }
 
@@ -81,6 +89,9 @@ func (a Service) Sync(ctx context.Context, selected Selection, req collector.Req
 
 func (a Service) Execute(ctx context.Context, j market.Job) error {
 	r := j.Request
+	if r.Dataset == "metadata" && r.Mode == "" {
+		r.Mode = market.FillMissing
+	}
 	return a.Store.RunJob(ctx, j, func(ctx context.Context, store *postgres.Store) error {
 		// A queued request can outlive a change of configuration.
 		if j.Origin == "api" {
@@ -99,8 +110,8 @@ func (a Service) Execute(ctx context.Context, j market.Job) error {
 			req.To, _ = market.Date(r.To)
 		}
 		switch r.Dataset {
-		case "fundamentals":
-			return a.fundamentals(ctx, r.Provider, req)
+		case "fundamentals", "metadata":
+			return a.fundamentals(ctx, r.Provider, r.Mode, req)
 		case "fx":
 			return a.FX.Sync(ctx, req)
 		case "prices":
@@ -116,7 +127,7 @@ func (a Service) Execute(ctx context.Context, j market.Job) error {
 	})
 }
 
-func (a Service) fundamentals(ctx context.Context, source string, req collector.Request) error {
+func (a Service) fundamentals(ctx context.Context, source, mode string, req collector.Request) error {
 	var provider collector.FundamentalsProvider = a.EODHD
 	if source == "sec" {
 		client, err := sec.New(a.Contact)
@@ -125,6 +136,6 @@ func (a Service) fundamentals(ctx context.Context, source string, req collector.
 		}
 		provider = client
 	}
-	job := collector.Fundamentals{Store: a.Store, Provider: provider, Source: source, Years: a.Config.Sync.Fundamentals.HistoryYears}
+	job := collector.Fundamentals{Store: a.Store, Provider: provider, Source: source, Mode: mode, Years: a.Config.Sync.Fundamentals.HistoryYears}
 	return job.Sync(ctx, req, time.Now().UTC().Truncate(24*time.Hour))
 }

@@ -67,6 +67,10 @@ func (f *fakeFundamentals) Fundamentals(_ context.Context, i market.Subscription
 	return f.data, nil
 }
 
+func (f *fakeFundamentals) Metadata(context.Context, market.Subscription) (market.Profile, error) {
+	return f.data.Profile, nil
+}
+
 func TestFundamentalsReconciliation(t *testing.T) {
 	ctx := t.Context()
 	s := isolated(t)
@@ -108,6 +112,14 @@ func TestFundamentalsReconciliation(t *testing.T) {
 			t.Fatal(rows, err)
 		}
 	}
+	var before string
+	if err := s.QueryRow("SELECT name FROM instrument WHERE isin=$1", i.ISIN).Scan(&before); err != nil || before != "" {
+		t.Fatal("report sync changed metadata", before, err)
+	}
+	job.Mode = market.FillMissing
+	if err := job.Sync(ctx, collector.Request{ISIN: i.ISIN}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	check("Discovered name", "Retail")
 	stored, err := s.Instruments(ctx, market.CatalogFilter{Key: i.ISIN})
 	if err != nil || len(stored) != 1 {
@@ -129,7 +141,11 @@ func TestFundamentalsReconciliation(t *testing.T) {
 	if _, err := s.SaveOrganization(ctx, manual.OrganizationID, company); err != nil {
 		t.Fatal(err)
 	}
-	check("My name", "Retail")
+	check("My name", "")
+	if _, err := s.SaveMetadata(ctx, i.ISIN, f.data.Profile, market.Overwrite); err != nil {
+		t.Fatal(err)
+	}
+	check("Discovered name", "Retail")
 	filter := market.Filter{From: "2025-12-31", To: "2025-12-31"}
 	var reports []market.Report
 	if err := s.Reports(ctx, filter, func(r market.Report) error { reports = append(reports, r); return nil }); err != nil || len(reports) != 1 || reports[0].NetIncome != "-20" || reports[0].ISIN != i.ISIN {
@@ -139,17 +155,11 @@ func TestFundamentalsReconciliation(t *testing.T) {
 	if err := s.Catalog(ctx, filter, func(row market.Subscription) error { items = append(items, row); return nil }); err != nil || len(items) != 1 || items[0].ProviderSymbol != "AMZN.US" {
 		t.Fatal(items, err)
 	}
-	// A broken report must roll back the cache and the profile together.
-	f.data.Profile.Name = "Bad update"
 	f.data.Reports[0].TotalAssets = "-1"
-	if _, err := s.SaveFundamentals(ctx, i, "sec", f.data); err == nil {
+	if _, err := s.SaveReports(ctx, i.ISIN, f.data.Reports); err == nil {
 		t.Fatal("accepted negative assets")
 	}
-	check("My name", "Retail")
-	var name string
-	if err := s.QueryRow("SELECT profile->>'name' FROM provider_profile WHERE instrument_id=$1", stored[0].ID).Scan(&name); err != nil || name != "Discovered name" {
-		t.Fatal(name, err)
-	}
+	check("Discovered name", "Retail")
 }
 
 func TestSharedEODHDCredits(t *testing.T) {
@@ -237,4 +247,27 @@ func TestIndependentSources(t *testing.T) {
 	if rows, err := db.Instruments(ctx, market.CatalogFilter{ID: id}); err != nil || len(rows) != 1 || len(rows[0].Fundamentals) != 1 || rows[0].Fundamentals[0].Enabled {
 		t.Fatal(rows, err)
 	}
+}
+
+func TestMetadataCompletenessByProvider(t *testing.T) {
+	db := isolated(t)
+	stock := testInstruments()[0]
+	stock.CountryCode = "US"
+	stock.Organization = market.Organization{Name: "Example", CountryCode: "US", IndustryName: "Retail", SECCIK: "0000320193"}
+	initialize(t, db, []market.Subscription{stock})
+	check := func(scope string, want bool) {
+		t.Helper()
+		targets, err := db.Targets(t.Context(), scope, "", stock.ISIN)
+		if err != nil || len(targets) != 1 || targets[0].MetadataComplete != want {
+			t.Fatalf("%s: want complete=%t, targets=%+v err=%v", scope, want, targets, err)
+		}
+	}
+	check("metadata_sec", true)
+	check("metadata_eodhd", false)
+	p := market.Profile{Name: stock.Name, SectorCode: "TECHNOLOGY", Organization: market.Organization{Name: "Example", Description: "text", Website: "https://example.org"}}
+	if _, err := db.SaveMetadata(t.Context(), stock.ISIN, p, market.FillMissing); err != nil {
+		t.Fatal(err)
+	}
+	check("metadata_eodhd", true)
+	check("metadata_sec", true)
 }

@@ -18,6 +18,12 @@ import (
 func schemaAt(t *testing.T, version int64) *postgres.Store {
 	t.Helper()
 	db := emptySchema(t)
+	migrateTo(t, db, version)
+	return db
+}
+
+func migrateTo(t *testing.T, db *postgres.Store, version int64) {
+	t.Helper()
 	provider, err := goose.NewProvider(goose.DialectPostgres, db.DB,
 		os.DirFS("../../internal/postgres/migrations"), goose.WithTableName("market_data_migrations"))
 	if err != nil {
@@ -26,7 +32,6 @@ func schemaAt(t *testing.T, version int64) *postgres.Store {
 	if _, err := provider.UpTo(t.Context(), version); err != nil {
 		t.Fatal(err)
 	}
-	return db
 }
 
 func TestUpgradeExistingMarketData(t *testing.T) {
@@ -84,6 +89,20 @@ func TestUpgradeExistingMarketData(t *testing.T) {
 			}
 			exec(`CREATE VIEW existing_consumer AS SELECT i.id,i.kind,o.name
 				FROM instrument_details i JOIN organization_details o ON o.id=i.organization_id`)
+			migrateTo(t, db, 3)
+			// Migration 003 preserves the external view. Retire the test dependencies
+			// before migration 004 removes the underlying projections without CASCADE.
+			var visible bool
+			if err := db.QueryRow("SELECT EXISTS (SELECT FROM existing_consumer WHERE id=1 AND kind='STOCK' AND name='Example')").Scan(&visible); err != nil || !visible {
+				t.Fatal(err)
+			}
+			exec("DROP VIEW existing_consumer")
+			if tc.original {
+				exec("DROP VIEW fixture_instruments, fixture_organizations")
+			}
+			exec(`INSERT INTO provider_profile (instrument_id,provider,organization_id,profile) VALUES
+    (1,'sec',1,'{"name":"SEC name","countryCode":"US","organization":{"industryName":"Hardware"}}'),
+    (1,'eodhd',1,'{"name":"Provider name","sectorCode":"TECHNOLOGY","organization":{"website":"https://example.org"}}')`)
 			for range 2 {
 				if err := db.Migrate(ctx); err != nil {
 					t.Fatal(err)
@@ -99,13 +118,14 @@ func TestUpgradeExistingMarketData(t *testing.T) {
 			}
 			var intact bool
 			err = db.QueryRowContext(ctx, `SELECT
-				EXISTS (SELECT FROM existing_consumer WHERE id=1 AND kind='STOCK' AND name='Example')
-				AND EXISTS (SELECT FROM instrument_details WHERE id=2 AND asset_code='BTC' AND catalog_updated_at IS NOT NULL)
-				AND EXISTS (SELECT FROM organization_details WHERE id=1 AND catalog_updated_at IS NOT NULL)
+				to_regclass('provider_profile') IS NULL AND to_regclass('instrument_details') IS NULL AND to_regclass('organization_details') IS NULL
+                AND EXISTS (SELECT FROM instrument WHERE id=1 AND name='Apple' AND country_code='US' AND sector_code='TECHNOLOGY')
+				AND EXISTS (SELECT FROM instrument WHERE id=2 AND asset_code='BTC' AND catalog_updated_at IS NOT NULL)
+				AND EXISTS (SELECT FROM organization WHERE id=1 AND industry_name='Hardware' AND website='https://example.org' AND catalog_updated_at IS NOT NULL)
 				AND EXISTS (SELECT FROM split_check WHERE instrument_id=1 AND checked_on='2026-01-03')
 				AND EXISTS (SELECT FROM daily_price WHERE feed_id=1 AND trading_date='2026-01-02' AND close=123.45)
 				AND EXISTS (SELECT FROM sync_job WHERE pruned_runs=7 AND pruned_failed_runs=2 AND pruned_rows_written=123)
-				AND (SELECT count(*) FROM market_data_migrations WHERE version_id IN (2,3) AND is_applied)=2
+				AND (SELECT count(*) FROM market_data_migrations WHERE version_id IN (2,3,4) AND is_applied)=3
 			`).Scan(&intact)
 			if err != nil || !intact {
 				t.Fatalf("upgrade changed existing data or lost a view column: %v", err)

@@ -46,3 +46,32 @@ func TestSchedules(t *testing.T) {
 		}
 	}
 }
+
+func TestMetadataSchedule(t *testing.T) {
+	var app jobs.Service
+	app.Config.Scheduler.Timezone = "Europe/Berlin"
+	m := &app.Config.Sync.Metadata
+	m.Providers = []string{"sec", "eodhd"}
+	m.Cron = "0 3 1 * *"
+	m.Mode = "overwrite"
+	selected := jobs.Selection{Metadata: true}
+	c, err := New(t.Context(), app, selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 1, 7, 12, 0, 0, 0, time.UTC)
+	for _, scope := range []string{"metadata_eodhd", "metadata_sec"} {
+		id, ok := c.entries[scope]
+		if !ok {
+			t.Fatal(scope)
+		}
+		entry := c.Entry(id)
+		next := entry.Schedule.Next(start.In(c.Location()))
+		if !next.Equal(time.Date(2026, 2, 1, 2, 0, 0, 0, time.UTC)) {
+			t.Fatal(next)
+		}
+	}
+	if enabled, _ := c.Schedule("eodhd"); enabled {
+		t.Fatal("unexpected fundamentals schedule")
+	}
+}

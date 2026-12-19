@@ -22,6 +22,7 @@ type Client struct {
 	next      time.Time
 	tickers   map[string]string
 	companies map[string]market.Fundamentals
+	profiles  map[string]market.Profile
 }
 
 var ErrLimited = market.ErrLimited
@@ -35,8 +36,8 @@ func New(contact string) (*Client, error) {
 		return nil, errors.New("set SEC_CONTACT to a contact email for SEC EDGAR")
 	}
 	return &Client{
-		companies: map[string]market.Fundamentals{},
-		http:      providerhttp.New("SEC", 45*time.Second, "application/json", "Stockify Market Data "+contact),
+		companies: map[string]market.Fundamentals{}, profiles: map[string]market.Profile{},
+		http: providerhttp.New("SEC", 45*time.Second, "application/json", "Stockify Market Data "+contact),
 	}, nil
 }
 
@@ -103,12 +104,24 @@ func ticker(s string) string { return strings.ReplaceAll(strings.ToUpper(s), "."
 type recent struct{ AccessionNumber, Form, ReportDate, FilingDate []string }
 
 func (c *Client) Fundamentals(ctx context.Context, s market.Subscription, today time.Time, years int) (market.Fundamentals, error) {
+	return c.fetch(ctx, s, today, years, false)
+}
+
+func (c *Client) Metadata(ctx context.Context, s market.Subscription) (market.Profile, error) {
+	data, err := c.fetch(ctx, s, time.Time{}, 0, true)
+	return data.Profile, err
+}
+
+func (c *Client) fetch(ctx context.Context, s market.Subscription, today time.Time, years int, profileOnly bool) (market.Fundamentals, error) {
 	cik, err := c.lookup(ctx, s)
 	if err != nil {
 		return market.Fundamentals{}, err
 	}
 	if cached, ok := c.companies[cik]; ok {
 		return cached, nil
+	}
+	if p, ok := c.profiles[cik]; profileOnly && ok {
+		return market.Fundamentals{Profile: p}, nil
 	}
 	file := "CIK" + cik + ".json"
 	var company struct {
@@ -136,6 +149,10 @@ func (c *Client) Fundamentals(ctx context.Context, s market.Subscription, today 
 	}
 
 	out := market.Fundamentals{Profile: market.Profile{Name: company.Name, CountryCode: country, Organization: market.Organization{Name: company.Name, SECCIK: cik, IndustryName: company.SicDescription, CountryCode: country}}}
+	if profileOnly {
+		c.profiles[cik] = out.Profile
+		return out, nil
+	}
 	var data struct {
 		CIK   json.RawMessage
 		Facts facts

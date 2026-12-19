@@ -4048,7 +4048,7 @@
         "type": "object",
         "required": ["dataset", "provider", "enabled", "running", "queued", "failedRuns", "partial", "deferred", "lastSuccessfulRun", "lastFailure", "nextScheduledAt"],
         "properties": {
-          "dataset": {"type": "string", "enum": ["prices", "fx", "fundamentals"]},
+          "dataset": {"type": "string", "enum": ["prices", "fx", "fundamentals", "metadata"]},
           "provider": {"type": "string", "enum": ["eodhd", "ecb", "sec"]},
           "enabled": {"type": "boolean"},
           "running": {"type": "integer"},

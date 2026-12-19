@@ -51,6 +51,8 @@ Der Hostport ist mit `MARKET_DATA_PORT` einstellbar. Compose bindet die API loka
 
 [001_initial.sql](internal/postgres/migrations/001_initial.sql) legt das Basisschema an. Nur beim Wechsel von der alten, vor Version 1 zusammengefassten Migrationsreihe benötigst du eine leere Market-Data-Datenbank. Bei einer bestehenden Datenbank mit diesem Basisschema spielen `serve` und `sync` ausstehende Migrationen automatisch ein. [Migration 002](internal/postgres/migrations/002_split_checks.sql) ergänzt den Zeitpunkt der letzten Split-Prüfung. [Migration 003](internal/postgres/migrations/003_instrument_identifiers.sql) ergänzt die optionalen Spalten `wkn` und `ticker`. Bestehende IDs und Kurse bleiben erhalten. Die neuen Felder sind bei vorhandenen Instrumenten zunächst leer.
 
+**Upgrade auf Schema 004.** [Sichere die Datenbank](../docs/backup.md#market-data-sichern) vor dem Update. [Migration 004](internal/postgres/migrations/004_catalog_metadata.sql) übernimmt die bisher sichtbaren Profilwerte einmalig in freie Stammdatenfelder. Bestehende eigene Werte bleiben erhalten. Die separaten Anbieterprofile einschließlich abweichender Zweitwerte und ihrer Prüfzeiten sowie die Sichten `instrument_details` und `organization_details` entfallen. Eigene abhängige Views müssen vorher auf die Tabellen umgestellt werden. Nach dem Update schreibt ein Berichtsabruf keine Stammdaten mehr.
+
 Beide Fassungen des Basisschemas 001 werden beim Upgrade unterstützt. Bei einem abgebrochenen Update mit `42P16` oder `42P07` folge der [Anleitung zum Neustart mit dem korrigierten Image](../docs/troubleshooting.md#market-data-startet-mit-einem-migrationsfehler).
 
 Beim ersten `serve` oder `sync` importiert der Dienst die Startdaten aus dem Ordner `init/` neben der YAML-Datei in PostgreSQL. Die mitgelieferten Beispiele enthalten Apple, Amazon, Bitcoin und Ether sowie EUR, USD, GBP und CHF. Beide CSV-Dateien dürfen für einen leeren Start nur die Kopfzeile enthalten. EUR bleibt als Basis für EZB-Kurse vorhanden.
@@ -122,7 +124,7 @@ Mit `PUT /api/listings/{id}/feeds/eodhd/BTC-USD.CC` und `{"interval":"WEEKLY"}` 
 
 ### Optionale Stammdaten
 
-Manuelle Profilfelder haben Vorrang. Beim [Fundamentaldatenabruf](#unternehmensprofile-und-berichte) ergänzt der Dienst fehlende Werte und speichert die Angaben jedes Anbieters separat. Er schreibt nichts in die CSV zurück. Die Vorlage enthält die SEC-Kennungen von [Apple](https://www.sec.gov/Archives/edgar/data/320193/0000320193-26-000026-index.html) und [Amazon](https://www.sec.gov/Archives/edgar/data/1018724/0001018724-26-000004-index.html). Branchen, Sektoren und Beschreibungen sind editierbare Beispiele.
+Die CSV befüllt die Stammdaten in `instrument` und `organization`. Ein [manueller Stammdatenabruf](#stammdaten-einmalig-ergänzen) kann Lücken in diesen Tabellen füllen. Änderungen in der Datenbank wirken sich auf API und Exporte aus. Die CSV bleibt unverändert.
 
 | CSV-Spalten | Bedeutung |
 | --- | --- |
@@ -147,7 +149,7 @@ Der [Export für Stockify Core](#manueller-import-in-stockify) behält sein Aust
 
 ## CSV-Import in Market Data
 
-Für eigene Berichte brauchst du keinen Fundamentaldatentarif. Mit [vier ENV-Schaltern](../docs/configuration.md#nur-csv-und-api) kannst du die automatischen Anbieterabrufe abschalten. Starte den Dienst mit `docker compose up -d --build --wait`. Alternativ genügt für die CLI einmalig `docker compose run --rm market-data sync --only catalog`, um Datenbank und Startdaten einzurichten.
+Für eigene Berichte brauchst du keinen Fundamentaldatentarif. Mit [fünf ENV-Schaltern](../docs/configuration.md#nur-csv-und-api) kannst du die automatischen Anbieterabrufe abschalten. Starte den Dienst mit `docker compose up -d --build --wait`. Alternativ genügt für die CLI einmalig `docker compose run --rm market-data sync --only catalog`, um Datenbank und Startdaten einzurichten.
 
 ### Beispiel für einen Jahresbericht
 
@@ -258,7 +260,8 @@ docker compose up -d --force-recreate --no-deps --wait market-data
 | `sync.prices` | täglich 22:30 UTC | Tageskurse der fälligen EODHD-Kursquellen |
 | `sync.prices.splits` | aktiviert | [Split-Historie](#aktiensplits-und-reverse-splits) im Kursauftrag |
 | `sync.prices.split_interval_days` | 7 | Abstand zwischen regulären Split-Prüfungen je ISIN |
-| `sync.fundamentals` | deaktiviert, Sonntag 05:00 UTC | Unternehmensprofile und Berichte für Aktien |
+| `sync.fundamentals` | deaktiviert, Sonntag 05:00 UTC | Finanzberichte für Aktien |
+| `sync.metadata` | deaktiviert, erster Tag jedes Monats 03:00 UTC | Fehlende Stammdaten für Aktien aus EODHD ergänzen |
 | `sync.fx` | Montag bis Freitag 16:15 UTC | EZB-Referenzkurse für USD, GBP und CHF |
 | `initial_history_days` | 365 | Anfängliche Historie je neuer Reihe in Kalendertagen |
 | `overlap_days` | 14 | Vorlauf ab dem letzten gespeicherten Datum, um Korrekturen zu übernehmen |
@@ -289,6 +292,56 @@ Mit `providers.eodhd.check_usage: true` fragt der Dienst vor einem Kursauftrag z
 
 ## Unternehmensprofile und Berichte
 
+### Stammdaten einmalig ergänzen
+
+Der Erstimport und ein normaler `sync` lassen die Stammdaten unverändert. Du kannst `metadata` für Aktien jederzeit manuell starten oder einen eigenen Zeitplan aktivieren. Die Vorlage enthält diese Einstellungen.
+
+```yaml
+sync:
+  metadata:
+    enabled: false
+    cron: "0 3 1 * *"
+    providers: [eodhd]
+    mode: fill_missing
+```
+
+Mit `MARKET_DATA_SYNC_METADATA_ENABLED=true` startet der Dienst den Auftrag am ersten Tag jedes Monats um 03:00 Uhr in `scheduler.timezone` (Standard UTC). Bei `[eodhd, sec]` starten zwei Aufträge ohne feste Reihenfolge. Wenn du eine bestimmte Quelle bevorzugst, wähle nur diese aus. Der konfigurierte Modus gilt nur für den Zeitplan. Manuelle Aufträge verwenden ohne explizite Angabe immer `fill_missing`.
+
+Bei `fill_missing` überspringt der Dienst eine Aktie vor dem Abruf, wenn Name und Land der Aktie, Unternehmen, Unternehmensland und Branche sowie für US-ISINs die CIK vorhanden sind. Für EODHD müssen zusätzlich Sektor, Unternehmensbeschreibung und Website vorliegen. Liefert der Anbieter einzelne Angaben nicht, kann ein späterer Lauf erneut Einheiten verbrauchen. Bei `overwrite` fragt der Dienst auch vollständige Aktien ab.
+
+Bei einer schlanken Startdatei genügt für EODHD beispielsweise diese Zeile mit aktiver Kursquelle.
+
+```csv
+isin,symbol,exchange,currency,provider,provider_symbol
+US0231351067,AMZN,XNAS,USD,eodhd,AMZN.US
+```
+
+Der folgende Aufruf ergänzt fehlende Felder für eine Aktie. Ohne `--isin` oder `--symbol` verarbeitet der Auftrag alle geeigneten Aktien. Ein erneuter Abruf kann auch bei unveränderten Daten Einheiten verbrauchen.
+
+```sh
+docker compose exec market-data market-data sync --only metadata --provider eodhd --isin US0231351067
+```
+
+Alternativ kannst du denselben Auftrag mit dem Admin-Schlüssel starten.
+
+```sh
+curl -fsS -H "Authorization: Bearer $MARKET_DATA_ADMIN_KEY" \
+  --json '{"dataset":"metadata","provider":"eodhd","isin":"US0231351067","mode":"fill_missing"}' \
+  http://127.0.0.1:8081/api/sync-jobs
+```
+
+| Modus | Wirkung |
+| --- | --- |
+| `fill_missing` (Standard) | Ergänzt leere Felder. Bereits gespeicherte Werte bleiben erhalten, unabhängig von ihrer Herkunft. |
+| `overwrite` | Ersetzt auch manuell gepflegte Angaben durch nichtleere Anbieterwerte. Verwende dafür ausdrücklich `--mode overwrite` oder `"mode":"overwrite"`. |
+
+Der Auftrag kann Name, Land und Sektor der Aktie sowie Unternehmensname, Land, Branche, Beschreibung und Website ergänzen. Ein Unternehmen kann mehreren Aktien gehören. Änderungen an diesem Unternehmen gelten für alle diese Aktien. Der Dienst behält bestehende Zuordnungen sowie ISIN, WKN und Ticker bei. Er kann eine fehlende CIK ergänzen. Eine widersprüchliche CIK stoppt die Änderung für diese Aktie. Die Daten einer Aktie und ihres Unternehmens werden gemeinsam gespeichert.
+
+- **EODHD** benötigt einen aktivierten Anbieter, ein Token und Zugriff auf die Unternehmensdaten. Der Auftrag nutzt die aktive Fundamentaldatenzuordnung. Fehlt diese, genügt eine aktive EODHD-Kursquelle. Eine ausdrücklich deaktivierte Fundamentaldatenzuordnung sperrt den Abruf. Pro Versuch reserviert der Dienst zehn Einheiten. Ein eigener Berichtsauftrag verbraucht separat Einheiten.
+- **SEC** benötigt eine Kontaktadresse und eine CIK oder eine eindeutige US-Zuordnung wie unten beschrieben. Die SEC liefert unter anderem Name und Branche. Der Stammdatenabruf überspringt die Finanzberichte.
+
+### Finanzberichte synchronisieren
+
 Die Vorlage lässt `sync.fundamentals.enabled` ausgeschaltet. Du kannst einen einzelnen Abruf auch ohne Zeitplan starten. Bei gemeinsamem Betrieb im Stockify-Hauptverzeichnis verwende `MARKET_DATA_SEC_CONTACT` und `MARKET_DATA_EODHD_API_TOKEN` in der dortigen `.env`. Im eigenständigen Stack heißen sie `SEC_CONTACT` und `EODHD_API_TOKEN`. Erstelle den Container nach Änderungen an den Umgebungsvariablen neu.
 
 Für einen ersten Test mit der SEC trage deine Kontakt-E-Mail ein. Mit `organization_name` und `sec_cik` genügt eine Aktie ohne Notierung. Für einen reinen SEC-Betrieb setze `providers.eodhd.enabled` und `sync.fx.enabled` auf `false` und wähle `[sec]` für `sync.fundamentals.providers`. Dafür brauchst du keinen EODHD-Schlüssel. Die folgenden Befehle gelten im Verzeichnis `market-data/`.
@@ -299,7 +352,7 @@ docker compose exec market-data market-data sync --only fundamentals --provider 
 docker compose exec market-data market-data export --dataset reports --format csv --output /tmp/reports.csv
 ```
 
-In der Standardkonfiguration verwendet der Dienst EODHD für Kurse und Splits. Für einen späteren Abruf von EODHD-Fundamentaldaten musst du `eodhd` ausdrücklich in `sync.fundamentals.providers` eintragen. Das gilt auch für `--provider eodhd` und einzelne API-Aufträge. Das erfordert einen Schlüssel mit Zugriff auf die [Fundamentaldaten](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds). Profil und Berichte werden gemeinsam geladen. Pro Versuch reserviert der Dienst **zehn Einheiten** vom selben [Tagesbudget](https://course.eodhd.com/lessons/api-what-a-call-costs) wie für Tageskurse. Eine Kursanfrage kostet eine Einheit. Das Minutenlimit zählt HTTP-Anfragen. Bei der Standardgrenze von 20 Einheiten können zwei Fundamentaldatenabrufe bereits das Tagesbudget ausschöpfen. Lege den Zeitplan passend zum Kursabruf und deinem Tarif fest.
+In der Standardkonfiguration verwendet der Dienst EODHD für Kurse und Splits. Für einen späteren Abruf von EODHD-Fundamentaldaten musst du `eodhd` ausdrücklich in `sync.fundamentals.providers` eintragen. Das gilt auch für `--provider eodhd` und einzelne API-Aufträge. Das erfordert einen Schlüssel mit Zugriff auf die [Fundamentaldaten](https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds). Der Berichtsauftrag speichert nur Finanzkennzahlen. Pro Versuch reserviert der Dienst **zehn Einheiten** vom selben [Tagesbudget](https://course.eodhd.com/lessons/api-what-a-call-costs) wie für Tageskurse. Eine Kursanfrage kostet eine Einheit. Das Minutenlimit zählt HTTP-Anfragen. Bei der Standardgrenze von 20 Einheiten können zwei Fundamentaldatenabrufe bereits das Tagesbudget ausschöpfen. Lege den Zeitplan passend zum Kursabruf und deinem Tarif fest.
 
 Für regelmäßige Abrufe mit den mitgelieferten Einstellungen genügt `MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED=true` in der jeweiligen `.env`. Alternativ kannst du den folgenden Abschnitt in deiner YAML-Datei setzen. Das Beispiel lädt sonntags die letzten fünf Jahre aus der SEC.
 
@@ -315,10 +368,10 @@ sync:
 - `providers` unterstützt `[sec]`, `[eodhd]` oder beide. `sync --only fundamentals` verwendet die Liste, `--provider` beschränkt den manuellen Lauf auf eine Quelle. Ein normaler `sync` ohne Filter berücksichtigt Fundamentaldaten nur bei aktiviertem Zeitplan.
 - Der Dienst plant jeden Anbieter je Aktie einmal. `--isin` wählt eine einzelne Aktie aus. Alternativ filtert `--symbol` nach dem vollständigen Anbietersymbol. Für EODHD ist zusätzlich eine aktive Zuordnung am Instrument unter `/instruments/{id}/fundamentals/eodhd` erforderlich. Eine Kursquelle allein löst keinen Abruf von Fundamentaldaten aus. Die Historie umfasst 1 bis 20 Jahre, soweit verfügbar. Die Optionen `--from` und `--to` gelten bei Fundamentaldaten nur für den Export.
 - [SEC EDGAR](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) verwendet die vorhandene CIK. Ohne Kennung sucht der Dienst nur bei US-ISIN und `.US`-Symbol nach einem eindeutigen Ticker. Für andere Unternehmen trage `organization_name` und `sec_cik` ein. Mehrere Aktienklassen teilen sich den Abruf pro CIK. Der Dienst sendet die Kontaktadresse im User-Agent und wartet mindestens 200 ms zwischen zwei SEC-Anfragen eines Laufs.
-- Die SEC liefert unter anderem den Namen und die Branche. EODHD kann auch Beschreibung, Website, Sektor und Land ergänzen. Bei mehreren Quellen haben manuelle Werte für dasselbe Feld Vorrang vor EODHD und SEC. Widersprüchliche Identitäten führen zu einem Fehler. Prüfe bei fehlender Zuordnung die ISIN, das Anbietersymbol und die CIK.
+- Die Anbieterzuordnung wird beim Abruf geprüft. Bei Abweichungen kontrolliere ISIN, Anbietersymbol und CIK.
 - Die Berichte enthalten je nach Quelle Umsatz, operatives Ergebnis, Nettoergebnis, Bilanzsumme, freien Cashflow und Gewinn je Aktie. Gespeichert werden strukturierte Kennzahlen. Quellen, Berichtswährungen und Perioden bleiben getrennt. Fehlende Werte bleiben leer.
 - Die SEC-Auswertung berücksichtigt 10-K, 20-F, 40-F und 10-Q einschließlich Änderungen. Sie ordnet die Werte dem jeweiligen Einreichungsdatum und Periodenende zu. Aus kumulierten Zahlen werden nur vergleichbare additive Quartalswerte abgeleitet. EODHD-Quartale werden anhand des Geschäftsjahresendes bestimmt. Bei unklarer Zuordnung entfällt das Quartal.
-- Jeder erfolgreiche Abruf speichert Profil und Berichte gemeinsam. Wiederholungen aktualisieren geänderte Kennzahlen. Unveränderte Berichte behalten ihren Änderungszeitpunkt.
+- Wiederholungen aktualisieren geänderte Kennzahlen. Unveränderte Berichte behalten ihren Änderungszeitpunkt.
 
 ## Manueller Import in Stockify
 
@@ -342,7 +395,7 @@ In Stockify unter **Einstellungen → Admin → Import & Export** das ZIP auswä
 
 Alle Dateien des kombinierten ZIPs stammen aus demselben Datenbankstand. Eine Notierung ohne Kursquelle erscheint mit leerem `eodhd_symbol`. Bei Aktien ohne Notierung verwendet der Export die ISIN als Symbol und die Währung des jüngsten Berichts. Ohne Notierung und ohne Bericht fehlt die für Core erforderliche Währung. Solche Instrumente und ihre Splits bleiben außerhalb des kombinierten ZIPs. Die einzelnen Splitdateien enthalten weiterhin alle ausgewählten Ereignisse. Bei mehreren Notierungen hat eine aktive EODHD-Quelle Vorrang, bei Gleichstand die zuerst gespeicherte Notierung. Auch wenn nur eine andere Notierung im Zeitfenster neue Kurse hat, bleiben Symbol und Währung im Katalog gleich. Auch Kurse deaktivierter Notierungen behalten ihre Stammdaten. Ein vollständiger Export enthält auch Instrumente mit Notierung ohne bisherige Kurse, selbst wenn ihre Kursquelle deaktiviert ist. Nur aktive EODHD-Zuordnungen liefern ein Anbietersymbol. Stockify kann bereits ohne Kursdaten den EODHD-Anschluss für manuelle Abrufe anlegen. Die erste Kurszeile ergänzt den Handelsplatz (MIC). Vorhandene Anschlüsse bleiben bestehen. Der Import aktiviert keinen automatischen Abruf in Stockify.
 
-Mit `--updated-since 2026-01-01T00:00:00Z` bzw. `updatedSince` in der API enthält das ZIP auch geänderte Instrumente, Notierungen und Unternehmensprofile ohne neue Kurse oder Berichte. Unveränderte Anbieterprofile lösen keinen erneuten Export aus. Mit `from` oder `to` liefert der Export nur Stammdaten zu den ausgewählten Kursen, Splits und Berichten. Löschungen werden nicht übertragen. Der separate Export `prices.zip` setzt bereits vorhandene Instrumente voraus.
+Mit `--updated-since 2026-01-01T00:00:00Z` bzw. `updatedSince` in der API enthält das ZIP auch geänderte Instrumente, Notierungen und Unternehmensprofile ohne neue Kurse oder Berichte. Unveränderte Stammdaten lösen keinen erneuten Export aus. Mit `from` oder `to` liefert der Export nur Stammdaten zu den ausgewählten Kursen, Splits und Berichten. Löschungen werden nicht übertragen. Der separate Export `prices.zip` setzt bereits vorhandene Instrumente voraus.
 
 **Kursrichtung.** `rate` bezeichnet Einheiten der Zielwährung je Einheit der Basiswährung. Datenbank, REST, CSV und ZIP behalten die eingegebene Richtung und den Dezimalwert bei. Für 1,25 USD je EUR liefert die API `{"baseCurrency":"EUR","quoteCurrency":"USD","rate":"1.25"}` sowie Datum, Quelle und Änderungszeitpunkt. Die CSV-Spalten heißen `base_currency,quote_currency,rate_date,rate,source`.
 
@@ -470,6 +523,7 @@ Dezimalwerte werden als Strings ohne Gleitkommarundung übertragen. Die Ausgabe 
 | `prices` | `eodhd` | Optional `symbol` wie `AMZN.US`, `from`, `to`. EODHD muss aktiviert und ein Token gesetzt sein. |
 | `fx` | `ecb` | Optional `from`, `to`. Verwendet die aktiven Fremdwährungen und erfordert `sync.fx.enabled: true`. |
 | `fundamentals` | `sec` (Standard) oder `eodhd` | Optional entweder `isin` oder `symbol`. Die Historie bestimmt `history_years`. Die SEC benötigt eine Kontaktadresse, EODHD einen passenden Tarif und ein Token. |
+| `metadata` | `sec` oder `eodhd` (Pflicht) | Optional `isin` oder `symbol`, keine Datumsfilter. [Stammdaten ergänzen oder aktualisieren](#stammdaten-einmalig-ergänzen). |
 
 Für Kurse und Wechselkurse kann `provider` entfallen. `to` setzt `from` voraus. Beide Tage zählen mit und dürfen höchstens dem heutigen UTC-Datum entsprechen. Das folgende Beispiel startet einen SEC-Abruf und liest mit dem Leseschlüssel den aktuellen Stand. Es benötigt `jq`.
 
@@ -502,7 +556,7 @@ Mit dem Admin-Schlüssel fordert `POST /api/sync-jobs/{id}/cancel` ohne Request-
 
 Täglich um 03:17 Uhr in der konfigurierten Zeitzone räumt `serve` die Historie auf. Nach `retention.run_days` (90 Tage) löscht der Dienst die Einzelabrufe abgeschlossener Aufträge. Die Spalten `sync_job.pruned_runs`, `pruned_failed_runs` und `pruned_rows_written` enthalten die Summen der gelöschten Abrufe, Fehler und geschriebenen Zeilen. Dadurch bleiben die Zahlen in der Job-API bis zum Ablauf von `retention.job_days` (365 Tage) vollständig. Kurse, Splits, Wechselkurse und Berichte bleiben erhalten.
 
-**Parallele Abrufe.** PostgreSQL trennt vier Bereiche. Tageskurse und Splits (`prices`), Wechselkurse (`fx`), SEC-Berichte (`sec`) und EODHD-Berichte (`eodhd`) können gleichzeitig laufen. Beide EODHD-Bereiche teilen sich das Kontingent. Pro Bereich gibt es höchstens einen wartenden oder laufenden Auftrag, auch bei verschiedenen Symbolen und mehreren Dienstinstanzen. Ein konkurrierender Auftrag per API erhält `409`. Ein laufender Abruf sperrt nur die betroffenen Katalogänderungen und CSV-Importe. So kannst du während eines Kursabrufs weiterhin Währungen bearbeiten.
+**Parallele Abrufe.** PostgreSQL trennt vier Bereiche. Tageskurse und Splits (`prices`), Wechselkurse (`fx`), SEC-Berichte (`sec`) und EODHD-Berichte (`eodhd`) können gleichzeitig laufen. Stammdaten und Berichte desselben Anbieters teilen sich eine Sperre. Sämtliche EODHD-Aufträge teilen sich das Kontingent. Pro Kombination aus Datensatz und Anbieter gibt es höchstens einen wartenden oder laufenden Auftrag, auch bei verschiedenen Symbolen und mehreren Dienstinstanzen. Ein konkurrierender Auftrag per API erhält `409`. Ein laufender Abruf sperrt nur die betroffenen Katalogänderungen und CSV-Importe. So kannst du während eines Kursabrufs weiterhin Währungen bearbeiten.
 
 **Nach einem Abbruch.** Beim nächsten Start von `serve` oder `sync` prüft der Dienst die Sperren. Verwaiste laufende Aufträge erhalten `failed` mit `error: interrupted` oder bei bereits angefordertem Abbruch `cancelled`. Weder unterbrochene noch zurückgestellte Aufträge werden automatisch wiederholt. Ein neuer geplanter oder manueller Abruf hat eine eigene ID.
 
@@ -517,7 +571,7 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/metrics"
 ```
 
 - `status` liefert die Kataloggröße, die jeweils jüngsten gespeicherten Daten (`latestPriceDate`, `latestRateDate`, `latestReportEnd`), das EODHD-Kontingent samt möglicher Sperrfrist und die Auftragsstatistik je Bereich. Datumsfelder fehlen bei leeren Reihen.
-- `duePriceFeeds` zählt fällige automatische Kursquellen, `dueSplitChecks` fällige ISINs. Jeder Eintrag in `sync` nennt `dataset` und `provider` statt `scope`. Die Kombinationen sind `prices/eodhd` (inklusive Splits), `fx/ecb`, `fundamentals/sec` und `fundamentals/eodhd`. `enabled` zeigt, ob auf dieser Instanz ein automatischer Zeitplan für die Kombination eingerichtet ist. Auch bei deaktiviertem Zeitplan bleibt der bisherige Verlauf sichtbar.
+- `duePriceFeeds` zählt fällige automatische Kursquellen, `dueSplitChecks` fällige ISINs. Jeder Eintrag in `sync` nennt `dataset` und `provider` statt `scope`. Die Kombinationen sind `prices/eodhd` (inklusive Splits), `fx/ecb`, `fundamentals/sec`, `fundamentals/eodhd`, `metadata/sec` und `metadata/eodhd`. `enabled` zeigt, ob auf dieser Instanz ein automatischer Zeitplan für die Kombination eingerichtet ist. Auch bei deaktiviertem Zeitplan bleibt der bisherige Verlauf sichtbar.
 - Je Kombination liefert `sync` den nächsten Start des aktiven Zeitplans (`nextScheduledAt`), den letzten erfolgreichen Einzelabruf (`lastSuccessfulRun`) und die Anzahl fehlgeschlagener Einzelabrufe (`failedRuns`) im gespeicherten Verlauf. Auch ein teilweise abgeschlossener Auftrag kann erfolgreiche Einzelabrufe enthalten.
 - Verwende für Prometheus `metrics_path: /api/metrics` und den Leseschlüssel als Bearer-Token. `market_data_sync_jobs{scope="prices",status="failed"}` zählt alle gespeicherten fehlgeschlagenen Kursaufträge. `market_data_sync_last_success_seconds` und `market_data_sync_last_failure_seconds` liefern Unix-Zeitstempel pro Bereich, vor dem ersten solchen Abschluss jeweils `0`.
 - `market_data_eodhd_units_today` und `market_data_eodhd_daily_limit` beziehen sich auf das Tagesbudget in Einheiten. `market_data_eodhd_requests_last_minute` zählt HTTP-Anfragen der vergangenen 60 Sekunden. Eine aktive Sperrfrist steht in `market_data_eodhd_blocked_until_seconds`, sonst gilt `0`.

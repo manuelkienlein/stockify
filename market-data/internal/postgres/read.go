@@ -19,7 +19,7 @@ func organizationFields(o *market.Organization) []any {
 
 func (s *Store) Organizations(ctx context.Context, filter market.CatalogFilter) ([]market.Organization, error) {
 	rows, err := s.QueryContext(ctx, `
- SELECT `+organizationColumns+` FROM organization_details o
+ SELECT `+organizationColumns+` FROM organization o
  WHERE ($2::bigint=0 OR o.id=$2) AND ($3='' OR strpos(lower(o.name),lower($3))>0)
  AND (($1='' AND $4='' AND $5::boolean IS NULL) OR EXISTS (
     SELECT FROM instrument i WHERE i.organization_id=o.id AND ($1='' OR i.isin=$1)
@@ -55,9 +55,9 @@ func scanProfile(rows *sql.Rows, m *market.Metadata, fields ...any) error {
 
 func (s *Store) Instruments(ctx context.Context, filter market.CatalogFilter) ([]market.Instrument, error) {
 	rows, err := s.QueryContext(ctx, `
- SELECT i.id,coalesce(i.isin,''),coalesce(i.asset_code,''),coalesce(i.name,i.asset_code),i.kind,coalesce(fs.provider,''),coalesce(fs.provider_symbol,''),coalesce(fs.enabled,false),`+profileColumns+`
+ SELECT i.id,coalesce(i.isin,''),coalesce(i.asset_code,''),coalesce(nullif(i.name,''),i.asset_code,i.isin),i.kind,coalesce(fs.provider,''),coalesce(fs.provider_symbol,''),coalesce(fs.enabled,false),`+profileColumns+`
  FROM (
-   SELECT d.* FROM instrument_details d
+   SELECT d.* FROM instrument d
    WHERE ($1='' OR instrument_key(d.isin,d.asset_code)=$1) AND ($2::bigint=0 OR d.id=$2)
    AND ($8='' OR d.wkn=$8) AND ($9='' OR d.ticker=$9)
    AND ($3='' OR strpos(lower(d.name),lower($3))>0 OR strpos(d.asset_code,upper($3))>0
@@ -69,7 +69,7 @@ func (s *Store) Instruments(ctx context.Context, filter market.CatalogFilter) ([
    AND ($5::boolean IS NULL OR $5=EXISTS(SELECT FROM listing l JOIN price_feed f ON f.listing_id=l.id
         WHERE l.instrument_id=d.id AND f.provider='EODHD' AND f.enabled))
    ORDER BY d.id LIMIT nullif($6::bigint,0) OFFSET $7
- ) i LEFT JOIN organization_details o ON o.id=i.organization_id
+ ) i LEFT JOIN organization o ON o.id=i.organization_id
  LEFT JOIN fundamentals_source fs ON fs.instrument_id=i.id ORDER BY i.id,fs.provider`, filter.Key, filter.ID, filter.Search, filter.Kind, filter.Enabled, filter.Limit, filter.Offset, filter.WKN, filter.Ticker)
 	if err != nil {
 		return nil, err
@@ -100,7 +100,7 @@ func (s *Store) Listings(ctx context.Context, filter market.CatalogFilter) ([]ma
  CASE WHEN f.provider='EODHD' THEN CASE WHEN f.enabled THEN f.sync_interval ELSE 'DISABLED' END ELSE '' END,
  f.last_attempt_at,f.last_success_at,f.next_sync_at,coalesce(f.consecutive_failures,0)
  FROM (
-    SELECT l.*,d.isin,d.asset_code FROM listing l JOIN instrument_details d ON d.id=l.instrument_id
+    SELECT l.*,d.isin,d.asset_code FROM listing l JOIN instrument d ON d.id=l.instrument_id
     WHERE ($1='' OR instrument_key(d.isin,d.asset_code)=$1) AND ($2::bigint=0 OR l.id=$2) AND ($8::bigint=0 OR l.instrument_id=$8)
       AND ($3='' OR strpos(lower(d.name),lower($3))>0 OR strpos(l.symbol,upper($3))>0 OR
         EXISTS(SELECT FROM price_feed p WHERE p.listing_id=l.id AND p.provider='EODHD' AND strpos(p.provider_symbol,upper($3))>0))
@@ -164,9 +164,9 @@ const revisedPrices = `(
 // listing exists. Never invent a trading currency or an external symbol.
 func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.Subscription) error) error {
 	rows, err := s.db.QueryContext(ctx, `
- SELECT DISTINCT ON (instrument_key(i.isin,i.asset_code)) coalesce(i.isin,''),i.name,i.kind,coalesce(i.asset_code,l.symbol,i.isin),coalesce(l.currency,report.currency),
+ SELECT DISTINCT ON (instrument_key(i.isin,i.asset_code)) coalesce(i.isin,''),coalesce(nullif(i.name,''),i.asset_code,l.symbol,i.isin),i.kind,coalesce(i.asset_code,l.symbol,i.isin),coalesce(l.currency,report.currency),
  CASE WHEN f.enabled AND f.provider='EODHD' THEN f.provider_symbol ELSE '' END,`+profileColumns+`
- FROM instrument_details i LEFT JOIN organization_details o ON o.id=i.organization_id
+ FROM instrument i LEFT JOIN organization o ON o.id=i.organization_id
  LEFT JOIN listing l ON l.instrument_id=i.id
  LEFT JOIN price_feed f ON f.listing_id=l.id
  LEFT JOIN LATERAL (

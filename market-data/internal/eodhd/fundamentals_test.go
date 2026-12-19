@@ -73,3 +73,21 @@ func TestFundamentalsTokenRedaction(t *testing.T) {
 		t.Fatal("invalid error")
 	}
 }
+
+func TestMetadata(t *testing.T) {
+	item := market.Subscription{ISIN: "US0231351067", ProviderSymbol: "AMZN.US"}
+	for _, data := range []string{`{"Name":"Amazon","ISIN":"US0231351067"}`, `{"General":{"Name":"Amazon","Code":"AMZN"}}`, `{"Name":"Other","ISIN":"US0378331005"}`} {
+		q := new(allowance)
+		c := New("secret-token", config.Provider{}, q)
+		c.http.Transport = transport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Query().Get("filter") != "General" || r.URL.Path != "/api/v1.1/fundamentals/AMZN.US" {
+				t.Fatal("unexpected metadata request")
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
+		})
+		p, err := c.Metadata(t.Context(), item)
+		if q.calls != 10 || (err != nil) != strings.Contains(data, "Other") || err == nil && p.Name != "Amazon" {
+			t.Fatal(p, err, q.calls)
+		}
+	}
+}

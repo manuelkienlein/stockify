@@ -123,3 +123,26 @@ func TestSECGuards(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestMetadataWithoutReports(t *testing.T) {
+	c, err := New("qa@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	c.http.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Path != "/submissions/CIK0001018724.json" {
+			t.Fatal(r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"cik":1018724,"name":"Amazon","sicDescription":"Retail"}`))}, nil
+	})
+	var item market.Subscription
+	item.Organization.SECCIK = "0001018724"
+	for range 2 {
+		p, err := c.Metadata(t.Context(), item)
+		if err != nil || p.Organization.IndustryName != "Retail" || calls != 1 {
+			t.Fatal(p, err, calls)
+		}
+	}
+}

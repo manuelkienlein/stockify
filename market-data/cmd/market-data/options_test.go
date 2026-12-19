@@ -89,3 +89,41 @@ func TestCatalogExportProtectsInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMetadataOptions(t *testing.T) {
+	o, err := parseArgs([]string{"sync", "--only", "metadata", "--provider", "eodhd", "--isin", "US0231351067"})
+	if err != nil || o.metadataRequest().Mode != "fill_missing" || o.metadataRequest().ISIN != "US0231351067" {
+		t.Fatal(o, err)
+	}
+	for _, args := range [][]string{{"sync", "--only", "metadata"}, {"sync", "--only", "metadata", "--provider", "sec", "--mode", "replace"}, {"sync", "--only", "prices", "--mode", "overwrite"}} {
+		if _, err := parseArgs(args); err == nil {
+			t.Fatal(args)
+		}
+	}
+}
+
+func TestMetadataScheduledOnlyByServe(t *testing.T) {
+	var c config.Config
+	c.Sync.Metadata.Enabled = true
+	c.Sync.Metadata.Providers = []string{"eodhd", "sec"}
+	c.Sync.Metadata.Mode = "overwrite"
+	selected, err := (options{command: "serve"}).jobs(c)
+	if err != nil || !selected.Metadata {
+		t.Fatal(selected, err)
+	}
+	service := jobs.Service{Config: c}
+	list := service.Requests(selected, (options{}).request(), "cron")
+	if len(list) != 2 {
+		t.Fatal(list)
+	}
+	for i, j := range list {
+		if j.Request.Dataset != "metadata" || j.Request.Provider != c.Sync.Metadata.Providers[i] || j.Request.Mode != "overwrite" || j.Origin != "cron" {
+			t.Fatal(j)
+		}
+	}
+	c.Sync.Metadata.Enabled = false
+	selected, err = (options{command: "serve"}).jobs(c)
+	if err != nil || selected.Metadata {
+		t.Fatal(selected, err)
+	}
+}

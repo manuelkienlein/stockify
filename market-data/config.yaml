@@ -19,7 +19,7 @@ providers:
     enabled: true
     reserve: 0 # Credits to keep unused, below daily_limit.
     check_usage: false # Reconcile with EODHD /user before a price job.
-    daily_limit: 20 # Credits per UTC day, shared by prices, splits and fundamentals.
+    daily_limit: 20 # Credits per UTC day, shared by prices, splits, fundamentals and metadata.
     requests_per_minute: 20 # 1 to 1000 requests in a rolling 60-second window.
     timeout: 30s
 
@@ -40,6 +40,12 @@ sync:
     cron: "0 5 * * 0" # Sunday at 05:00.
     providers: [sec] # SEC requires a contact email. EODHD requires a suitable plan.
     history_years: 5 # 1 to 20 years.
+
+  metadata:
+    enabled: false # Schedule only. Explicit API and CLI jobs remain available.
+    cron: "0 3 1 * *" # First day of each month at 03:00 in scheduler.timezone.
+    providers: [eodhd] # eodhd, sec, or both. Each provider has its own job.
+    mode: fill_missing # overwrite also replaces manually maintained fields.
 
   fx:
     enabled: true # Enables the ECB data source for active currencies.

@@ -159,3 +159,31 @@ func TestCryptoPairMustMatchListing(t *testing.T) {
 		}
 	}
 }
+
+func TestMetadataSettings(t *testing.T) {
+	for _, k := range []string{"ENABLED", "PROVIDERS", "MODE", "CRON"} {
+		t.Setenv("MARKET_DATA_SYNC_METADATA_"+k, "")
+	}
+	c, err := decode(strings.NewReader("{}"))
+	m := c.Sync.Metadata
+	if err != nil || m.Enabled || m.Cron != "0 3 1 * *" || !slices.Equal(m.Providers, []string{"eodhd"}) || m.Mode != "fill_missing" {
+		t.Fatal(m, err)
+	}
+	for _, bad := range []string{"mode: replace", "cron: invalid", "providers: []", "providers: [other]", "providers: [sec,sec]"} {
+		if _, err := decode(strings.NewReader("sync: {metadata: {" + bad + "}}")); err == nil {
+			t.Error("accepted", bad)
+		}
+	}
+	if _, err := decode(strings.NewReader("providers: {eodhd: {enabled: false}}\nsync: {metadata: {enabled: true}}")); err == nil {
+		t.Error("scheduled disabled EODHD")
+	}
+	t.Setenv("MARKET_DATA_SYNC_METADATA_ENABLED", "true")
+	t.Setenv("MARKET_DATA_SYNC_METADATA_PROVIDERS", "sec, eodhd")
+	t.Setenv("MARKET_DATA_SYNC_METADATA_MODE", "overwrite")
+	t.Setenv("MARKET_DATA_SYNC_METADATA_CRON", "30 6 * * 1")
+	c, err = decode(strings.NewReader("sync: {metadata: {enabled: false, providers: [sec], mode: fill_missing}}"))
+	m = c.Sync.Metadata
+	if err != nil || !m.Enabled || m.Cron != "30 6 * * 1" || !slices.Equal(m.Providers, []string{"sec", "eodhd"}) || m.Mode != "overwrite" {
+		t.Fatal(m, err)
+	}
+}

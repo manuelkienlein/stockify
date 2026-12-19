@@ -11,7 +11,13 @@ import (
 	"stockify/market-data/internal/market"
 )
 
-var scopeKeys = map[string]int64{"prices": writerLock + 1, "fx": writerLock + 2, "sec": writerLock + 3, "eodhd": writerLock + 4}
+// Distinct histories, shared provider locks. Catalog edits and a second job
+// must not race a provider's active metadata or report download.
+var scopeKeys = map[string]int64{
+	"prices": writerLock + 1, "fx": writerLock + 2,
+	"sec": writerLock + 3, "metadata_sec": writerLock + 3,
+	"eodhd": writerLock + 4, "metadata_eodhd": writerLock + 4,
+}
 
 func (s *Store) WithScope(ctx context.Context, scope string, fn func() error) error {
 	key, ok := scopeKeys[scope]

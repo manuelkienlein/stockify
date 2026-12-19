@@ -494,7 +494,7 @@ export type MarketDataBudget = {
 }
 
 export type MarketDataSchedule = {
-  dataset: "prices" | "fx" | "fundamentals"
+  dataset: "prices" | "fx" | "fundamentals" | "metadata"
   deferred: number
   enabled: boolean
   failedRuns: number

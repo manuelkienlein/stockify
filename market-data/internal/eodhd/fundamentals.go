@@ -59,30 +59,10 @@ func parseFundamentals(b []byte, item market.Subscription, today time.Time, year
 		return market.Fundamentals{}, errFundamentals
 	}
 	g := data.General
-	if g.ISIN != "" && g.ISIN != item.ISIN {
-		return market.Fundamentals{}, errors.New("EODHD ISIN mismatch")
+	profile, err := g.profile(item)
+	if err != nil {
+		return market.Fundamentals{}, err
 	}
-	if g.ISIN == "" && (g.Code == "" || !strings.HasPrefix(item.ProviderSymbol, g.Code+".")) {
-		return market.Fundamentals{}, errors.New("unverified EODHD symbol")
-	}
-	cik := market.CIK(strings.Trim(string(g.CIK), "\""))
-	if item.Organization.SECCIK != "" && cik != "" && item.Organization.SECCIK != cik {
-		return market.Fundamentals{}, errors.New("EODHD CIK mismatch")
-	}
-	name := strings.TrimSpace(g.Name)
-	if name == "" {
-		return market.Fundamentals{}, errFundamentals
-	}
-	website := ""
-	if u, err := url.Parse(g.WebURL); err == nil && u.Hostname() != "" && u.User == nil && (u.Scheme == "http" || u.Scheme == "https") {
-		website = u.String()
-	}
-	country := strings.ToUpper(g.CountryISO)
-	if len(country) != 2 {
-		country = ""
-	}
-	profile := market.Profile{Name: name, CountryCode: country, SectorCode: cmp.Or(sectors[g.GicSector], sectors[g.Sector]),
-		Organization: market.Organization{Name: name, SECCIK: cik, CountryCode: country, IndustryName: g.Industry, Description: g.Description, Website: website}}
 	type key struct{ end, period, currency string }
 	rows := map[key]*market.Report{}
 	earliest := today.AddDate(-years, 0, 0).Format(time.DateOnly)
@@ -186,4 +166,52 @@ func quarter(end, fiscalMonth time.Time) (int, string) {
 		}
 	}
 	return 0, ""
+}
+
+func (c *Client) Metadata(ctx context.Context, item market.Subscription) (market.Profile, error) {
+	b, err := c.get(ctx, "v1.1/fundamentals/"+url.PathEscape(item.ProviderSymbol), url.Values{"filter": {"General"}}, 10, 4<<20)
+	if err != nil {
+		return market.Profile{}, err
+	}
+	// A single-section response can be either wrapped or returned directly.
+	var data struct{ General *general }
+	if json.Unmarshal(b, &data) != nil {
+		return market.Profile{}, errFundamentals
+	}
+	if data.General != nil {
+		return data.General.profile(item)
+	}
+	var g general
+	if json.Unmarshal(b, &g) != nil {
+		return market.Profile{}, errFundamentals
+	}
+	return g.profile(item)
+}
+
+func (g general) profile(item market.Subscription) (market.Profile, error) {
+	if g.ISIN != "" && g.ISIN != item.ISIN {
+		return market.Profile{}, errors.New("EODHD ISIN mismatch")
+	}
+	if g.ISIN == "" && (g.Code == "" || !strings.HasPrefix(item.ProviderSymbol, g.Code+".")) {
+		return market.Profile{}, errors.New("unverified EODHD symbol")
+	}
+	cik := market.CIK(strings.Trim(string(g.CIK), "\""))
+	if item.Organization.SECCIK != "" && cik != "" && item.Organization.SECCIK != cik {
+		return market.Profile{}, errors.New("EODHD CIK mismatch")
+	}
+	name := strings.TrimSpace(g.Name)
+	if name == "" {
+		return market.Profile{}, errFundamentals
+	}
+	website := ""
+	if u, err := url.Parse(g.WebURL); err == nil && u.Hostname() != "" && u.User == nil && (u.Scheme == "http" || u.Scheme == "https") {
+		website = u.String()
+	}
+	country := strings.ToUpper(g.CountryISO)
+	if len(country) != 2 {
+		country = ""
+	}
+	profile := market.Profile{Name: name, CountryCode: country, SectorCode: cmp.Or(sectors[g.GicSector], sectors[g.Sector]),
+		Organization: market.Organization{Name: name, SECCIK: cik, CountryCode: country, IndustryName: g.Industry, Description: g.Description, Website: website}}
+	return profile, nil
 }

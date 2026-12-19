@@ -1348,9 +1348,10 @@ components:
       type: object
       additionalProperties: false
       required: [dataset]
-      description: Prices use EODHD, FX uses ECB, fundamentals default to SEC. Dates apply to prices and FX. Provide from when using to. For fundamentals select either symbol or isin. EODHD fundamentals require explicit activation in sync.fundamentals.providers. MANUAL price mappings require a symbol.
+      description: Prices use EODHD, FX uses ECB, fundamentals default to SEC. Dates apply to prices and FX. Provide from when using to. For fundamentals and metadata select at most one of symbol or isin. Manual metadata jobs require an explicit sec or eodhd provider and are independent of sync.metadata. EODHD fundamentals require explicit activation in sync.fundamentals.providers. Only metadata accepts mode. Overwrite replaces populated descriptive fields with nonempty provider values.
       properties:
-        dataset: {type: string, enum: [prices, fx, fundamentals]}
+        dataset: {type: string, enum: [prices, fx, fundamentals, metadata]}
+        mode: {type: string, enum: [fill_missing, overwrite], description: Defaults to fill_missing for metadata.}
         provider: {type: string, enum: [ecb, eodhd, sec]}
         symbol: {type: string, example: AMZN.US}
         isin: {type: string, pattern: '^[A-Z]{2}[A-Z0-9]{9}[0-9]$'}
@@ -1428,8 +1429,8 @@ components:
             additionalProperties: false
             required: [dataset, provider, enabled, queued, running, succeeded, failed, deferred, partial, cancelled, lastDurationSeconds, failedRuns]
             properties:
-              dataset: {type: string, enum: [prices, fx, fundamentals], description: Prices include split checks.}
-              provider: {type: string, enum: [eodhd, ecb, sec], description: EODHD for prices or fundamentals. ECB for FX. SEC for fundamentals.}
+              dataset: {type: string, enum: [prices, fx, fundamentals, metadata], description: Prices include split checks.}
+              provider: {type: string, enum: [eodhd, ecb, sec], description: EODHD for prices. ECB for FX. SEC or EODHD for fundamentals and metadata.}
               enabled: {type: boolean, description: Automatic schedule registered on this instance. Manual jobs and retained history are independent.}
               queued: {type: integer, format: int64}
               running: {type: integer, format: int64}

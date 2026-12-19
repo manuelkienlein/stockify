@@ -4,34 +4,37 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 
 	"stockify/market-data/internal/market"
 )
 
 // Rotate by instrument, even when a listing changes or there is no feed.
 // SEC resolves a missing CIK via a US ticker. EODHD fundamentals always
-// require their own explicit, enabled mapping.
-func (s *Store) Targets(ctx context.Context, provider, symbol, isin string) ([]market.Target, error) {
+// require their own explicit, enabled mapping. Only a metadata job
+// may use an active price feed when no such mapping exists.
+func (s *Store) Targets(ctx context.Context, scope, symbol, isin string) ([]market.Target, error) {
 	rows, err := s.QueryContext(ctx, `
- SELECT i.id,i.isin,coalesce(o.sec_cik,''),coalesce(fs.provider_symbol,feed.provider_symbol,'')
+ SELECT i.id,i.isin,coalesce(o.sec_cik,''),coalesce(fs.provider_symbol,feed.provider_symbol,''),
+        (i.name<>'' AND i.country_code IS NOT NULL AND o.id IS NOT NULL
+         AND o.country_code IS NOT NULL AND o.industry_name IS NOT NULL
+         AND (o.sec_cik IS NOT NULL OR i.isin NOT LIKE 'US%')
+         AND ($1='metadata_sec' OR (i.sector_code IS NOT NULL AND o.description IS NOT NULL AND o.website IS NOT NULL)))
  FROM instrument i
  LEFT JOIN organization o ON o.id=i.organization_id
- LEFT JOIN fundamentals_source fs ON $1='eodhd' AND fs.instrument_id=i.id AND fs.provider='EODHD'
+ LEFT JOIN fundamentals_source fs ON $1 IN ('eodhd','metadata_eodhd') AND fs.instrument_id=i.id AND fs.provider='EODHD'
  LEFT JOIN LATERAL (
      SELECT f.provider_symbol FROM listing l JOIN price_feed f ON f.listing_id=l.id
      WHERE l.instrument_id=i.id AND f.provider='EODHD' AND f.enabled
        AND ($2='' OR f.provider_symbol=$2)
-       AND (o.sec_cik IS NOT NULL OR (i.isin LIKE 'US%' AND f.provider_symbol LIKE '%.US'))
+       AND ($1='metadata_eodhd' OR o.sec_cik IS NOT NULL OR (i.isin LIKE 'US%' AND f.provider_symbol LIKE '%.US'))
      ORDER BY l.id,f.id LIMIT 1
- ) feed ON $1='sec' AND (o.sec_cik IS NULL OR $2<>'')
+ ) feed ON ($1 IN ('sec','metadata_sec') AND (o.sec_cik IS NULL OR $2<>'')) OR ($1='metadata_eodhd' AND fs.instrument_id IS NULL)
  WHERE i.kind='STOCK' AND ($3='' OR i.isin=$3)
    AND ($2='' OR coalesce(fs.provider_symbol,feed.provider_symbol)=$2)
-   AND (($1='sec' AND (o.sec_cik IS NOT NULL OR feed.provider_symbol IS NOT NULL))
-        OR ($1='eodhd' AND fs.enabled))
+   AND (($1 IN ('sec','metadata_sec') AND (o.sec_cik IS NOT NULL OR feed.provider_symbol IS NOT NULL))
+        OR fs.enabled OR ($1='metadata_eodhd' AND feed.provider_symbol IS NOT NULL))
  ORDER BY (SELECT max(started_at) FROM sync_run r WHERE r.instrument_id=i.id
-           AND r.dataset=$1 AND status<>'deferred') NULLS FIRST,i.id`, provider, symbol, isin)
+           AND r.dataset=$1 AND status<>'deferred') NULLS FIRST,i.id`, scope, symbol, isin)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +43,7 @@ func (s *Store) Targets(ctx context.Context, provider, symbol, isin string) ([]m
 	for rows.Next() {
 		var t market.Target
 		i := &t.Item
-		if err := rows.Scan(&t.InstrumentID, &i.ISIN, &i.Organization.SECCIK, &i.ProviderSymbol); err != nil {
+		if err := rows.Scan(&t.InstrumentID, &i.ISIN, &i.Organization.SECCIK, &i.ProviderSymbol, &t.MetadataComplete); err != nil {
 			return nil, err
 		}
 		targets = append(targets, t)
@@ -54,61 +57,20 @@ func (s *Store) StartFundamentals(ctx context.Context, instrumentID int64, provi
 	return id, err
 }
 
-func (s *Store) SaveFundamentals(ctx context.Context, item market.Subscription, provider string, d market.Fundamentals) (int, error) {
+func (s *Store) SaveReports(ctx context.Context, isin string, reports []market.Report) (int, error) {
+	if len(reports) == 0 {
+		return 0, nil
+	}
 	tx, err := s.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	profile, err := json.Marshal(d.Profile)
-	if err != nil {
-		return 0, err
-	}
 	var id int64
-	var issuer sql.NullInt64
-	err = tx.QueryRowContext(ctx, "SELECT id,organization_id FROM instrument WHERE isin=$1 AND kind='STOCK' FOR UPDATE", item.ISIN).Scan(&id, &issuer)
-	if err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT id FROM instrument WHERE isin=$1 AND kind='STOCK'", isin).Scan(&id); err != nil {
 		return 0, err
 	}
-	if o := d.Profile.Organization; o.Name != "" {
-		if !issuer.Valid {
-			// A stable CIK is a stronger match than provider-specific spelling.
-			err = tx.QueryRowContext(ctx, `
-                SELECT id FROM organization WHERE sec_cik=$1 OR name=$2
-                ORDER BY (sec_cik=$1) DESC NULLS LAST LIMIT 1`, o.SECCIK, o.Name).Scan(&issuer)
-			if errors.Is(err, sql.ErrNoRows) {
-				err = tx.QueryRowContext(ctx, "INSERT INTO organization(name) VALUES($1) RETURNING id", o.Name).Scan(&issuer)
-			}
-			if err != nil {
-				return 0, err
-			}
-			if _, err = tx.ExecContext(ctx, "UPDATE instrument SET organization_id=$1 WHERE id=$2", issuer, id); err != nil {
-				return 0, err
-			}
-		}
-		if o.SECCIK != "" {
-			var cik string
-			if err = tx.QueryRowContext(ctx, `
-                UPDATE organization SET sec_cik=coalesce(sec_cik,$2) WHERE id=$1 RETURNING sec_cik`, issuer, o.SECCIK).Scan(&cik); err != nil {
-				return 0, err
-			}
-			if cik != o.SECCIK {
-				return 0, fmt.Errorf("provider CIK disagrees with issuer for %s", item.ISIN)
-			}
-		}
-	}
-	_, err = tx.ExecContext(ctx, `
- INSERT INTO provider_profile(instrument_id,provider,profile,organization_id) VALUES($1,$2,$3,$4)
- ON CONFLICT(instrument_id,provider) DO UPDATE SET profile=excluded.profile,organization_id=excluded.organization_id,checked_at=now()
- WHERE (provider_profile.profile,provider_profile.organization_id) IS DISTINCT FROM
-       (excluded.profile,excluded.organization_id)`, id, provider, string(profile), issuer)
-	if err != nil {
-		return 0, err
-	}
-	if len(d.Reports) == 0 {
-		return 0, tx.Commit()
-	}
-	n, err := saveReports(ctx, tx, id, d.Reports)
+	n, err := saveReports(ctx, tx, id, reports)
 	if err != nil {
 		return 0, err
 	}

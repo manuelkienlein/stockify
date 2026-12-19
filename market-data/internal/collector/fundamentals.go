@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"stockify/market-data/internal/market"
 )
 
 type FundamentalsProvider interface {
+	Metadata(context.Context, market.Subscription) (market.Profile, error)
 	Fundamentals(context.Context, market.Subscription, time.Time, int) (market.Fundamentals, error)
 }
 
@@ -18,18 +20,27 @@ type Fundamentals struct {
 	Store    FundamentalsStore
 	Provider FundamentalsProvider
 	Source   string
+	Mode     string
 	Years    int
 }
 
 // Run each instrument once per provider. A source outage never rolls back
 // completed instruments, and a quota failure leaves untried symbols first.
 func (f Fundamentals) Sync(ctx context.Context, req Request, today time.Time) error {
-	targets, err := f.Store.Targets(ctx, f.Source, req.Symbol, req.ISIN)
+	scope := f.Source
+	if f.Mode != "" {
+		scope = "metadata_" + f.Source
+	}
+	targets, err := f.Store.Targets(ctx, scope, req.Symbol, req.ISIN)
 	if err != nil {
 		return err
 	}
 	if len(targets) == 0 && (req.Symbol != "" || req.ISIN != "") {
 		return fmt.Errorf("no eligible %s stock for %s", f.Source, req.Symbol+req.ISIN)
+	}
+	// An explicit request for a complete stock succeeds with zero planned runs.
+	if f.Mode == market.FillMissing {
+		targets = slices.DeleteFunc(targets, func(t market.Target) bool { return t.MetadataComplete })
 	}
 	if err := f.Store.Plan(ctx, len(targets)); err != nil {
 		return err
@@ -40,15 +51,11 @@ func (f Fundamentals) Sync(ctx context.Context, req Request, today time.Time) er
 			return ctx.Err()
 		}
 		i := t.Item
-		run, err := f.Store.StartFundamentals(ctx, t.InstrumentID, f.Source)
+		run, err := f.Store.StartFundamentals(ctx, t.InstrumentID, scope)
 		if err != nil {
 			return err
 		}
-		data, err := f.Provider.Fundamentals(ctx, i, today, f.Years)
-		count := 0
-		if err == nil {
-			count, err = f.Store.SaveFundamentals(ctx, i, f.Source, data)
-		}
+		count, err := f.syncStock(ctx, i, today)
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		done := f.Store.Finish(finish, run, count, err)
 		cancel()
@@ -62,7 +69,22 @@ func (f Fundamentals) Sync(ctx context.Context, req Request, today time.Time) er
 			}
 			continue
 		}
-		slog.Info("fundamentals synced", "provider", f.Source, "isin", i.ISIN, "reportsChanged", count)
+		slog.Info("stock synced", "scope", scope, "isin", i.ISIN, "rowsChanged", count)
 	}
 	return errors.Join(failures...)
+}
+
+func (f Fundamentals) syncStock(ctx context.Context, item market.Subscription, today time.Time) (int, error) {
+	if f.Mode != "" {
+		profile, err := f.Provider.Metadata(ctx, item)
+		if err != nil {
+			return 0, err
+		}
+		return f.Store.SaveMetadata(ctx, item.ISIN, profile, f.Mode)
+	}
+	data, err := f.Provider.Fundamentals(ctx, item, today, f.Years)
+	if err != nil {
+		return 0, err
+	}
+	return f.Store.SaveReports(ctx, item.ISIN, data.Reports)
 }

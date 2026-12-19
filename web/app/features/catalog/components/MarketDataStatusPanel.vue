@@ -11,6 +11,7 @@ const datasets: Record<MarketDataSchedule['dataset'], string> = {
   prices: 'Kurse und Splits',
   fx: 'Wechselkurse',
   fundamentals: 'Finanzberichte',
+  metadata: 'Stammdaten',
 }
 const providers: Record<MarketDataSchedule['provider'], string> = {
   eodhd: 'EODHD',
@@ -67,6 +68,7 @@ onBeforeUnmount(() => {
           <p>{{ budget.unitsUsedToday }} von {{ budget.dailyLimit }} verbraucht · {{ budget.reserve }} reserviert</p>
           <p class="text-muted">
             Seit 00:00 UTC · {{ budget.priceUnits }} für Kurse und Splits · {{ budget.fundamentalUnits }} für Berichte
+            und Stammdaten
           </p>
           <p v-if="budget.blockedUntil" class="text-error">Gesperrt bis {{ format(budget.blockedUntil) }}</p>
         </div>
@@ -99,7 +101,10 @@ onBeforeUnmount(() => {
               </th>
               <td data-label="Letzter Erfolg">{{ item.lastSuccessfulRun ? format(item.lastSuccessfulRun) : '–' }}</td>
               <td data-label="Nächster Start">
-                {{ !item.enabled ? 'Deaktiviert' : item.nextScheduledAt ? format(item.nextScheduledAt) : '–' }}
+                <span v-if="item.dataset === 'metadata' && !item.enabled">Nur manuell</span>
+                <span v-else>{{
+                  !item.enabled ? 'Deaktiviert' : item.nextScheduledAt ? format(item.nextScheduledAt) : '–'
+                }}</span>
               </td>
               <td data-label="Fehlgeschlagene Abrufe">{{ item.failedRuns }}</td>
               <td data-label="Läufe">

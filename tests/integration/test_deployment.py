@@ -48,7 +48,7 @@ def isolated_stack(case, directory, **settings):
     env.update(MARKET_DATA_API_KEY=secrets.token_hex(32), MARKET_DATA_ADMIN_KEY=secrets.token_hex(32),
                MARKET_DATA_PORT="0", MARKET_DATA_PROVIDERS_EODHD_ENABLED="false",
                MARKET_DATA_SYNC_PRICES_ENABLED="false", MARKET_DATA_SYNC_FUNDAMENTALS_ENABLED="false",
-               MARKET_DATA_SYNC_FX_ENABLED="false", **settings)
+               MARKET_DATA_SYNC_METADATA_ENABLED="false", MARKET_DATA_SYNC_FX_ENABLED="false", **settings)
     stack = Compose(directory, env, "--env-file", os.devnull, "-p", "stockify-test-" + secrets.token_hex(8))
     case.addClassCleanup(stack.run, "down", "-v", "--rmi", "local", "--remove-orphans")
     return stack
@@ -328,7 +328,8 @@ class Installation(StockifyChecks, unittest.TestCase):
         self.assertIn("remaining", upstream["eodhd"])
         self.assertIn("duePriceFeeds", upstream)
         self.assertCountEqual([(entry["dataset"], entry["provider"]) for entry in upstream["sync"]],
-                              [("prices", "eodhd"), ("fx", "ecb"), ("fundamentals", "sec"), ("fundamentals", "eodhd")])
+                              [("prices", "eodhd"), ("fx", "ecb"), ("fundamentals", "sec"), ("fundamentals", "eodhd"),
+                               ("metadata", "sec"), ("metadata", "eodhd")])
         for entry in upstream["sync"]:
             self.assertNotIn("scope", entry)
             self.assertIs(entry["enabled"], False)

@@ -80,17 +80,26 @@ func run(ctx context.Context, args []string, env config.Environment) error {
 	if o.command == "serve" && env.APIKey == "" {
 		return errors.New("MARKET_DATA_API_KEY is required")
 	}
-	if o.provider == "eodhd" && !slices.Contains(c.Sync.Fundamentals.Providers, "eodhd") {
-		return errors.New("EODHD fundamentals require explicit configuration in sync.fundamentals.providers")
+	var sources []string
+	if selected.Fundamentals {
+		if o.provider == "eodhd" && !slices.Contains(c.Sync.Fundamentals.Providers, "eodhd") {
+			return errors.New("EODHD fundamentals require explicit configuration in sync.fundamentals.providers")
+		}
+		if o.provider != "" {
+			c.Sync.Fundamentals.Providers = []string{o.provider}
+		}
+		sources = append(sources, c.Sync.Fundamentals.Providers...)
 	}
-	if o.provider != "" {
-		c.Sync.Fundamentals.Providers = []string{o.provider}
+	if selected.Metadata {
+		sources = append(sources, c.Sync.Metadata.Providers...)
+	} else if o.only == "metadata" {
+		sources = []string{o.provider}
 	}
-	useEODHD := selected.Fundamentals && slices.Contains(c.Sync.Fundamentals.Providers, "eodhd")
+	useEODHD := slices.Contains(sources, "eodhd")
 	if useEODHD && !c.Providers.EODHD.Enabled {
 		return errors.New("EODHD is disabled")
 	}
-	if selected.Fundamentals && slices.Contains(c.Sync.Fundamentals.Providers, "sec") {
+	if slices.Contains(sources, "sec") {
 		if _, err := sec.New(env.SECContact); err != nil {
 			return err
 		}
@@ -157,6 +166,9 @@ func run(ctx context.Context, args []string, env config.Environment) error {
 	}
 	cancel()
 	if o.command == "sync" {
+		if o.only == "metadata" {
+			return app.Execute(ctx, market.Job{Origin: "cli", Request: o.metadataRequest()})
+		}
 		return app.Sync(ctx, selected, o.request())
 	}
 	// A failed deployment must never start consuming queued provider requests.

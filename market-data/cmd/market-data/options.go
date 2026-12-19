@@ -16,12 +16,12 @@ import (
 )
 
 type options struct {
-	command, configFile    string
-	filter                 market.Filter
-	symbol, only, provider string
-	filename, output       string
-	dataset, input         string
-	preview                bool
+	command, configFile          string
+	filter                       market.Filter
+	symbol, only, provider, mode string
+	filename, output             string
+	dataset, input               string
+	preview                      bool
 }
 
 func parseArgs(args []string) (options, error) {
@@ -42,11 +42,12 @@ func parseArgs(args []string) (options, error) {
 	case "sync", "export":
 		flags.StringVar(&o.filter.From, "from", "", "first date (YYYY-MM-DD)")
 		flags.StringVar(&o.filter.To, "to", "", "last date (YYYY-MM-DD)")
-		flags.StringVar(&o.filter.ISIN, "isin", "", "one ISIN (export or sync --only fundamentals)")
+		flags.StringVar(&o.filter.ISIN, "isin", "", "one ISIN (export, fundamentals or metadata)")
 		if o.command == "sync" {
 			flags.StringVar(&o.symbol, "symbol", "", "only sync one EODHD symbol, e.g. AAPL.US")
-			flags.StringVar(&o.only, "only", "", "prices, fx, catalog or fundamentals")
-			flags.StringVar(&o.provider, "provider", "", "sec or eodhd (with --only fundamentals)")
+			flags.StringVar(&o.only, "only", "", "prices, fx, catalog, fundamentals or metadata")
+			flags.StringVar(&o.provider, "provider", "", "sec or eodhd (with --only fundamentals or metadata)")
+			flags.StringVar(&o.mode, "mode", "", "metadata only: fill_missing (default) or overwrite")
 		} else {
 			flags.StringVar(&updatedSince, "updated-since", "", "changes since this RFC3339 timestamp")
 			flags.StringVar(&o.filter.AssetCode, "asset-code", "", "one native crypto asset, e.g. BTC")
@@ -88,8 +89,19 @@ func parseArgs(args []string) (options, error) {
 		return o, err
 	}
 	if o.command == "sync" {
+		if o.only == "metadata" {
+			request := o.metadataRequest()
+			if err := request.Normalize(time.Now()); err != nil {
+				return o, err
+			}
+			o.mode = request.Mode
+			return o, nil
+		}
+		if o.mode != "" {
+			return o, errors.New("--mode requires --only metadata")
+		}
 		if o.filter.ISIN != "" && (o.only != "fundamentals" || o.symbol != "") {
-			return o, errors.New("sync --isin requires --only fundamentals without --symbol")
+			return o, errors.New("sync --isin requires --only fundamentals or metadata without --symbol")
 		}
 		if o.filter.To != "" && o.filter.From == "" {
 			return o, errors.New("sync --to requires --from")
@@ -110,7 +122,7 @@ func parseArgs(args []string) (options, error) {
 			return o, nil
 		}
 		if o.only != "" && o.only != "prices" && o.only != "fx" && o.only != "catalog" {
-			return o, errors.New("expected --only prices, fx, catalog or fundamentals")
+			return o, errors.New("expected --only prices, fx, catalog, fundamentals or metadata")
 		}
 		if o.symbol != "" {
 			if o.only == "fx" {
@@ -153,6 +165,10 @@ func parseArgs(args []string) (options, error) {
 	return o, nil
 }
 
+func (o options) metadataRequest() market.SyncRequest {
+	return market.SyncRequest{Dataset: "metadata", Provider: o.provider, Mode: o.mode, ISIN: o.filter.ISIN, Symbol: o.symbol, From: o.filter.From, To: o.filter.To}
+}
+
 func (o options) request() collector.Request {
 	r := collector.Request{Symbol: o.symbol, ISIN: o.filter.ISIN}
 	if o.filter.From != "" {
@@ -169,9 +185,9 @@ func (o options) jobs(c config.Config) (jobs.Selection, error) {
 	fx := c.Sync.FX.Enabled
 	fund := c.Sync.Fundamentals.Enabled
 	if o.command == "serve" {
-		return jobs.Selection{Prices: prices && c.Sync.Prices.Enabled, FX: fx, Fundamentals: fund}, nil
+		return jobs.Selection{Prices: prices && c.Sync.Prices.Enabled, FX: fx, Fundamentals: fund, Metadata: c.Sync.Metadata.Enabled}, nil
 	}
-	if o.command != "sync" || o.only == "catalog" {
+	if o.command != "sync" || o.only == "catalog" || o.only == "metadata" {
 		return jobs.Selection{}, nil
 	}
 	if o.only == "fundamentals" {

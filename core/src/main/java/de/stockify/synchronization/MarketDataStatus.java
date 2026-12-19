@@ -28,7 +28,7 @@ public record MarketDataStatus(Instant asOf, long activePriceFeeds, long duePric
             boolean supported = switch (dataset) {
                 case "prices" -> provider.equals("eodhd");
                 case "fx" -> provider.equals("ecb");
-                case "fundamentals" -> provider.equals("sec") || provider.equals("eodhd");
+                case "fundamentals", "metadata" -> provider.equals("sec") || provider.equals("eodhd");
                 default -> false;
             };
             if (!supported) continue;

@@ -17,7 +17,8 @@ from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[2]
 MARKET = ROOT / "market-data"
-API = "/api/v1"
+MARKET_API = "/api"
+CORE_API = "/api/v1"
 
 
 class Compose:
@@ -85,18 +86,18 @@ class MarketDataChecks:
         self.market = Client(self.stack.url("market-data", 8080))
 
     def read(self, path, **kwargs):
-        return self.market.request(API + path, token=self.stack.env["MARKET_DATA_API_KEY"], **kwargs)
+        return self.market.request(MARKET_API + path, token=self.stack.env["MARKET_DATA_API_KEY"], **kwargs)
 
     def admin(self, method, path, body=None, status=204, **kwargs):
-        return self.market.request(API + path, token=self.stack.env["MARKET_DATA_ADMIN_KEY"],
+        return self.market.request(MARKET_API + path, token=self.stack.env["MARKET_DATA_ADMIN_KEY"],
                                    method=method, body=body, status=status, **kwargs)
 
     def cli(self, *args, data=None):
         return self.stack.run("exec", "-T", "market-data", "market-data", *args, data=data)
 
     def test_health_and_access(self):
-        self.assertEqual(self.market.request("/health/ready"), {"status": "ready"})
-        error = self.market.request(API + "/prices", status=401)
+        self.assertEqual(self.market.request("/health"), {"status": "ready"})
+        error = self.market.request(MARKET_API + "/prices", status=401)
         self.assertEqual((error["status"], error["code"]), (401, "unauthorized"))
         self.read("/currencies/CHF", method="DELETE", status=403)
         self.assertEqual(self.read("/reports"), [])
@@ -105,11 +106,11 @@ class MarketDataChecks:
         self.assertIn("asOf", self.read("/status"))
         metrics = self.read("/metrics")
         self.assertIn(b'market_data_sync_jobs{scope="prices",status="queued"} 0', metrics)
-        self.assertRegex(metrics, rb'(?m)^market_data_build_info\{version="[^"]+",revision="[^"]+",go_version="[^"]+",api_version="[^"]+"\} 1$')
+        self.assertRegex(metrics, rb'(?m)^market_data_build_info\{version="[^"]+",revision="[^"]+",go_version="[^"]+"\} 1$')
         admin = self.stack.env.get("MARKET_DATA_ADMIN_KEY")
         if admin:
-            self.assertIn("asOf", self.market.request(API + "/status", token=admin))
-            self.assertIn(b"market_data_sync_jobs", self.market.request(API + "/metrics", token=admin))
+            self.assertIn("asOf", self.market.request(MARKET_API + "/status", token=admin))
+            self.assertIn(b"market_data_sync_jobs", self.market.request(MARKET_API + "/metrics", token=admin))
 
     def test_catalog_filters(self):
         coins = self.read("/instruments?kind=CRYPTO&enabled=true")
@@ -118,6 +119,20 @@ class MarketDataChecks:
         btc, = self.read("/listings?q=btc-usd.cc")
         self.assertEqual(btc["feeds"][0]["interval"], "DAILY")
         self.assertEqual(self.read("/listings?limit=0", status=400)["code"], "bad_request")
+
+    def test_instrument_ids_and_split_providers(self):
+        apple, = self.read("/instruments?wkn=865985")
+        self.assertEqual(self.read("/instruments?ticker=AAPL"), [apple])
+        self.assertEqual(apple["isin"], "US0378331005")
+        path = f"/instruments/{apple['id']}"
+        self.assertEqual(self.read(path), apple)
+        self.read("/instruments/0", status=400)
+        self.read("/instruments/9223372036854775807", status=404)
+        for provider in ("EODHD", "MANUAL"):
+            query = f"provider={provider}&limit=1"
+            self.assertEqual(self.read("/splits?isin=US0378331005&" + query),
+                             self.read(path + "/splits?" + query))
+        self.read("/splits?provider=SEC", status=400)
 
     def test_seed_and_export(self):
         self.assertEqual(self.read("/listings?isin=US0231351067")[0]["feeds"][0]["providerSymbol"], "AMZN.US")
@@ -183,7 +198,7 @@ class Standalone(MarketDataChecks, unittest.TestCase):
         self.assertEqual((stopped["State"], stopped["ExitCode"]), ("exited", 0))
         self.stack.run("up", "--no-build", "--wait", "--wait-timeout", "90", "market-data")
         self.market = Client(self.stack.url("market-data", 8080))
-        self.assertEqual(self.market.request("/health/ready"), {"status": "ready"})
+        self.assertEqual(self.market.request("/health"), {"status": "ready"})
         self.assertEqual(self.read("/status")["latestRateDate"], "2025-01-03")
         rate, = self.read("/fx-rates?baseCurrency=USD&quoteCurrency=EUR")
         self.assertEqual((rate["baseCurrency"], rate["quoteCurrency"], rate["rate"]), ("USD", "EUR", amount))
@@ -244,7 +259,7 @@ class Development(StockifyChecks, unittest.TestCase):
         self.assertIn(expected.encode(), self.read("/metrics"))
 
     def test_core_previews_market_data_archive(self):
-        api = Client(self.stack.url("core", 8080) + API)
+        api = Client(self.stack.url("core", 8080) + CORE_API)
         api.request("/sessions", method="POST", status=201,
                     body={"email": os.environ["STOCKIFY_SMOKE_EMAIL"], "password": os.environ["STOCKIFY_SMOKE_PASSWORD"]})
         self.assertIsNone(api.request("/admin/market-data")["marketData"])
@@ -312,7 +327,12 @@ class Installation(StockifyChecks, unittest.TestCase):
         upstream = self.web.request(route + "/status")
         self.assertIn("remaining", upstream["eodhd"])
         self.assertIn("duePriceFeeds", upstream)
-        self.assertEqual({entry["scope"] for entry in upstream["sync"]}, {"prices", "sec", "fx", "eodhd"})
+        self.assertCountEqual([(entry["dataset"], entry["provider"]) for entry in upstream["sync"]],
+                              [("prices", "eodhd"), ("fx", "ecb"), ("fundamentals", "sec"), ("fundamentals", "eodhd")])
+        for entry in upstream["sync"]:
+            self.assertNotIn("scope", entry)
+            self.assertIs(entry["enabled"], False)
+            self.assertIsNone(entry["nextScheduledAt"])
 
         def pull(expected="SUCCEEDED", *, full=False):
             path = route + "/pull"

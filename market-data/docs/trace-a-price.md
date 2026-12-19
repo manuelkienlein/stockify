@@ -14,12 +14,12 @@ Passe den Port bei Bedarf an. Gib den Leseschlüssel bei der Abfrage ein. Die Hi
 
 ```bash
 market_url=http://127.0.0.1:8081
-curl -fsS "$market_url/health/ready"
+curl -fsS "$market_url/health"
 read -rsp 'Market-Data-Leseschlüssel eingeben ' market_key
 printf '\n'
 market_get() {
   printf 'Authorization: Bearer %s\n' "$market_key" |
-    curl -fsS -H @- "$market_url/api/v1$1"
+    curl -fsS -H @- "$market_url/api$1"
 }
 market_get /status | jq '{instruments, listings, activePriceFeeds, latestPriceDate}'
 ```
@@ -33,6 +33,8 @@ Suche das Wertpapier über seine ISIN. Lies dann die lokale ID aus der Antwort. 
 ```bash
 isin=US0378331005
 instrument_id=$(market_get "/instruments?isin=$isin" | jq -er '.[0].id')
+market_get "/instruments/$instrument_id" | jq '{id, isin, wkn, ticker, name}'
+market_get "/instruments/$instrument_id/splits?provider=EODHD" | jq .
 listings=$(market_get "/instruments/$instrument_id/listings")
 printf '%s\n' "$listings" | jq '.[] | {id, instrumentId, exchange, symbol, currency}'
 ```
@@ -90,7 +92,7 @@ market_get "/prices?assetCode=BTC&provider=EODHD&providerSymbol=BTC-USD.CC&limit
 
 Splits und Berichte hängen am Instrument. Für Wechselkurse genügt das Währungspaar. Bei nativen Coins ersetzt `assetCode` die ISIN. Kombiniere bei einem Pfad mit lokaler ID keine weitere ISIN oder Asset-Kennung mit dieser ID.
 
-Für vollständige Zeitreihen folge jeweils dem relativen Link mit `rel="next"` im HTTP-Header. Er enthält bereits den Präfix `/api/v1`. Löse ihn relativ zu `market_url` auf. Der Cursor gilt für denselben Pfad und dieselben Filter. [Seiteneinteilung und Zeitfenster](../README.md#seiteneinteilung)
+Für vollständige Zeitreihen folge jeweils dem relativen Link mit `rel="next"` im HTTP-Header. Er enthält bereits den Präfix `/api`. Löse ihn relativ zu `market_url` auf. Der Cursor gilt für denselben Pfad und dieselben Filter. [Seiteneinteilung und Zeitfenster](../README.md#seiteneinteilung)
 
 ## Abrufe und Kontingent prüfen
 
@@ -100,7 +102,7 @@ Prüfe zuerst, ob der nächste Lauf ansteht und ob dafür Budget vorhanden ist. 
 market_get /status | jq '{
   duePriceFeeds, dueSplitChecks, stalePriceFeeds,
   eodhd: (.eodhd | {remaining, blockedUntil, priceUnits, fundamentalUnits}),
-  prices: [.sync[] | select(.scope == "prices")]
+  prices: [.sync[] | select(.dataset == "prices" and .provider == "eodhd")]
 }'
 ```
 
@@ -132,7 +134,7 @@ unset -f market_get
 
 | Beobachtung | Nächster Schritt |
 | --- | --- |
-| `/health/ready` funktioniert, `/status` liefert 401 | Leseschlüssel und Zielinstanz prüfen. Ein persönlicher Stockify-Token gehört zur Core-API. |
+| `/health` funktioniert, `/status` liefert 401 | Leseschlüssel und Zielinstanz prüfen. Ein persönlicher Stockify-Token gehört zur Core-API. |
 | Die ISIN-Suche liefert `[]` | [Katalog prüfen und ergänzen](../README.md#stammdaten-per-api-verwalten). Änderungen in `init/` wirken nur bei der ersten Initialisierung. |
 | Das Instrument existiert, das erwartete Listing fehlt | Symbol, MIC und Währung abgleichen. Eine zweite Notierung braucht ein eigenes Listing. |
 | Ein Listing hat `feeds: []` | Eine Anbieterzuordnung einrichten oder eine eigene Kursdatei importieren. |

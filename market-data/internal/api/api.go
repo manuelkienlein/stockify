@@ -46,7 +46,7 @@ type Store interface {
 }
 
 type Options struct {
-	Next                               func(string) *time.Time
+	Schedule                           func(string) (bool, *time.Time)
 	Check                              func(market.SyncRequest) error
 	Daily, Minute, Reserve, MaxExports int
 }
@@ -101,8 +101,12 @@ type routeRegistrar interface {
 }
 
 func (h handler) registerRoutes(mux, api routeRegistrar) {
-	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { jsonResponse(w, map[string]string{"status": "live"}) })
-	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.RawQuery != "" {
+			problem(w, "unexpected query", http.StatusBadRequest)
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if h.store.PingContext(ctx) != nil {
@@ -111,18 +115,18 @@ func (h handler) registerRoutes(mux, api routeRegistrar) {
 		}
 		jsonResponse(w, map[string]string{"status": "ready"})
 	})
-	api.HandleFunc("POST /api/v1/imports/{dataset}", h.importCSV)
-	api.HandleFunc("POST /api/v1/sync-jobs/{id}/cancel", h.cancel)
-	api.HandleFunc("POST /api/v1/sync-jobs", h.enqueue)
-	api.HandleFunc("GET /api/v1/sync-jobs", h.jobs)
-	api.HandleFunc("GET /api/v1/sync-jobs/{id}", h.jobs)
-	api.HandleFunc("GET /api/v1/sync-jobs/{id}/runs", h.runs)
-	api.HandleFunc("GET /api/v1/status", h.status)
-	api.HandleFunc("GET /api/v1/metrics", h.status)
+	api.HandleFunc("POST /api/imports/{dataset}", h.importCSV)
+	api.HandleFunc("POST /api/sync-jobs/{id}/cancel", h.cancel)
+	api.HandleFunc("POST /api/sync-jobs", h.enqueue)
+	api.HandleFunc("GET /api/sync-jobs", h.jobs)
+	api.HandleFunc("GET /api/sync-jobs/{id}", h.jobs)
+	api.HandleFunc("GET /api/sync-jobs/{id}/runs", h.runs)
+	api.HandleFunc("GET /api/status", h.status)
+	api.HandleFunc("GET /api/metrics", h.status)
 	for _, resource := range []string{"instruments", "organizations", "listings"} {
-		base := "/api/v1/" + resource
+		base := "/api/" + resource
 		api.HandleFunc("GET "+base, h.catalog)
-		api.HandleFunc("GET "+base+"/{id}", h.catalog)
+		api.HandleFunc("GET "+base+"/{id}", h.catalogItem)
 		api.HandleFunc("POST "+base, h.writeCatalog)
 		if resource != "listings" {
 			api.HandleFunc("PUT "+base+"/{id}", h.writeCatalog)
@@ -130,32 +134,32 @@ func (h handler) registerRoutes(mux, api routeRegistrar) {
 		api.HandleFunc("DELETE "+base+"/{id}", h.writeCatalog)
 	}
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
-		api.HandleFunc(method+" /api/v1/listings/{id}/feeds/{provider}/{symbol}", h.source)
-		api.HandleFunc(method+" /api/v1/instruments/{id}/fundamentals/{provider}", h.source)
+		api.HandleFunc(method+" /api/listings/{id}/feeds/{provider}/{symbol}", h.source)
+		api.HandleFunc(method+" /api/instruments/{id}/fundamentals/{provider}", h.source)
 	}
-	api.HandleFunc("GET /api/v1/currencies", h.currencies)
-	api.HandleFunc("GET /api/v1/currencies/{code}", h.currencies)
-	api.HandleFunc("POST /api/v1/currencies", h.currencies)
-	api.HandleFunc("PUT /api/v1/currencies/{code}", h.currencies)
-	api.HandleFunc("DELETE /api/v1/currencies/{code}", h.currencies)
-	api.HandleFunc("GET /api/v1/instruments/{id}/listings", h.catalog)
-	api.HandleFunc("GET /api/v1/instruments/{id}/reports", h.marketData)
-	api.HandleFunc("GET /api/v1/instruments/{id}/splits", h.marketData)
-	api.HandleFunc("GET /api/v1/listings/{id}/feeds", h.feeds)
-	api.HandleFunc("GET /api/v1/listings/{id}/prices", h.marketData)
-	api.HandleFunc("GET /api/v1/listings/{id}/prices/latest", h.marketData)
-	api.HandleFunc("GET /api/v1/splits", h.marketData)
-	api.HandleFunc("GET /api/v1/exports/splits.csv", h.marketData)
-	api.HandleFunc("GET /api/v1/reports", h.marketData)
-	api.HandleFunc("GET /api/v1/exports/reports.csv", h.marketData)
-	api.HandleFunc("GET /api/v1/prices", h.marketData)
-	api.HandleFunc("GET /api/v1/fx-rates", h.marketData)
-	api.HandleFunc("GET /api/v1/exports/fx-rates.csv", h.marketData)
-	api.HandleFunc("GET /api/v1/exports/market-data.zip", h.marketData)
-	api.HandleFunc("GET /api/v1/exports/instruments.csv", h.marketData)
-	api.HandleFunc("GET /api/v1/exports/organizations.csv", h.marketData)
-	api.HandleFunc("GET /api/v1/exports/prices.zip", h.marketData)
-	api.HandleFunc("GET /api/v1/exports/prices.csv", h.marketData)
+	api.HandleFunc("GET /api/currencies", h.currencies)
+	api.HandleFunc("GET /api/currencies/{code}", h.currencies)
+	api.HandleFunc("POST /api/currencies", h.currencies)
+	api.HandleFunc("PUT /api/currencies/{code}", h.currencies)
+	api.HandleFunc("DELETE /api/currencies/{code}", h.currencies)
+	api.HandleFunc("GET /api/instruments/{id}/listings", h.catalog)
+	api.HandleFunc("GET /api/instruments/{id}/reports", h.marketData)
+	api.HandleFunc("GET /api/instruments/{id}/splits", h.marketData)
+	api.HandleFunc("GET /api/listings/{id}/feeds", h.feeds)
+	api.HandleFunc("GET /api/listings/{id}/prices", h.marketData)
+	api.HandleFunc("GET /api/listings/{id}/prices/latest", h.marketData)
+	api.HandleFunc("GET /api/splits", h.marketData)
+	api.HandleFunc("GET /api/exports/splits.csv", h.marketData)
+	api.HandleFunc("GET /api/reports", h.marketData)
+	api.HandleFunc("GET /api/exports/reports.csv", h.marketData)
+	api.HandleFunc("GET /api/prices", h.marketData)
+	api.HandleFunc("GET /api/fx-rates", h.marketData)
+	api.HandleFunc("GET /api/exports/fx-rates.csv", h.marketData)
+	api.HandleFunc("GET /api/exports/market-data.zip", h.marketData)
+	api.HandleFunc("GET /api/exports/instruments.csv", h.marketData)
+	api.HandleFunc("GET /api/exports/organizations.csv", h.marketData)
+	api.HandleFunc("GET /api/exports/prices.zip", h.marketData)
+	api.HandleFunc("GET /api/exports/prices.csv", h.marketData)
 }
 
 func jsonResponse(w http.ResponseWriter, v any) {
@@ -177,9 +181,23 @@ func identifier(r *http.Request) (int64, error) {
 	}
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id < 1 || raw[0] == '+' {
-		return 0, errors.New("invalid id")
+		return 0, errors.New("expected a positive numeric id from the corresponding collection")
 	}
 	return id, nil
+}
+
+// Detail requests use the local database ID, never a search term or a page.
+func (h handler) catalogItem(w http.ResponseWriter, r *http.Request) {
+	id, err := identifier(r)
+	if err != nil {
+		problem(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if r.URL.RawQuery != "" {
+		problem(w, "use the collection URL for filters", http.StatusBadRequest)
+		return
+	}
+	h.readCatalog(w, r, market.CatalogFilter{ID: id, Limit: 1}, pagination{})
 }
 
 func (h handler) catalog(w http.ResponseWriter, r *http.Request) {
@@ -190,14 +208,18 @@ func (h handler) catalog(w http.ResponseWriter, r *http.Request) {
 	}
 	p := pagination{f.Limit, f.Offset}
 	f.Limit++
+	h.readCatalog(w, r, f, p)
+}
+
+func (h handler) readCatalog(w http.ResponseWriter, r *http.Request, f market.CatalogFilter, p pagination) {
 	switch {
-	case f.InstrumentID != 0 || strings.HasPrefix(r.URL.Path, "/api/v1/listings"):
+	case f.InstrumentID != 0 || strings.HasPrefix(r.URL.Path, "/api/listings"):
 		items, err := h.store.Listings(r.Context(), f)
 		if err == nil && len(items) == 0 && f.InstrumentID != 0 && !h.parentExists(w, r, market.Filter{InstrumentID: f.InstrumentID}) {
 			return
 		}
 		respond(w, r, items, f.ID != 0, err, p)
-	case strings.HasPrefix(r.URL.Path, "/api/v1/organizations"):
+	case strings.HasPrefix(r.URL.Path, "/api/organizations"):
 		items, err := h.store.Organizations(r.Context(), f)
 		respond(w, r, items, f.ID != 0, err, p)
 	default:

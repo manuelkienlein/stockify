@@ -1,40 +1,13 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"stockify/market-data/internal/market"
 )
-
-func decodeBody[T any](w http.ResponseWriter, r *http.Request, v *T) bool {
-	if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" {
-		problem(w, "expected application/json", http.StatusUnsupportedMediaType)
-		return false
-	}
-	const maxJSON = 1 << 20
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSON))
-	dec.DisallowUnknownFields()
-	err := dec.Decode(&v)
-	if err == nil && v != nil {
-		err = dec.Decode(new(any))
-		if err == io.EOF {
-			return true
-		}
-	}
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) || r.ContentLength > maxJSON {
-		problem(w, "JSON body exceeds 1 MiB", http.StatusRequestEntityTooLarge)
-	} else {
-		problem(w, "expected one JSON object with valid fields", http.StatusBadRequest)
-	}
-	return false
-}
 
 func writeResult(w http.ResponseWriter, r *http.Request, id int64, code string, err error) {
 	switch {
@@ -71,7 +44,7 @@ func (h handler) writeCatalog(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	del := r.Method == http.MethodDelete
 	switch {
-	case strings.HasPrefix(r.URL.Path, "/api/v1/instruments"):
+	case strings.HasPrefix(r.URL.Path, "/api/instruments"):
 		if del {
 			err = h.store.DeleteInstrument(ctx, id)
 			break
@@ -89,7 +62,7 @@ func (h handler) writeCatalog(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		id, err = h.store.SaveInstrument(ctx, id, i)
-	case strings.HasPrefix(r.URL.Path, "/api/v1/organizations"):
+	case strings.HasPrefix(r.URL.Path, "/api/organizations"):
 		if del {
 			err = h.store.DeleteOrganization(ctx, id)
 			break
@@ -103,7 +76,7 @@ func (h handler) writeCatalog(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		id, err = h.store.SaveOrganization(ctx, id, o)
-	case strings.HasPrefix(r.URL.Path, "/api/v1/listings"):
+	case strings.HasPrefix(r.URL.Path, "/api/listings"):
 		if del {
 			err = h.store.DeleteListing(ctx, id)
 			break

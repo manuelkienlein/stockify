@@ -58,7 +58,7 @@ func (s *Store) stageInstruments(ctx context.Context, tx *sql.Tx, items []market
  CREATE TEMP TABLE requested_feeds ON COMMIT DROP AS
  SELECT nullif(isin,'') AS isin, "assetCode" AS asset_code,
         instrument_key(nullif(isin,''),"assetCode") AS instrument_key,
-        name,kind,symbol,mic,currency,
+        name,kind,wkn,ticker,symbol,mic,currency,
         coalesce(nullif(coalesce(nullif("interval",''),$2),'DISABLED'),'DAILY') AS sync_interval,
         coalesce(nullif("interval",''),$2)<>'DISABLED' AS enabled,
         upper(provider) AS provider,provider_symbol,
@@ -68,7 +68,7 @@ func (s *Store) stageInstruments(ctx context.Context, tx *sql.Tx, items []market
         "countryCode" AS country_code,"sectorCode" AS sector_code,description,
         benchmark,"expenseRatioPct" AS expense_ratio_pct,distribution,replication
  FROM jsonb_to_recordset($1::jsonb) AS t(
-    isin text,"assetCode" text,"interval" text,name text,kind text,symbol text,mic text,currency text,provider text,provider_symbol text,
+    isin text,"assetCode" text,"interval" text,name text,kind text,wkn text,ticker text,symbol text,mic text,currency text,provider text,provider_symbol text,
     organization jsonb,"countryCode" text,"sectorCode" text,description text,
     benchmark text,"expenseRatioPct" numeric,distribution text,replication text)`, string(data), s.DefaultInterval)
 	return err
@@ -88,7 +88,7 @@ func (s *Store) mergeInstruments(ctx context.Context, tx *sql.Tx, items []market
         SELECT EXISTS (
             SELECT FROM requested_feeds r JOIN instrument i ON instrument_key(i.isin,i.asset_code)=r.instrument_key
             LEFT JOIN organization o ON o.id=i.organization_id
-            WHERE i.kind<>r.kind OR r.issuer<>o.name
+            WHERE i.kind<>r.kind OR r.issuer<>o.name OR i.wkn<>r.wkn OR i.ticker<>r.ticker
             UNION ALL
             SELECT FROM requested_feeds r JOIN organization o ON o.name=r.issuer WHERE o.sec_cik<>r.cik
             UNION ALL
@@ -104,7 +104,7 @@ func (s *Store) mergeInstruments(ctx context.Context, tx *sql.Tx, items []market
 		return 0, err
 	}
 	if conflict {
-		return 0, fmt.Errorf("%w: conflicting kind, issuer, CIK or provider mapping", market.ErrConflict)
+		return 0, fmt.Errorf("%w: conflicting kind, WKN, ticker, issuer, CIK or provider mapping", market.ErrConflict)
 	}
 	total := 0
 	for _, stmt := range []string{
@@ -112,18 +112,20 @@ func (s *Store) mergeInstruments(ctx context.Context, tx *sql.Tx, items []market
 		`INSERT INTO organization AS o(name,sec_cik,country_code,industry_name,description,website)
          SELECT DISTINCT issuer,cik,issuer_country,industry,issuer_description,website
          FROM requested_feeds WHERE issuer IS NOT NULL ` + fillIssuer,
-		`INSERT INTO instrument AS i(isin,asset_code,name,kind,organization_id,country_code,sector_code,description,
+		`INSERT INTO instrument AS i(isin,asset_code,name,kind,wkn,ticker,organization_id,country_code,sector_code,description,
                                 benchmark,expense_ratio_pct,distribution,replication)
-         SELECT DISTINCT r.isin,r.asset_code,r.name,r.kind,o.id,r.country_code,r.sector_code,r.description,
+         SELECT DISTINCT r.isin,r.asset_code,r.name,r.kind,r.wkn,r.ticker,o.id,r.country_code,r.sector_code,r.description,
                          r.benchmark,r.expense_ratio_pct,r.distribution,r.replication
          FROM requested_feeds r LEFT JOIN organization o ON o.name=r.issuer
          ON CONFLICT(instrument_key(isin,asset_code)) DO UPDATE SET
+            wkn=coalesce(i.wkn,excluded.wkn),ticker=coalesce(i.ticker,excluded.ticker),
             name=coalesce(nullif(i.name,''),excluded.name),organization_id=coalesce(i.organization_id,excluded.organization_id),
             country_code=coalesce(i.country_code,excluded.country_code),sector_code=coalesce(i.sector_code,excluded.sector_code),
             description=coalesce(i.description,excluded.description),benchmark=coalesce(i.benchmark,excluded.benchmark),
             expense_ratio_pct=coalesce(i.expense_ratio_pct,excluded.expense_ratio_pct),
             distribution=coalesce(i.distribution,excluded.distribution),replication=coalesce(i.replication,excluded.replication)
          WHERE (i.name='' AND excluded.name<>'') OR (i.organization_id IS NULL AND excluded.organization_id IS NOT NULL)
+            OR (i.wkn IS NULL AND excluded.wkn IS NOT NULL) OR (i.ticker IS NULL AND excluded.ticker IS NOT NULL)
             OR (i.country_code IS NULL AND excluded.country_code IS NOT NULL) OR (i.sector_code IS NULL AND excluded.sector_code IS NOT NULL)
             OR (i.description IS NULL AND excluded.description IS NOT NULL) OR (i.benchmark IS NULL AND excluded.benchmark IS NOT NULL)
             OR (i.expense_ratio_pct IS NULL AND excluded.expense_ratio_pct IS NOT NULL)

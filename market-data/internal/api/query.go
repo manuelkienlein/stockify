@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"stockify/market-data"
 	"stockify/market-data/internal/market"
 )
 
@@ -22,9 +23,22 @@ func parseQuery(r *http.Request) (url.Values, error) {
 	if err != nil {
 		return nil, errors.New("malformed query")
 	}
-	for _, values := range q {
+	// Resolve by matched pattern, including {id}, never by the concrete URL.
+	allowed := marketdata.InputFor(r.Pattern).Query
+	for name, values := range q {
+		schema := allowed[name]
+		if schema == nil {
+			return nil, fmt.Errorf("unknown query parameter %.64q", name)
+		}
 		if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
-			return nil, errors.New("empty or duplicate query parameter")
+			return nil, fmt.Errorf("empty or duplicate query parameter %q", name)
+		}
+		value := values[0]
+		// Pagination parses integer values and bounds together in parsePage.
+		if !utf8.ValidString(value) || strings.ContainsRune(value, 0) ||
+			schema.Type.Is("string") && schema.VisitJSON(value) != nil ||
+			schema.Type.Is("boolean") && value != "true" && value != "false" {
+			return nil, fmt.Errorf("invalid query parameter %q", name)
 		}
 	}
 	return q, nil
@@ -68,55 +82,24 @@ func catalogFilter(r *http.Request) (market.CatalogFilter, error) {
 	if err != nil {
 		return f, err
 	}
-	f.ID = id
 	q, err := parseQuery(r)
-	if id != 0 && strings.HasSuffix(r.URL.Path, "/listings") {
-		f.InstrumentID, f.ID = id, 0
-		if q.Has("isin") || q.Has("assetCode") || q.Has("kind") {
-			return f, errors.New("instrument already specified by path")
-		}
+	if err != nil {
+		return f, err
 	}
-	if err != nil || f.ID != 0 && len(q) > 0 || q.Has("isin") && q.Has("assetCode") {
-		return f, errors.New("invalid catalog filters")
+	f.InstrumentID = id
+	if q.Has("isin") && q.Has("assetCode") {
+		return f, errors.New("use either isin or assetCode")
 	}
 	p, err := parsePage(q, 1000, 10000)
 	if err != nil {
 		return f, err
 	}
 	f.Limit, f.Offset = p.limit, p.offset
-	for key, values := range q {
-		value := values[0]
-		switch key {
-		case "limit", "offset":
-		case "q":
-			if !utf8.ValidString(value) || strings.ContainsRune(value, 0) || utf8.RuneCountInString(value) > 200 {
-				return f, errors.New("invalid search text")
-			}
-			f.Search = strings.TrimSpace(value)
-		case "kind":
-			if !market.ValidKind(value) {
-				return f, errors.New("invalid instrument kind")
-			}
-			f.Kind = value
-		case "enabled":
-			if value != "true" && value != "false" {
-				return f, errors.New("expected enabled=true or false")
-			}
-			active := value == "true"
-			f.Enabled = &active
-		case "isin":
-			if !market.ValidISIN(value) {
-				return f, errors.New("invalid ISIN")
-			}
-			f.Key = value
-		case "assetCode":
-			if !market.ValidAssetCode(value) || strings.Contains(r.URL.Path, "/organizations") {
-				return f, errors.New("invalid assetCode")
-			}
-			f.Key = market.InstrumentKey("", value)
-		default:
-			return f, errors.New("unknown catalog filter")
-		}
+	f.Search = strings.TrimSpace(q.Get("q"))
+	f.Kind, f.WKN, f.Ticker = q.Get("kind"), q.Get("wkn"), q.Get("ticker")
+	f.Key = market.InstrumentKey(q.Get("isin"), q.Get("assetCode"))
+	if q.Has("enabled") {
+		f.Enabled = new(q.Get("enabled") == "true")
 	}
 	return f, nil
 }

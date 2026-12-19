@@ -36,13 +36,16 @@ type Quota struct {
 }
 
 type SyncStatus struct {
+	Dataset        string     `json:"dataset"`
+	Provider       string     `json:"provider"`
+	Enabled        bool       `json:"enabled"`
 	Next           *time.Time `json:"nextScheduledAt,omitempty"`
 	LastRunSuccess *time.Time `json:"lastSuccessfulRun,omitempty"`
 	FailedRuns     int64      `json:"failedRuns"`
 	Cancelled      int64      `json:"cancelled"`
 	Partial        int64      `json:"partial"`
 	Duration       float64    `json:"lastDurationSeconds"`
-	Scope          string     `json:"scope"`
+	Scope          string     `json:"-"` // Internal job key for scheduling and metrics.
 	Queued         int64      `json:"queued"`
 	Running        int64      `json:"running"`
 	Succeeded      int64      `json:"succeeded"`

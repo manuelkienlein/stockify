@@ -43,12 +43,12 @@ func (s *Store) Organizations(ctx context.Context, filter market.CatalogFilter) 
 }
 
 const profileColumns = `
- coalesce(i.country_code,''),coalesce(i.sector_code,''),coalesce(i.description,''),
+ coalesce(i.wkn,''),coalesce(i.ticker,''),coalesce(i.country_code,''),coalesce(i.sector_code,''),coalesce(i.description,''),
  coalesce(i.benchmark,''),coalesce(i.expense_ratio_pct::text,''),coalesce(i.distribution,''),
  coalesce(i.replication,''),` + organizationColumns
 
 func scanProfile(rows *sql.Rows, m *market.Metadata, fields ...any) error {
-	fields = append(fields, &m.CountryCode, &m.SectorCode, &m.Description, &m.Benchmark,
+	fields = append(fields, &m.WKN, &m.Ticker, &m.CountryCode, &m.SectorCode, &m.Description, &m.Benchmark,
 		&m.ExpenseRatioPct, &m.Distribution, &m.Replication)
 	return rows.Scan(append(fields, organizationFields(&m.Organization)...)...)
 }
@@ -59,7 +59,9 @@ func (s *Store) Instruments(ctx context.Context, filter market.CatalogFilter) ([
  FROM (
    SELECT d.* FROM instrument_details d
    WHERE ($1='' OR instrument_key(d.isin,d.asset_code)=$1) AND ($2::bigint=0 OR d.id=$2)
+   AND ($8='' OR d.wkn=$8) AND ($9='' OR d.ticker=$9)
    AND ($3='' OR strpos(lower(d.name),lower($3))>0 OR strpos(d.asset_code,upper($3))>0
+     OR strpos(d.isin,upper($3))>0 OR strpos(d.wkn,upper($3))>0 OR strpos(d.ticker,upper($3))>0
      OR EXISTS(SELECT FROM listing l LEFT JOIN price_feed p ON p.listing_id=l.id
        WHERE l.instrument_id=d.id AND (strpos(l.symbol,upper($3))>0 OR
         (p.provider='EODHD' AND strpos(p.provider_symbol,upper($3))>0))))
@@ -68,7 +70,7 @@ func (s *Store) Instruments(ctx context.Context, filter market.CatalogFilter) ([
         WHERE l.instrument_id=d.id AND f.provider='EODHD' AND f.enabled))
    ORDER BY d.id LIMIT nullif($6::bigint,0) OFFSET $7
  ) i LEFT JOIN organization_details o ON o.id=i.organization_id
- LEFT JOIN fundamentals_source fs ON fs.instrument_id=i.id ORDER BY i.id,fs.provider`, filter.Key, filter.ID, filter.Search, filter.Kind, filter.Enabled, filter.Limit, filter.Offset)
+ LEFT JOIN fundamentals_source fs ON fs.instrument_id=i.id ORDER BY i.id,fs.provider`, filter.Key, filter.ID, filter.Search, filter.Kind, filter.Enabled, filter.Limit, filter.Offset, filter.WKN, filter.Ticker)
 	if err != nil {
 		return nil, err
 	}

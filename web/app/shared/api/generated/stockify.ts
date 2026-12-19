@@ -494,15 +494,17 @@ export type MarketDataBudget = {
 }
 
 export type MarketDataSchedule = {
+  dataset: "prices" | "fx" | "fundamentals"
   deferred: number
+  enabled: boolean
   failedRuns: number
   lastFailure: string | null
   lastSuccessfulRun: string | null
   nextScheduledAt: string | null
   partial: number
+  provider: "eodhd" | "ecb" | "sec"
   queued: number
   running: number
-  scope: "prices" | "sec" | "eodhd" | "fx"
 }
 
 export type MarketDataStatus = {

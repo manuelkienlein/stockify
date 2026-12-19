@@ -15,7 +15,7 @@ type UsageStore interface {
 
 // Read only quota fields. Never retain the user profile or log its response.
 func (c *Client) Reconcile(ctx context.Context, store UsageStore) error {
-	data, err := c.get(ctx, "https://eodhd.com/api/user?fmt=json&api_token="+url.QueryEscape(c.token), 0, 1<<20)
+	data, err := c.get(ctx, "user", url.Values{}, 0, 1<<20)
 	if err != nil {
 		return err
 	}

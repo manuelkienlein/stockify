@@ -33,7 +33,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 class MarketDataClient {
     private static final int PAGE_SIZE = 1000;
     private static final int MAX_RETRY_SECONDS = 5;
-    private static final Pattern NEXT = Pattern.compile("</api/v1/([a-z-]+)[?]([^>]+)>; rel=\"next\"");
+    private static final Pattern NEXT = Pattern.compile("</api/([a-z-]+)[?]([^>]+)>; rel=\"next\"");
     private final ProviderHttp http;
     private final ObjectReader json;
     private final URI base;
@@ -65,7 +65,10 @@ class MarketDataClient {
             throw new IllegalArgumentException("Use an HTTP(S) Market Data base URL without credentials, query or fragment.");
         }
         String clean = address.replaceFirst("/+$", "");
-        return URI.create(clean + (clean.endsWith("/api/v1") ? "/" : "/api/v1/"));
+        if (clean.matches(".*/api/v[0-9]+")) {
+            throw new IllegalArgumentException("Remove the API version from STOCKIFY_MARKET_DATA_URL. Use the service URL or its /api base.");
+        }
+        return URI.create(clean + (clean.endsWith("/api") ? "/" : "/api/"));
     }
 
     boolean enabled() { return base != null; }

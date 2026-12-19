@@ -9,6 +9,7 @@ import (
 )
 
 var (
+	wkn     = regexp.MustCompile("^[A-Z0-9]{6}$")
 	country = regexp.MustCompile("^[A-Z]{2}$")
 	sector  = regexp.MustCompile("^[A-Z][A-Z0-9_]{0,99}$")
 
@@ -42,6 +43,12 @@ func (o *Organization) Normalize() error {
 }
 
 func (m InstrumentFields) Validate(kind string) error {
+	if m.WKN != "" && !wkn.MatchString(m.WKN) {
+		return errors.New("expected a six-character WKN (A-Z, 0-9)")
+	}
+	if m.Ticker != "" && !symbol.MatchString(m.Ticker) {
+		return errors.New("invalid ticker")
+	}
 	if m.CountryCode != "" && !country.MatchString(m.CountryCode) {
 		return errors.New("invalid country code")
 	}
@@ -76,6 +83,9 @@ type InstrumentInput struct {
 
 func (i *InstrumentInput) Normalize() error {
 	if i.Kind == "CRYPTO" && i.ISIN == "" {
+		if i.WKN != "" {
+			return errors.New("WKN requires a security with an ISIN")
+		}
 		if !ValidAssetCode(i.AssetCode) || i.OrganizationID != 0 {
 			return errors.New("crypto requires an assetCode and no issuer")
 		}
@@ -116,6 +126,7 @@ type CatalogFilter struct {
 	Key           string
 	ID            int64
 	Search, Kind  string
+	WKN, Ticker   string
 	Enabled       *bool
 	Limit, Offset int
 }

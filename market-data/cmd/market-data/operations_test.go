@@ -354,7 +354,7 @@ func TestPersistentAPIWorker(t *testing.T) {
 	app := jobs.Service{Store: db, FX: collector.FX{Provider: &fakeFX{rate: "1.25"}}}
 	app.Config.Sync.FX.Enabled = true
 	handler := api.New(db, "read", "admin", api.Options{Check: app.Available})
-	const path = "/api/v1/sync-jobs"
+	const path = "/api/sync-jobs"
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(`{"dataset":"fx","from":"2026-01-02","to":"2026-01-02"}`))
 	req.Header.Set("Authorization", "Bearer admin")
 	req.Header.Set("Content-Type", "application/json")
@@ -384,7 +384,7 @@ func TestPersistentAPIWorker(t *testing.T) {
 				t.Fatal(status, err)
 			}
 			for _, scope := range status.Sync {
-				if scope.Scope == "fx" && scope.Succeeded == 1 && scope.LastSuccess != nil && scope.Queued == 0 && scope.Running == 0 {
+				if scope.Dataset == "fx" && scope.Provider == "ecb" && scope.Succeeded == 1 && scope.LastSuccess != nil && scope.Queued == 0 && scope.Running == 0 {
 					return
 				}
 			}
@@ -405,7 +405,7 @@ func TestSourceResources(t *testing.T) {
 	h := api.New(db, "read", "admin", api.Options{})
 	call := func(method, path, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequestWithContext(t.Context(), method, "/api/v1/"+path, strings.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), method, "/api/"+path, strings.NewReader(body))
 		key := "admin"
 		if method == "GET" {
 			key = "read"

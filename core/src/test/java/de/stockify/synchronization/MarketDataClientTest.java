@@ -67,8 +67,9 @@ class MarketDataClientTest {
     void directAccessIsDefaultAndPartialConfigurationFailsClosed() {
         assertFalse(direct().enabled());
         assertTrue(client.enabled());
-        assertEquals(ENDPOINT + "/api/v1/", configured(ENDPOINT+"/api/v1/", "key").endpoint());
-        assertEquals("https://svc.test/md/api/v1/", configured("https://svc.test/md/", "key").endpoint());
+        assertEquals(ENDPOINT + "/api/", configured(ENDPOINT+"/api/", "key").endpoint());
+        assertEquals("https://svc.test/md/api/", configured("https://svc.test/md/", "key").endpoint());
+        assertThrows(IllegalArgumentException.class, () -> configured(ENDPOINT + "/api/v1/", "key"));
         assertThrows(IllegalArgumentException.class, () -> configured(ENDPOINT,""));
         assertThrows(IllegalArgumentException.class, () -> configured("", "secret"));
         assertThrows(IllegalArgumentException.class, () -> configured(ENDPOINT, "Bearer secret"));
@@ -156,8 +157,8 @@ class MarketDataClientTest {
         assertEquals(MarketSync.State.NO_DATA, sync.runPrices(instrument, false, null).state());
         assertEquals(6, http.paths.size());
         for (int i = 0; i < 6; i += 2) {
-            assertTrue(http.paths.get(i).startsWith("/api/v1/prices?isin=" + ISIN + "&"));
-            assertTrue(http.paths.get(i + 1).startsWith("/api/v1/splits?isin=" + ISIN + "&"));
+            assertTrue(http.paths.get(i).startsWith("/api/prices?isin=" + ISIN + "&"));
+            assertTrue(http.paths.get(i + 1).startsWith("/api/splits?isin=" + ISIN + "&"));
         }
     }
 
@@ -176,7 +177,7 @@ class MarketDataClientTest {
         assertEquals(BigDecimal.ONE, action.newUnits());
         assertEquals(BigDecimal.TEN, action.oldUnits());
         assertEquals("EODHD", action.source());
-        assertEquals("/api/v1/splits?isin=" + ISIN + "&limit=1000", http.paths.getFirst());
+        assertEquals("/api/splits?isin=" + ISIN + "&limit=1000", http.paths.getFirst());
         for (String invalid : List.of(split + "," + split, split.replace("EODHD", "OTHER"),
                 split.replace(ISIN, "US0378331005"), split.replace("2020-05-04", "2020-02-31"),
                 split.replace(":10,", ":0,"), split.replace(":10,", ":1,"),
@@ -205,7 +206,7 @@ class MarketDataClientTest {
         http.json("[" + BITCOIN + "]");
         var quotes = MarketDataReader.prices(client, key, null, DATE, DATE).orElseThrow();
         assertEquals("EODHD.BTC-USD.CC", quotes.batch().source());
-        assertTrue(http.paths.getFirst().startsWith("/api/v1/prices?assetCode=BTC&"));
+        assertTrue(http.paths.getFirst().startsWith("/api/prices?assetCode=BTC&"));
         http.json("[" + BITCOIN.replace("BTC", "ETH") + "]");
         assertThrows(ProviderError.class, () -> MarketDataReader.prices(client, key, null, DATE, DATE));
     }
@@ -301,15 +302,22 @@ class MarketDataClientTest {
         http.json("""
             {"asOf":"2026-01-03T18:00:00Z","activePriceFeeds":60,"duePriceFeeds":40,"dueSplitChecks":2,"stalePriceFeeds":7,
              "eodhd":{"dailyLimit":20,"unitsUsedToday":15,"remaining":4,"reserve":1,"priceUnits":15,"fundamentalUnits":0},
-             "sync":[{"scope":"prices","running":0,"queued":0,"failedRuns":1,"partial":2,"deferred":0,
-                      "lastSuccessfulRun":"2026-01-02T22:32:00Z","nextScheduledAt":"2026-01-03T22:30:00Z"}]}
+             "sync":[{"dataset":"prices","provider":"eodhd","enabled":true,"running":0,"queued":0,"failedRuns":1,"partial":2,"deferred":0,
+                      "lastSuccessfulRun":"2026-01-02T22:32:00Z","nextScheduledAt":"2026-01-03T22:30:00Z"},
+                     {"dataset":"fundamentals","provider":"eodhd","enabled":false,"running":0,"queued":0,"failedRuns":0,"partial":0,"deferred":0}]}
             """);
         var result = client.status();
         assertEquals(40, result.duePriceFeeds());
         assertEquals(4, result.eodhd().remaining());
         assertEquals(Instant.parse("2026-01-03T22:30:00Z"), result.sync().getFirst().nextScheduledAt());
         assertNull(result.sync().getFirst().lastFailure());
-        assertEquals(List.of("/api/v1/status"), http.paths);
+        assertEquals("prices", result.sync().getFirst().dataset());
+        assertTrue(result.sync().getFirst().enabled());
+        assertEquals("fundamentals", result.sync().getLast().dataset());
+        assertEquals("eodhd", result.sync().getLast().provider());
+        assertFalse(result.sync().getLast().enabled());
+        assertNull(result.sync().getLast().nextScheduledAt());
+        assertEquals(List.of("/api/status"), http.paths);
         http.json("{\"asOf\":\"2026-01-03T18:00:00Z\"}");
         assertThrows(ProviderError.class, client::status);
     }
@@ -324,8 +332,8 @@ class MarketDataClientTest {
             assertEquals(through,client.download(file,since,false,100));
             assertEquals("data",Files.readString(file));
         }
-        assertEquals(List.of("/api/v1/status","/api/v1/exports/market-data.zip",
-                "/api/v1/status","/api/v1/exports/market-data.zip?updatedSince=2026-01-03T17%3A00%3A00Z"),http.paths);
+        assertEquals(List.of("/api/status","/api/exports/market-data.zip",
+                "/api/status","/api/exports/market-data.zip?updatedSince=2026-01-03T17%3A00%3A00Z"),http.paths);
     }
 
     @Test
@@ -337,7 +345,7 @@ class MarketDataClientTest {
         var file = temp.resolve("data.zip");
         assertEquals(watermark, client.download(file, watermark, true, 100));
         assertThrows(ProviderError.class, () -> client.download(file, watermark, true, 100));
-        assertEquals(List.of("/api/v1/status", "/api/v1/exports/market-data.zip", "/api/v1/status"), http.paths);
+        assertEquals(List.of("/api/status", "/api/exports/market-data.zip", "/api/status"), http.paths);
     }
 
     @Test
@@ -346,7 +354,7 @@ class MarketDataClientTest {
         var since = Instant.parse("2026-01-03T18:00:00Z");
         var ex = assertThrows(ProviderError.class, () -> client.download(temp.resolve("data.zip"), since, false, 100));
         assertEquals("MARKET_DATA_INVALID", ex.code());
-        assertEquals(List.of("/api/v1/status"), http.paths);
+        assertEquals(List.of("/api/status"), http.paths);
     }
 
     @Test
@@ -363,7 +371,7 @@ class MarketDataClientTest {
     void followsRelativeCursorLinksAndStopsAtTheFinalPage() {
         var next = DATE.plusDays(1);
         String query = "from=" + DATE + "&isin=" + ISIN + "&limit=1000&provider=EODHD&providerSymbol=AMZN.US&to=" + next;
-        String link = "</api/v1/prices?cursor=abc-123_z&" + query + ">; rel=\"next\"";
+        String link = "</api/prices?cursor=abc-123_z&" + query + ">; rel=\"next\"";
         http.replies.add(new Reply(200, "application/json", "[" + PRICE + "]", "Link", link));
         http.json("[" + PRICE.replace(DATE.toString(), next.toString()) + "]");
         var quotes = MarketDataReader.prices(client, KEY, MAPPING, DATE, next).orElseThrow();
@@ -375,7 +383,7 @@ class MarketDataClientTest {
 
     @Test
     void cursorCannotChangeHostDatasetFiltersOrLoop() {
-        String link = "</api/v1/splits?cursor=next&isin=" + ISIN + "&limit=1000>; rel=\"next\"";
+        String link = "</api/splits?cursor=next&isin=" + ISIN + "&limit=1000>; rel=\"next\"";
         String row = "[{\"isin\":\"" + ISIN + "\",\"provider\":\"EODHD\"}]";
         for (String invalid : List.of(link.replace("</", "<https://other.invalid/"), link.replace("splits", "prices"),
                 link.replace(ISIN, "US0378331005"), link.replace("&limit", "&cursor=other&limit"),
@@ -442,8 +450,8 @@ class MarketDataClientTest {
         Path file = temp.resolve("retry.zip");
         assertEquals(Instant.parse("2026-01-03T18:00:00Z"), client.download(file, null, true, 100));
         assertEquals("archive", Files.readString(file));
-        assertEquals(List.of("/api/v1/status", "/api/v1/exports/market-data.zip",
-                "/api/v1/exports/market-data.zip"), http.paths);
+        assertEquals(List.of("/api/status", "/api/exports/market-data.zip",
+                "/api/exports/market-data.zip"), http.paths);
     }
 
     private record Reply(int statusCode, String type, String payload, String header, String value) implements HttpResponse.ResponseInfo {
@@ -465,7 +473,7 @@ class MarketDataClientTest {
         <T> HttpResponse<T> sendMarketData(HttpRequest request, HttpResponse.BodyHandler<T> handler) {
             assertEquals("GET",request.method());
             assertEquals(List.of("Bearer test-key"),request.headers().allValues("Authorization"));
-            assertTrue(request.uri().toString().startsWith(ENDPOINT + "/api/v1/"));
+            assertTrue(request.uri().toString().startsWith(ENDPOINT + "/api/"));
             assertFalse(request.uri().toString().contains("test-key"));
             paths.add(request.uri().toString().substring(ENDPOINT.length()));
             var reply = replies.remove();

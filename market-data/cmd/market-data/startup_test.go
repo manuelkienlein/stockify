@@ -264,7 +264,7 @@ func TestServerShutdownDuringSync(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("worker never reached the provider")
 	}
-	for _, path := range []string{"/health/live", "/health/ready", "/api/v1/status"} {
+	for _, path := range []string{"/health", "/api/status"} {
 		r, err := http.NewRequestWithContext(ctx, "GET", "http://"+listener.Addr().String()+path, nil)
 		if err != nil {
 			t.Fatal(err)

@@ -42,7 +42,9 @@ Die numerischen IDs gelten innerhalb der Market-Data-Datenbank. Für Importe und
 
 Der **Instrumenttyp** `kind` unterscheidet Aktien (`STOCK`), Fonds (`FUND`, `ETF`, `BOND_ETF`), Rohstoffprodukte (`ETC`) und Kryptoassets (`CRYPTO`). Die [Validierung](../internal/market/catalog.go) erlaubt Fondsdaten wie Vergleichsindex, Kostenquote oder Ausschüttungsart nur für die drei Fondstypen. Ein nativer Coin verwendet einen Asset-Code und hat keinen Emittenten. Ein Produkt mit ISIN lässt sich über diese ISIN identifizieren.
 
-In Market Data stehen Handelswährung und Ticker am **Listing**. Beim Export für Core braucht die Instrumentzeile auch ein Symbol und eine Währung. Dafür wählt der Dienst eine repräsentative Notierung, bevorzugt eine mit aktiver EODHD-Zuordnung. Die einzelnen Kurse behalten ihre tatsächliche Notierung. Die [Exportregeln](../README.md#manueller-import-in-stockify) beschreiben auch Aktien ohne Listing.
+Ein **Instrument** kann zusätzlich eine eindeutige `wkn` und einen frei wählbaren `ticker` haben. Die WKN bleibt als Text mit führenden Nullen gespeichert und erfordert eine ISIN. Für den Ticker sind Mehrfachtreffer erlaubt. Der Dienst leitet daraus keine Anbieterzuordnung ab.
+
+Am **Listing** stehen die Handelswährung und das Symbol am konkreten Handelsplatz. So kann Apple im Instrument `AAPL` als Ticker haben und an einem anderen Platz als `APC` notieren. Beim Export für Core braucht die Instrumentzeile auch ein Symbol und eine Währung. Dafür wählt der Dienst eine repräsentative Notierung, bevorzugt eine mit aktiver EODHD-Zuordnung. Die einzelnen Kurse behalten ihre tatsächliche Notierung. Die [Exportregeln](../README.md#manueller-import-in-stockify) beschreiben auch Aktien ohne Listing.
 
 ### Manuelle Kurse und Abrufintervalle
 

@@ -31,7 +31,7 @@ Für [Market Data](../market-data/README.md) setze zusätzlich `MARKET_DATA_API_
 
 ```sh
 docker compose -f compose.yaml -f compose.dev.yaml --profile market-data up --build --wait
-curl -fsS http://127.0.0.1:8081/health/ready
+curl -fsS http://127.0.0.1:8081/health
 ```
 
 Der Start legt die Datenbank `marketdata` bei Bedarf an. Vorhandene Datenbanken und Rollen bleiben erhalten. Die gemeinsame Rolle hat Administratorrechte auf dem PostgreSQL-Server. Verwende für das [Self-Hosting](installation.md#market-data-aktivieren) ein eigenes Volume mit der dort vorgesehenen separaten Rolle. Eine in der Entwicklung neu angelegte Datenbank gehört `stockify` und wird beim Wechsel zur Release-Konfiguration nicht automatisch umgeschrieben.
@@ -153,7 +153,7 @@ mvn -Pquality -f core/pom.xml clean verify
 
 ### Market Data
 
-Der Go-Dienst hat einen [eigenen Vertrag](../market-data/openapi.yaml). Änderungen an seinen Endpunkten betreffen die [HTTP-Handler](../market-data/internal/api/), die [Vertragstests](../market-data/internal/api/contract_test.go) und bei gemeinsam genutzten Antworten den [Java-Client](../core/src/main/java/de/stockify/synchronization/MarketDataClient.java). Prüfe auch die [Vertragsversion](../market-data/internal/buildinfo/build.go) und die [Beispiele](../market-data/README.md#rest-api). Der Web-Generator liest ausschließlich den Core-Vertrag.
+Der Go-Dienst hat einen [eigenen Vertrag](../market-data/openapi.yaml). Änderungen an seinen Endpunkten betreffen die [HTTP-Handler](../market-data/internal/api/), die [Vertragstests](../market-data/internal/api/contract_test.go) und bei gemeinsam genutzten Antworten den [Java-Client](../core/src/main/java/de/stockify/synchronization/MarketDataClient.java). Der Dienst [bettet die Datei ein](../market-data/contract.go) und prüft darüber die erlaubten Filter und JSON-Eingaben. Baue nach Änderungen das Image neu und prüfe die [Beispiele](../market-data/README.md#rest-api). Der Web-Generator liest ausschließlich den Core-Vertrag.
 
 ```sh
 (cd market-data && go test ./internal/api -run '^TestOpenAPIResponses$')
@@ -214,6 +214,6 @@ Die [Deployment-Tests](../tests/integration/test_deployment.py) prüfen in der C
 
 ## Release
 
-Ein Git-Tag im Format `v1.2.3` startet den [Release-Workflow](../.github/workflows/release.yml). Nach den [CI-Prüfungen](../.github/workflows/ci.yml) überträgt er die getesteten Linux-Images für AMD64 unter der Versionsnummer und `latest` nach `ghcr.io/<owner>/stockify-core`, `ghcr.io/<owner>/stockify-web` und `ghcr.io/<owner>/stockify-market-data`. Die Metrik `market_data_build_info` unter `GET /api/v1/metrics` liefert mit Leseschlüssel die Versionsnummer und die Git-Revision des Market-Data-Images. Der Deployment-Test vergleicht beide Werte mit dem Build. Der Go-Job prüft erreichbare Schwachstellen mit `govulncheck`. Trivy prüft das getestete Market-Data-Image vor dem Veröffentlichen und blockiert behebbare Befunde der Stufen `HIGH` und `CRITICAL`.
+Ein Git-Tag im Format `v1.2.3` startet den [Release-Workflow](../.github/workflows/release.yml). Nach den [CI-Prüfungen](../.github/workflows/ci.yml) überträgt er die getesteten Linux-Images für AMD64 unter der Versionsnummer und `latest` nach `ghcr.io/<owner>/stockify-core`, `ghcr.io/<owner>/stockify-web` und `ghcr.io/<owner>/stockify-market-data`. Die Metrik `market_data_build_info` unter `GET /api/metrics` liefert mit Leseschlüssel die Versionsnummer und die Git-Revision des Market-Data-Images. Der Deployment-Test vergleicht beide Werte mit dem Build. Der Go-Job prüft erreichbare Schwachstellen mit `govulncheck`. Trivy prüft das getestete Market-Data-Image vor dem Veröffentlichen und blockiert behebbare Befunde der Stufen `HIGH` und `CRITICAL`.
 
 Prüfe vor öffentlichem Self-Hosting die Sichtbarkeit aller drei Pakete. Für eine andere Organisation oder einen Fork setze `STOCKIFY_REGISTRY` auf den zugehörigen Namespace.

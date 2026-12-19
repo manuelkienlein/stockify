@@ -17,16 +17,16 @@ type Scheduler struct {
 }
 
 // Use the running scheduler's clock and time zone, including DST changes.
-func (s *Scheduler) Next(scope string) *time.Time {
+func (s *Scheduler) Schedule(scope string) (bool, *time.Time) {
 	id, ok := s.entries[scope]
 	if !ok {
-		return nil
+		return false, nil
 	}
 	next := s.Entry(id).Next.UTC()
 	if next.IsZero() {
-		return nil
+		return true, nil
 	}
-	return &next
+	return true, &next
 }
 
 func New(ctx context.Context, a jobs.Service, selected jobs.Selection) (*Scheduler, error) {

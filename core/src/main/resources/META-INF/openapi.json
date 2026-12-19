@@ -4046,9 +4046,11 @@
       },
       "MarketDataSchedule": {
         "type": "object",
-        "required": ["scope", "running", "queued", "failedRuns", "partial", "deferred", "lastSuccessfulRun", "lastFailure", "nextScheduledAt"],
+        "required": ["dataset", "provider", "enabled", "running", "queued", "failedRuns", "partial", "deferred", "lastSuccessfulRun", "lastFailure", "nextScheduledAt"],
         "properties": {
-          "scope": {"type": "string", "enum": ["prices", "sec", "eodhd", "fx"]},
+          "dataset": {"type": "string", "enum": ["prices", "fx", "fundamentals"]},
+          "provider": {"type": "string", "enum": ["eodhd", "ecb", "sec"]},
+          "enabled": {"type": "boolean"},
           "running": {"type": "integer"},
           "queued": {"type": "integer"},
           "failedRuns": {"type": "integer"},

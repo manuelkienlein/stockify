@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"net/mail"
@@ -15,12 +13,12 @@ import (
 	"time"
 
 	"stockify/market-data/internal/market"
+	"stockify/market-data/internal/providerhttp"
 )
 
 // One client per serial sync. Requests are spaced even for different issuers.
 type Client struct {
-	contact   string
-	http      *http.Client
+	http      *providerhttp.Client
 	next      time.Time
 	tickers   map[string]string
 	companies map[string]market.Fundamentals
@@ -36,42 +34,31 @@ func New(contact string) (*Client, error) {
 	if err != nil || addr.Address != contact || !strings.Contains(domain, ".") || strings.ContainsAny(contact, " \r\n\t") {
 		return nil, errors.New("set SEC_CONTACT to a contact email for SEC EDGAR")
 	}
-	return &Client{contact: contact, companies: map[string]market.Fundamentals{}, http: &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &Client{
+		companies: map[string]market.Fundamentals{},
+		http:      providerhttp.New("SEC", 45*time.Second, "application/json", "Stockify Market Data "+contact),
+	}, nil
 }
 
 func (c *Client) get(ctx context.Context, url string, dst any) error {
-	if delay := time.Until(c.next); delay > 0 {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(delay):
-		}
+	if err := providerhttp.Wait(ctx, time.Until(c.next)); err != nil {
+		return err
 	}
 	c.next = time.Now().Add(200 * time.Millisecond)
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	b, err := c.http.Fetch(ctx, url, 48<<20)
+	if status, ok := errors.AsType[*providerhttp.StatusError](err); ok {
+		switch status.Code {
+		case http.StatusForbidden, http.StatusTooManyRequests:
+			return ErrLimited
+		case http.StatusNotFound:
+			return errMissing
+		}
+	}
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Stockify Market Data "+c.contact)
-	res, err := c.http.Do(req)
-	if err != nil {
-		return errors.New("SEC request failed")
-	}
-	defer res.Body.Close()
-	switch res.StatusCode {
-	case 200:
-	case 403, 429:
-		return ErrLimited
-	case 404:
-		return errMissing
-	default:
-		return fmt.Errorf("SEC HTTP %d", res.StatusCode)
-	}
-	const limit = 48 << 20
-	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || len(b) > limit || json.Unmarshal(b, dst) != nil {
-		return errors.New("invalid or oversized SEC response")
+	if json.Unmarshal(b, dst) != nil {
+		return errors.New("invalid SEC response")
 	}
 	return nil
 }

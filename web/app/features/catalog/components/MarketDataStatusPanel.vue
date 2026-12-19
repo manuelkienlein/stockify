@@ -7,11 +7,15 @@ const api = catalogClient(useApiBase())
 const status = shallowRef<MarketDataStatus>()
 const budget = computed(() => status.value?.eodhd)
 const unavailable = ref(false)
-const labels: Record<MarketDataSchedule['scope'], string> = {
-  prices: 'Kurse und Splits · EODHD',
-  fx: 'Wechselkurse · EZB',
-  sec: 'Finanzberichte · SEC',
-  eodhd: 'Finanzberichte · EODHD',
+const datasets: Record<MarketDataSchedule['dataset'], string> = {
+  prices: 'Kurse und Splits',
+  fx: 'Wechselkurse',
+  fundamentals: 'Finanzberichte',
+}
+const providers: Record<MarketDataSchedule['provider'], string> = {
+  eodhd: 'EODHD',
+  ecb: 'EZB',
+  sec: 'SEC',
 }
 const dateTime = new Intl.DateTimeFormat('de-DE', { dateStyle: 'short', timeStyle: 'short' })
 const format = (value: string) => dateTime.format(new Date(value))
@@ -86,16 +90,16 @@ onBeforeUnmount(() => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="item in status.sync" :key="item.scope">
+            <tr v-for="item in status.sync" :key="item.dataset + '/' + item.provider">
               <th scope="row">
-                {{ labels[item.scope] }}
+                {{ datasets[item.dataset] }} · {{ providers[item.provider] }}
                 <UBadge v-if="item.running || item.queued" variant="subtle">{{
                   item.running ? 'Läuft' : 'Vorgemerkt'
                 }}</UBadge>
               </th>
               <td data-label="Letzter Erfolg">{{ item.lastSuccessfulRun ? format(item.lastSuccessfulRun) : '–' }}</td>
               <td data-label="Nächster Start">
-                {{ item.nextScheduledAt ? format(item.nextScheduledAt) : 'Deaktiviert' }}
+                {{ !item.enabled ? 'Deaktiviert' : item.nextScheduledAt ? format(item.nextScheduledAt) : '–' }}
               </td>
               <td data-label="Fehlgeschlagene Abrufe">{{ item.failedRuns }}</td>
               <td data-label="Läufe">

@@ -13,8 +13,8 @@ import (
 
 // Ask for the complete event list, including late corrections outside the price overlap.
 func (c *Client) Splits(ctx context.Context, symbol, isin string, to time.Time) ([]market.Split, error) {
-	q := url.Values{"api_token": {c.token}, "fmt": {"json"}, "to": {to.Format(time.DateOnly)}}
-	raw, err := c.get(ctx, "https://eodhd.com/api/splits/"+url.PathEscape(symbol)+"?"+q.Encode(), 1, maxSize)
+	q := url.Values{"to": {to.Format(time.DateOnly)}}
+	raw, err := c.get(ctx, "splits/"+url.PathEscape(symbol), q, 1, maxSize)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,8 @@
 *
 !go.mod
 !go.sum
+!contract.go
+!openapi.yaml
 !cmd/
 !internal/
 **/*_test.go

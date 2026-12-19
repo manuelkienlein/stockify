@@ -18,6 +18,8 @@ import (
 
 type sample struct{ Store }
 
+func (sample) PingContext(context.Context) error { return nil }
+
 var sampleIssuer = market.Organization{ID: 1, Name: "Apple Inc.", CountryCode: "US", SECCIK: "0000320193", Website: "https://www.apple.com/"}
 
 func (sample) Organizations(_ context.Context, f market.CatalogFilter) ([]market.Organization, error) {
@@ -64,7 +66,7 @@ func TestBearerAuthentication(t *testing.T) {
 		{[]string{"Basic admin"}, 401},
 		{[]string{"Bearer read", "Bearer admin"}, 401},
 	} {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/organizations", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/organizations", nil)
 		req.Header["Authorization"] = tc.authorization
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
@@ -83,38 +85,41 @@ func TestReadAPI(t *testing.T) {
 		path, key string
 		status    int
 	}{
-		{"/health/live", "", 200},
-		{"/api/v1/prices", "bad", 401},
-		{"/api/v1/splits", "", 401},
-		{"/api/v1/splits?isin=US0378331005&limit=1&from=2018-01-01", "test", 200},
-		{"/api/v1/splits?assetCode=BTC", "test", 400},
-		{"/api/v1/exports/splits.csv?offset=1", "test", 400},
-		{"/api/v1/reports", "", 401},
-		{"/api/v1/exports/reports.csv", "", 401},
-		{"/api/v1/reports?isin=US0378331005&limit=2", "test", 200},
-		{"/api/v1/reports?currency=USD", "test", 400},
-		{"/api/v1/reports?from=2025-02-29", "test", 400},
-		{"/api/v1/exports/reports.csv?offset=1", "test", 400},
-		{"/api/v1/organizations", "", 401},
-		{"/api/v1/organizations", "test", 200},
-		{"/api/v1/organizations/1", "test", 200},
-		{"/api/v1/organizations/2", "test", 404},
-		{"/api/v1/organizations/0", "test", 400},
-		{"/api/v1/organizations?isin=bad", "test", 400},
-		{"/api/v1/organizations?isin=US0378331005&isin=US0231351067", "test", 400},
-		{"/api/v1/organizations?isin=", "test", 400},
-		{"/api/v1/organizations?symbol=AAPL", "test", 400},
-		{"/api/v1/exports/organizations.csv", "bad", 401},
-		{"/api/v1/exports/prices.zip", "", 401},
-		{"/api/v1/prices?from=2025-02-29", "test", 400},
-		{"/api/v1/prices?from=2025-01-02&to=2025-01-01", "test", 400},
-		{"/api/v1/prices?limit=10001", "test", 400},
-		{"/api/v1/prices?isin=bad", "test", 400},
-		{"/api/v1/prices?offset=-2", "test", 400},
-		{"/api/v1/listings/99/prices/latest", "test", 404},
-		{"/api/v1/listings/1/prices/latest", "test", 200},
-		{"/api/v1/exports/prices.zip?limit=4", "test", 400},
-		{"/api/v1/prices?updatedSince=2026-01-02T00:00:00Z", "test", 200},
+		{"/health", "", 200},
+		{"/health/live", "", 404},
+		{"/health/ready", "", 404},
+		{"/api/v1/instruments", "test", 404},
+		{"/api/prices", "bad", 401},
+		{"/api/splits", "", 401},
+		{"/api/splits?isin=US0378331005&limit=1&from=2018-01-01", "test", 200},
+		{"/api/splits?assetCode=BTC", "test", 400},
+		{"/api/exports/splits.csv?offset=1", "test", 400},
+		{"/api/reports", "", 401},
+		{"/api/exports/reports.csv", "", 401},
+		{"/api/reports?isin=US0378331005&limit=2", "test", 200},
+		{"/api/reports?currency=USD", "test", 400},
+		{"/api/reports?from=2025-02-29", "test", 400},
+		{"/api/exports/reports.csv?offset=1", "test", 400},
+		{"/api/organizations", "", 401},
+		{"/api/organizations", "test", 200},
+		{"/api/organizations/1", "test", 200},
+		{"/api/organizations/2", "test", 404},
+		{"/api/organizations/0", "test", 400},
+		{"/api/organizations?isin=bad", "test", 400},
+		{"/api/organizations?isin=US0378331005&isin=US0231351067", "test", 400},
+		{"/api/organizations?isin=", "test", 400},
+		{"/api/organizations?symbol=AAPL", "test", 400},
+		{"/api/exports/organizations.csv", "bad", 401},
+		{"/api/exports/prices.zip", "", 401},
+		{"/api/prices?from=2025-02-29", "test", 400},
+		{"/api/prices?from=2025-01-02&to=2025-01-01", "test", 400},
+		{"/api/prices?limit=10001", "test", 400},
+		{"/api/prices?isin=bad", "test", 400},
+		{"/api/prices?offset=-2", "test", 400},
+		{"/api/listings/99/prices/latest", "test", 404},
+		{"/api/listings/1/prices/latest", "test", 200},
+		{"/api/exports/prices.zip?limit=4", "test", 400},
+		{"/api/prices?updatedSince=2026-01-02T00:00:00Z", "test", 200},
 	} {
 		r := httptest.NewRequest(http.MethodGet, tc.path, nil)
 		r.Header.Set("Authorization", "Bearer "+tc.key)
@@ -130,7 +135,7 @@ func TestReadAPI(t *testing.T) {
 }
 
 func TestStockifyZIP(t *testing.T) {
-	r := httptest.NewRequest("GET", "/api/v1/exports/prices.zip?isin=US0378331005", nil)
+	r := httptest.NewRequest("GET", "/api/exports/prices.zip?isin=US0378331005", nil)
 	r.Header.Set("Authorization", "Bearer test")
 	w := httptest.NewRecorder()
 	New(sample{}, "test", "", Options{}).ServeHTTP(w, r)
@@ -188,7 +193,7 @@ func (fxOnly) Rates(_ context.Context, _ market.Filter, visit func(market.Rate) 
 }
 
 func TestFXOnlyCurrencyInZIP(t *testing.T) {
-	req := httptest.NewRequest("GET", "/api/v1/exports/market-data.zip?isin=US0231351067", nil)
+	req := httptest.NewRequest("GET", "/api/exports/market-data.zip?isin=US0231351067", nil)
 	req.Header.Set("Authorization", "Bearer test")
 	w := httptest.NewRecorder()
 	New(fxOnly{}, "test", "", Options{}).ServeHTTP(w, req)
@@ -235,7 +240,7 @@ func (coins) Splits(context.Context, market.Filter, func(market.Split) error) er
 func (coins) Reports(context.Context, market.Filter, func(market.Report) error) error { return nil }
 
 func TestCryptoAndPairZIP(t *testing.T) {
-	req := httptest.NewRequest("GET", "/api/v1/exports/market-data.zip", nil)
+	req := httptest.NewRequest("GET", "/api/exports/market-data.zip", nil)
 	req.Header.Set("Authorization", "Bearer test")
 	w := httptest.NewRecorder()
 	New(coins{}, "test", "", Options{}).ServeHTTP(w, req)
@@ -277,7 +282,7 @@ func TestCryptoAndPairZIP(t *testing.T) {
 func TestFXEndpoints(t *testing.T) {
 	h := New(sample{}, "test", "", Options{})
 	get := func(path string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("GET", "/api/v1/"+path, nil)
+		r := httptest.NewRequest("GET", "/api/"+path, nil)
 		r.Header.Set("Authorization", "Bearer test")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -354,7 +359,7 @@ func TestFXEndpoints(t *testing.T) {
 func TestCompleteDownload(t *testing.T) {
 	server := httptest.NewServer(New(sample{}, "test", "", Options{}))
 	defer server.Close()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/exports/market-data.zip", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/exports/market-data.zip", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +380,9 @@ func TestCompleteDownload(t *testing.T) {
 
 func TestAssetAndCurrencyFilters(t *testing.T) {
 	parse := func(path string) (market.Filter, error) {
-		return filter(httptest.NewRequest(http.MethodGet, "/api/v1/"+path, nil), false)
+		req := httptest.NewRequest(http.MethodGet, "/api/"+path, nil)
+		req.Pattern = "GET " + req.URL.Path
+		return filter(req, false)
 	}
 	f, err := parse("prices?assetCode=BTC")
 	if err != nil || f.AssetCode != "BTC" || f.ISIN != "" {
@@ -407,7 +414,7 @@ func TestSeriesFilterBoundaries(t *testing.T) {
 		"reports?offset=1", "splits?offset=0", "fx-rates?offset=0",
 		"exports/prices.csv?provider=EODHD", "exports/market-data.zip?cursor=abc",
 	} {
-		r := httptest.NewRequest("GET", "/api/v1/"+path, nil)
+		r := httptest.NewRequest("GET", "/api/"+path, nil)
 		r.Header.Set("Authorization", "Bearer read")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, r)

@@ -15,39 +15,24 @@ import (
 
 	"github.com/shopspring/decimal"
 	"stockify/market-data/internal/market"
+	"stockify/market-data/internal/providerhttp"
 )
 
-type Client struct{ http *http.Client }
+type Client struct{ http *providerhttp.Client }
 
 func New(timeout time.Duration) *Client {
-	return &Client{http: &http.Client{Timeout: timeout}}
+	return &Client{http: providerhttp.New("ECB", timeout, "text/csv", "")}
 }
 
 func (c *Client) Rates(ctx context.Context, codes []string, from, to time.Time) ([]market.Rate, error) {
 	q := url.Values{"format": {"csvdata"}, "startPeriod": {from.Format(time.DateOnly)}, "endPeriod": {to.Format(time.DateOnly)}}
 	endpoint := "https://data-api.ecb.europa.eu/service/data/EXR/D." + strings.Join(codes, "+") + ".EUR.SP00.A?" + q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("ECB request failed: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNoContent {
+	body, err := c.http.Fetch(ctx, endpoint, 16<<20)
+	if status, ok := errors.AsType[*providerhttp.StatusError](err); ok && status.Code == http.StatusNoContent {
 		return nil, nil
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("ECB HTTP %d", resp.StatusCode)
-	}
-	const maxBytes = 16 << 20
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return nil, err
-	}
-	if len(body) > maxBytes {
-		return nil, errors.New("ECB response too large")
 	}
 	if len(bytes.TrimSpace(body)) == 0 && to.Sub(from) < 7*24*time.Hour {
 		return nil, nil

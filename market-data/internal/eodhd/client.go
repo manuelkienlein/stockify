@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,6 +13,7 @@ import (
 
 	"stockify/market-data/internal/config"
 	"stockify/market-data/internal/market"
+	"stockify/market-data/internal/providerhttp"
 )
 
 type Quota interface {
@@ -26,23 +25,11 @@ type Client struct {
 	token  string
 	quota  Quota
 	limits config.Provider
-	http   *http.Client
+	http   *providerhttp.Client
 }
 
 func New(token string, limits config.Provider, quota Quota) *Client {
-	return &Client{token, quota, limits, &http.Client{
-		Timeout:       limits.Timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
-}
-
-func wait(ctx context.Context, d time.Duration) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(d):
-		return nil
-	}
+	return &Client{token, quota, limits, providerhttp.New("EODHD", limits.Timeout, "application/json", "")}
 }
 
 const maxSize = 8 << 20
@@ -51,73 +38,69 @@ var errInvalid = errors.New("invalid EODHD price data")
 
 // Never log the request or an error containing its URL. The query contains credentials.
 func (c *Client) Prices(ctx context.Context, symbol string, from, to time.Time) ([]market.Price, error) {
-	q := url.Values{"api_token": {c.token}, "fmt": {"json"}, "period": {"d"}, "order": {"a"}, "from": {from.Format(time.DateOnly)}, "to": {to.Format(time.DateOnly)}}
-	endpoint := "https://eodhd.com/api/eod/" + url.PathEscape(symbol) + "?" + q.Encode()
-	b, err := c.get(ctx, endpoint, 1, maxSize)
+	q := url.Values{"period": {"d"}, "order": {"a"}, "from": {from.Format(time.DateOnly)}, "to": {to.Format(time.DateOnly)}}
+	b, err := c.get(ctx, "eod/"+url.PathEscape(symbol), q, 1, maxSize)
 	if err != nil {
 		return nil, err
 	}
 	return parse(b, from, to)
 }
 
-func (c *Client) get(ctx context.Context, endpoint string, cost int, size int64) ([]byte, error) {
+func (c *Client) get(ctx context.Context, path string, q url.Values, cost int, size int64) ([]byte, error) {
+	q.Set("api_token", c.token)
+	q.Set("fmt", "json")
+	endpoint := "https://eodhd.com/api/" + path + "?" + q.Encode()
 	for attempt := 0; attempt < 3; attempt++ {
-		for {
-			delay, err := c.quota.Reserve(ctx, c.limits.Daily, c.limits.Minute, cost)
-			if err != nil {
-				return nil, err
-			}
-			if delay <= 0 {
-				break
-			}
-			if err = wait(ctx, delay); err != nil {
+		if attempt > 0 {
+			if err := providerhttp.Wait(ctx, time.Second<<(attempt-1)); err != nil {
 				return nil, err
 			}
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-		if err != nil {
-			return nil, errors.New("invalid EODHD request")
+		if err := c.reserve(ctx, cost); err != nil {
+			return nil, err
 		}
-		req.Header.Set("Accept", "application/json")
-		resp, err := c.http.Do(req)
-		if err == nil {
-			if resp.StatusCode == 200 {
-				b, readErr := io.ReadAll(io.LimitReader(resp.Body, size+1))
-				resp.Body.Close()
-				if readErr == nil {
-					if int64(len(b)) > size {
-						return nil, errors.New("EODHD response too large")
-					}
-					return b, nil
-				}
-			} else {
-				resp.Body.Close()
-				code := resp.StatusCode
-				if code == 402 || code == 429 || code == 503 && resp.Header.Get("Retry-After") != "" {
-					until := retryAt(resp.Header.Get("Retry-After"), time.Now().UTC())
-					if code == 402 {
-						until = time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1)
-					}
-					if err := c.quota.Block(ctx, until); err != nil {
-						return nil, err
-					}
-					return nil, market.ErrBlocked
-				}
-				if code == 401 || code == 403 {
-					return nil, market.ErrCredentials
-				}
-				if code < 500 && code != 408 {
-					return nil, fmt.Errorf("EODHD HTTP %d", code)
-				}
+		body, err := c.http.Fetch(ctx, endpoint, size)
+		if errors.Is(err, providerhttp.ErrTransport) {
+			continue
+		}
+		status, ok := errors.AsType[*providerhttp.StatusError](err)
+		if !ok {
+			return body, err
+		}
+		code := status.Code
+		switch {
+		case code == 402 || code == 429 || code == 503 && status.RetryAfter != "":
+			now := time.Now().UTC()
+			until := retryAt(status.RetryAfter, now)
+			if code == 402 {
+				until = now.Truncate(24*time.Hour).AddDate(0, 0, 1)
 			}
-		}
-		if attempt < 2 {
-			if err := wait(ctx, time.Second<<attempt); err != nil {
+			if err := c.quota.Block(ctx, until); err != nil {
 				return nil, err
 			}
+			return nil, market.ErrBlocked
+		case code == 401 || code == 403:
+			return nil, market.ErrCredentials
+		case code < 500 && code != 408:
+			return nil, err
 		}
 	}
 	return nil, errors.New("EODHD unavailable after three attempts")
+}
+
+func (c *Client) reserve(ctx context.Context, cost int) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		delay, err := c.quota.Reserve(ctx, c.limits.Daily, c.limits.Minute, cost)
+		if err != nil || delay <= 0 {
+			return err
+		}
+		if err := providerhttp.Wait(ctx, delay); err != nil {
+			return err
+		}
+	}
 }
 
 func retryAt(value string, now time.Time) time.Time {

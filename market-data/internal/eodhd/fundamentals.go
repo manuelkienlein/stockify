@@ -17,8 +17,8 @@ import (
 
 // General and both financial periods share one billable request.
 func (c *Client) Fundamentals(ctx context.Context, item market.Subscription, today time.Time, years int) (market.Fundamentals, error) {
-	q := url.Values{"api_token": {c.token}, "fmt": {"json"}, "filter": {"General,Financials"}}
-	b, err := c.get(ctx, "https://eodhd.com/api/v1.1/fundamentals/"+url.PathEscape(item.ProviderSymbol)+"?"+q.Encode(), 10, 32<<20)
+	q := url.Values{"filter": {"General,Financials"}}
+	b, err := c.get(ctx, "v1.1/fundamentals/"+url.PathEscape(item.ProviderSymbol), q, 10, 32<<20)
 	if err != nil {
 		return market.Fundamentals{}, err
 	}

@@ -47,10 +47,39 @@ Der letzte Aufruf sollte `UP` melden. Bei geändertem Web-Port passe die Adresse
 
 ## Marktdaten
 
+### Market Data startet mit einem Migrationsfehler
+
+Bei `42P16` in Migration 003 hat die ältere Sicht `instrument_details` an dritter Stelle die Spalte `kind`. Bei `42P07` in Migration 002 ist `split_check` bereits vorhanden, obwohl der Dienst die Migration noch ausführen will. Meldet eine frühere Fassung zusätzlich `P0001` mit `Incompatible split_check table`, kann der Fremdschlüssel auf `instrument` fehlen. Die korrigierten Migrationen unterstützen beide Spaltenreihenfolgen und ergänzen den fehlenden Fremdschlüssel für die vorhandenen Prüfstände.
+
+[Sichere die Market-Data-Datenbank](backup.md#market-data-sichern). Lass das Volume, die Tabellen und die Einträge in `market_data_migrations` unverändert. Die Migrationen sind ins Programm eingebettet. Starte den Dienst daher mit dem neu gebauten Image. Die folgenden Beispiele setzen eine laufende Datenbank voraus.
+
+Für den gemeinsamen lokalen Stack mit `stockify-market-data:dev` führst du diese Befehle im Projektordner aus.
+
+```sh
+docker compose -f compose.yaml -f compose.dev.yaml --profile market-data up -d --build --no-deps --wait market-data
+docker compose -f compose.yaml -f compose.dev.yaml --profile market-data logs --tail=30 market-data
+curl -fsS http://127.0.0.1:8081/health
+```
+
+Für den eigenständigen Stack arbeitest du im Ordner `market-data/`.
+
+```sh
+docker compose up -d --build --no-deps --wait market-data
+docker compose logs --tail=30 market-data
+curl -fsS http://127.0.0.1:8081/health
+```
+
+Bei Erfolg meldet der Dienst `{"status":"ready"}`. Falls du den Port geändert hast, passe die Adresse an. Falls das Ergänzen des Fremdschlüssels mit `23503` scheitert, verweist mindestens ein Prüfstand auf ein fehlendes Instrument. Die Transaktion wird zurückgerollt. Prüfe dann zuerst, ob du das richtige Volume verwendest und ob der Katalog vollständig ist. Im gemeinsamen lokalen Stack findest du die betroffenen IDs mit folgender Abfrage.
+
+```sh
+docker compose -f compose.yaml -f compose.dev.yaml exec -T db psql -X -U stockify -d marketdata \
+  -c 'SELECT sc.instrument_id FROM split_check sc LEFT JOIN instrument i ON i.id=sc.instrument_id WHERE i.id IS NULL'
+```
+
 ### Der Dienst läuft, aber der Katalog ist leer
 
 1. Prüfe, ob du den Katalog in **Stockify** oder in **Market Data** meinst. Beide haben eigene Datenbanken. Das Compose-Profil allein startet nur den Go-Dienst.
-2. Prüfe lokal `curl -fsS http://127.0.0.1:8081/health/ready`. Der Dienst sollte `{"status":"ready"}` melden. Fehlt bei der gemeinsamen Installation der Abschnitt **Gesamter Katalog** unter **Admin → Datenabrufe**, prüfe [URL und Leseschlüssel in Core](installation.md#core-mit-market-data-verbinden).
+2. Prüfe lokal `curl -fsS http://127.0.0.1:8081/health`. Der Dienst sollte `{"status":"ready"}` melden. Fehlt bei der gemeinsamen Installation der Abschnitt **Gesamter Katalog** unter **Admin → Datenabrufe**, prüfe [URL und Leseschlüssel in Core](installation.md#core-mit-market-data-verbinden).
 3. Sind Instrumente in Market Data vorhanden, wähle **Mit Market Data synchronisieren**. Das lädt den gespeicherten Stand. Prüfe das Datum neben **Importierter Datenstand** und suche in Research nach der ISIN.
 4. Fehlen Instrumente schon in Market Data, prüfe den [Erstimport](../market-data/README.md#einmalige-initialisierung). Nach seiner erfolgreichen Ausführung wirken spätere Änderungen an `init/` nur auf neue Installationen. Ergänze vorhandene Kataloge per [CSV-Import](../market-data/README.md#csv-import-in-market-data) oder [API](../market-data/README.md#stammdaten-per-api-verwalten).
 

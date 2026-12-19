@@ -82,7 +82,7 @@ jobs:
       - run: go mod verify
       - name: Check Go formatting
         run: |
-          files=$(gofmt -l cmd internal)
+          files=$(gofmt -l contract.go cmd internal)
           if [ -n "$files" ]; then
             echo "$files"
             exit 1

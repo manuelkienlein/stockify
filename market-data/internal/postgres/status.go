@@ -39,7 +39,7 @@ func (s *Store) Status(ctx context.Context) (market.Status, error) {
 	if err != nil {
 		return v, err
 	}
-	rows, err := s.QueryContext(ctx, `SELECT scope,count(*) FILTER (WHERE status='queued'),
+	rows, err := s.QueryContext(ctx, `SELECT scope,s.dataset,s.provider,count(*) FILTER (WHERE status='queued'),
         count(*) FILTER (WHERE status='running'),count(*) FILTER (WHERE status='ok'),
         count(*) FILTER (WHERE status='failed'),count(*) FILTER (WHERE status='deferred'),
         max(finished_at) FILTER(WHERE status='ok'),max(finished_at) FILTER(WHERE status IN ('failed','partial')),
@@ -51,15 +51,16 @@ func (s *Store) Status(ctx context.Context) (market.Status, error) {
            AND (r.dataset=s.scope OR (s.scope='prices' AND r.dataset='splits'))),
         (SELECT count(*) FROM sync_run r WHERE r.status='failed'
            AND (r.dataset=s.scope OR (s.scope='prices' AND r.dataset='splits')))
-        FROM (VALUES ('prices'),('fx'),('sec'),('eodhd')) s(scope)
-        LEFT JOIN sync_job USING(scope) GROUP BY s.scope ORDER BY s.scope`)
+        FROM (VALUES ('prices','prices','eodhd'), ('fx','fx','ecb'),
+                     ('sec','fundamentals','sec'), ('eodhd','fundamentals','eodhd')) s(scope,dataset,provider)
+        LEFT JOIN sync_job USING(scope) GROUP BY s.scope,s.dataset,s.provider ORDER BY s.scope`)
 	if err != nil {
 		return v, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var x market.SyncStatus
-		if err := rows.Scan(&x.Scope, &x.Queued, &x.Running, &x.Succeeded, &x.Failed, &x.Deferred, &x.LastSuccess, &x.LastFailure, &x.Cancelled, &x.Partial, &x.Duration, &x.LastRunSuccess, &x.FailedRuns); err != nil {
+		if err := rows.Scan(&x.Scope, &x.Dataset, &x.Provider, &x.Queued, &x.Running, &x.Succeeded, &x.Failed, &x.Deferred, &x.LastSuccess, &x.LastFailure, &x.Cancelled, &x.Partial, &x.Duration, &x.LastRunSuccess, &x.FailedRuns); err != nil {
 			return v, err
 		}
 		v.Sync = append(v.Sync, x)

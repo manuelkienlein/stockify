@@ -8,7 +8,7 @@ Für dein Depot und deine Buchungen verwende die **Core-API**. Der optionale Die
 | --- | --- | --- |
 | Core über Web | `http://127.0.0.1:3000/backend/api/v1` | [Persönlicher Schlüssel](usage.md#api-schlüssel) oder Sitzung |
 | Core direkt, lokal mit Entwicklungsports | `http://127.0.0.1:8080/api/v1` | Derselbe Schlüssel oder Sitzung |
-| [Market Data](../market-data/README.md#rest-api) | `http://127.0.0.1:8081/api/v1` | Leseschlüssel oder Admin-Schlüssel des Go-Dienstes |
+| [Market Data](../market-data/README.md#rest-api) | `http://127.0.0.1:8081/api` | Leseschlüssel oder Admin-Schlüssel des Go-Dienstes |
 
 Der [OpenAPI-Vertrag für Core](../core/src/main/resources/META-INF/openapi.json) enthält bereits `/api/v1`. Für generierte Clients lautet die Basisadresse über Web daher `http://127.0.0.1:3000/backend`. Im [Entwicklungsbetrieb](development.md) erreichst du am direkten Core-Port [OpenAPI als JSON](http://127.0.0.1:8080/q/openapi?format=json) und [Swagger UI](http://127.0.0.1:8080/q/swagger-ui/).
 

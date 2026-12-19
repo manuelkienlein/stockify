@@ -23,9 +23,9 @@ func (unavailableStore) Status(context.Context) (market.Status, error) {
 	return market.Status{}, errors.New("private database detail")
 }
 
-func TestOutageKeepsLivenessSeparate(t *testing.T) {
+func TestOutageReportsUnavailable(t *testing.T) {
 	h := New(unavailableStore{}, "read", "", Options{})
-	for path, code := range map[string]int{"/health/live": 200, "/health/ready": 503, "/api/v1/status": 500, "/api/v1/metrics": 500} {
+	for path, code := range map[string]int{"/health": 503, "/api/status": 500, "/api/metrics": 500} {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		r.Header.Set("Authorization", "Bearer read")
 		w := httptest.NewRecorder()
@@ -72,7 +72,7 @@ func TestConcurrentExportFailureIsAtomic(t *testing.T) {
 			store := &interruptedExport{started: make(chan struct{}), release: make(chan struct{}), err: tc.err}
 			h := New(store, "read", "", Options{MaxExports: 1})
 			get := func(file string) *httptest.ResponseRecorder {
-				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/exports/"+file, nil)
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/exports/"+file, nil)
 				r.Header.Set("Authorization", "Bearer read")
 				w := httptest.NewRecorder()
 				h.ServeHTTP(w, r)

@@ -182,7 +182,7 @@ func serve(a jobs.Service, ctx context.Context, key, adminKey string, selected j
 		Addr: listener.Addr().String(),
 		Handler: api.New(a.Store, key, adminKey, api.Options{
 			Check:      a.Available,
-			Next:       timer.Next,
+			Schedule:   timer.Schedule,
 			MaxExports: a.Config.Server.MaxExports,
 			Reserve:    a.Config.Providers.EODHD.Reserve,
 			Daily:      a.Config.Providers.EODHD.Daily,

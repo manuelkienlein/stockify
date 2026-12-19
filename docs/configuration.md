@@ -64,7 +64,7 @@ STOCKIFY_MARKET_DATA_URL=http://market-data:8080
 STOCKIFY_MARKET_DATA_API_KEY=${MARKET_DATA_API_KEY}
 ```
 
-Die URL darf auf `/api/v1` enden. Trage den Schlüssel ohne `Bearer` ein. Ist nur einer der beiden Werte gesetzt, startet Core nicht. Mit aktiver Verbindung liest Core ausschließlich gespeicherte Daten aus Market Data. Auch bei einem Ausfall erfolgt kein direkter Anbieterabruf. Ohne Verbindung können beide Dienste getrennt Kontingent verbrauchen.
+Die URL darf auf `/api` enden. Entferne beim Update einen alten Versionszusatz in der URL, sonst lehnt Core die Konfiguration beim Start ab. Trage den Schlüssel ohne `Bearer` ein. Ist nur einer der beiden Werte gesetzt, startet Core nicht. Mit aktiver Verbindung liest Core ausschließlich gespeicherte Daten aus Market Data. Auch bei einem Ausfall erfolgt kein direkter Anbieterabruf. Ohne Verbindung können beide Dienste getrennt Kontingent verbrauchen.
 
 ### Welche Zugangsdaten gehören wohin?
 

@@ -77,7 +77,7 @@ Für den **lokalen Build** aus dem Hauptverzeichnis gilt stattdessen dieser Befe
 docker compose -f compose.yaml -f compose.dev.yaml --profile market-data up --build --wait
 ```
 
-Prüfe anschließend bei beiden Varianten mit `curl -fsS http://127.0.0.1:8081/health/ready`, ob der Dienst `{"status":"ready"}` meldet. Bei geändertem `MARKET_DATA_PORT` passe den Port an. Verwende für alle weiteren Befehle dieselbe Dateiauswahl wie beim Start, etwa über [COMPOSE_FILE](configuration.md#startart-und-ports).
+Prüfe anschließend bei beiden Varianten mit `curl -fsS http://127.0.0.1:8081/health`, ob der Dienst `{"status":"ready"}` meldet. Bei geändertem `MARKET_DATA_PORT` passe den Port an. Verwende für alle weiteren Befehle dieselbe Dateiauswahl wie beim Start, etwa über [COMPOSE_FILE](configuration.md#startart-und-ports).
 
 Beim Self-Hosting prüft `market-data-init` die Rolle und die Datenbank `marketdata`, legt fehlende Einträge an und beendet sich. Das funktioniert auch bei einem vorhandenen Stockify-Volume. Ein vorhandenes Passwort bleibt erhalten. Der Go-Dienst erhält nur seine eigenen Zugangsdaten. Die bestehende PostgreSQL-Administratorrolle `stockify` hat weiterhin Zugriff auf den gesamten Server.
 

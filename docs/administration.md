@@ -148,10 +148,10 @@ Der Aufruf über Web prüft den Weg bis zu Core und seiner Datenbank. Bei Erfolg
 
 | Was du prüfen willst | Adresse bei Standardports | Benötigter Zugang |
 | --- | --- | --- |
-| Erreichbarkeit von Market Data | `http://127.0.0.1:8081/health/ready` | Keiner |
+| Erreichbarkeit von Market Data | `http://127.0.0.1:8081/health` | Keiner |
 | [Core-Metriken](../core/README.md#betriebsmetriken) | `http://127.0.0.1:3000/backend/api/v1/admin/metrics` | Admin-Sitzung oder persönlicher Admin-Schlüssel |
-| [Marktdatenstand und fällige Aufträge](../market-data/README.md#status-und-prometheus) | `http://127.0.0.1:8081/api/v1/status` | Market-Data-Leseschlüssel |
-| [Market-Data-Metriken und Build](../market-data/README.md#status-und-prometheus) | `http://127.0.0.1:8081/api/v1/metrics` | Market-Data-Leseschlüssel |
+| [Marktdatenstand und fällige Aufträge](../market-data/README.md#status-und-prometheus) | `http://127.0.0.1:8081/api/status` | Market-Data-Leseschlüssel |
+| [Market-Data-Metriken und Build](../market-data/README.md#status-und-prometheus) | `http://127.0.0.1:8081/api/metrics` | Market-Data-Leseschlüssel |
 
 Ein erreichbarer Dienst kann veraltete Kurse liefern. Vergleiche unter **Datenabrufe** den letzten erfolgreichen Anbieterabruf, den importierten Datenstand und den letzten Kurstag. Bei Abweichungen hilft die [Fehlersuche für Marktdaten](troubleshooting.md#marktdaten).
 

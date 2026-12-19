@@ -29,8 +29,8 @@ func TestSchedules(t *testing.T) {
 		c.Start()
 		defer c.Stop()
 		for scope, want := range map[string]bool{"prices": tc.selected.Prices, "sec": tc.selected.Fundamentals, "fx": tc.selected.FX, "eodhd": false} {
-			next := c.Next(scope)
-			if (next != nil) != want || next != nil && next.Location() != time.UTC {
+			enabled, next := c.Schedule(scope)
+			if enabled != want || (next != nil) != want || next != nil && next.Location() != time.UTC {
 				t.Errorf("%s unexpected next run %v", scope, next)
 			}
 		}

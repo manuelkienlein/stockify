@@ -28,7 +28,7 @@ func reads(t *testing.T, db *postgres.Store) readAPI {
 
 func (a readAPI) get(path string, status int) *httptest.ResponseRecorder {
 	a.t.Helper()
-	req := httptest.NewRequestWithContext(a.t.Context(), "GET", "/api/v1/"+path, nil)
+	req := httptest.NewRequestWithContext(a.t.Context(), "GET", "/api/"+path, nil)
 	req.Header.Set("Authorization", "Bearer read")
 	w := httptest.NewRecorder()
 	a.handler.ServeHTTP(w, req)
@@ -54,7 +54,7 @@ func (a readAPI) page(path string) ([]map[string]any, string) {
 	if link == "" {
 		return rows, ""
 	}
-	next, ok := strings.CutPrefix(link, "</api/v1/")
+	next, ok := strings.CutPrefix(link, "</api/")
 	next, end := strings.CutSuffix(next, `>; rel="next"`)
 	if !ok || !end {
 		a.t.Fatal("invalid next link", link)
@@ -243,10 +243,96 @@ func TestSeriesCursorTieBreakers(t *testing.T) {
 	if got := a.one("reports?provider=SEC&providerSymbol=0000320193"); got["providerSymbol"] != "0000320193" {
 		t.Fatal(got)
 	}
-	if got := a.one("splits?provider=MANUAL"); got["exDate"] != "2025-01-01" {
-		t.Fatal(got)
+	for provider, date := range map[string]string{"MANUAL": "2025-01-01", "EODHD": "2025-02-01"} {
+		for _, path := range []string{"splits?isin=US0378331005&", prefix + "splits?"} {
+			got := a.one(path + "provider=" + provider + "&from=2025-01-01&to=2025-03-01&limit=1")
+			if got["provider"] != provider || got["exDate"] != date {
+				t.Fatal(path, got)
+			}
+		}
 	}
 	if got := a.one("fx-rates?provider=ECB"); got["rate"] != "1.25" {
 		t.Fatal(got)
 	}
+}
+
+// Follow the exact Location emitted by POST. IDs must work independently of
+// catalog ordering, ticker collisions, pagination, and provider subscriptions.
+func TestInstrumentIdentifiersAPI(t *testing.T) {
+	db := isolated(t)
+	initialize(t, db, testInstruments()[:1])
+	a := reads(t, db)
+	write := func(method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer admin")
+		req.Header.Set("Content-Type", "application/json")
+		if strings.HasPrefix(path, "/api/imports/") {
+			req.Header.Set("Content-Type", "text/csv")
+		}
+		w := httptest.NewRecorder()
+		a.handler.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("%s %s: got %d instead of %d: %s", method, path, w.Code, status, w.Body)
+		}
+		return w
+	}
+	const stock = `{"isin":"US0231351067","name":"Amazon","wkn":"906866","ticker":"AMZN"}`
+	created := write("POST", "/api/instruments", stock, 201)
+	var ref struct{ ID int64 }
+	if err := json.Unmarshal(created.Body.Bytes(), &ref); err != nil || ref.ID <= 1 {
+		t.Fatal(ref, err)
+	}
+	location := created.Header().Get("Location")
+	if location != fmt.Sprintf("/api/instruments/%d", ref.ID) {
+		t.Fatal(location)
+	}
+	detail := strings.TrimPrefix(location, "/api/")
+	read := func() market.Instrument {
+		t.Helper()
+		var item market.Instrument
+		if err := json.Unmarshal(a.get(detail, 200).Body.Bytes(), &item); err != nil || item.ID != ref.ID || item.ISIN != "US0231351067" || item.Fundamentals == nil {
+			t.Fatal(item, err)
+		}
+		return item
+	}
+	if item := read(); item.WKN != "906866" || item.Ticker != "AMZN" {
+		t.Fatal(item)
+	}
+	for _, filter := range []string{"wkn=906866", "ticker=AMZN", "q=amzn", "q=9068", "q=us0231351067"} {
+		if row := a.one("instruments?" + filter); row["id"] != float64(ref.ID) {
+			t.Fatal(row)
+		}
+	}
+	write("POST", "/api/instruments", `{"isin":"DE0000000123","name":"Other","wkn":"906866"}`, 409)
+	write("POST", "/api/instruments", `{"isin":"DE0000000123","name":"Other","ticker":"AMZN"}`, 201)
+	if rows, _ := a.page("instruments?ticker=AMZN"); len(rows) != 2 {
+		t.Fatal(rows)
+	}
+	write("PUT", location, `{"isin":"US0231351067","name":"Amazon","wkn":"001ABC","ticker":"EX.A"}`, 204)
+	if item := read(); item.WKN != "001ABC" || item.Ticker != "EX.A" {
+		t.Fatal(item)
+	}
+	const csv = "isin,wkn,ticker\nUS0231351067,906866,AMZN\n"
+	write("POST", "/api/imports/instruments", csv, 409)
+	write("PUT", location, `{"isin":"US0231351067","name":"Amazon"}`, 204)
+	if item := read(); item.WKN != "" || item.Ticker != "" {
+		t.Fatal(item)
+	}
+	write("POST", "/api/imports/instruments?preview=true", csv, 200)
+	if item := read(); item.WKN != "" || item.Ticker != "" {
+		t.Fatal("preview committed", item)
+	}
+	for _, changes := range []int{1, 0} {
+		w := write("POST", "/api/imports/instruments", csv, 200)
+		var result market.ImportResult
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Changes != changes {
+			t.Fatal(result, err)
+		}
+	}
+	if item := read(); item.WKN != "906866" || item.Ticker != "AMZN" {
+		t.Fatal(item)
+	}
+	write("DELETE", location, "", 204)
+	a.get(detail, 404)
 }

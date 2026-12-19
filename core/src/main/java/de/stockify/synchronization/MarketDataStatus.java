@@ -5,14 +5,14 @@ import java.time.DateTimeException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 /** Only expose operational data used by the admin view, never a raw upstream response. */
 public record MarketDataStatus(Instant asOf, long activePriceFeeds, long duePriceFeeds, long dueSplitChecks,
                                long stalePriceFeeds, Budget eodhd, List<Schedule> sync) {
     public record Budget(long dailyLimit, long unitsUsedToday, long reserve, long remaining,
                          long priceUnits, long fundamentalUnits, Instant blockedUntil) {}
-    public record Schedule(String scope, long running, long queued, long failedRuns, long partial, long deferred,
+    public record Schedule(String dataset, String provider, boolean enabled, long running, long queued,
+                           long failedRuns, long partial, long deferred,
                            Instant lastSuccessfulRun, Instant lastFailure, Instant nextScheduledAt) {}
 
     static MarketDataStatus read(JsonNode data) {
@@ -23,9 +23,18 @@ public record MarketDataStatus(Instant asOf, long activePriceFeeds, long duePric
         var schedules = new ArrayList<Schedule>();
         if (!data.path("sync").isArray() || !data.hasNonNull("asOf")) throw MarketDataClient.invalid();
         for (var item : data.path("sync")) {
-            String scope = item.path("scope").asText();
-            if (!Set.of("prices", "sec", "eodhd", "fx").contains(scope)) continue;
-            schedules.add(new Schedule(scope, count(item, "running"), count(item, "queued"), count(item, "failedRuns"),
+            String dataset = item.path("dataset").asText();
+            String provider = item.path("provider").asText();
+            boolean supported = switch (dataset) {
+                case "prices" -> provider.equals("eodhd");
+                case "fx" -> provider.equals("ecb");
+                case "fundamentals" -> provider.equals("sec") || provider.equals("eodhd");
+                default -> false;
+            };
+            if (!supported) continue;
+            if (!item.path("enabled").isBoolean()) throw MarketDataClient.invalid();
+            schedules.add(new Schedule(dataset, provider, item.path("enabled").booleanValue(),
+                    count(item, "running"), count(item, "queued"), count(item, "failedRuns"),
                     count(item, "partial"), count(item, "deferred"), date(item, "lastSuccessfulRun"),
                     date(item, "lastFailure"), date(item, "nextScheduledAt")));
         }

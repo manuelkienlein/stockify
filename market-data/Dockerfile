@@ -2,6 +2,7 @@ FROM golang:1.26.12-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+COPY contract.go openapi.yaml ./
 COPY cmd/ cmd/
 COPY internal/ internal/
 ARG VERSION=dev

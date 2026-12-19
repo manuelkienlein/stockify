@@ -47,7 +47,7 @@ func ReadInstruments(f io.Reader, path string, limit int) ([]market.Subscription
 		}
 	}
 	for _, optional := range []string{
-		"name", "kind", "price_interval", "organization_name", "sec_cik", "organization_country_code", "industry_name",
+		"name", "kind", "wkn", "ticker", "price_interval", "organization_name", "sec_cik", "organization_country_code", "industry_name",
 		"organization_description", "website", "country_code", "sector_code", "description",
 		"benchmark", "expense_ratio_pct", "distribution", "replication",
 	} {
@@ -96,7 +96,9 @@ func ReadInstruments(f io.Reader, path string, limit int) ([]market.Subscription
 					Name: get("organization_name"), SECCIK: get("sec_cik"), CountryCode: get("organization_country_code"),
 					IndustryName: get("industry_name"), Description: get("organization_description"), Website: get("website"),
 				},
-				InstrumentFields: market.InstrumentFields{CountryCode: get("country_code"), SectorCode: get("sector_code"), Description: get("description"),
+				InstrumentFields: market.InstrumentFields{
+					WKN: get("wkn"), Ticker: get("ticker"),
+					CountryCode: get("country_code"), SectorCode: get("sector_code"), Description: get("description"),
 					Benchmark: get("benchmark"), ExpenseRatioPct: get("expense_ratio_pct"),
 					Distribution: get("distribution"), Replication: get("replication")},
 			},

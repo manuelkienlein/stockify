@@ -27,6 +27,8 @@ type Metadata struct {
 }
 
 type InstrumentFields struct {
+	WKN             string `json:"wkn,omitempty"`
+	Ticker          string `json:"ticker,omitempty"`
 	CountryCode     string `json:"countryCode,omitempty"`
 	SectorCode      string `json:"sectorCode,omitempty"`
 	Description     string `json:"description,omitempty"`

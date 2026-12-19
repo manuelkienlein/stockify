@@ -12,9 +12,16 @@ func validateMetadata(items []market.Subscription) error {
 	profiles := map[string]market.Metadata{}
 	issuers := map[string]market.Organization{}
 	names := map[string]string{}
+	wkns := map[string]string{}
 	for _, i := range items {
 		key := market.InstrumentKey(i.ISIN, i.AssetCode)
 		m := i.Metadata
+		if m.WKN != "" {
+			if prev := wkns[m.WKN]; prev != "" && prev != key {
+				return fmt.Errorf("conflicting instruments for WKN %s", m.WKN)
+			}
+			wkns[m.WKN] = key
+		}
 		if err := m.Organization.Normalize(); err != nil {
 			return fmt.Errorf("invalid metadata for %s: %w", key, err)
 		}

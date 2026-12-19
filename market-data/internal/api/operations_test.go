@@ -21,7 +21,7 @@ type operationsStore struct {
 
 func (s *operationsStore) Import(_ context.Context, b market.Import, preview bool) (market.ImportResult, error) {
 	s.imports++
-	return market.ImportResult{Dataset: b.Dataset, Rows: len(b.Rates) + len(b.Splits), Preview: preview}, nil
+	return market.ImportResult{Dataset: b.Dataset, Rows: len(b.Currencies) + len(b.Organizations) + len(b.Instruments) + len(b.Prices) + len(b.Splits) + len(b.Rates) + len(b.Reports), Preview: preview}, nil
 }
 
 func (s *operationsStore) Enqueue(_ context.Context, r market.SyncRequest) (market.Job, error) {
@@ -44,7 +44,44 @@ func (s *operationsStore) Runs(context.Context, int64, int, int) ([]market.Run, 
 }
 
 func (s *operationsStore) Status(context.Context) (market.Status, error) {
-	return market.Status{Instruments: 2, DueFeeds: 3, DueSplits: 1, EODHD: market.Quota{Used: 7}, Sync: []market.SyncStatus{{Scope: "prices", Failed: 1}}}, nil
+	return market.Status{Instruments: 2, DueFeeds: 3, DueSplits: 1, EODHD: market.Quota{Used: 7}, Sync: []market.SyncStatus{
+		{Scope: "prices", Dataset: "prices", Provider: "eodhd", Failed: 1},
+		{Scope: "fx", Dataset: "fx", Provider: "ecb"},
+		{Scope: "sec", Dataset: "fundamentals", Provider: "sec"},
+		{Scope: "eodhd", Dataset: "fundamentals", Provider: "eodhd", Succeeded: 3},
+	}}, nil
+}
+
+func TestStatusSeparatesProviderSchedules(t *testing.T) {
+	next := time.Date(2026, 1, 1, 22, 30, 0, 0, time.UTC)
+	router := New(new(operationsStore), "read", "", Options{Schedule: func(scope string) (bool, *time.Time) {
+		if scope == "eodhd" {
+			return false, nil
+		}
+		return true, &next
+	}})
+	req := httptest.NewRequest("GET", "/api/status", nil)
+	req.Header.Set("Authorization", "Bearer read")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	var data struct{ Sync []map[string]any }
+	if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || w.Code != 200 || len(data.Sync) != 4 {
+		t.Fatal(err, w.Body.String())
+	}
+	want := map[string]bool{"prices/eodhd": true, "fx/ecb": true, "fundamentals/sec": true, "fundamentals/eodhd": false}
+	for _, row := range data.Sync {
+		key := row["dataset"].(string) + "/" + row["provider"].(string)
+		enabled, ok := want[key]
+		_, hasScope := row["scope"]
+		_, hasNext := row["nextScheduledAt"]
+		if !ok || hasScope || row["enabled"] != enabled || hasNext != enabled {
+			t.Fatal(row)
+		}
+		if !enabled && row["succeeded"] != float64(3) {
+			t.Fatal("disabled schedules must retain history", row)
+		}
+		delete(want, key)
+	}
 }
 
 func TestOperations(t *testing.T) {
@@ -54,12 +91,12 @@ func TestOperations(t *testing.T) {
 			return market.ErrInvalid
 		}
 		return nil
-	}, Daily: 20, Minute: 5, Reserve: 2, Next: func(scope string) *time.Time {
+	}, Daily: 20, Minute: 5, Reserve: 2, Schedule: func(scope string) (bool, *time.Time) {
 		if scope != "prices" {
-			t.Error(scope)
+			return false, nil
 		}
 		dt := time.Date(2026, 1, 1, 22, 30, 0, 0, time.UTC)
-		return &dt
+		return true, &dt
 	}})
 	const csv = "base_currency,quote_currency,rate_date,rate\nUSD,EUR,2025-01-02,0.95"
 	const job = `{"dataset":"fundamentals","isin":"US0231351067"}`
@@ -102,7 +139,7 @@ func TestOperations(t *testing.T) {
 		{"GET", "metrics", "read", "", 200, `market_data_sync_jobs{scope="prices",status="failed"} 1`},
 		{"GET", "metrics", "admin", "", 200, `market_data_sync_jobs{scope="prices",status="failed"} 1`},
 	} {
-		r := httptest.NewRequest(tc.method, "/api/v1/"+tc.path, strings.NewReader(tc.body))
+		r := httptest.NewRequest(tc.method, "/api/"+tc.path, strings.NewReader(tc.body))
 		r.Header.Set("Authorization", "Bearer "+tc.key)
 		r.Header.Set("Content-Type", "application/json")
 		if strings.HasPrefix(tc.body, "base_currency,") || strings.HasPrefix(tc.body, "isin,") {
@@ -113,7 +150,7 @@ func TestOperations(t *testing.T) {
 		if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.contains) {
 			t.Errorf("%s: %d %s", tc.path, w.Code, w.Body.String())
 		}
-		if w.Code == 202 && w.Header().Get("Location") != "/api/v1/sync-jobs/5" {
+		if w.Code == 202 && w.Header().Get("Location") != "/api/sync-jobs/5" {
 			t.Fatal(w.Header())
 		}
 	}
@@ -123,14 +160,15 @@ func TestOperations(t *testing.T) {
 }
 
 func TestCatalogFilterAndErrors(t *testing.T) {
-	r := httptest.NewRequest("GET", "/api/v1/listings?limit=8&offset=2&q=biTc&kind=CRYPTO&enabled=false&assetCode=BTC", nil)
+	r := httptest.NewRequest("GET", "/api/listings?limit=8&offset=2&q=biTc&kind=CRYPTO&enabled=false&assetCode=BTC", nil)
+	r.Pattern = "GET /api/listings"
 	f, err := catalogFilter(r)
 	if err != nil || f.Limit != 8 || f.Offset != 2 || f.Search != "biTc" || f.Kind != "CRYPTO" || f.Enabled == nil || *f.Enabled || f.Key != "crypto:BTC" {
 		t.Fatal(f, err)
 	}
 	h := New(contractStore{}, "key", "admin", Options{})
 	for _, suffix := range []string{"?q=", "?offset=-1", "?limit=0", "?limit=10001", "?kind=UNKNOWN", "?enabled=0", "?enabled=true&enabled=false", "?assetCode=BTC&isin=US0378331005", "/1?q=a", "/2/missing"} {
-		req := httptest.NewRequest("GET", "/api/v1/listings"+suffix, nil)
+		req := httptest.NewRequest("GET", "/api/listings"+suffix, nil)
 		req.Header.Set("Authorization", "Bearer key")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
@@ -144,7 +182,7 @@ func TestExportSlots(t *testing.T) {
 	slots := make(chan struct{}, 1)
 	slots <- struct{}{}
 	h := handler{store: sample{}, exports: slots}
-	req := httptest.NewRequest("GET", "/api/v1/exports/prices.csv", nil)
+	req := httptest.NewRequest("GET", "/api/exports/prices.csv", nil)
 	w := httptest.NewRecorder()
 	h.marketData(w, req)
 	if w.Code != 429 || w.Header().Get("Retry-After") == "" {
@@ -161,7 +199,7 @@ func TestExportSlots(t *testing.T) {
 func TestHTTPMetrics(t *testing.T) {
 	h := New(new(operationsStore), "read", "admin", Options{})
 	get := func(path string) string {
-		r := httptest.NewRequest("GET", "/api/v1/"+path, nil)
+		r := httptest.NewRequest("GET", "/api/"+path, nil)
 		r.Header.Set("Authorization", "Bearer read")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -192,15 +230,15 @@ func TestProblemDetails(t *testing.T) {
 		method, path, body string
 		want               int
 	}{
-		{"GET", "/api/v1/unknown", "", 404},
-		{"GET", "/api/v1/version", "", 404},
-		{"PUT", "/api/v1/listings/18", "{}", 405},
-		{"GET", "/api/v1/status?extra=1", "", 400},
-		{"GET", "/api/v1/prices?isin=", "", 400},
-		{"GET", "/api/v1/reports?from=2025-01-02&from=2025-01-03", "", 400},
-		{"GET", "/api/v1/exports/organizations.csv?assetCode=BTC", "", 400},
-		{"POST", "/api/v1/organizations", `{"name":"` + strings.Repeat("x", 1<<20) + `"}`, 413},
-		{"POST", "/api/v1/organizations", `{"name":"Apple"}` + strings.Repeat(" ", 1<<20), 413},
+		{"GET", "/api/unknown", "", 404},
+		{"GET", "/api/version", "", 404},
+		{"PUT", "/api/listings/18", "{}", 405},
+		{"GET", "/api/status?extra=1", "", 400},
+		{"GET", "/api/prices?isin=", "", 400},
+		{"GET", "/api/reports?from=2025-01-02&from=2025-01-03", "", 400},
+		{"GET", "/api/exports/organizations.csv?assetCode=BTC", "", 400},
+		{"POST", "/api/organizations", `{"name":"` + strings.Repeat("x", 1<<20) + `"}`, 413},
+		{"POST", "/api/organizations", `{"name":"Apple"}` + strings.Repeat(" ", 1<<20), 413},
 	} {
 		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		r.Header.Set("Authorization", "Bearer admin")
@@ -263,7 +301,7 @@ func (pagedStore) Quotes(_ context.Context, f market.Filter, visit func(market.Q
 func TestNextPageLink(t *testing.T) {
 	h := New(pagedStore{}, "read", "admin", Options{})
 	for _, resource := range []string{"instruments?q=Apple+%26+Co", "sync-jobs?status=queued", "prices?assetCode=BTC"} {
-		target := "/api/v1/" + resource + "&limit=1"
+		target := "/api/" + resource + "&limit=1"
 		for page := 0; page < 2; page++ {
 			r := httptest.NewRequest("GET", target, nil)
 			r.Header.Set("Authorization", "Bearer read")
@@ -280,7 +318,7 @@ func TestNextPageLink(t *testing.T) {
 				if strings.HasPrefix(resource, "prices") {
 					parameter = "cursor="
 				}
-				if !ok || !strings.HasPrefix(next, "</api/v1/") || !strings.Contains(next, parameter) {
+				if !ok || !strings.HasPrefix(next, "</api/") || !strings.Contains(next, parameter) {
 					t.Fatalf("invalid next link %q", link)
 				}
 				target = next[1:]

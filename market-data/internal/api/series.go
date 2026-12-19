@@ -35,20 +35,17 @@ type report struct {
 	provenance
 }
 
-func validProvider(dataset, provider, symbol string) bool {
+// The route schema determines which providers and filters are supported.
+// Only the relationship between provider and symbol needs a separate check.
+func validProviderSymbol(provider, symbol string) bool {
+	if symbol == "" {
+		return true
+	}
 	switch provider {
-	case "", "MANUAL":
-		return symbol == ""
-	case "ECB":
-		return dataset == "fx-rates" && symbol == ""
 	case "SEC":
-		return dataset == "reports" && (symbol == "" || market.CIK(symbol) == symbol)
+		return market.CIK(symbol) == symbol
 	case "EODHD":
-		if dataset == "splits" {
-			return symbol == ""
-		}
-		return (dataset == "prices" || dataset == "latest" || dataset == "reports") &&
-			(symbol == "" || (market.SourceInput{ProviderSymbol: symbol}).Valid("eodhd"))
+		return (market.SourceInput{ProviderSymbol: symbol}).Valid("eodhd")
 	default:
 		return false
 	}
@@ -75,32 +72,8 @@ func filter(r *http.Request, file bool) (market.Filter, error) {
 	} else {
 		f.ListingID = id
 	}
-	for name := range q {
-		switch name {
-		case "from", "to", "updatedSince":
-		case "isin":
-			if id != 0 || strings.HasPrefix(dataset, "fx-rates") {
-				return f, errors.New("invalid isin filter")
-			}
-		case "assetCode":
-			if id != 0 || !(dataset == "prices" || dataset == "prices.csv" || dataset == "prices.zip" || dataset == "instruments.csv" || dataset == "market-data.zip") {
-				return f, errors.New("invalid assetCode filter")
-			}
-		case "baseCurrency", "quoteCurrency":
-			if !strings.HasPrefix(dataset, "fx-rates") && dataset != "market-data.zip" {
-				return f, errors.New("invalid currency filter")
-			}
-		case "provider", "providerSymbol":
-			if file || !validProvider(dataset, f.Provider, f.ProviderSymbol) {
-				return f, errors.New("invalid provider or providerSymbol for dataset")
-			}
-		case "limit", "cursor":
-			if file || f.Latest {
-				return f, errors.New("pagination is only available for data lists")
-			}
-		default:
-			return f, errors.New("unknown query parameter")
-		}
+	if !validProviderSymbol(f.Provider, f.ProviderSymbol) {
+		return f, errors.New("providerSymbol requires a matching EODHD symbol or SEC CIK and provider")
 	}
 	if t := q.Get("updatedSince"); t != "" {
 		since, err := time.Parse(time.RFC3339, t)

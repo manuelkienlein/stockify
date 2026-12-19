@@ -1,6 +1,7 @@
 """Inspect the effective Stockify configuration without starting containers."""
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -42,6 +43,8 @@ def check_connection(address, token, market):
     except ValueError:
         yield "STOCKIFY_MARKET_DATA_URL muss eine gültige HTTP(S)-Adresse ohne Zugangsdaten, Query oder Fragment sein."
         return
+    if re.search(r"/api/v[0-9]+/*$", url.path):
+        yield "Versionsnummer aus STOCKIFY_MARKET_DATA_URL entfernen. Verwende die Dienstadresse oder den Pfad /api."
     if url.hostname == "market-data":
         if not market:
             yield "Für die interne Adresse das Compose-Profil market-data aktivieren."

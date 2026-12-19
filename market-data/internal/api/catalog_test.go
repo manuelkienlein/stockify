@@ -75,7 +75,7 @@ func (s *catalogStub) Currencies(context.Context, string) ([]market.Currency, er
 func TestCatalogWrites(t *testing.T) {
 	stub := new(catalogStub)
 	h := New(stub, "read", "admin", Options{})
-	const instrument = `{"isin":"US0378331005","name":"Apple","organizationId":19}`
+	const instrument = `{"isin":"US0378331005","name":"Apple","organizationId":19,"wkn":"865985","ticker":"AAPL"}`
 	const listing = `{"instrumentId":17,"symbol":"AAPL","exchange":"XNAS","currency":"USD"}`
 	for _, tc := range []struct {
 		method, path, key, body string
@@ -121,28 +121,53 @@ func TestCatalogWrites(t *testing.T) {
 		{"DELETE", "organizations/19", "admin", "", 204, ""},
 		{"DELETE", "currencies/GBP", "admin", "", 204, ""},
 	} {
-		r := httptest.NewRequest(tc.method, "/api/v1/"+tc.path, strings.NewReader(tc.body))
+		r := httptest.NewRequest(tc.method, "/api/"+tc.path, strings.NewReader(tc.body))
 		r.Header.Set("Authorization", "Bearer "+tc.key)
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		if w.Code != tc.status || tc.location != "" && w.Header().Get("Location") != "/api/v1/"+tc.location {
+		if w.Code != tc.status || tc.location != "" && w.Header().Get("Location") != "/api/"+tc.location {
 			t.Errorf("%s %s: %d %v %s", tc.method, tc.path, w.Code, w.Header(), w.Body.String())
 		}
 	}
 	if stub.priceSource.Enabled != nil || stub.priceSource.ProviderSymbol != "AAPL.US" || stub.fundamentalsSource.Enabled == nil || *stub.fundamentalsSource.Enabled || stub.fundamentalsSource.ProviderSymbol != "APC.XETRA" {
 		t.Fatal(stub)
 	}
-	if stub.instrument.Kind != "STOCK" || stub.instrument.OrganizationID != 19 || stub.issuer.SECCIK != "0000320193" || !stub.currency.FXEnabled {
+	if stub.instrument.WKN != "865985" || stub.instrument.Ticker != "AAPL" || stub.instrument.Kind != "STOCK" || stub.instrument.OrganizationID != 19 || stub.issuer.SECCIK != "0000320193" || !stub.currency.FXEnabled {
 		t.Fatal(stub)
 	}
 	for _, adminKey := range []string{"", "read"} {
-		r := httptest.NewRequest(http.MethodDelete, "/api/v1/organizations/19", nil)
+		r := httptest.NewRequest(http.MethodDelete, "/api/organizations/19", nil)
 		r.Header.Set("Authorization", "Bearer read")
 		w := httptest.NewRecorder()
 		New(stub, "read", adminKey, Options{}).ServeHTTP(w, r)
 		if w.Code != http.StatusForbidden {
 			t.Fatal(w.Code)
+		}
+	}
+}
+
+func TestInstrumentInputContract(t *testing.T) {
+	stub := new(catalogStub)
+	handler := New(stub, "read", "admin", Options{})
+	for _, body := range []string{
+		`{"name":"Stock","isin":"US0378331005","organizationId":0}`,
+		`{"name":"Stock","isin":"US0378331005","wkn":null}`,
+		`{"name":"Stock","isin":"US0378331005","wkn":"ABCDE"}`,
+		`{"name":"Stock","isin":"US0378331005","wkn":865985}`,
+		`{"name":"Stock","isin":"US0378331005","ticker":"BAD/NAME"}`,
+		`{"name":"Stock","isin":"US0378331005","ticker":""}`,
+		`{"name":"Stock","isin":"US0378331005","Ticker":"ABC"}`,
+		`{"name":"Stock","isin":"US0378331005","assetCode":""}`,
+		`{"name":"Bitcoin","kind":"CRYPTO","assetCode":"BTC","wkn":"123456"}`,
+	} {
+		req := httptest.NewRequest("POST", "/api/instruments", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer admin")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != 400 || stub.instrument.Name != "" {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body)
 		}
 	}
 }

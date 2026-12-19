@@ -38,7 +38,7 @@ Für den [reinen CSV-Betrieb](../docs/configuration.md#nur-csv-und-api) deaktivi
 
 ```sh
 docker compose up --build --wait
-curl -fsS http://127.0.0.1:8081/health/ready
+curl -fsS http://127.0.0.1:8081/health
 ```
 
 Bei `{"status":"ready"}` ist der Dienst mit seiner Datenbank verbunden.
@@ -49,7 +49,9 @@ Der Hostport ist mit `MARKET_DATA_PORT` einstellbar. Compose bindet die API loka
 
 ## Einmalige Initialisierung
 
-[001_initial.sql](internal/postgres/migrations/001_initial.sql) legt das Basisschema an. Nur beim Wechsel von der alten, vor Version 1 zusammengefassten Migrationsreihe benötigst du eine leere Market-Data-Datenbank. Eine bestehende Datenbank mit dem aktuellen Basisschema erhält die [zweite Migration](internal/postgres/migrations/002_split_checks.sql) beim nächsten Start von `serve` oder `sync` automatisch. Die Kurse bleiben erhalten. Die erste Split-Prüfung ist für jedes aktive Wertpapier einmalig fällig.
+[001_initial.sql](internal/postgres/migrations/001_initial.sql) legt das Basisschema an. Nur beim Wechsel von der alten, vor Version 1 zusammengefassten Migrationsreihe benötigst du eine leere Market-Data-Datenbank. Bei einer bestehenden Datenbank mit diesem Basisschema spielen `serve` und `sync` ausstehende Migrationen automatisch ein. [Migration 002](internal/postgres/migrations/002_split_checks.sql) ergänzt den Zeitpunkt der letzten Split-Prüfung. [Migration 003](internal/postgres/migrations/003_instrument_identifiers.sql) ergänzt die optionalen Spalten `wkn` und `ticker`. Bestehende IDs und Kurse bleiben erhalten. Die neuen Felder sind bei vorhandenen Instrumenten zunächst leer.
+
+Beide Fassungen des Basisschemas 001 werden beim Upgrade unterstützt. Bei einem abgebrochenen Update mit `42P16` oder `42P07` folge der [Anleitung zum Neustart mit dem korrigierten Image](../docs/troubleshooting.md#market-data-startet-mit-einem-migrationsfehler).
 
 Beim ersten `serve` oder `sync` importiert der Dienst die Startdaten aus dem Ordner `init/` neben der YAML-Datei in PostgreSQL. Die mitgelieferten Beispiele enthalten Apple, Amazon, Bitcoin und Ether sowie EUR, USD, GBP und CHF. Beide CSV-Dateien dürfen für einen leeren Start nur die Kopfzeile enthalten. EUR bleibt als Basis für EZB-Kurse vorhanden.
 
@@ -70,7 +72,7 @@ Die Vorlagen werden versioniert und in das Image kopiert. Für persönliche Star
 
 Die [Startdatei](init/instruments.csv) enthält Bitcoin und Ether mit aktiven EODHD-Kursquellen. Market Data ruft beide beim nächsten planmäßigen Kurslauf ab. Der Standardzeitplan läuft täglich um 22:30 Uhr UTC, auch am Wochenende. Dafür müssen EODHD und der Kurszeitplan aktiviert sein. Die Abrufe benötigen ein passendes API-Token und verbrauchen EODHD-Credits.
 
-Bei einer **bestehenden Installation** prüfe zuerst mit `GET /api/v1/listings?assetCode=BTC` und `GET /api/v1/listings?assetCode=ETH`, welche Notierungen bereits vorhanden sind. Fehlende Coins kannst du über den [CSV-Import](#csv-import-in-market-data) ergänzen. Speichere dafür die Kopfzeile und die benötigten Zeilen als `coins.csv`. Die ISIN bleibt bei nativen Coins leer. Der Typ `CRYPTO` und das Kürzel in `symbol` kennzeichnen das Instrument.
+Bei einer **bestehenden Installation** prüfe zuerst mit `GET /api/listings?assetCode=BTC` und `GET /api/listings?assetCode=ETH`, welche Notierungen bereits vorhanden sind. Fehlende Coins kannst du über den [CSV-Import](#csv-import-in-market-data) ergänzen. Speichere dafür die Kopfzeile und die benötigten Zeilen als `coins.csv`. Die ISIN bleibt bei nativen Coins leer. Der Typ `CRYPTO` und das Kürzel in `symbol` kennzeichnen das Instrument.
 
 ```csv
 isin,name,kind,symbol,exchange,currency,provider,provider_symbol,price_interval
@@ -84,7 +86,7 @@ Prüfe die Vorschau aus dem Stockify-Projektverzeichnis und starte anschließend
 docker compose -f compose.yaml -f compose.dev.yaml --profile market-data exec -T market-data market-data import --dataset instruments --input - --preview < coins.csv
 ```
 
-Der Import lässt vorhandene Aktivierungen unverändert. Eine deaktivierte Zuordnung kannst du mit `PUT /api/v1/listings/{id}/feeds/eodhd/BTC-USD.CC` und `{"interval":"DAILY"}` aktivieren. Verwende für Ether `ETH-USD.CC`. Mit `GET /api/v1/prices?assetCode=BTC` kannst du die gespeicherten Werte prüfen.
+Der Import lässt vorhandene Aktivierungen unverändert. Eine deaktivierte Zuordnung kannst du mit `PUT /api/listings/{id}/feeds/eodhd/BTC-USD.CC` und `{"interval":"DAILY"}` aktivieren. Verwende für Ether `ETH-USD.CC`. Mit `GET /api/prices?assetCode=BTC` kannst du die gespeicherten Werte prüfen.
 
 In Stockify übernimmt **Mit Market Data synchronisieren** die Instrumente und verfügbare Anbieterkurse. Der Einzelabruf im verbundenen Core liest gespeicherte Anbieterdaten aus Market Data und startet keinen Anbieterauftrag. Für manuell importierte Werte verwende den [ZIP-Import mit Vorschau](#manueller-import-in-stockify). Automatische Abgleiche überspringen manuelle Kurse, Wechselkurse und Berichte. Manuelle Splits werden übernommen.
 
@@ -116,7 +118,7 @@ Die optionale CSV-Spalte `price_interval` gilt für die Initialisierung und den 
 
 Der Zeitplan startet den Kurslauf. Er prüft für jede Quelle, ob sie fällig ist. Ein manueller Sammellauf über CLI oder API überspringt die Fälligkeitsprüfung und berücksichtigt alle aktiven Quellen außer `MANUAL`. Ein historischer Abruf mit `to` verschiebt die nächste Fälligkeit nicht. Bei einem Fehler bleibt die Quelle für einen erneuten Versuch fällig.
 
-Mit `PUT /api/v1/listings/{id}/feeds/eodhd/BTC-USD.CC` und `{"interval":"WEEKLY"}` änderst du das Intervall einer Quelle. Beim Ersetzen über die API ist `interval` erforderlich. Mit `DISABLED` pausierst du die Quelle, mit `MANUAL` beschränkst du sie auf manuelle Abrufe. Bei Kryptowährungen müssen Asset und Währung im EODHD-Paar zur Notierung passen. Für BTC in USD ist das `BTC-USD.CC`.
+Mit `PUT /api/listings/{id}/feeds/eodhd/BTC-USD.CC` und `{"interval":"WEEKLY"}` änderst du das Intervall einer Quelle. Beim Ersetzen über die API ist `interval` erforderlich. Mit `DISABLED` pausierst du die Quelle, mit `MANUAL` beschränkst du sie auf manuelle Abrufe. Bei Kryptowährungen müssen Asset und Währung im EODHD-Paar zur Notierung passen. Für BTC in USD ist das `BTC-USD.CC`.
 
 ### Optionale Stammdaten
 
@@ -124,12 +126,24 @@ Manuelle Profilfelder haben Vorrang. Beim [Fundamentaldatenabruf](#unternehmensp
 
 | CSV-Spalten | Bedeutung |
 | --- | --- |
+| `wkn` | Eindeutige Wertpapierkennnummer zu einer ISIN. Sechs Großbuchstaben oder Ziffern, einschließlich führender Nullen. |
+| `ticker` | Bevorzugtes Kürzel des Instruments, etwa `AAPL`. Das Kürzel eines konkreten Handelsplatzes steht in `symbol`. |
 | `organization_name`, `sec_cik` | Name des Unternehmens und optionale SEC-Kennung. Der Dienst ergänzt führende Nullen auf zehn Stellen. Für Unternehmensangaben ist der Name erforderlich. |
 | `organization_country_code`, `industry_name`, `organization_description`, `website` | Sitzland, Branche, Unternehmensbeschreibung und Webadresse. Die Website ist nur über die REST-API verfügbar. |
 | `country_code`, `sector_code`, `description` | Land, Sektor und Beschreibung des Instruments. Verwende die Länder- und Sektorcodes des Zielkatalogs, z. B. `US` und `TECHNOLOGY`. |
 | `benchmark`, `expense_ratio_pct`, `distribution`, `replication` | Nur für `FUND`, `ETF` und `BOND_ETF`. Die Kostenquote ist ein Prozentsatz wie `0.20` mit bis zu fünf Nachkommastellen. Als Ertragsverwendung gilt `ACCUMULATING` oder `DISTRIBUTING`. |
 
 Bei mehreren Notierungen derselben ISIN genügt das vollständige Profil in einer Zeile. Lasse die Profilfelder der übrigen Zeilen leer oder trage dieselben Werte ein. Mehrere Aktienklassen können sich ein Unternehmen teilen. Wiederhole dafür den exakten `organization_name` bei jeder ISIN. Widersprüche bei Profilen oder SEC-Kennungen brechen den Erstimport ab.
+
+Bei einem bestehenden Katalog kannst du die Kennungen gezielt über den Datensatz `instruments` nachtragen. Das folgende Beispiel ergänzt die WKN für [Apple](https://live.deutsche-boerse.com/aktie/apple-inc) und [Amazon](https://www.boerse-stuttgart.de/de-de/produkte/aktien/stuttgart/906866-amazon-com-inc/). Der Import füllt Lücken. Eine abweichende vorhandene WKN oder ein abweichender Ticker führt zu `409`. Verwende zum Ändern den vollständigen `PUT`-Aufruf.
+
+```csv
+isin,name,wkn,ticker
+US0378331005,Apple Inc.,865985,AAPL
+US0231351067,Amazon.com Inc.,906866,AMZN
+```
+
+Der [Export für Stockify Core](#manueller-import-in-stockify) behält sein Austauschformat. WKN und Instrumentticker sind in Market Data über die JSON-API verfügbar. Core bekommt weiterhin das Symbol der ausgewählten Notierung.
 
 ## CSV-Import in Market Data
 
@@ -161,14 +175,14 @@ Bei direktem Dateizugriff erkennt `market-data import --input reports.csv` den D
 Alternativ kannst du die Datei mit dem Admin-Schlüssel als `text/csv` direkt an die REST-API senden. Setze dazu `MARKET_DATA_ADMIN_KEY` auch in deiner Shell. Entferne nach erfolgreicher Vorschau `?preview=true` zum Speichern.
 
 ```sh
-api=http://127.0.0.1:8081/api/v1
+api=http://127.0.0.1:8081/api
 curl -sS --fail-with-body -H "Authorization: Bearer $MARKET_DATA_ADMIN_KEY" \
   -H 'Content-Type: text/csv' --data-binary @reports.csv "$api/imports/reports?preview=true"
 ```
 
 ### Dateiformate und Korrekturen
 
-Pro Aufruf akzeptieren `import --dataset` und `POST /api/v1/imports/{dataset}` eine UTF-8-Datei mit Kopfzeile, Komma als Trennzeichen, Dezimalpunkt und Datumsangaben im Format `YYYY-MM-DD`. Das Limit liegt bei 16 MiB und 50.000 Datensätzen. Lasse unbekannte Zahlenfelder leer. Ein Fehler verwirft die gesamte Datei. Bei mehreren Dateien importiere erst den Katalog und danach die zugehörigen Beobachtungen.
+Pro Aufruf akzeptieren `import --dataset` und `POST /api/imports/{dataset}` eine UTF-8-Datei mit Kopfzeile, Komma als Trennzeichen, Dezimalpunkt und Datumsangaben im Format `YYYY-MM-DD`. Das Limit liegt bei 16 MiB und 50.000 Datensätzen. Lasse unbekannte Zahlenfelder leer. Ein Fehler verwirft die gesamte Datei. Bei mehreren Dateien importiere erst den Katalog und danach die zugehörigen Beobachtungen.
 
 | Datensatz | Erforderliche Spalten | Ergänzungen und Regeln |
 | --- | --- | --- |
@@ -351,14 +365,16 @@ Manuelle Wertpapier- und Wechselkurse haben im kombinierten ZIP ein leeres `sour
 
 ## REST-API
 
+**Beim Update** aktualisiere Market Data und den angebundenen Core gemeinsam. Der Dienst verwendet `/api` ohne Versionsnummer. Entferne den Versionszusatz in eigenen Clients, Proxy-Regeln und `STOCKIFY_MARKET_DATA_URL`. Verwende `/health` für die Bereitschaftsprüfung und `/api/metrics` für Prometheus. Beginne laufende Abfragen mit Cursor nach der Umstellung wieder auf der ersten Seite. Der Cursor ist an den Pfad gebunden.
+
 Beim ersten Aufruf hilft der [Rundgang von der ISIN bis zum Schlusskurs](docs/trace-a-price.md). Er zeigt, wie du die lokalen IDs findest und bei einer leeren Antwort den letzten Abruf prüfst.
 
-Die [OpenAPI-Datei](openapi.yaml) bietet `http://127.0.0.1:8081` als Standard und Port `8082` für eine zweite lokale Instanz an. Der Präfix `/api/v1` ist bereits in den API-Pfaden enthalten. Bei einem abweichenden `MARKET_DATA_PORT` passe den Port im API-Client an. Setze für diese Beispiele `MARKET_DATA_API_KEY` in der aufrufenden Shell auf denselben Wert wie in der Compose-Konfiguration.
+Die [OpenAPI-Datei](openapi.yaml) bietet `http://127.0.0.1:8081` als Standard und Port `8082` für eine zweite lokale Instanz an. Der Präfix `/api` ist bereits in den API-Pfaden enthalten. Bei einem abweichenden `MARKET_DATA_PORT` passe den Port im API-Client an. Setze für diese Beispiele `MARKET_DATA_API_KEY` in der aufrufenden Shell auf denselben Wert wie in der Compose-Konfiguration.
 
 Die API verwendet `Authorization: Bearer <Schlüssel>`. Für alle GET-Abfragen einschließlich `/status` und `/metrics` reicht `MARKET_DATA_API_KEY`. Mit `MARKET_DATA_ADMIN_KEY` kannst du zusätzlich Daten ändern und Synchronisierungen starten. In Swagger UI unter **Authorize** nur den Schlüsselwert eingeben. Swagger UI ergänzt das Präfix `Bearer` automatisch.
 
 ```sh
-api=http://127.0.0.1:8081/api/v1
+api=http://127.0.0.1:8081/api
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/reports?isin=US0231351067&provider=SEC&providerSymbol=0001018724&limit=10"
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/organizations?isin=US0231351067"
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/listings?isin=US0378331005"
@@ -370,34 +386,47 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/exports/market-d
 
 | GET | Ergebnis |
 | --- | --- |
-| `/health/live`, `/health/ready` | Prozess bzw. Datenbank erreichbar, ohne Schlüssel |
-| `/api/v1/status`, `/api/v1/metrics` | [Betriebsdaten](#status-und-prometheus) als JSON bzw. Prometheus-Text |
-| `/api/v1/sync-jobs`, `/api/v1/sync-jobs/{id}` | [Auftragshistorie](#synchronisierungen-starten-und-prüfen) bzw. einzelner Auftrag mit Ergebnis |
-| `/api/v1/sync-jobs/{id}/runs` | Einzelne Abrufe eines Auftrags |
-| `/api/v1/instruments`, `/api/v1/instruments/{id}` | Instrumente und lokale IDs, inklusive optionalem Profil und Unternehmen |
-| `/api/v1/organizations`, `/api/v1/organizations/{id}` | Alle Unternehmen. Die Liste lässt sich über `isin` filtern. |
-| `/api/v1/currencies`, `/api/v1/currencies/{code}` | Währungscode, Name und Status des EZB-Abrufs |
-| `/api/v1/listings`, `/api/v1/listings/{id}` | Notierungen mit Handelsplatz, Währung und `feeds` mit Anbieter, Symbol und Aktivierungsstatus |
-| `/api/v1/instruments/{id}/listings` | Notierungen dieses Instruments, optional nach `q` und `enabled` gefiltert |
-| `/api/v1/instruments/{id}/splits` | Alle Splits dieses Instruments |
-| `/api/v1/instruments/{id}/reports` | Finanzberichte dieses Instruments |
-| `/api/v1/listings/{id}/feeds` | Alle zugehörigen Kursquellen einschließlich manueller und deaktivierter Reihen |
-| `/api/v1/listings/{id}/prices` | Tageskurse einer Notierung |
-| `/api/v1/listings/{id}/prices/latest` | Jüngster passender Tageskurs. Am selben Tag hat `MANUAL` Vorrang. |
-| `/api/v1/splits` | Splitverhältnisse nach ISIN und Ex-Tag. Filter über `isin`, `provider`, `from`, `to`, `updatedSince`, `limit` und `cursor` |
-| `/api/v1/exports/splits.csv` | Splits im Stockify-Format, ohne Seiteneinteilung |
-| `/api/v1/reports` | Finanzkennzahlen, jüngstes Periodenende zuerst, optional nach ISIN gefiltert |
-| `/api/v1/exports/reports.csv` | Berichte im Stockify-Format |
-| `/api/v1/prices` | Tageskurse aller passenden Notierungen |
-| `/api/v1/fx-rates` | Gespeicherte Währungspaare für `ECB` und `MANUAL`, filterbar nach `baseCurrency` und `quoteCurrency` |
-| `/api/v1/exports/market-data.zip` | Gemeinsames Stockify-Archiv |
-| `/api/v1/exports/instruments.csv`, `/api/v1/exports/organizations.csv` | Einzelne Stammdatentabellen im Stockify-Format |
-| `/api/v1/exports/prices.csv`, `/api/v1/exports/prices.zip` | Nur Wertpapierkurse |
-| `/api/v1/exports/fx-rates.csv` | Wechselkurse mit Basis- und Zielwährung |
+| `/health` | Ohne Schlüssel. 200 bei erreichbarer Datenbank, sonst 503 nach spätestens zwei Sekunden |
+| `/api/status`, `/api/metrics` | [Betriebsdaten](#status-und-prometheus) als JSON bzw. Prometheus-Text |
+| `/api/sync-jobs`, `/api/sync-jobs/{id}` | [Auftragshistorie](#synchronisierungen-starten-und-prüfen) bzw. einzelner Auftrag mit Ergebnis |
+| `/api/sync-jobs/{id}/runs` | Einzelne Abrufe eines Auftrags |
+| `/api/instruments`, `/api/instruments/{id}` | Instrumente und lokale IDs, inklusive optionalem Profil und Unternehmen |
+| `/api/organizations`, `/api/organizations/{id}` | Alle Unternehmen. Die Liste lässt sich über `isin` filtern. |
+| `/api/currencies`, `/api/currencies/{code}` | Währungscode, Name und Status des EZB-Abrufs |
+| `/api/listings`, `/api/listings/{id}` | Notierungen mit Handelsplatz, Währung und `feeds` mit Anbieter, Symbol und Aktivierungsstatus |
+| `/api/instruments/{id}/listings` | Notierungen dieses Instruments, optional nach `q` und `enabled` gefiltert |
+| `/api/instruments/{id}/splits` | Alle Splits dieses Instruments |
+| `/api/instruments/{id}/reports` | Finanzberichte dieses Instruments |
+| `/api/listings/{id}/feeds` | Alle zugehörigen Kursquellen einschließlich manueller und deaktivierter Reihen |
+| `/api/listings/{id}/prices` | Tageskurse einer Notierung |
+| `/api/listings/{id}/prices/latest` | Jüngster passender Tageskurs. Am selben Tag hat `MANUAL` Vorrang. |
+| `/api/splits` | Splitverhältnisse nach ISIN und Ex-Tag. Filter über `isin`, `provider`, `from`, `to`, `updatedSince`, `limit` und `cursor` |
+| `/api/exports/splits.csv` | Splits im Stockify-Format, ohne Seiteneinteilung |
+| `/api/reports` | Finanzkennzahlen, jüngstes Periodenende zuerst, optional nach ISIN gefiltert |
+| `/api/exports/reports.csv` | Berichte im Stockify-Format |
+| `/api/prices` | Tageskurse aller passenden Notierungen |
+| `/api/fx-rates` | Gespeicherte Währungspaare für `ECB` und `MANUAL`, filterbar nach `baseCurrency` und `quoteCurrency` |
+| `/api/exports/market-data.zip` | Gemeinsames Stockify-Archiv |
+| `/api/exports/instruments.csv`, `/api/exports/organizations.csv` | Einzelne Stammdatentabellen im Stockify-Format |
+| `/api/exports/prices.csv`, `/api/exports/prices.zip` | Nur Wertpapierkurse |
+| `/api/exports/fx-rates.csv` | Wechselkurse mit Basis- und Zielwährung |
 
 ### Anbieter und Kennungen
 
-Bei einer Abfrage mit Instrument- oder Notierungs-ID ergibt sich die Identität aus dem Pfad. Zusätzliche Filter `isin` oder `assetCode` führen dort zu HTTP 400. Bei einer übergreifenden Suche verwende für Wertpapiere `isin` und für native Coins `assetCode`. Antworten enthalten jeweils nur die zutreffende Kennung.
+`GET /api/instruments/{id}` erwartet die positive, numerische ID aus dieser Market-Data-Instanz. Beim Anlegen liefert die API den direkten Pfad im Header `Location`. Eine ungültige ID ergibt `400`, eine unbekannte numerische ID `404`. Ein vorhandenes Instrument ohne passende Splits liefert `200` mit `[]`.
+
+Suche Wertpapiere über `isin` oder `wkn`, native Coins über `assetCode`. Der exakte Filter `ticker` kann mehrere Treffer liefern. Für die Textsuche durchsucht `q` auch WKN, ISIN, Instrumentticker und Symbole der Notierungen. Das folgende Beispiel verwendet `jq` und die Startdaten.
+
+```sh
+api=http://127.0.0.1:8081/api
+auth="Authorization: Bearer $MARKET_DATA_API_KEY"
+id=$(curl -fsS -H "$auth" "$api/instruments?wkn=865985" | jq -er '.[0].id')
+curl -fsS -H "$auth" "$api/instruments/$id"
+curl -fsS -H "$auth" "$api/instruments/$id/splits?provider=MANUAL"
+curl -fsS -H "$auth" "$api/splits?provider=EODHD&isin=US0378331005&limit=10"
+```
+
+Verwende für Splits `provider=EODHD` oder `provider=MANUAL` in Großbuchstaben. Lasse leere Parameter weg. Für die nächste Seite nutze den `Link`-Header mit `cursor`. Ein zusätzliches `offset` oder `providerSymbol` ergibt bei Splits `400`.
 
 Zeitreihen verwenden in JSON das Feld `provider`. Kurse und Berichte von externen Anbietern enthalten zusätzlich `providerSymbol`. Die Filter haben dieselben Namen. Für ein konkretes Symbol ist der passende Anbieter erforderlich. Bei SEC entspricht das Symbol der zehnstelligen CIK mit führenden Nullen. In CSV und ZIP bleibt die Spalte `source` erhalten.
 
@@ -418,7 +447,7 @@ Ohne Anbieterfilter liefern die Listen alle passenden Reihen einschließlich his
 | Zeitreihen | Dem nächsten Link mit unverändertem `cursor` folgen |
 | CSV- oder ZIP-Export | Gesamte Datei herunterladen |
 
-Die Kataloglisten `instruments`, `listings` und `organizations` liefern standardmäßig 1.000 Einträge. Verwende `limit` (1 bis 10.000) und `offset` (ab 0), um alle Seiten zu lesen. Anbieterzuordnungen eines Eintrags bleiben zusammen. `q` sucht ohne Beachtung der Großschreibung nach Namen und bei Instrumenten und Notierungen auch nach Symbolen. `kind` filtert nach Typ, `enabled` nach aktiver EODHD-Kursquelle. Beispiel für eine Suche ist `GET /api/v1/listings?q=btc&kind=CRYPTO&enabled=true&limit=20`.
+Die Kataloglisten `instruments`, `listings` und `organizations` liefern standardmäßig 1.000 Einträge. Verwende `limit` (1 bis 10.000) und `offset` (ab 0), um alle Seiten zu lesen. Anbieterzuordnungen eines Eintrags bleiben zusammen. `q` sucht ohne Beachtung der Großschreibung nach Namen und bei Instrumenten und Notierungen auch nach Symbolen. `kind` filtert nach Typ, `enabled` nach aktiver EODHD-Kursquelle. Beispiel für eine Suche ist `GET /api/listings?q=btc&kind=CRYPTO&enabled=true&limit=20`.
 
 Enthält eine gefilterte Liste weitere Treffer, verweist der HTTP-Header `Link` mit `rel="next"` auf die nächste Seite. Die relative URL enthält weiterhin die Filter und die Seitengröße. Die Antwort selbst ist ein JSON-Array. Eine leere Seite liefert `200` mit `[]`. Bei einem unbekannten Elternobjekt, etwa `/listings/999999/prices`, erhältst du `404`. Auch `/prices/latest` liefert `404`, wenn kein passender Kurs existiert.
 
@@ -434,7 +463,7 @@ Dezimalwerte werden als Strings ohne Gleitkommarundung übertragen. Die Ausgabe 
 
 ### Synchronisierungen starten und prüfen
 
-`POST /api/v1/sync-jobs` nimmt mit dem Admin-Schlüssel einen Abruf entgegen. Ein manueller Auftrag kann auch bei ausgeschaltetem Zeitplan Anbieterkontingent verbrauchen. Die API prüft die Konfiguration, speichert den Auftrag in PostgreSQL und antwortet mit `202 Accepted`, der Auftrags-ID und dem Statuspfad im Header `Location`. Das Ergebnis steht erst nach der Ausführung fest.
+`POST /api/sync-jobs` nimmt mit dem Admin-Schlüssel einen Abruf entgegen. Ein manueller Auftrag kann auch bei ausgeschaltetem Zeitplan Anbieterkontingent verbrauchen. Die API prüft die Konfiguration, speichert den Auftrag in PostgreSQL und antwortet mit `202 Accepted`, der Auftrags-ID und dem Statuspfad im Header `Location`. Das Ergebnis steht erst nach der Ausführung fest.
 
 | `dataset` | `provider` | Filter und Voraussetzungen |
 | --- | --- | --- |
@@ -445,7 +474,7 @@ Dezimalwerte werden als Strings ohne Gleitkommarundung übertragen. Die Ausgabe 
 Für Kurse und Wechselkurse kann `provider` entfallen. `to` setzt `from` voraus. Beide Tage zählen mit und dürfen höchstens dem heutigen UTC-Datum entsprechen. Das folgende Beispiel startet einen SEC-Abruf und liest mit dem Leseschlüssel den aktuellen Stand. Es benötigt `jq`.
 
 ```sh
-api=http://127.0.0.1:8081/api/v1
+api=http://127.0.0.1:8081/api
 auth="Authorization: Bearer $MARKET_DATA_API_KEY"
 id=$(curl -sS --fail-with-body -H "Authorization: Bearer $MARKET_DATA_ADMIN_KEY" \
   --json '{"dataset":"fundamentals","provider":"sec","isin":"US0231351067"}' \
@@ -469,7 +498,7 @@ Die Historie enthält Aufträge von API, CLI und Zeitplan (`origin` ist `api`, `
 
 `plannedRuns` und `completedRuns` zeigen den Fortschritt. Bei `plannedRuns: 0` steht der Umfang noch nicht fest oder es gibt keine fälligen Abrufe. Ein Teilabschluss oder Abbruch kann weniger abgeschlossene als geplante Abrufe haben.
 
-Mit dem Admin-Schlüssel fordert `POST /api/v1/sync-jobs/{id}/cancel` ohne Request-Body den Abbruch an. Nach `202` siehst du den Fortschritt unter dem Pfad aus `Location`. Wartende Aufträge enden sofort. Der ausführende Prozess prüft `cancelRequested` etwa einmal pro Sekunde. Für bereits beendete Aufträge liefert die API `409`.
+Mit dem Admin-Schlüssel fordert `POST /api/sync-jobs/{id}/cancel` ohne Request-Body den Abbruch an. Nach `202` siehst du den Fortschritt unter dem Pfad aus `Location`. Wartende Aufträge enden sofort. Der ausführende Prozess prüft `cancelRequested` etwa einmal pro Sekunde. Für bereits beendete Aufträge liefert die API `409`.
 
 Täglich um 03:17 Uhr in der konfigurierten Zeitzone räumt `serve` die Historie auf. Nach `retention.run_days` (90 Tage) löscht der Dienst die Einzelabrufe abgeschlossener Aufträge. Die Spalten `sync_job.pruned_runs`, `pruned_failed_runs` und `pruned_rows_written` enthalten die Summen der gelöschten Abrufe, Fehler und geschriebenen Zeilen. Dadurch bleiben die Zahlen in der Job-API bis zum Ablauf von `retention.job_days` (365 Tage) vollständig. Kurse, Splits, Wechselkurse und Berichte bleiben erhalten.
 
@@ -479,17 +508,18 @@ Täglich um 03:17 Uhr in der konfigurierten Zeitzone räumt `serve` die Historie
 
 ### Status und Prometheus
 
-Für beide Endpunkte genügt der Leseschlüssel. Die öffentlichen Health-Endpunkte prüfen nur, ob der Prozess läuft und die Datenbank erreichbar ist.
+Für beide Endpunkte genügt der Leseschlüssel. Der öffentliche Endpunkt `GET /health` prüft die Datenbankverbindung mit zwei Sekunden Timeout. Er eignet sich als Bereitschaftsprüfung. Bei einem Datenbankausfall liefert er `503`. Ein automatischer Neustart des Dienstes behebt einen solchen Ausfall in der Regel nicht.
 
 ```sh
-api=http://127.0.0.1:8081/api/v1
+api=http://127.0.0.1:8081/api
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/status"
 curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/metrics"
 ```
 
 - `status` liefert die Kataloggröße, die jeweils jüngsten gespeicherten Daten (`latestPriceDate`, `latestRateDate`, `latestReportEnd`), das EODHD-Kontingent samt möglicher Sperrfrist und die Auftragsstatistik je Bereich. Datumsfelder fehlen bei leeren Reihen.
-- `duePriceFeeds` zählt fällige automatische Kursquellen, `dueSplitChecks` fällige ISINs. Je Bereich liefert `sync` den nächsten Start des aktiven Zeitplans (`nextScheduledAt`), den letzten erfolgreichen Einzelabruf (`lastSuccessfulRun`) und die Anzahl fehlgeschlagener Einzelabrufe (`failedRuns`) im gespeicherten Verlauf. Auch ein teilweise abgeschlossener Auftrag kann erfolgreiche Einzelabrufe enthalten.
-- Verwende für Prometheus `metrics_path: /api/v1/metrics` und den Leseschlüssel als Bearer-Token. `market_data_sync_jobs{scope="prices",status="failed"}` zählt alle gespeicherten fehlgeschlagenen Kursaufträge. `market_data_sync_last_success_seconds` und `market_data_sync_last_failure_seconds` liefern Unix-Zeitstempel pro Bereich, vor dem ersten solchen Abschluss jeweils `0`.
+- `duePriceFeeds` zählt fällige automatische Kursquellen, `dueSplitChecks` fällige ISINs. Jeder Eintrag in `sync` nennt `dataset` und `provider` statt `scope`. Die Kombinationen sind `prices/eodhd` (inklusive Splits), `fx/ecb`, `fundamentals/sec` und `fundamentals/eodhd`. `enabled` zeigt, ob auf dieser Instanz ein automatischer Zeitplan für die Kombination eingerichtet ist. Auch bei deaktiviertem Zeitplan bleibt der bisherige Verlauf sichtbar.
+- Je Kombination liefert `sync` den nächsten Start des aktiven Zeitplans (`nextScheduledAt`), den letzten erfolgreichen Einzelabruf (`lastSuccessfulRun`) und die Anzahl fehlgeschlagener Einzelabrufe (`failedRuns`) im gespeicherten Verlauf. Auch ein teilweise abgeschlossener Auftrag kann erfolgreiche Einzelabrufe enthalten.
+- Verwende für Prometheus `metrics_path: /api/metrics` und den Leseschlüssel als Bearer-Token. `market_data_sync_jobs{scope="prices",status="failed"}` zählt alle gespeicherten fehlgeschlagenen Kursaufträge. `market_data_sync_last_success_seconds` und `market_data_sync_last_failure_seconds` liefern Unix-Zeitstempel pro Bereich, vor dem ersten solchen Abschluss jeweils `0`.
 - `market_data_eodhd_units_today` und `market_data_eodhd_daily_limit` beziehen sich auf das Tagesbudget in Einheiten. `market_data_eodhd_requests_last_minute` zählt HTTP-Anfragen der vergangenen 60 Sekunden. Eine aktive Sperrfrist steht in `market_data_eodhd_blocked_until_seconds`, sonst gilt `0`.
 - `stalePriceFeeds` und `market_data_stale_price_feeds` zählen aktive, automatisch abrufbare Quellen ohne Kurs innerhalb der letzten 4, 11 oder 35 Tage für `DAILY`, `WEEKLY` bzw. `MONTHLY`. Unter `listings` findest du pro EODHD-Quelle die verfügbaren Zeitpunkte `lastAttemptAt`, `lastSuccessAt` und `nextSyncAt` sowie bei Fehlern `consecutiveFailures`.
 - Die Metriken umfassen außerdem HTTP-Anzahlen je Statusklasse, ein Histogramm der HTTP-Laufzeiten (`market_data_http_request_duration_seconds`), Datenbankverbindungen, aktive Exporte, Auftragsdauer und Build-Informationen. `eodhd.remaining` berücksichtigt die Reserve. `priceUnits` und `fundamentalUnits` zählen die lokal reservierten Einheiten pro Datensatz.
@@ -498,18 +528,18 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/metrics"
 
 Setze für Schreibzugriffe `MARKET_DATA_ADMIN_KEY` in der jeweiligen `.env` und erstelle den Container neu. Erzeuge dafür einen eigenen Wert mit `openssl rand -hex 32`. Der Admin-Schlüssel erlaubt Lesen und Schreiben. `MARKET_DATA_API_KEY` erlaubt weiterhin nur Lesen. Verwende den Admin-Schlüssel für die folgenden Beispiele auch in der aufrufenden Shell.
 
-| Ressource unter `/api/v1` | Pfad zum Eintrag | Verwendung |
+| Ressource unter `/api` | Pfad zum Eintrag | Verwendung |
 | --- | --- | --- |
 | `/currencies` | `/currencies/{code}` | Handelswährung anlegen und EZB-Abruf mit `fxEnabled` steuern |
 | `/organizations` | `/organizations/{id}` | Unternehmen einschließlich CIK, Land, Branche und Website verwalten |
-| `/instruments` | `/instruments/{id}` | Wertpapier mit ISIN und Name anlegen, optional mit `organizationId` verknüpfen |
+| `/instruments` | `/instruments/{id}` | Wertpapier mit ISIN und Name anlegen. Optional sind `wkn`, `ticker` und `organizationId`. |
 | `/listings` | `/listings/{id}` | Instrument über `instrumentId` mit Handelsplatz, Symbol und vorhandener Währung verbinden |
 
 `POST` auf die Sammlung liefert `201` mit `Location` und der erzeugten ID bzw. dem Währungscode. `GET` liest Sammlung oder Eintrag. Bei Instrumenten, Unternehmen und Währungen ersetzt `PUT` alle Eingabefelder. Ausgelassene optionale Felder werden geleert oder erhalten ihren Standardwert. Notierungen sind unveränderlich. Erstelle bei einer Änderung eine neue Notierung. `DELETE` entfernt ungenutzte Einträge. Erfolgreiches Ersetzen und Löschen liefern `204`.
 
 Kursquellen und Zuordnungen für Fundamentaldaten besitzen jeweils eine eigene URL. `GET` liest die Zuordnung. `PUT` legt sie an (`201` mit `Location`) oder ersetzt ihre Konfiguration (`204`). `DELETE` entfernt die Zuordnung (`204`). Eine fehlende Zuordnung ergibt `404`. Die SEC-Kennung wird weiterhin am Unternehmen gepflegt.
 
-| Pfad unter `/api/v1` | Angaben für `PUT` | Verhalten bei `DELETE` |
+| Pfad unter `/api` | Angaben für `PUT` | Verhalten bei `DELETE` |
 | --- | --- | --- |
 | `/listings/{id}/feeds/eodhd/{symbol}` | `interval` ist erforderlich. Das Symbol in der URL identifiziert auch deaktivierte Quellen. | Bei vorhandenen Kursen oder Abrufprotokollen schützt `409` die Historie. Pausiere die Quelle mit `DISABLED`. |
 | `/instruments/{id}/fundamentals/eodhd` | `providerSymbol` ist erforderlich, `enabled` ist optional (Standard `true`). | Bereits gespeicherte Berichte und Unternehmensprofile bleiben erhalten. |
@@ -517,9 +547,9 @@ Kursquellen und Zuordnungen für Fundamentaldaten besitzen jeweils eine eigene U
 Dieses Beispiel benötigt `jq`. Die neue Aktie ist nach dem ersten Aufruf im Katalog sichtbar. Ihre aktive Notierung wird beim nächsten Kursabruf und beim vollständigen Stockify-Export berücksichtigt. Für zusätzliche Symbole kann ein eigener EODHD-Schlüssel erforderlich sein.
 
 ```sh
-api=http://127.0.0.1:8081/api/v1
+api=http://127.0.0.1:8081/api
 admin="Authorization: Bearer $MARKET_DATA_ADMIN_KEY"
-id=$(curl -fsS -H "$admin" --json '{"isin":"US5949181045","name":"Microsoft","kind":"STOCK"}' \
+id=$(curl -fsS -H "$admin" --json '{"isin":"US5949181045","name":"Microsoft","kind":"STOCK","ticker":"MSFT"}' \
   "$api/instruments" | jq -er '.id')
 listing=$(curl -fsS -H "$admin" --json "{\"instrumentId\":$id,\"symbol\":\"MSFT\",\"exchange\":\"XNAS\",\"currency\":\"USD\"}" \
   "$api/listings" | jq -er '.id')
@@ -531,16 +561,16 @@ curl -fsS -H "$admin" --json '{"code":"CAD","name":"Kanadischer Dollar","fxEnabl
 curl -fsS -H "$admin" -X PUT --json '{"name":"Kanadischer Dollar","fxEnabled":false}' "$api/currencies/CAD"
 ```
 
-ISIN, Krypto-Kürzel, Instrumententyp und Währungscode sind unveränderlich. Für einen anderen Handelsplatz, ein anderes Instrument, Symbol oder eine andere Handelswährung erstelle eine neue Notierung. Konfiguriere die Kursquelle separat über den Feed-Endpunkt. Pro Notierung und Anbieter ist höchstens eine Quelle aktiv. Manuelle Kurse können daneben bestehen. Der Dienst behält alte Kursreihen bei. Ein Anbietersymbol bleibt an seine Notierung gebunden. Bei Abhängigkeiten, Dubletten oder einer Sperre des betroffenen Bereichs liefert die API `409`. Für EODHD-Notierungen mit Historie verwende `interval: DISABLED`, für Währungen mit Historie `fxEnabled: false`. EUR bleibt die Basiswährung der EZB-Reihen.
+`PUT /api/instruments/{id}` ersetzt die editierbaren Angaben vollständig. Sende alle Felder mit, die erhalten bleiben sollen. Wenn du `wkn` oder `ticker` weglässt, löscht der Dienst die jeweilige Angabe. ISIN, Krypto-Kürzel, Instrumententyp und Währungscode sind unveränderlich. Für einen anderen Handelsplatz, ein anderes Instrument, Symbol oder eine andere Handelswährung erstelle eine neue Notierung. Konfiguriere die Kursquelle separat über den Feed-Endpunkt. Pro Notierung und Anbieter ist höchstens eine Quelle aktiv. Manuelle Kurse können daneben bestehen. Der Dienst behält alte Kursreihen bei. Ein Anbietersymbol bleibt an seine Notierung gebunden. Bei Abhängigkeiten, Dubletten oder einer Sperre des betroffenen Bereichs liefert die API `409`. Für EODHD-Notierungen mit Historie verwende `interval: DISABLED`, für Währungen mit Historie `fxEnabled: false`. EUR bleibt die Basiswährung der EZB-Reihen.
 
 ## Release und Betrieb
 
-- Verwende für Core, Web und Market Data dieselbe veröffentlichte Versionsnummer. Vergleiche nach dem Start die Labels `version` und `revision` der Metrik `market_data_build_info` unter `GET /api/v1/metrics` mit Tag und Commit. `api_version` bezeichnet den OpenAPI-Vertrag.
+- Verwende für Core, Web und Market Data dieselbe veröffentlichte Versionsnummer. Vergleiche nach dem Start die Labels `version` und `revision` der Metrik `market_data_build_info` unter `GET /api/metrics` mit Tag und Commit.
 - Verwende eine eigene PostgreSQL-Datenbank und eine direkte Verbindung oder einen Pool mit fester Sitzungszuordnung. Eine Auftragssperre muss über mehrere Transaktionen hinweg auf derselben Datenbanksitzung bleiben. Ein Pool mit wechselnden Sitzungen pro Transaktion ist dafür ungeeignet.
 - Für den ersten Betrieb empfiehlt sich eine Instanz mit aktivem Zeitplan. Bei mehreren Instanzen startet jede ihren eigenen Zeitplan. Die Datenbanksperren verhindern gleichzeitige Aufträge desselben Bereichs. Ein verspäteter zweiter Start nach Abschluss des ersten Auftrags kann erneut Anbieterkontingent verbrauchen.
 - Beende vor einem Schemawechsel laufende Aufträge und alte Instanzen. Starte zuerst eine Instanz mit `sync --only catalog` oder `serve`. Der Dienst lehnt neuere Datenbankschemata ab. Ein älteres Image allein macht eine Migration nicht rückgängig. Prüfe vor dem Update die Wiederherstellung des bisherigen Datenbankstands.
-- Beide Compose-Dateien gewähren dem Dienst 25 Sekunden zum Beenden. Er stoppt Zeitplan und Worker, protokolliert unterbrochene Abrufe und wartet bis zu 15 Sekunden auf laufende HTTP-Anfragen und Hintergrundarbeiten. Prüfe nach dem Start `/health/ready` sowie die Auftragsübersicht. Unterbrochene Anbieterabrufe werden nicht automatisch wiederholt.
-- Überwache `/api/v1/status`, `/api/v1/metrics` und den freien Platz für temporäre Exporte. Ein erfolgreicher Healthcheck bestätigt die Erreichbarkeit der Datenbank. Die Aktualität der Daten erkennst du an den Kursdaten und den letzten erfolgreichen Aufträgen.
+- Beide Compose-Dateien gewähren dem Dienst 25 Sekunden zum Beenden. Er stoppt Zeitplan und Worker, protokolliert unterbrochene Abrufe und wartet bis zu 15 Sekunden auf laufende HTTP-Anfragen und Hintergrundarbeiten. Prüfe nach dem Start `/health` sowie die Auftragsübersicht. Unterbrochene Anbieterabrufe werden nicht automatisch wiederholt.
+- Überwache `/api/status`, `/api/metrics` und den freien Platz für temporäre Exporte. Ein erfolgreicher Healthcheck bestätigt die Erreichbarkeit der Datenbank. Die Aktualität der Daten erkennst du an den Kursdaten und den letzten erfolgreichen Aufträgen.
 
 ## Entwicklung und Tests
 
@@ -556,9 +586,13 @@ go build -o market-data ./cmd/market-data
 
 Der Standardpfad ist `config.yaml` im aktuellen Verzeichnis. Mit `--config` kannst du eine andere Datei wählen. Die Konfigurationsprüfung benötigt keine Datenbank und keine Anbieteraufrufe. `serve` und `sync` initialisieren die Datenbank mit den eingebetteten Migrationen. `import` und `export` setzen eine initialisierte Datenbank voraus. `sync_job` speichert Aufträge, `sync_run` die einzelnen Abrufe und deren Ergebnisse.
 
+[contract.go](contract.go) bettet die OpenAPI-Datei in das Programm ein. Der Router verwendet die Parameter und JSON-Schemas der passenden Operation. Die Prüfungen für zusammengehörige Werte wie `provider` und `providerSymbol` stehen in [internal/api](internal/api/). Baue nach Vertragsänderungen das Binary bzw. Image neu.
+
+**Weitere Datenanbieter** können die bestehenden Schnittstellen in [internal/collector](internal/collector/) für Kurse, Splits, Berichte oder Wechselkurse implementieren. Verwende [providerhttp](internal/providerhttp/client.go) für einzelne GET-Anfragen mit Timeout, Größenlimit und gesperrten Weiterleitungen. Die Anbieterpakete übernehmen Authentifizierung, Datenformat und Kontingente. So reserviert EODHD für jeden Wiederholungsversuch erneut Einheiten, während SEC seine Kontaktadresse mitsendet und Abrufe zeitlich begrenzt. Ergänze bei einer neuen Quelle auch die Zuordnung im Katalog, die Datenbankregeln, Konfiguration, Auftragsverarbeitung und die passenden Anbieterwerte in OpenAPI.
+
 Ergänze Schemaänderungen nach dem Release als neue, fortlaufend nummerierte Goose-Migrationen unter [internal/postgres/migrations/](internal/postgres/migrations/). Verwende die nächste freie Nummer nach der letzten vorhandenen Migration. Bereits veröffentlichte Migrationen bleiben unverändert.
 
-Alle folgenden Befehle laufen im Verzeichnis `market-data/`. Die Go-Tests prüfen die HTTP-Routen, Zugriffsrechte und Antwortschemas aller Operationen gegen [OpenAPI](openapi.yaml). Die CI prüft außerdem mit `govulncheck` den Go-Code und mit Trivy das getestete Image. Core, Web und Market Data werden gemeinsam über einen Tag der Form `vX.Y.Z` veröffentlicht. Die API-Vertragsversion ist davon unabhängig. Ohne `TEST_DATABASE_URL` überspringt der lokale Testlauf die PostgreSQL-Tests.
+Alle folgenden Befehle laufen im Verzeichnis `market-data/`. Die Go-Tests prüfen Routen, Zugriffsrechte, Pfadparameter, Filter, Anfragetypen und Antworten aller Operationen gegen [OpenAPI](openapi.yaml). Die CI prüft außerdem mit `govulncheck` den Go-Code und mit Trivy das getestete Image. Core, Web und Market Data werden gemeinsam über einen Tag der Form `vX.Y.Z` veröffentlicht. Ohne `TEST_DATABASE_URL` überspringt der lokale Testlauf die PostgreSQL-Tests.
 
 ```sh
 go vet ./...

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
-	"net/url"
 	"runtime"
 	"strconv"
 	"time"
@@ -21,9 +20,9 @@ func (h handler) importCSV(w http.ResponseWriter, r *http.Request) {
 		problem(w, "expected text/csv", http.StatusUnsupportedMediaType)
 		return
 	}
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || (len(q) != 0 && (len(q) != 1 || len(q["preview"]) != 1 || (q.Get("preview") != "true" && q.Get("preview") != "false"))) {
-		problem(w, "expected optional preview=true or false", 400)
+	q, err := parseQuery(r)
+	if err != nil {
+		problem(w, err.Error(), 400)
 		return
 	}
 	batch, err := importcsv.Read(r.PathValue("dataset"), r.Body)
@@ -75,26 +74,10 @@ func (h handler) enqueue(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, j)
 }
 
-func jobPage(r *http.Request, filter bool) (pagination, string, error) {
+func jobPage(r *http.Request) (pagination, string, error) {
 	q, err := parseQuery(r)
 	if err != nil {
 		return pagination{}, "", err
-	}
-	for name := range q {
-		switch name {
-		case "limit", "offset":
-		case "status":
-			if !filter {
-				return pagination{}, "", errors.New("unexpected status filter")
-			}
-			switch q.Get("status") {
-			case "queued", "running", "ok", "failed", "partial", "cancelled", "deferred":
-			default:
-				return pagination{}, "", errors.New("invalid job status")
-			}
-		default:
-			return pagination{}, "", errors.New("unknown query parameter")
-		}
 	}
 	p, err := parsePage(q, 50, 200)
 	return p, q.Get("status"), err
@@ -102,7 +85,7 @@ func jobPage(r *http.Request, filter bool) (pagination, string, error) {
 
 func (h handler) jobs(w http.ResponseWriter, r *http.Request) {
 	id, err := identifier(r)
-	p, status, pageErr := jobPage(r, true)
+	p, status, pageErr := jobPage(r)
 	if err != nil || pageErr != nil || (id != 0 && r.URL.RawQuery != "") {
 		problem(w, "invalid job filter or id", 400)
 		return
@@ -113,7 +96,7 @@ func (h handler) jobs(w http.ResponseWriter, r *http.Request) {
 
 func (h handler) runs(w http.ResponseWriter, r *http.Request) {
 	id, err := identifier(r)
-	p, _, pageErr := jobPage(r, false)
+	p, _, pageErr := jobPage(r)
 	if err != nil || pageErr != nil {
 		problem(w, "invalid pagination or job id", 400)
 		return
@@ -147,10 +130,10 @@ func (h handler) status(w http.ResponseWriter, r *http.Request) {
 		v.EODHD.Daily = min(v.EODHD.Daily, v.EODHD.RemoteDaily)
 	}
 	v.EODHD.Remaining = max(0, v.EODHD.Daily-v.EODHD.Reserve-v.EODHD.Used)
-	if r.URL.Path == "/api/v1/status" {
-		if h.options.Next != nil {
+	if r.URL.Path == "/api/status" {
+		if h.options.Schedule != nil {
 			for i := range v.Sync {
-				v.Sync[i].Next = h.options.Next(v.Sync[i].Scope)
+				v.Sync[i].Enabled, v.Sync[i].Next = h.options.Schedule(v.Sync[i].Scope)
 			}
 		}
 		jsonResponse(w, v)
@@ -164,7 +147,7 @@ func (h handler) status(w http.ResponseWriter, r *http.Request) {
 		v.EODHD.Used, v.EODHD.Daily, v.EODHD.LastMinute, v.EODHD.Minute)
 	fmt.Fprintf(w, "market_data_eodhd_blocked_until_seconds %d\n", unix(v.EODHD.BlockedUntil))
 	h.metrics.write(w)
-	fmt.Fprintf(w, "market_data_build_info{version=%q,revision=%q,go_version=%q,api_version=%q} 1\n", buildinfo.Version, buildinfo.Revision, runtime.Version(), buildinfo.API)
+	fmt.Fprintf(w, "market_data_build_info{version=%q,revision=%q,go_version=%q} 1\n", buildinfo.Version, buildinfo.Revision, runtime.Version())
 	fmt.Fprintf(w, "market_data_due_price_feeds %d\nmarket_data_due_split_checks %d\n", v.DueFeeds, v.DueSplits)
 	fmt.Fprintf(w, "market_data_stale_price_feeds %d\nmarket_data_db_connections_open %d\nmarket_data_db_connections_in_use %d\nmarket_data_db_connections_max %d\nmarket_data_active_exports %d\n", v.StaleFeeds, v.DBOpen, v.DBInUse, v.DBMax, len(h.exports))
 	fmt.Fprintf(w, "market_data_eodhd_units_remaining %d\nmarket_data_eodhd_units_reserved %d\nmarket_data_eodhd_price_units_today %d\nmarket_data_eodhd_fundamental_units_today %d\n", v.EODHD.Remaining, v.EODHD.Reserve, v.EODHD.PriceUnits, v.EODHD.FundamentalUnits)
@@ -197,6 +180,6 @@ func (h handler) cancel(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, r, 0, "", err)
 		return
 	}
-	w.Header().Set("Location", fmt.Sprintf("/api/v1/sync-jobs/%d", id))
+	w.Header().Set("Location", fmt.Sprintf("/api/sync-jobs/%d", id))
 	w.WriteHeader(http.StatusAccepted)
 }

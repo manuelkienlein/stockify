@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Market Data
-  version: 1.10.0
+  version: unversioned
   description: |
     Local instrument and issuer profiles, annual and quarterly financial statements, end-of-day prices and ECB reference rates. All amounts and volumes are exact decimal strings.
 
@@ -22,7 +22,7 @@ tags:
   - name: Exchange
     description: CSV uploads, previews and CSV or ZIP downloads
   - name: Operations
-    description: Health checks, status and metrics
+    description: Health check, status and metrics
 servers:
   - url: http://127.0.0.1:8081
     description: Local Market Data service (default port)
@@ -31,25 +31,10 @@ servers:
 security:
   - bearer: []
 paths:
-  /health/live:
+  /health:
     get:
-      operationId: liveness
-      tags: [Operations]
-      security: []
-      responses:
-        default: {$ref: '#/components/responses/Failure'}
-        '200':
-          description: Process is running
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [status]
-                properties:
-                  status: {type: string, enum: [live]}
-  /health/ready:
-    get:
-      operationId: readiness
+      operationId: health
+      description: Public readiness check. Pings the database with a two-second timeout.
       tags: [Operations]
       security: []
       responses:
@@ -63,12 +48,13 @@ paths:
                 required: [status]
                 properties:
                   status: {type: string, enum: [ready]}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '503':
           description: Database unavailable
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Error'}
-  /api/v1/instruments:
+  /api/instruments:
     get:
       operationId: listInstruments
       tags: [Catalog]
@@ -80,6 +66,8 @@ paths:
         - $ref: '#/components/parameters/Offset'
         - $ref: '#/components/parameters/ISIN'
         - $ref: '#/components/parameters/AssetCode'
+        - $ref: '#/components/parameters/WKN'
+        - $ref: '#/components/parameters/Ticker'
       responses:
         default: {$ref: '#/components/responses/Failure'}
         '200':
@@ -111,9 +99,10 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/JSONTooLarge'}
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
-  /api/v1/instruments/{id}:
+  /api/instruments/{id}:
     get:
       operationId: getInstrument
+      description: Use the numeric id returned by listInstruments or createInstrument. Search by ISIN, WKN or ticker on the collection.
       tags: [Catalog]
       parameters:
         - $ref: '#/components/parameters/ID'
@@ -162,7 +151,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-  /api/v1/organizations:
+  /api/organizations:
     get:
       operationId: listOrganizations
       tags: [Catalog]
@@ -204,7 +193,7 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/JSONTooLarge'}
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
-  /api/v1/organizations/{id}:
+  /api/organizations/{id}:
     get:
       operationId: getOrganization
       tags: [Catalog]
@@ -255,7 +244,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-  /api/v1/listings:
+  /api/listings:
     get:
       operationId: listListings
       tags: [Catalog]
@@ -299,7 +288,7 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/JSONTooLarge'}
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
-  /api/v1/listings/{id}:
+  /api/listings/{id}:
     get:
       operationId: getListing
       tags: [Catalog]
@@ -329,7 +318,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-  /api/v1/instruments/{id}/listings:
+  /api/instruments/{id}/listings:
     get:
       operationId: listInstrumentListings
       tags: [Catalog]
@@ -353,7 +342,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-  /api/v1/listings/{id}/feeds:
+  /api/listings/{id}/feeds:
     get:
       operationId: listListingFeeds
       tags: [Sources]
@@ -371,7 +360,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-  /api/v1/listings/{id}/feeds/{provider}/{symbol}:
+  /api/listings/{id}/feeds/{provider}/{symbol}:
     get:
       operationId: getPriceSource
       tags: [Sources]
@@ -432,7 +421,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-  /api/v1/instruments/{id}/fundamentals/{provider}:
+  /api/instruments/{id}/fundamentals/{provider}:
     get:
       operationId: getFundamentalsSource
       tags: [Sources]
@@ -490,7 +479,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-  /api/v1/currencies:
+  /api/currencies:
     get:
       operationId: listCurrencies
       tags: [Catalog]
@@ -527,7 +516,7 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '413': {$ref: '#/components/responses/JSONTooLarge'}
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
-  /api/v1/currencies/{code}:
+  /api/currencies/{code}:
     get:
       operationId: getCurrency
       tags: [Catalog]
@@ -578,11 +567,11 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-  /api/v1/splits:
+  /api/splits:
     get:
       operationId: listSplits
       tags: [Market data]
-      description: One ratio per ISIN and ex-date, ordered by ISIN then ex-date. Dates select ex-dates.
+      description: One ratio per ISIN and ex-date, ordered by ISIN then ex-date. Dates select ex-dates. Filter with provider=EODHD or provider=MANUAL. Splits have no providerSymbol.
       parameters:
         - $ref: '#/components/parameters/ISIN'
         - $ref: '#/components/parameters/PriceProvider'
@@ -604,11 +593,11 @@ paths:
                 items: {$ref: '#/components/schemas/Split'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-  /api/v1/instruments/{id}/splits:
+  /api/instruments/{id}/splits:
     get:
       operationId: listInstrumentSplits
       tags: [Market data]
-      description: One ratio per ISIN and ex-date, ordered by ISIN then ex-date. Dates select ex-dates.
+      description: One ratio per ISIN and ex-date, ordered by ISIN then ex-date. Dates select ex-dates. Filter with provider=EODHD or provider=MANUAL. Splits have no providerSymbol.
       parameters:
         - $ref: '#/components/parameters/ID'
         - $ref: '#/components/parameters/PriceProvider'
@@ -631,7 +620,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-  /api/v1/reports:
+  /api/reports:
     get:
       operationId: listReports
       tags: [Market data]
@@ -658,7 +647,7 @@ paths:
                 items: {$ref: '#/components/schemas/Report'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-  /api/v1/instruments/{id}/reports:
+  /api/instruments/{id}/reports:
     get:
       operationId: listInstrumentReports
       tags: [Market data]
@@ -686,7 +675,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-  /api/v1/prices:
+  /api/prices:
     get:
       operationId: listPrices
       tags: [Market data]
@@ -705,7 +694,7 @@ paths:
         '200': {$ref: '#/components/responses/Prices'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-  /api/v1/listings/{id}/prices:
+  /api/listings/{id}/prices:
     get:
       operationId: listListingPrices
       tags: [Market data]
@@ -724,7 +713,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-  /api/v1/listings/{id}/prices/latest:
+  /api/listings/{id}/prices/latest:
     get:
       operationId: latestPrice
       tags: [Market data]
@@ -745,7 +734,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-  /api/v1/exports/prices.zip:
+  /api/exports/prices.zip:
     get:
       operationId: downloadZIP
       tags: [Exchange]
@@ -766,7 +755,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {$ref: '#/components/responses/ExportTooLarge'}
         '429': {$ref: '#/components/responses/BusyExport'}
-  /api/v1/exports/prices.csv:
+  /api/exports/prices.csv:
     get:
       operationId: downloadCSV
       tags: [Exchange]
@@ -787,7 +776,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {$ref: '#/components/responses/ExportTooLarge'}
         '429': {$ref: '#/components/responses/BusyExport'}
-  /api/v1/exports/splits.csv:
+  /api/exports/splits.csv:
     get:
       operationId: downloadSplitsCSV
       tags: [Exchange]
@@ -807,7 +796,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {$ref: '#/components/responses/ExportTooLarge'}
         '429': {$ref: '#/components/responses/BusyExport'}
-  /api/v1/exports/reports.csv:
+  /api/exports/reports.csv:
     get:
       operationId: downloadReportsCSV
       tags: [Exchange]
@@ -827,7 +816,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {$ref: '#/components/responses/ExportTooLarge'}
         '429': {$ref: '#/components/responses/BusyExport'}
-  /api/v1/exports/instruments.csv:
+  /api/exports/instruments.csv:
     get:
       operationId: downloadInstrumentsCSV
       tags: [Exchange]
@@ -848,7 +837,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {$ref: '#/components/responses/ExportTooLarge'}
         '429': {$ref: '#/components/responses/BusyExport'}
-  /api/v1/exports/organizations.csv:
+  /api/exports/organizations.csv:
     get:
       operationId: downloadOrganizationsCSV
       tags: [Exchange]
@@ -868,7 +857,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {$ref: '#/components/responses/ExportTooLarge'}
         '429': {$ref: '#/components/responses/BusyExport'}
-  /api/v1/fx-rates:
+  /api/fx-rates:
     get:
       operationId: listRates
       tags: [Market data]
@@ -886,7 +875,7 @@ paths:
         '200': {$ref: '#/components/responses/Rates'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-  /api/v1/exports/market-data.zip:
+  /api/exports/market-data.zip:
     get:
       operationId: downloadMarketData
       tags: [Exchange]
@@ -909,7 +898,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {$ref: '#/components/responses/ExportTooLarge'}
         '429': {$ref: '#/components/responses/BusyExport'}
-  /api/v1/exports/fx-rates.csv:
+  /api/exports/fx-rates.csv:
     get:
       operationId: downloadRates
       tags: [Exchange]
@@ -930,7 +919,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '422': {$ref: '#/components/responses/ExportTooLarge'}
         '429': {$ref: '#/components/responses/BusyExport'}
-  /api/v1/imports/{dataset}:
+  /api/imports/{dataset}:
     post:
       operationId: importCSV
       tags: [Exchange]
@@ -973,7 +962,7 @@ paths:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Error'}
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
-  /api/v1/sync-jobs:
+  /api/sync-jobs:
     post:
       operationId: enqueueSync
       tags: [Sync jobs]
@@ -1025,7 +1014,7 @@ paths:
                 items: {$ref: '#/components/schemas/Job'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-  /api/v1/sync-jobs/{id}:
+  /api/sync-jobs/{id}:
     get:
       operationId: getSyncJob
       tags: [Sync jobs]
@@ -1041,7 +1030,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-  /api/v1/sync-jobs/{id}/runs:
+  /api/sync-jobs/{id}/runs:
     get:
       operationId: listSyncRuns
       tags: [Sync jobs]
@@ -1063,7 +1052,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
-  /api/v1/sync-jobs/{id}/cancel:
+  /api/sync-jobs/{id}/cancel:
     post:
       operationId: cancelSyncJob
       tags: [Sync jobs]
@@ -1083,7 +1072,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
-  /api/v1/status:
+  /api/status:
     get:
       operationId: getStatus
       tags: [Operations]
@@ -1096,7 +1085,7 @@ paths:
               schema: {$ref: '#/components/schemas/Status'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-  /api/v1/metrics:
+  /api/metrics:
     get:
       operationId: getMetrics
       tags: [Operations]
@@ -1119,7 +1108,7 @@ components:
     Search:
       name: q
       in: query
-      description: Case-insensitive substring in names, listing or EODHD symbols. Organizations use issuer names.
+      description: Case-insensitive substring in names, listing or EODHD symbols. Instruments also match ISIN, WKN, ticker and asset code. Organizations use issuer names.
       schema: {type: string, minLength: 1, maxLength: 200}
     Kind:
       name: kind
@@ -1147,10 +1136,21 @@ components:
       required: true
       schema: {type: string, pattern: '^[A-Z]{3}$'}
     ID:
+      description: Positive local ID from the parent collection, for example 17.
       name: id
       in: path
       required: true
       schema: {type: integer, format: int64, minimum: 1}
+    WKN:
+      name: wkn
+      in: query
+      description: Exact German securities identifier, including leading zeros.
+      schema: {$ref: '#/components/schemas/WKN'}
+    Ticker:
+      name: ticker
+      in: query
+      description: Exact instrument ticker. Multiple instruments may share it.
+      schema: {$ref: '#/components/schemas/Ticker'}
     AssetCode:
       name: assetCode
       in: query
@@ -1226,7 +1226,7 @@ components:
     NextPage:
       description: Present only if more results exist. Follow the relative URI to retrieve the next page.
       schema: {type: string}
-      example: '</api/v1/listings?limit=1000&offset=1000>; rel="next"'
+      example: '</api/listings?limit=1000&offset=1000>; rel="next"'
   responses:
     SourceCreated:
       description: Source created
@@ -1425,9 +1425,12 @@ components:
           type: array
           items:
             type: object
-            required: [scope, queued, running, succeeded, failed, deferred, partial, cancelled, lastDurationSeconds, failedRuns]
+            additionalProperties: false
+            required: [dataset, provider, enabled, queued, running, succeeded, failed, deferred, partial, cancelled, lastDurationSeconds, failedRuns]
             properties:
-              scope: {type: string, enum: [prices, fx, sec, eodhd]}
+              dataset: {type: string, enum: [prices, fx, fundamentals], description: Prices include split checks.}
+              provider: {type: string, enum: [eodhd, ecb, sec], description: EODHD for prices or fundamentals. ECB for FX. SEC for fundamentals.}
+              enabled: {type: boolean, description: Automatic schedule registered on this instance. Manual jobs and retained history are independent.}
               queued: {type: integer, format: int64}
               running: {type: integer, format: int64}
               succeeded: {type: integer, format: int64}
@@ -1441,6 +1444,16 @@ components:
               deferred: {type: integer, format: int64}
               lastSuccess: {type: string, format: date-time}
               lastFailure: {type: string, format: date-time}
+    WKN:
+      type: string
+      pattern: '^[A-Z0-9]{6}$'
+      example: '865985'
+      description: Unique German securities identifier. Requires an ISIN.
+    Ticker:
+      type: string
+      pattern: '^[A-Z0-9][A-Z0-9._-]{0,39}$'
+      example: AAPL
+      description: Optional display ticker, independent of listing symbols and provider mappings.
     InstrumentInput:
       type: object
       additionalProperties: false
@@ -1451,9 +1464,15 @@ components:
           not: {required: [assetCode]}
         - required: [assetCode, kind]
           properties: {kind: {enum: [CRYPTO]}}
-          not: {required: [isin]}
+          not:
+            anyOf:
+              - required: [isin]
+              - required: [wkn]
+              - required: [organizationId]
       properties:
         isin: {type: string, pattern: '^[A-Z]{2}[A-Z0-9]{9}[0-9]$', description: Immutable ISIN}
+        wkn: {$ref: '#/components/schemas/WKN'}
+        ticker: {$ref: '#/components/schemas/Ticker'}
         assetCode: {type: string, pattern: '^[A-Z0-9][A-Z0-9.-]{0,15}$', example: BTC}
         name: {type: string, minLength: 1, maxLength: 200}
         kind: {type: string, default: STOCK, enum: [STOCK, ETF, BOND_ETF, FUND, ETC, CRYPTO]}
@@ -1548,6 +1567,8 @@ components:
       properties:
         id: {type: integer, format: int64}
         isin: {type: string, description: Omitted for native crypto}
+        wkn: {$ref: '#/components/schemas/WKN'}
+        ticker: {$ref: '#/components/schemas/Ticker'}
         assetCode: {type: string, example: BTC}
         name: {type: string}
         kind: {type: string, enum: [STOCK, ETF, BOND_ETF, FUND, ETC, CRYPTO]}

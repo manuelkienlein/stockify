@@ -208,3 +208,28 @@ func TestStockRequiresISIN(t *testing.T) {
 		t.Error("accepted a stock without an ISIN")
 	}
 }
+
+func TestInstrumentIdentifiersCSV(t *testing.T) {
+	const header = "isin,wkn,ticker,name,symbol,exchange,currency\n"
+	const first = "US0378331005,001ABC,EX.A,Example,EX,XNAS,USD\n"
+	const second = "US0378331005,,,Example,EX2,XETR,EUR\n"
+	items, err := ReadInstruments(strings.NewReader(header+first+second), "instruments", 0)
+	if err != nil || len(items) != 2 {
+		t.Fatal(items, err)
+	}
+	for _, item := range items {
+		if item.WKN != "001ABC" || item.Ticker != "EX.A" {
+			t.Fatal("lost identifier across listings", item)
+		}
+	}
+	for _, invalid := range []string{
+		strings.Replace(first, "001ABC", "123", 1),
+		strings.Replace(first, "EX.A", "BAD/NAME", 1),
+		first + strings.Replace(second, ",,,", ",001ABD,EX.A,", 1),
+		first + strings.Replace(first, "US0378331005", "US0231351067", 1),
+	} {
+		if _, err := ReadInstruments(strings.NewReader(header+invalid), "instruments", 0); err == nil {
+			t.Errorf("accepted invalid identifiers: %s", invalid)
+		}
+	}
+}

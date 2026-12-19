@@ -71,10 +71,13 @@ class Configuration(unittest.TestCase):
         self.assertIn("web 3000", self.check())
 
     def test_external_market_data_has_no_local_dependencies(self):
-        self.example(STOCKIFY_DB_PASSWORD=SECRET, STOCKIFY_MARKET_DATA_URL="https://data.example.test/api/v1",
+        self.example(STOCKIFY_DB_PASSWORD=SECRET, STOCKIFY_MARKET_DATA_URL="https://data.example.test/api",
                      STOCKIFY_MARKET_DATA_API_KEY=SECRET + "-read")
         self.assertNotIn("market-data", self.services())
         self.check()
+        self.env["STOCKIFY_MARKET_DATA_URL"] = "https://data.example.test/api/v1/"
+        self.assertIn("Versionsnummer", self.check(1))
+        self.env["STOCKIFY_MARKET_DATA_URL"] = "https://data.example.test/api"
         self.env["STOCKIFY_MARKET_DATA_API_KEY"] = "Bearer " + SECRET
         self.assertIn("Bearer", self.check(1))
         self.env["STOCKIFY_MARKET_DATA_URL"] = "https://data.example.test:99999"

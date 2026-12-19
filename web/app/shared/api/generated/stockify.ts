@@ -85,6 +85,7 @@ export type AssetResult = {
 export type BatchRequest = {
   instrumentIds: Array<string>
   mode: Mode
+  source?: SyncSource
 }
 
 export type BatchRun = {
@@ -94,6 +95,7 @@ export type BatchRun = {
   instrumentIds: Array<string>
   mode: Mode
   outcomes: Array<Outcome>
+  source: SyncSource | null
   startedAt: Instant
   state: BatchState
   stopReason: string | null
@@ -377,6 +379,7 @@ export type ImportPreview = {
 export type ImportRequest = {
   cik?: string | null
   provider: Provider
+  source?: SyncSource
 }
 
 export type ImportResult = {
@@ -443,6 +446,7 @@ export type InstrumentKind = "STOCK" | "ETF" | "BOND_ETF" | "FUND" | "ETC" | "CR
 
 export type InstrumentStatus = {
   availableModes: Array<Mode>
+  directModes: Array<Mode>
   instrument: MarketData
 }
 
@@ -555,6 +559,7 @@ export type OrganizationInput = {
 
 export type Outcome = {
   instrumentId: string
+  latestPriceDate: LocalDate | null
   message: string | null
   saved: number
   state: ItemState
@@ -809,6 +814,7 @@ export type ReportScope = "COMPANY" | "SHARE"
 export type Request = {
   from?: LocalDate
   fundamentals?: boolean
+  source?: SyncSource
   to?: LocalDate
 }
 
@@ -831,6 +837,7 @@ export type Run = {
   finishedAt: Instant | null
   from: LocalDate
   fundamentalsUpserted: number
+  latestPriceDate: LocalDate | null
   pricesUpserted: number
   splitsUpserted: number
   startedAt: Instant
@@ -895,12 +902,16 @@ export type SplitAdjustment = {
 export type State = "RUNNING" | "SUCCESS" | "NO_DATA" | "PARTIAL" | "FAILED"
 
 export type Status = {
+  eodhdConfigured: boolean
   fundamentalsEnabled: boolean
   instrumentId: string
   lastRun: Run | null
-  quoteCurrency: string
-  source: string
-  symbol: string
+  marketDataConfigured: boolean
+  marketDataEligible: boolean
+  quoteCurrency: string | null
+  secConfigured: boolean
+  source: string | null
+  symbol: string | null
 }
 
 export type Summary = {
@@ -933,10 +944,13 @@ export type SyncJobSummary = {
   id: UUID
   mode: Mode
   scheduled: boolean
+  source: SyncSource | null
   startedAt: Instant
   state: BatchState
   total: number
 }
+
+export type SyncSource = "MARKET_DATA" | "DIRECT"
 
 export type TokenInput = {
   lifetime?: TokenLifetime

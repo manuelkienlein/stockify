@@ -18,8 +18,8 @@ DECLARE
     deadline timestamptz;
     outcomes jsonb;
 BEGIN
-    INSERT INTO market_sync_run (id, mode, scheduled, lease_id, lease_until)
-    VALUES (job, 'PRICES', true, gen_random_uuid(), now() - interval '1 minute');
+    INSERT INTO market_sync_run (id, mode, scheduled, sync_source, lease_id, lease_until)
+    VALUES (job, 'PRICES', true, 'DIRECT', gen_random_uuid(), now() - interval '1 minute');
     -- Missing catalogue IDs prevent external provider calls.
     INSERT INTO market_sync_item (run_id, position, instrument_id, mapping_hash, state, saved)
     VALUES (job, 0, 'ci-completed', repeat('a',64), 'SAVED', 17),

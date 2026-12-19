@@ -9,6 +9,7 @@ import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -43,9 +44,14 @@ class MarketDataBatch {
     }
 
     Overview overview() {
-        var instruments = catalog.marketData().stream().map(instrument -> new InstrumentStatus(instrument,
-                Arrays.stream(Mode.values()).filter(mode -> available(mode, instrument)).toList())).toList();
-        return new Overview(instruments, sync.pricesEnabled(), fundamentals.secEnabled(), quota.snapshot(), jobs.latest(), pull.status());
+        var source = pull.enabled() ? SyncSource.MARKET_DATA : SyncSource.DIRECT;
+        var instruments = catalog.marketData().stream().map(instrument -> {
+            var direct = Arrays.stream(Mode.values()).filter(mode -> eligible(mode, instrument)).toList();
+            var defaults = source == SyncSource.DIRECT ? direct
+                    : Arrays.stream(Mode.values()).filter(mode -> available(source, mode, instrument)).toList();
+            return new InstrumentStatus(instrument, defaults, direct);
+        }).toList();
+        return new Overview(instruments, sync.directEnabled(), fundamentals.secEnabled(), quota.snapshot(), jobs.latest(), pull.status());
     }
 
     @Scheduled(identity = PRICE_SCHEDULE, cron = "${stockify.market.sync-cron}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
@@ -76,7 +82,7 @@ class MarketDataBatch {
     private void schedule(Mode mode, List<FeedRepository.MarketData> instruments) {
         if (instruments.isEmpty()) return;
         try {
-            jobs.create(mode, true, instruments);
+            jobs.create(mode, true, instruments, SyncSource.DIRECT);
         } catch (ApiProblem problem) {
             if (problem.status() != 409) throw problem;
             LOG.warnf("Skipping scheduled %s because another sync is running", mode);
@@ -92,7 +98,8 @@ class MarketDataBatch {
             throw ApiProblem.badRequest("Wähle die Datenquelle und mindestens ein Instrument aus.");
         }
         Mode mode = request.mode;
-        if (mode == Mode.SEC_REPORTS ? !fundamentals.secEnabled() : !sync.pricesEnabled()) {
+        var source = SyncSource.resolve(request.source, pull.enabled());
+        if (source == SyncSource.DIRECT && (mode == Mode.SEC_REPORTS ? !fundamentals.secEnabled() : !sync.directEnabled())) {
             throw ApiProblem.conflict(mode == Mode.SEC_REPORTS ? "Für SEC EDGAR fehlt eine Kontakt-E-Mail im Backend."
                     : "Für EODHD fehlt der API-Token im Backend.");
         }
@@ -103,14 +110,14 @@ class MarketDataBatch {
         for (String id : ids) {
             var instrument = catalogById.get(id);
             if (instrument == null) throw ApiProblem.notFound("Ein ausgewähltes Instrument wurde nicht gefunden.");
-            if (!available(mode, instrument)) throw ApiProblem.badRequest("Für „" + instrument.name() + "“ fehlt eine eindeutige Anbieterzuordnung.");
+            if (!available(source, mode, instrument)) throw ApiProblem.badRequest("Für „" + instrument.name() + "“ fehlt eine eindeutige Anbieterzuordnung.");
             instruments.add(instrument);
         }
-        return jobs.get(jobs.create(mode, false, instruments));
+        return jobs.get(jobs.create(mode, false, instruments, source));
     }
 
-    private boolean available(Mode mode, FeedRepository.MarketData instrument) {
-        if (!pull.enabled()) return eligible(mode, instrument);
+    private static boolean available(SyncSource source, Mode mode, FeedRepository.MarketData instrument) {
+        if (source == SyncSource.DIRECT) return eligible(mode, instrument);
         if (!MarketDataClient.Key.forInstrument(instrument.kind(), instrument.isin(), instrument.symbol()).valid()) return false;
         return switch (mode) {
             case PRICES -> true;
@@ -150,35 +157,39 @@ class MarketDataBatch {
         if (claim.interruptions() >= 3) return failed(id, "Der Abruf wurde mehrfach unterbrochen.", true);
         var instrument = catalog.findMarketData(id).orElse(null);
         var mode = claim.mode();
-        if (instrument == null || !available(mode, instrument)
+        var source = claim.source();
+        if (source == null || source == SyncSource.MARKET_DATA && !pull.enabled()
+                || source == SyncSource.DIRECT && pull.enabled() && claim.scheduled()) {
+            return failed(id, "Die Abrufquelle hat sich geändert. Bitte den Abruf erneut starten.", true);
+        }
+        if (instrument == null || !available(source, mode, instrument)
                 || (claim.scheduled() && mode == Mode.PRICES && !instrument.scheduled())
                 || !claim.mappingHash().equals(SyncJobs.mappingHash(mode, instrument))) {
             return failed(id, "Die Anbieterzuordnung fehlt oder wurde seit dem Start geändert.", false);
         }
         try {
             if (mode == Mode.PRICES) {
-                var result = sync.runPrices(instrument, claim.scheduled(), claim.checkpoint());
+                var result = sync.runPrices(instrument, claim.scheduled(), claim.checkpoint(), source);
                 var failure = result.failure();
                 if (failure != null) {
                     var error = providerFailure(id, failure.code(), failure.message());
                     if (failure.dataset().equals("FUNDAMENTALS") || failure.dataset().equals("SPLITS")) {
                         if (error.retryAt() != null) {
                             var checkpoint = new MarketSync.Checkpoint(result.pricesUpserted(),
-                                    failure.dataset().equals("SPLITS") ? null : result.splitsUpserted());
+                                    failure.dataset().equals("SPLITS") ? null : result.splitsUpserted(), result.latestPriceDate());
                             return new Result(null, false, error.retryAt(), checkpoint);
                         }
                         // A missing subscription must not prevent the remaining price downloads.
-                        var partial = new Outcome(id, ItemState.FAILED, result.pricesUpserted() + result.splitsUpserted(), error.outcome().message());
+                        var partial = new Outcome(id, ItemState.FAILED, result.pricesUpserted() + result.splitsUpserted(), error.outcome().message(), result.latestPriceDate());
                         return new Result(partial, error.stop() && !failure.code().equals("ACCESS_DENIED"), null);
                     }
                     return error;
                 }
                 return completed(id, result.state() == MarketSync.State.SUCCESS,
-                        result.pricesUpserted() + result.fundamentalsUpserted() + result.splitsUpserted());
+                        result.pricesUpserted() + result.fundamentalsUpserted() + result.splitsUpserted(), result.latestPriceDate());
             }
-            var provider = mode == Mode.SEC_REPORTS ? ProviderId.SEC : ProviderId.EODHD;
-            var reports = fundamentals.importReports(instrument, provider, companies);
-            return completed(id, reports.isPresent(), reports.orElse(0));
+            var reports = fundamentals.importReports(source, instrument, mode.provider(), companies);
+            return completed(id, reports.isPresent(), reports.orElse(0), null);
         } catch (ProviderError error) {
             return providerFailure(id, error.code(), error.getMessage());
         } catch (ApiProblem error) {
@@ -189,8 +200,8 @@ class MarketDataBatch {
         }
     }
 
-    private static Result completed(String id, boolean received, int count) {
-        return new Result(new Outcome(id, received ? ItemState.SAVED : ItemState.NO_DATA, count, null), false, null);
+    private static Result completed(String id, boolean received, int count, LocalDate latest) {
+        return new Result(new Outcome(id, received ? ItemState.SAVED : ItemState.NO_DATA, count, null, latest), false, null);
     }
 
     private Result providerFailure(String id, String code, String message) {
@@ -212,14 +223,17 @@ class MarketDataBatch {
     }
 
     private static Result failed(String id, String message, boolean stop) {
-        return new Result(new Outcome(id, ItemState.FAILED, 0, message), stop, null);
+        return new Result(new Outcome(id, ItemState.FAILED, 0, message, null), stop, null);
     }
 
-    enum Mode { PRICES, SEC_REPORTS, EODHD_REPORTS }
+    enum Mode {
+        PRICES, SEC_REPORTS, EODHD_REPORTS;
+        ProviderId provider() { return this == SEC_REPORTS ? ProviderId.SEC : ProviderId.EODHD; }
+    }
     enum State { RUNNING, FINISHED, STOPPED }
     enum ItemState { SAVED, NO_DATA, FAILED }
-    record Request(Mode mode, List<String> instrumentIds) {}
-    record InstrumentStatus(FeedRepository.MarketData instrument, List<Mode> availableModes) {}
+    record Request(Mode mode, List<String> instrumentIds, SyncSource source) {}
+    record InstrumentStatus(FeedRepository.MarketData instrument, List<Mode> availableModes, List<Mode> directModes) {}
     record Overview(
             List<InstrumentStatus> instruments,
             boolean eodhdConfigured,
@@ -227,10 +241,11 @@ class MarketDataBatch {
             EodhdQuota.Snapshot eodhd,
             Run latest,
             MarketDataPull.PullStatus marketData) {}
-    record Outcome(String instrumentId, ItemState state, int saved, String message) {}
+    record Outcome(String instrumentId, ItemState state, int saved, String message, LocalDate latestPriceDate) {}
     record Run(
             UUID id,
             Mode mode,
+            SyncSource source,
             State state,
             Instant startedAt,
             Instant finishedAt,

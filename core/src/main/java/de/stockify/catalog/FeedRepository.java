@@ -150,13 +150,13 @@ public class FeedRepository {
         }, id, id);
     }
 
-    public FeedMapping activeMapping(String id) {
+    public FeedMapping mapping(String id, boolean scheduledOnly) {
         var mappings = rows(db, """
             SELECT series.external_key, currency_code(l.currency_id), s.fundamentals
             FROM api_eodhd_feed s JOIN market_price_feed f ON f.id = s.feed_id
             JOIN source_catalog series ON series.id = f.source_id JOIN market_listing l ON l.id = f.listing_id
-            WHERE s.enabled AND s.instrument_id = ?
-            """, row -> new FeedMapping(row.getString(1), row.getString(2), row.getBoolean(3)), id);
+            WHERE (s.enabled OR NOT ?) AND s.instrument_id = ?
+            """, row -> new FeedMapping(row.getString(1), row.getString(2), row.getBoolean(3)), scheduledOnly, id);
         return mappings.isEmpty() ? null : mappings.getFirst();
     }
 

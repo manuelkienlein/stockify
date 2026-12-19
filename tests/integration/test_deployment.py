@@ -374,8 +374,10 @@ class Installation(StockifyChecks, unittest.TestCase):
                 run = self.web.request(route + "/runs/" + run["id"])
             self.assertEqual(run["state"], "FINISHED", run)
             self.assertEqual(run["instrumentIds"], [instrument_id])
+            self.assertEqual(run["source"], "MARKET_DATA")
+            latest = sql("marketdata", "SELECT CURRENT_DATE-1").decode() if mode == "PRICES" else None
             self.assertEqual(run["outcomes"], [{"instrumentId": instrument_id, "state": state,
-                                                "saved": saved, "message": None}])
+                                                "latestPriceDate": latest, "saved": saved, "message": None}])
 
         self.addCleanup(sql, "marketdata", """
             DELETE FROM daily_price WHERE trading_date IN ('2025-01-02','2025-01-03',CURRENT_DATE-1)
@@ -436,6 +438,21 @@ class Installation(StockifyChecks, unittest.TestCase):
         self.assertEqual(sql("stockify", btc_series), expected_btc)
         single(instrument, "PRICES", "SAVED", 2)
         single(instrument, "PRICES", "SAVED", 0)
+        editor = f"/backend/api/v1/catalog/instruments/{instrument}/sync-runs"
+        options = self.web.request(editor)
+        self.assertTrue(options["marketDataConfigured"])
+        self.assertFalse(options["eodhdConfigured"])
+        self.assertFalse(options["secConfigured"])
+        self.web.request(route + "/runs", method="POST", status=409,
+                         body={"mode": "SEC_REPORTS", "instrumentIds": [instrument], "source": "DIRECT"})
+        self.assertTrue(options["marketDataEligible"])
+        result = self.web.request(editor, method="POST", body={})
+        self.assertEqual(result["latestPriceDate"], sql("marketdata", "SELECT CURRENT_DATE-1").decode())
+        self.assertEqual(result["pricesUpserted"], 0)
+        self.assertEqual(self.web.request(editor)["lastRun"]["latestPriceDate"], result["latestPriceDate"])
+        self.web.request(editor, method="POST", body={"source": "DIRECT"}, status=409)
+        self.web.request(route + "/runs", method="POST", status=409,
+                         body={"mode": "PRICES", "instrumentIds": [instrument], "source": "DIRECT"})
         self.assertEqual(sql("stockify", ratios), b"2|1|t\n1|5|t")
         self.assertEqual(self.web.request(chart)["items"][0]["splitAdjustedClose"], "375")
         self.assertEqual(sql("stockify", "SELECT count(*) FROM ledger_entry WHERE type='SPLIT'"), b"0")

@@ -3,7 +3,9 @@ import { pagePaths } from '~/shared/utils/page-paths'
 import { blankProfile, catalogClient } from '~/features/catalog/api/catalog'
 import { apiError } from '~/shared/api/http'
 import { choices } from '~/features/catalog/utils/catalog-options'
-import type { Organization, References } from '~/shared/api/generated/stockify'
+import { longDate } from '~/shared/utils/format'
+import { sourceLabel } from '~/features/catalog/utils/sync-source'
+import type { Organization, References, Status, SyncSource } from '~/shared/api/generated/stockify'
 
 const props = defineProps<{ id?: string }>()
 const apiBase = useApiBase()
@@ -49,6 +51,86 @@ function selectIssuer(event: Event) {
   issuerBaseline = issuerSnapshot()
 }
 const priceFeeds = useTemplateRef('priceFeeds')
+const reports = useTemplateRef('reports')
+const syncStatus = shallowRef<Status>()
+const syncSource = ref<SyncSource>('MARKET_DATA')
+const syncing = ref(false)
+const syncIssue = ref('')
+const syncMessage = ref('')
+const savedMapping = ref('')
+function mappingSnapshot() {
+  const { instrument, providerSymbol, quoteCurrency, syncFundamentals } = profile.value
+  return JSON.stringify([
+    instrument.kind,
+    instrument.isin,
+    instrument.symbol,
+    providerSymbol,
+    quoteCurrency,
+    syncFundamentals,
+  ])
+}
+const syncHint = computed(() => {
+  const status = syncStatus.value
+  if (!status) return 'Abrufquellen werden geladen …'
+  if (savedMapping.value !== mappingSnapshot()) return 'Speichere die geänderte Zuordnung vor dem Abruf.'
+  if (syncSource.value === 'MARKET_DATA') {
+    return status.marketDataEligible ? '' : 'Für Market Data fehlt eine gültige ISIN oder ein Kryptokürzel.'
+  }
+  if (!status.eodhdConfigured) return 'Für den Direktabruf fehlt der EODHD-API-Token in Core.'
+  return status.symbol ? '' : 'Speichere zuerst das EODHD-Anbietersymbol und die Kurswährung.'
+})
+watch(syncSource, () => {
+  syncIssue.value = syncMessage.value = ''
+})
+
+async function loadSyncStatus() {
+  if (!props.id) return
+  syncIssue.value = syncMessage.value = ''
+  syncStatus.value = undefined
+  try {
+    const status = await api('getInstrumentSyncStatus', { path: { id: props.id } })
+    syncStatus.value = status
+    syncSource.value = status.marketDataConfigured ? 'MARKET_DATA' : 'DIRECT'
+  } catch (e) {
+    syncIssue.value = apiError(e)
+  }
+}
+
+async function syncPrices() {
+  if (!props.id || busy.value || syncing.value || syncHint.value) return
+  syncing.value = true
+  syncIssue.value = syncMessage.value = ''
+  const source = syncSource.value
+  try {
+    const result = await api('createInstrumentSyncRun', { path: { id: props.id }, body: { source } })
+    const date = result.latestPriceDate
+    const details = [
+      date ? 'Letzter gelieferter Kurs vom ' + longDate(date) + '.' : 'Kein Kurs im abgefragten Zeitraum.',
+    ]
+    if (result.pricesUpserted)
+      details.push(result.pricesUpserted === 1 ? '1 Kurs gespeichert.' : result.pricesUpserted + ' Kurse gespeichert.')
+    else if (date) details.push('Keine Kursänderung.')
+    if (result.splitsUpserted)
+      details.push(result.splitsUpserted === 1 ? '1 Split ergänzt.' : result.splitsUpserted + ' Splits ergänzt.')
+    if (result.fundamentalsUpserted)
+      details.push(
+        result.fundamentalsUpserted === 1
+          ? '1 Bericht gespeichert.'
+          : result.fundamentalsUpserted + ' Berichte gespeichert.',
+      )
+    syncMessage.value = sourceLabel(source, 'PRICES') + ' · ' + details.join(' ')
+    syncIssue.value = result.failure?.message || ''
+    await Promise.all([
+      priceFeeds.value?.refresh(),
+      refreshBackend(),
+      result.fundamentalsUpserted && reports.value?.refresh(),
+    ])
+  } catch (e) {
+    syncIssue.value = apiError(e)
+  } finally {
+    syncing.value = false
+  }
+}
 const manualPriceOpen = ref(false)
 const loading = ref(false)
 const issuerError = ref('')
@@ -96,6 +178,8 @@ async function loadProfile() {
   issue.value = ''
   try {
     if (props.id) profile.value = await api('getInstrumentProfile', { path: { id: props.id } })
+    savedMapping.value = mappingSnapshot()
+    if (props.id) await loadSyncStatus()
     savedCik.value = profile.value.secCik ?? null
     issuerChoice.value = profile.value.issuerId || (profile.value.issuer || profile.value.secCik ? 'new' : 'none')
     issuerBaseline = issuerSnapshot()
@@ -111,28 +195,18 @@ onMounted(() => {
   void loadProfile()
   void loadOrganizations()
 })
-async function submit(kind: 'profile' | 'sync') {
+async function submit() {
+  if (syncing.value || busy.value) return
   busy.value = true
   issue.value = saved.value = ''
   try {
-    if (kind === 'sync') {
-      const result = await api('createInstrumentSyncRun', { path: { id: profile.value.instrument.id }, body: {} })
-      const splits = result.splitsUpserted
-      saved.value = `${result.pricesUpserted} Kurse übernommen.`
-      if (splits) saved.value += ` ${splits} ${splits === 1 ? 'Split' : 'Splits'} im Katalog ergänzt.`
-      issue.value = result.failure?.message || ''
-      await Promise.all([priceFeeds.value?.refresh(), refreshBackend()])
-      return
+    const body = {
+      ...profile.value,
+      syncFundamentals: profile.value.instrument.kind === 'STOCK' && profile.value.syncFundamentals,
+      expenseRatio: String(profile.value.expenseRatio ?? '').trim() || null,
     }
-    if (kind === 'profile') {
-      const body = {
-        ...profile.value,
-        syncFundamentals: profile.value.instrument.kind === 'STOCK' && profile.value.syncFundamentals,
-        expenseRatio: String(profile.value.expenseRatio ?? '').trim() || null,
-      }
-      if (props.id) await api('replaceInstrumentProfile', { path: { id: props.id }, body })
-      else await api('createInstrumentProfile', { body })
-    }
+    if (props.id) await api('replaceInstrumentProfile', { path: { id: props.id }, body })
+    else await api('createInstrumentProfile', { body })
     if (props.id) await Promise.all([loadProfile(), loadOrganizations(), priceFeeds.value?.refresh()])
     saved.value = 'Gespeichert.'
     if (fromMapping) await navigateTo(pagePaths.instrumentMappings)
@@ -152,8 +226,7 @@ async function submit(kind: 'profile' | 'sync') {
       {{ issue }}
       <UButton v-if="!ready" variant="outline" @click="loadProfile">Erneut laden</UButton>
     </p>
-    <p v-if="saved" role="status">{{ saved }}</p>
-    <form v-if="ready" class="surface" @submit.prevent="submit('profile')">
+    <form v-if="ready" class="surface" @submit.prevent="submit()">
       <h2>{{ id ? profile.instrument.name : 'Stammdaten' }}</h2>
       <p>Felder mit * sind Pflichtfelder.</p>
       <p v-if="fromMapping">Prüfe die Angaben aus dem Import. Nach dem Speichern kannst du das Instrument zuordnen.</p>
@@ -297,18 +370,20 @@ async function submit(kind: 'profile' | 'sync') {
           <label>Replikationsmethode<input v-model.trim="profile.replication" /></label>
         </fieldset>
       </template>
-      <h3>Direktabruf über EODHD</h3>
+      <h3>EODHD-Zuordnung</h3>
       <p v-if="id">
-        Importierte Kurse findest du unter
-        <a href="#price-feed-title" class="underline">Notierungen und Kursquellen</a>. Für sie kann das EODHD-Feld leer
-        bleiben.
+        Für den Direktabruf sind Symbol und Handelswährung erforderlich.
+        <template v-if="syncStatus?.marketDataConfigured"
+          >Der automatische Abgleich läuft über Market Data. Für dessen Kurse reicht die ISIN oder das
+          Kryptokürzel.</template
+        >
       </p>
       <fieldset :disabled="busy">
         <label
           >EODHD-Anbietersymbol<input
             v-model.trim="profile.providerSymbol"
             placeholder="AAPL.US"
-            :required="profile.syncEnabled"
+            :required="profile.syncEnabled || (profile.syncFundamentals && profile.instrument.kind === 'STOCK')"
         /></label>
         <label
           >Kurswährung<select v-model="profile.quoteCurrency" :required="!!profile.providerSymbol">
@@ -319,22 +394,55 @@ async function submit(kind: 'profile' | 'sync') {
             </option>
           </select></label
         >
-        <label><input v-model="profile.syncEnabled" type="checkbox" /> Kurse regelmäßig abrufen</label>
+        <label
+          ><input v-model="profile.syncEnabled" type="checkbox" /> Kurse regelmäßig abrufen (nur im
+          Direktbetrieb)</label
+        >
         <label v-if="profile.instrument.kind === 'STOCK'"
           ><input v-model="profile.syncFundamentals" type="checkbox" /> Jahresberichte mit abrufen</label
         >
       </fieldset>
-      <UButton type="submit" :loading="busy">Stammdaten speichern</UButton>
-      <UButton
-        v-if="id && profile.syncEnabled"
-        class="ml-2"
-        variant="outline"
-        type="button"
-        :disabled="busy"
-        @click="submit('sync')"
-        >Gespeicherten Feed jetzt abrufen</UButton
-      >
+      <UButton type="submit" :loading="busy" :disabled="syncing">Stammdaten speichern</UButton>
+      <p v-if="saved" role="status" class="mt-2">{{ saved }}</p>
     </form>
+    <section v-if="ready && id" class="surface grid gap-3" aria-labelledby="sync-title">
+      <h2 id="sync-title">Kurse und Splits abrufen</h2>
+      <div v-if="syncStatus" class="flex flex-wrap items-end gap-3">
+        <label v-if="syncStatus.marketDataConfigured"
+          >Abrufquelle
+          <select v-model="syncSource" :disabled="busy || syncing">
+            <option value="MARKET_DATA">Market Data (Standard)</option>
+            <option value="DIRECT">EODHD direkt</option>
+          </select>
+        </label>
+        <UButton
+          type="button"
+          icon="i-lucide-download"
+          :loading="syncing"
+          :disabled="busy || syncing || !!syncHint"
+          @click="syncPrices"
+        >
+          {{ syncSource === 'MARKET_DATA' ? 'Aus Market Data übernehmen' : 'Direkt bei EODHD abrufen' }}
+        </UButton>
+      </div>
+      <p v-if="syncHint && !syncIssue">{{ syncHint }}</p>
+      <template v-else-if="syncStatus && !syncHint">
+        <p v-if="syncSource === 'MARKET_DATA'">
+          Liest die in Market Data gespeicherten Daten. Es wird kein Anbieterabruf gestartet.
+        </p>
+        <p v-else>
+          {{ syncStatus.symbol }} · {{ syncStatus.quoteCurrency }} ·
+          {{ (profile.instrument.kind === 'CRYPTO' ? 1 : 2) + (syncStatus.fundamentalsEnabled ? 10 : 0) }}
+          {{ profile.instrument.kind === 'CRYPTO' ? 'EODHD-Credit' : 'EODHD-Credits' }} in Core
+        </p>
+        <p v-if="syncStatus.fundamentalsEnabled">Der Abruf umfasst auch EODHD-Jahresberichte.</p>
+      </template>
+      <div v-if="syncMessage" role="status" class="text-sm">{{ syncMessage }}</div>
+      <div v-if="syncIssue" role="alert" class="text-sm text-error">
+        {{ syncIssue }}
+        <UButton v-if="!syncStatus" variant="link" @click="loadSyncStatus">Erneut laden</UButton>
+      </div>
+    </section>
     <CatalogPriceFeeds v-if="ready && id" :key="id" ref="priceFeeds" :id="id" />
     <section v-if="ready && id" class="surface">
       <h2>Manueller Kurs</h2>
@@ -347,6 +455,8 @@ async function submit(kind: 'profile' | 'sync') {
       />
     </section>
     <CatalogReports
+      ref="reports"
+      :sync-status="syncStatus"
       v-if="ready && id && profile.instrument.kind === 'STOCK'"
       :key="id"
       :id="id"

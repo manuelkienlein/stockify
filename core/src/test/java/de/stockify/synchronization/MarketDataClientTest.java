@@ -1,9 +1,11 @@
 package de.stockify.synchronization;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import de.stockify.catalog.CatalogService;
 import de.stockify.catalog.CatalogService.Profile;
 import de.stockify.catalog.FeedMapping;
 import de.stockify.catalog.FeedRepository;
+import de.stockify.catalog.InstrumentRepository;
 import de.stockify.marketdata.MarketEventsService;
 import de.stockify.marketdata.MarketModels.*;
 import de.stockify.marketdata.PriceRepository;
@@ -113,12 +115,12 @@ class MarketDataClientTest {
         var sync = new MarketSync(null, prices, null, null, null, status, client,
                 new MarketDataImport(null, null, prices, events));
         assertTrue(sync.pricesEnabled());
-        var run = sync.runPrices(instrument, false, null);
-        assertTrue(http.paths.getFirst().contains("&provider=EODHD&providerSymbol=AMZN.US&"));
+        var run = sync.runPrices(instrument, false, null, null);
+        assertFalse(http.paths.getFirst().contains("providerSymbol="));
         assertEquals(1, run.pricesUpserted());
         assertEquals(1, run.splitsUpserted());
         http.replies.add(new Reply(401,"text/plain","secret"));
-        assertEquals("MARKET_DATA_AUTH", sync.runPrices(instrument, false, null).failure().code());
+        assertEquals("MARKET_DATA_AUTH", sync.runPrices(instrument, false, null, null).failure().code());
         assertEquals(3, http.paths.size());
     }
 
@@ -150,16 +152,89 @@ class MarketDataClientTest {
                 null, null, false, null, null, null, null, null, false, null);
         var sync = new MarketSync(null, prices, null, null, null, status, client,
                 new MarketDataImport(null, null, prices, null));
-        var unchanged = sync.runPrices(instrument, false, null);
+        var unchanged = sync.runPrices(instrument, false, null, null);
         assertEquals(MarketSync.State.SUCCESS, unchanged.state());
         assertEquals(0, unchanged.pricesUpserted());
-        assertEquals(MarketSync.State.NO_DATA, sync.runPrices(instrument, false, null).state());
-        assertEquals(MarketSync.State.NO_DATA, sync.runPrices(instrument, false, null).state());
+        assertEquals(date, unchanged.latestPriceDate());
+        assertEquals(MarketSync.State.NO_DATA, sync.runPrices(instrument, false, null, null).state());
+        assertEquals(MarketSync.State.NO_DATA, sync.runPrices(instrument, false, null, null).state());
         assertEquals(6, http.paths.size());
         for (int i = 0; i < 6; i += 2) {
             assertTrue(http.paths.get(i).startsWith("/api/prices?isin=" + ISIN + "&"));
             assertTrue(http.paths.get(i + 1).startsWith("/api/splits?isin=" + ISIN + "&"));
         }
+    }
+
+    @Test
+    void editorUsesIsinWithoutAnEnabledFeedAndDirectOnlyOnExplicitRequest() {
+        var instruments = new InstrumentRepository(null) {
+            @Override public Instrument instrument(String id) {
+                return new Instrument(id, ISIN, "AMZN", "Amazon", InstrumentKind.STOCK, "USD", null, null,
+                        null, null, null, null, null, null, null, null);
+            }
+        };
+        var feeds = new FeedRepository(null) {
+            FeedMapping saved;
+            @Override public FeedMapping mapping(String id, boolean scheduledOnly) {
+                assertFalse(scheduledOnly);
+                return saved;
+            }
+        };
+        var status = new InstrumentSyncStatus(null) {
+            @Override UUID start(String id, MarketSync.Range range, Instant started) { return UUID.randomUUID(); }
+            @Override void finish(String id, UUID key, MarketSync.Run run) {}
+            @Override MarketSync.Run latest(String id) { return null; }
+        };
+        var events = new MarketEventsService(null) {
+            @Override public Changes register(ActionInput action, UUID userId) { return new Changes(0); }
+        };
+        var prices = new PriceRepository(null) {
+            @Override public LocalDate latestPriceDate(String id, String source, String currency, LocalDate through) { return null; }
+            @Override public PriceBatchResult importDirect(String id, PriceBatchInput batch) {
+                assertEquals("EODHD.AMZN.US", batch.source());
+                return new PriceBatchResult(1);
+            }
+        };
+        var provider = new PriceProvider() {
+            int calls;
+            @Override public boolean enabled() { return true; }
+            @Override public ProviderId source() { return ProviderId.EODHD; }
+            @Override public List<PriceInput> prices(FeedMapping mapping, LocalDate from, LocalDate to) {
+                calls++;
+                assertEquals(MAPPING, mapping);
+                return List.of(new PriceInput(DATE, null, null, null, BigDecimal.TEN, null));
+            }
+            @Override public List<MarketEventsService.ActionInput> splits(String id, FeedMapping mapping, LocalDate through) {
+                calls++;
+                return List.of();
+            }
+        };
+        var sec = new SecEdgarClient(new ObjectMapper(), null, Optional.empty());
+        var reports = new FundamentalsImport(null, null, new ReportProviders(List.of(sec)), client);
+        var sync = new MarketSync(feeds, prices, provider, instruments, reports, status, client,
+                new MarketDataImport(null, null, prices, events));
+        assertTrue(sync.status("amzn").marketDataEligible());
+        assertFalse(sync.status("amzn").secConfigured());
+        assertNull(sync.status("amzn").symbol());
+        var direct = new MarketSync.Request(DATE, DATE, false, SyncSource.DIRECT);
+        assertEquals(409, assertThrows(ApiProblem.class, () -> sync.runConfigured("amzn", direct)).status());
+        http.json("[]");
+        http.json("""
+                [{"isin":"US0231351067","exDate":"2021-05-04","newUnits":2,"oldUnits":1,"provider":"EODHD"}]
+                """);
+        var empty = sync.runConfigured("amzn", null);
+        assertEquals(MarketSync.State.NO_DATA, empty.state());
+        assertNull(empty.latestPriceDate());
+        feeds.saved = MAPPING;
+        http.replies.add(new Reply(503, "text/plain", "down"));
+        assertEquals(MarketSync.State.FAILED, sync.runConfigured("amzn", null).state());
+        assertEquals(0, provider.calls);
+        var run = sync.runConfigured("amzn", direct);
+        assertEquals(MarketSync.State.SUCCESS, run.state());
+        assertEquals(1, run.pricesUpserted());
+        assertEquals(DATE, run.latestPriceDate());
+        assertEquals(2, provider.calls);
+        assertEquals(3, http.paths.size());
     }
 
     @Test
@@ -188,6 +263,20 @@ class MarketDataClientTest {
     }
 
     @Test
+    void aStaleDirectFeedDoesNotHideANewerListingForTheSameIsin() {
+        var newer = PRICE.replace("AMZN.US", "AMZ.F").replace("USD", "EUR").replace("Id\":12", "Id\":13")
+                .replace(DATE.toString(), DATE.plusDays(1).toString());
+        http.json("[" + PRICE + "," + newer + "]");
+        var quotes = MarketDataReader.prices(client, KEY, MAPPING, DATE, DATE.plusDays(1));
+        assertEquals(2, quotes.size());
+        assertEquals("EODHD.AMZN.US", quotes.getFirst().batch().source());
+        assertEquals("EODHD.AMZ.F", quotes.getLast().batch().source());
+        assertEquals("EUR", quotes.getLast().batch().currency());
+        assertEquals(DATE.plusDays(1), quotes.getLast().batch().prices().getFirst().date());
+        assertFalse(http.paths.getFirst().contains("providerSymbol="));
+    }
+
+    @Test
     void priceLookupByIsinRejectsAmbiguousListingsEvenOnDisjointDates() {
         var next = PRICE.replace(DATE.toString(), DATE.plusDays(1).toString());
         for (String other : List.of(next.replace("AMZN.US", "AMZN.F"), next.replace("USD", "EUR"),
@@ -204,7 +293,7 @@ class MarketDataClientTest {
         var key = MarketDataClient.Key.forInstrument(InstrumentKind.CRYPTO, null, "btc");
         assertFalse(MarketDataClient.Key.forInstrument(InstrumentKind.STOCK, null, "BTC").valid());
         http.json("[" + BITCOIN + "]");
-        var quotes = MarketDataReader.prices(client, key, null, DATE, DATE).orElseThrow();
+        var quotes = MarketDataReader.prices(client, key, null, DATE, DATE).getFirst();
         assertEquals("EODHD.BTC-USD.CC", quotes.batch().source());
         assertTrue(http.paths.getFirst().startsWith("/api/prices?assetCode=BTC&"));
         http.json("[" + BITCOIN.replace("BTC", "ETH") + "]");
@@ -237,7 +326,7 @@ class MarketDataClientTest {
         var instrument = new FeedRepository.MarketData("tr-btc", "Bitcoin", "BTC", null, InstrumentKind.CRYPTO,
                 BTC_EUR.symbol(), BTC_EUR.currency(), false, null, today.minusDays(2), null, null, null, false, null);
         var result = new MarketSync(null, prices, null, null, null, status, client,
-                new MarketDataImport(null, null, prices, null)).runPrices(instrument, false, null);
+                new MarketDataImport(null, null, prices, null)).runPrices(instrument, false, null, null);
         assertEquals(MarketSync.State.SUCCESS, result.state());
         assertEquals(2, result.pricesUpserted());
         assertEquals(today.minusDays(364), result.from());
@@ -252,7 +341,7 @@ class MarketDataClientTest {
         var euro = BITCOIN.replace("USD", "EUR").replace("\"listingId\":12", "\"listingId\":13");
         var pound = BITCOIN.replace("USD", "GBP").replace("\"listingId\":12", "\"listingId\":14");
         http.json("[" + euro + "]");
-        var selected = MarketDataReader.prices(client, key, BTC_EUR, DATE, DATE).orElseThrow().batch();
+        var selected = MarketDataReader.prices(client, key, BTC_EUR, DATE, DATE).getFirst().batch();
         assertEquals(BTC_EUR.source(), selected.source());
         assertEquals("EUR", selected.currency());
         assertEquals(1, selected.prices().size());
@@ -270,8 +359,8 @@ class MarketDataClientTest {
 
     @Test
     void mixedIdentifiersAndWrongCurrenciesCannotEnterTheFeed() {
-        for (String data : List.of(PRICE.replace(ISIN,"US0378331005"), PRICE.replace("USD","GBP"),
-                PRICE.replace("AMZN.US", "AMZN.F"), PRICE.replace("EODHD", "MANUAL"),
+        for (String data : List.of(PRICE.replace(ISIN,"US0378331005"), PRICE.replace("USD","?"),
+                PRICE.replace("AMZN.US", "???"), PRICE.replace("EODHD", "MANUAL"),
                 PRICE.replace("sourceUpdatedAt","legacy"), PRICE.replace("T18:", "T23:"),
                 PRICE.replace("2026-01-02","2026-01-03"), PRICE + "," + PRICE)) {
             http.json("[" + data + "]");
@@ -295,6 +384,40 @@ class MarketDataClientTest {
         assertEquals(new BigDecimal("125.08"),result.periods().getFirst().revenue());
         assertThrows(ApiProblem.class, () -> MarketDataReader.reports(client,profile,ProviderId.SEC,"123",DATE));
         assertEquals(1,http.paths.size());
+    }
+
+    @Test
+    void reportPreviewUsesRemoteByDefaultAndDirectOnlyWhenSelected() {
+        var catalog = new CatalogService(null) {
+            @Override public Profile profile(String id) {
+                var stock = new InstrumentInput(id, ISIN, "AMZN", "Amazon", InstrumentKind.STOCK, "USD", null, "US");
+                return new Profile(stock, null, "Amazon", null, null, null, null, null, null, null,
+                        "AMZN.US", "USD", false, false, null, null);
+            }
+        };
+        for (var provider : List.of(ProviderId.EODHD, ProviderId.SEC)) {
+            var direct = new ReportProvider() {
+                int calls;
+                @Override public ProviderId source() { return provider; }
+                @Override public boolean enabled() { return true; }
+                @Override public Download reports(Profile profile, String cik, LocalDate through, Map<String, Download> cache) {
+                    calls++;
+                    if (provider == ProviderId.SEC) assertEquals("0001018724", cik);
+                    return new Download(provider == ProviderId.SEC ? "SEC." + cik : "EODHD.AMZN.US", "Amazon", List.of());
+                }
+            };
+            var imports = new FundamentalsImport(catalog, null, new ReportProviders(List.of(direct)), client);
+            var cik = provider == ProviderId.SEC ? "0001018724" : null;
+            http.json("[]");
+            var request = new FundamentalsImport.ImportRequest(provider, cik, null);
+            assertEquals(404, assertThrows(ApiProblem.class, () -> imports.preview("amzn", request)).status());
+            assertEquals(0, direct.calls);
+            assertTrue(http.paths.getLast().contains("provider=" + provider));
+            var override = new FundamentalsImport.ImportRequest(provider, cik, SyncSource.DIRECT);
+            assertEquals(404, assertThrows(ApiProblem.class, () -> imports.preview("amzn", override)).status());
+            assertEquals(1, direct.calls);
+        }
+        assertEquals(2, http.paths.size());
     }
 
     @Test
@@ -370,11 +493,11 @@ class MarketDataClientTest {
     @Test
     void followsRelativeCursorLinksAndStopsAtTheFinalPage() {
         var next = DATE.plusDays(1);
-        String query = "from=" + DATE + "&isin=" + ISIN + "&limit=1000&provider=EODHD&providerSymbol=AMZN.US&to=" + next;
+        String query = "from=" + DATE + "&isin=" + ISIN + "&limit=1000&provider=EODHD&to=" + next;
         String link = "</api/prices?cursor=abc-123_z&" + query + ">; rel=\"next\"";
         http.replies.add(new Reply(200, "application/json", "[" + PRICE + "]", "Link", link));
         http.json("[" + PRICE.replace(DATE.toString(), next.toString()) + "]");
-        var quotes = MarketDataReader.prices(client, KEY, MAPPING, DATE, next).orElseThrow();
+        var quotes = MarketDataReader.prices(client, KEY, MAPPING, DATE, next).getFirst();
         assertEquals(List.of(DATE, next), quotes.batch().prices().stream().map(PriceInput::date).toList());
         assertEquals(Instant.parse("2026-01-02T18:00:00Z"), quotes.revisions().get(DATE));
         assertEquals(List.of(http.paths.getFirst(), http.paths.getFirst() + "&cursor=abc-123_z"), http.paths);

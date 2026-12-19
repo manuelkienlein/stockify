@@ -103,7 +103,7 @@
         "operationId": "createMarketDataRun",
         "tags": ["Market data runs"],
         "summary": "Start an asynchronous market data run",
-        "description": "Administrator access required. Pass one instrument ID for a single lookup or several for a batch. When Market Data is configured, Core only reads stored observations and never starts a provider job.",
+        "description": "Administrator access required. Pass one instrument ID for a single lookup or several for a batch. Market Data is the default when configured. DIRECT requests SEC EDGAR for SEC_REPORTS and EODHD for other modes using Core credentials. No automatic fallback.",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
         "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/BatchRequest"}}}, "required": true},
         "responses": {
@@ -1052,7 +1052,7 @@
       "get": {
         "operationId": "getInstrumentSyncStatus",
         "tags": ["Catalog"],
-        "summary": "Get the configured EODHD mapping and latest persisted sync status",
+        "summary": "Get available sync sources, optional EODHD mapping and latest persisted sync status",
         "description": "Administrator access required.",
         "security": [{"session": []}, {"accessToken": []}],
         "parameters": [
@@ -3291,9 +3291,15 @@
           "splits"
         ]
       },
+      "SyncSource": {
+        "type": "string",
+        "enum": ["MARKET_DATA", "DIRECT"],
+        "description": "Defaults to MARKET_DATA when connected, otherwise DIRECT. DIRECT contacts the selected provider using Core credentials."
+      },
       "BatchRequest": {
         "type": "object",
         "properties": {
+          "source": {"$ref": "#/components/schemas/SyncSource"},
           "mode": {"$ref": "#/components/schemas/Mode"},
           "instrumentIds": {"type": "array", "items": {"type": "string"}, "minItems": 1}
         },
@@ -3302,6 +3308,7 @@
       "BatchRun": {
         "type": "object",
         "properties": {
+          "source": {"anyOf": [{"$ref": "#/components/schemas/SyncSource"}, {"type": "null"}]},
           "id": {"$ref": "#/components/schemas/UUID"},
           "mode": {"$ref": "#/components/schemas/Mode"},
           "state": {"$ref": "#/components/schemas/BatchState"},
@@ -3314,6 +3321,7 @@
           "stopReason": {"type": ["string", "null"]}
         },
         "required": [
+          "source",
           "id",
           "mode",
           "state",
@@ -3329,6 +3337,7 @@
       "SyncJobSummary": {
         "type": "object",
         "properties": {
+          "source": {"anyOf": [{"$ref": "#/components/schemas/SyncSource"}, {"type": "null"}]},
           "id": {"$ref": "#/components/schemas/UUID"},
           "mode": {"$ref": "#/components/schemas/Mode"},
           "state": {"$ref": "#/components/schemas/BatchState"},
@@ -3339,7 +3348,7 @@
           "completed": {"type": "integer", "format": "int32", "minimum": 0},
           "failed": {"type": "integer", "format": "int32", "minimum": 0}
         },
-        "required": ["id", "mode", "state", "scheduled", "startedAt", "finishedAt", "total", "completed", "failed"]
+        "required": ["source", "id", "mode", "state", "scheduled", "startedAt", "finishedAt", "total", "completed", "failed"]
       },
       "BatchState": {"type": "string", "enum": ["RUNNING", "FINISHED", "STOPPED"]},
       "BookingType": {
@@ -3789,7 +3798,11 @@
       },
       "ImportRequest": {
         "type": "object",
-        "properties": {"provider": {"$ref": "#/components/schemas/Provider"}, "cik": {"type": ["string", "null"]}},
+        "properties": {
+          "provider": {"$ref": "#/components/schemas/Provider"},
+          "cik": {"type": ["string", "null"]},
+          "source": {"$ref": "#/components/schemas/SyncSource"}
+        },
         "required": ["provider"]
       },
       "ImportConflict": {
@@ -3899,9 +3912,10 @@
         "type": "object",
         "properties": {
           "instrument": {"$ref": "#/components/schemas/MarketData"},
-          "availableModes": {"type": "array", "items": {"$ref": "#/components/schemas/Mode"}}
+          "availableModes": {"type": "array", "items": {"$ref": "#/components/schemas/Mode"}},
+          "directModes": {"type": "array", "items": {"$ref": "#/components/schemas/Mode"}}
         },
-        "required": ["instrument", "availableModes"]
+        "required": ["instrument", "availableModes", "directModes"]
       },
       "IssuedToken": {
         "type": "object",
@@ -4009,12 +4023,13 @@
       "Outcome": {
         "type": "object",
         "properties": {
+          "latestPriceDate": {"anyOf": [{"$ref": "#/components/schemas/LocalDate"}, {"type": "null"}], "description": "Most recent price returned by the source, including unchanged observations."},
           "instrumentId": {"type": "string"},
           "state": {"$ref": "#/components/schemas/ItemState"},
-          "saved": {"type": "integer", "format": "int32", "description": "Number of changed rows. SAVED with zero means the data was already current. NO_DATA means no matching observations were returned."},
+          "saved": {"type": "integer", "format": "int32", "description": "Number of changed rows. SAVED with zero means observations were received but no rows changed. NO_DATA means no matching observations were returned."},
           "message": {"type": ["string", "null"]}
         },
-        "required": ["instrumentId", "state", "saved", "message"]
+        "required": ["instrumentId", "state", "saved", "message", "latestPriceDate"]
       },
       "PullState": {"type": "string", "enum": ["IDLE", "QUEUED", "RUNNING", "SUCCEEDED", "FAILED"]},
       "PullStage": {"type": "string", "enum": ["DOWNLOADING", "IMPORTING"]},
@@ -4389,6 +4404,7 @@
       "Request": {
         "type": "object",
         "properties": {
+          "source": {"$ref": "#/components/schemas/SyncSource"},
           "from": {"$ref": "#/components/schemas/LocalDate"},
           "to": {"$ref": "#/components/schemas/LocalDate"},
           "fundamentals": {"type": "boolean"}
@@ -4413,6 +4429,7 @@
       "Run": {
         "type": "object",
         "properties": {
+          "latestPriceDate": {"anyOf": [{"$ref": "#/components/schemas/LocalDate"}, {"type": "null"}], "description": "Most recent price returned by the source, including unchanged observations."},
           "state": {"$ref": "#/components/schemas/State"},
           "from": {"$ref": "#/components/schemas/LocalDate"},
           "to": {"$ref": "#/components/schemas/LocalDate"},
@@ -4423,7 +4440,7 @@
           "fundamentalsUpserted": {"type": "integer", "format": "int32"},
           "failure": {"anyOf": [{"$ref": "#/components/schemas/Failure"}, {"type": "null"}]}
         },
-        "required": ["state", "from", "to", "startedAt", "finishedAt", "pricesUpserted", "fundamentalsUpserted", "splitsUpserted", "failure"]
+        "required": ["state", "from", "to", "startedAt", "finishedAt", "pricesUpserted", "fundamentalsUpserted", "splitsUpserted", "failure", "latestPriceDate"]
       },
       "Sector": {
         "type": "object",
@@ -4521,14 +4538,18 @@
       "Status": {
         "type": "object",
         "properties": {
+          "marketDataConfigured": {"type": "boolean"},
+          "marketDataEligible": {"type": "boolean"},
+          "secConfigured": {"type": "boolean"},
+          "eodhdConfigured": {"type": "boolean"},
           "instrumentId": {"type": "string"},
-          "symbol": {"type": "string"},
-          "source": {"type": "string"},
-          "quoteCurrency": {"type": "string"},
+          "symbol": {"type": ["string", "null"]},
+          "source": {"type": ["string", "null"]},
+          "quoteCurrency": {"type": ["string", "null"]},
           "fundamentalsEnabled": {"type": "boolean"},
           "lastRun": {"anyOf": [{"$ref": "#/components/schemas/Run"}, {"type": "null"}]}
         },
-        "required": ["instrumentId", "symbol", "source", "quoteCurrency", "fundamentalsEnabled", "lastRun"]
+        "required": ["marketDataConfigured", "marketDataEligible", "secConfigured", "eodhdConfigured", "instrumentId", "symbol", "source", "quoteCurrency", "fundamentalsEnabled", "lastRun"]
       },
       "Summary": {
         "type": "object",

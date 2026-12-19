@@ -3,6 +3,9 @@ package de.stockify.synchronization;
 import de.stockify.catalog.FeedRepository;
 import de.stockify.catalog.FeedRepository.MarketData;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -47,7 +50,7 @@ class MarketDataBatchTest {
             @Override boolean enabled() { return true; }
         };
         var sync = new MarketSync(null, null, null, null, null, null, null, null) {
-            @Override Run runPrices(MarketData item, boolean scheduled, MarketSync.Checkpoint checkpoint) {
+            @Override Run runPrices(MarketData item, boolean scheduled, MarketSync.Checkpoint checkpoint, SyncSource source) {
                 assertFalse(scheduled);
                 assertNull(item.providerSymbol());
                 return result;
@@ -55,22 +58,102 @@ class MarketDataBatchTest {
             Run result;
         };
         var batch = new MarketDataBatch(imported, sync, null, null, jobs, remote);
-        var pending = new SyncJobs.Claim(UUID.randomUUID(), UUID.randomUUID(), Mode.PRICES, false,
+        var pending = new SyncJobs.Claim(UUID.randomUUID(), UUID.randomUUID(), Mode.PRICES, SyncSource.MARKET_DATA, false,
                 instrument.id(), SyncJobs.mappingHash(Mode.PRICES, instrument), 0, null);
         jobs.pending = pending;
         var failure = new MarketSync.Failure("PRICES", "MARKET_DATA_AMBIGUOUS", "Mehrere Kursreihen");
-        sync.result = new MarketSync.Run(MarketSync.State.FAILED, null, null, null, null, 0, 0, 0, failure);
+        sync.result = new MarketSync.Run(MarketSync.State.FAILED, null, null, null, null, 0, 0, 0, failure, null);
         batch.processPending();
-        assertEquals(new Outcome("test", ItemState.FAILED, 0, failure.message()), jobs.outcome);
+        assertEquals(new Outcome("test", ItemState.FAILED, 0, failure.message(), null), jobs.outcome);
         assertFalse(jobs.stopped);
         jobs.pending = pending;
-        sync.result = new MarketSync.Run(MarketSync.State.SUCCESS, null, null, null, null, 0, 0, 0, null);
+        sync.result = new MarketSync.Run(MarketSync.State.SUCCESS, null, null, null, null, 0, 0, 0, null, null);
         batch.processPending();
-        assertEquals(new Outcome("test", ItemState.SAVED, 0, null), jobs.outcome);
+        assertEquals(new Outcome("test", ItemState.SAVED, 0, null, null), jobs.outcome);
         jobs.pending = pending;
-        sync.result = new MarketSync.Run(MarketSync.State.NO_DATA, null, null, null, null, 0, 0, 0, null);
+        sync.result = new MarketSync.Run(MarketSync.State.NO_DATA, null, null, null, null, 0, 0, 0, null, null);
         batch.processPending();
-        assertEquals(new Outcome("test", ItemState.NO_DATA, 0, null), jobs.outcome);
+        assertEquals(new Outcome("test", ItemState.NO_DATA, 0, null, null), jobs.outcome);
+    }
+
+    @Test
+    void manualBatchPersistsTheResolvedRouteAndRequiresLocalCredentialsForDirectAccess() {
+        var remote = new MarketDataPull(null, null, null, null, false) {
+            @Override boolean enabled() { return true; }
+        };
+        var sync = new MarketSync(null, null, null, null, null, null, null, null) {
+            boolean enabled;
+            @Override boolean directEnabled() { return enabled; }
+        };
+        var data = new FeedRepository(null) {
+            @Override public List<MarketData> marketData() { return List.of(STOCK_DATA, stockWithoutFeed); }
+            final MarketData stockWithoutFeed = new MarketData("other", "Other", "OTHER", "US0000000002", STOCK,
+                    null, null, false, null, null, null, null, null, false, null);
+        };
+        var queue = new Jobs() {
+            SyncSource recorded;
+            @Override UUID create(Mode mode, boolean scheduled, List<MarketData> instruments, SyncSource source) {
+                assertFalse(scheduled);
+                recorded = source;
+                return UUID.randomUUID();
+            }
+            @Override Run get(UUID id) { return null; }
+        };
+        var reports = new FundamentalsImport(null, null, null, null) {
+            boolean configured;
+            @Override boolean secEnabled() { return configured; }
+        };
+        var batch = new MarketDataBatch(data, sync, reports, null, queue, remote);
+        var all = List.of("test", "other");
+        batch.start(new Request(Mode.PRICES, all, null));
+        assertEquals(SyncSource.MARKET_DATA, queue.recorded);
+        var directRequest = new Request(Mode.PRICES, List.of("test"), SyncSource.DIRECT);
+        assertEquals(409, assertThrows(de.stockify.shared.ApiProblem.class, () -> batch.start(directRequest)).status());
+        sync.enabled = true;
+        assertThrows(de.stockify.shared.ApiProblem.class, () -> batch.start(new Request(Mode.PRICES, all, SyncSource.DIRECT)));
+        var sec = new Request(Mode.SEC_REPORTS, all, SyncSource.DIRECT);
+        assertEquals(409, assertThrows(de.stockify.shared.ApiProblem.class, () -> batch.start(sec)).status());
+        batch.start(new Request(Mode.SEC_REPORTS, all, null));
+        assertEquals(SyncSource.MARKET_DATA, queue.recorded);
+        reports.configured = true;
+        batch.start(sec);
+        assertEquals(SyncSource.DIRECT, queue.recorded);
+        batch.start(directRequest);
+        assertEquals(SyncSource.DIRECT, queue.recorded);
+        batch.start(new Request(Mode.EODHD_REPORTS, List.of("test"), null));
+        assertEquals(SyncSource.MARKET_DATA, queue.recorded);
+    }
+
+    @Test
+    void workerUsesExplicitSecSourceEvenWithoutAnEodhdFeed() {
+        var remote = new MarketDataPull(null, null, null, null, false) {
+            @Override boolean enabled() { return true; }
+        };
+        var stock = stock(null);
+        var catalog = new FeedRepository(null) {
+            @Override public Optional<MarketData> findMarketData(String id) { return Optional.of(stock); }
+        };
+        var reports = new FundamentalsImport(null, null, null, null) {
+            @Override OptionalInt importReports(SyncSource source, MarketData instrument, ProviderId provider,
+                                                Map<String, ReportProvider.Download> companies) {
+                assertEquals(SyncSource.DIRECT, source);
+                assertEquals(ProviderId.SEC, provider);
+                return OptionalInt.of(2);
+            }
+        };
+        jobs.pending = new SyncJobs.Claim(UUID.randomUUID(), UUID.randomUUID(), Mode.SEC_REPORTS, SyncSource.DIRECT,
+                false, stock.id(), SyncJobs.mappingHash(Mode.SEC_REPORTS, stock), 0, null);
+        new MarketDataBatch(catalog, null, reports, null, jobs, remote).processPending();
+        assertEquals(new Outcome("test", ItemState.SAVED, 2, null, null), jobs.outcome);
+    }
+
+    @Test
+    void losingMarketDataConfigurationCannotRedirectAQueuedJobToEodhd() {
+        jobs.pending = new SyncJobs.Claim(UUID.randomUUID(), UUID.randomUUID(), Mode.PRICES, SyncSource.MARKET_DATA,
+                false, "test", SyncJobs.mappingHash(Mode.PRICES, STOCK_DATA), 0, null);
+        new MarketDataBatch(catalog, null, null, null, jobs, direct).processPending();
+        assertTrue(jobs.stopped);
+        assertTrue(jobs.outcome.message().contains("Abrufquelle"));
     }
 
     @Test
@@ -96,46 +179,46 @@ class MarketDataBatchTest {
             @Override Snapshot snapshot() { return new Snapshot(20, 19, 1, 1, null, null, RETRY, 1, 10); }
         };
         var sync = new MarketSync(null, null, null, null, null, null, null, null) {
-            @Override Run runPrices(MarketData instrument, boolean scheduled, MarketSync.Checkpoint checkpoint) {
+            @Override Run runPrices(MarketData instrument, boolean scheduled, MarketSync.Checkpoint checkpoint, SyncSource source) {
                 assertTrue(scheduled);
                 if (checkpoint == null) {
                     var failure = new Failure("SPLITS", "MINUTE_LIMIT", "Wait");
-                    return new Run(State.PARTIAL, null, null, null, null, 27, 0, 0, failure);
+                    return new Run(State.PARTIAL, null, null, null, null, 27, 0, 0, failure, null);
                 }
                 if (checkpoint.splits() == null) {
                     var failure = new Failure("FUNDAMENTALS", "MINUTE_LIMIT", "Wait");
-                    return new Run(State.PARTIAL, null, null, null, null, checkpoint.prices(), 0, 1, failure);
+                    return new Run(State.PARTIAL, null, null, null, null, checkpoint.prices(), 0, 1, failure, null);
                 }
-                assertEquals(new MarketSync.Checkpoint(27, 1), checkpoint);
-                return new Run(State.SUCCESS, null, null, null, null, checkpoint.prices(), 2, checkpoint.splits(), null);
+                assertEquals(new MarketSync.Checkpoint(27, 1, null), checkpoint);
+                return new Run(State.SUCCESS, null, null, null, null, checkpoint.prices(), 2, checkpoint.splits(), null, null);
             }
         };
         jobs.pending = claim(STOCK_DATA, 0, null);
         new MarketDataBatch(catalog, sync, null, quota, jobs, direct).processPending();
         assertEquals(RETRY, jobs.waiting);
-        assertEquals(new MarketSync.Checkpoint(27, null), jobs.checkpoint);
+        assertEquals(new MarketSync.Checkpoint(27, null, null), jobs.checkpoint);
         assertNull(jobs.outcome);
         jobs.pending = claim(STOCK_DATA, 0, jobs.checkpoint);
         new MarketDataBatch(catalog, sync, null, quota, jobs, direct).processPending();
-        assertEquals(new MarketSync.Checkpoint(27, 1), jobs.checkpoint);
+        assertEquals(new MarketSync.Checkpoint(27, 1, null), jobs.checkpoint);
         assertNull(jobs.outcome);
         jobs.pending = claim(STOCK_DATA, 0, jobs.checkpoint);
         new MarketDataBatch(catalog, sync, null, quota, jobs, direct).processPending();
-        assertEquals(new Outcome("test", ItemState.SAVED, 30, null), jobs.outcome);
+        assertEquals(new Outcome("test", ItemState.SAVED, 30, null, null), jobs.outcome);
         assertFalse(jobs.stopped);
     }
 
     @Test
     void dailyLimitStopsTheRunAndRetainsAlreadySavedPrices() {
         var sync = new MarketSync(null, null, null, null, null, null, null, null) {
-            @Override Run runPrices(MarketData instrument, boolean scheduled, MarketSync.Checkpoint checkpoint) {
+            @Override Run runPrices(MarketData instrument, boolean scheduled, MarketSync.Checkpoint checkpoint, SyncSource source) {
                 var failure = new Failure("FUNDAMENTALS", "RATE_LIMITED", "Daily limit");
-                return new Run(State.PARTIAL, null, null, null, null, 17, 0, 0, failure);
+                return new Run(State.PARTIAL, null, null, null, null, 17, 0, 0, failure, null);
             }
         };
         jobs.pending = claim(STOCK_DATA, 0, null);
         new MarketDataBatch(catalog, sync, null, null, jobs, direct).processPending();
-        assertEquals(new Outcome("test", ItemState.FAILED, 17, "Daily limit"), jobs.outcome);
+        assertEquals(new Outcome("test", ItemState.FAILED, 17, "Daily limit", null), jobs.outcome);
         assertTrue(jobs.stopped);
     }
 
@@ -145,7 +228,7 @@ class MarketDataBatchTest {
     }
 
     private static SyncJobs.Claim claim(MarketData data, int interruptions, MarketSync.Checkpoint checkpoint) {
-        return new SyncJobs.Claim(UUID.randomUUID(), UUID.randomUUID(), Mode.PRICES, true, data.id(),
+        return new SyncJobs.Claim(UUID.randomUUID(), UUID.randomUUID(), Mode.PRICES, SyncSource.DIRECT, true, data.id(),
                 SyncJobs.mappingHash(Mode.PRICES, data), interruptions, checkpoint);
     }
 

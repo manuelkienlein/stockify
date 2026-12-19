@@ -50,83 +50,82 @@ public class MarketSync {
         return remote.enabled() || provider.enabled();
     }
 
+    boolean directEnabled() {
+        return provider.enabled();
+    }
+
     Status status(String id) {
-        FeedMapping mapping = mapping(id);
-        return new Status(id, mapping.symbol(), mapping.source(), mapping.currency(), mapping.fundamentals(), status.latest(id));
+        var instrument = market.instrument(id);
+        var key = MarketDataClient.Key.forInstrument(instrument.kind(), instrument.isin(), instrument.symbol());
+        var mapping = feeds.mapping(id, false);
+        return new Status(id, mapping == null ? null : mapping.symbol(), mapping == null ? null : mapping.source(),
+                mapping == null ? null : mapping.currency(), mapping != null && mapping.fundamentals(), status.latest(id),
+                remote.enabled(), key.valid(), directEnabled(), fundamentals.secEnabled());
     }
 
     Run runConfigured(String id, Request request) {
-        requirePrices();
-        var mapping = mapping(id);
+        if (request == null) request = new Request(null, null, null, null);
         var instrument = market.instrument(id);
         var key = MarketDataClient.Key.forInstrument(instrument.kind(), instrument.isin(), instrument.symbol());
-        return run(id, request == null ? new Request(null, null, null) : request, mapping, instrument.kind(), key, null);
-    }
-
-    private void requirePrices() {
-        if (!pricesEnabled()) throw ApiProblem.conflict("Für den Kursabruf fehlt der EODHD-API-Token.");
+        return run(id, request, feeds.mapping(id, false), instrument.kind(), key, null);
     }
 
     // A null split count means the price request succeeded but the split request is still due.
-    record Checkpoint(int prices, Integer splits) {}
+    record Checkpoint(int prices, Integer splits, LocalDate latestPriceDate) {}
 
-    Run runPrices(FeedRepository.MarketData instrument, boolean scheduled, Checkpoint checkpoint) {
-        requirePrices();
+    Run runPrices(FeedRepository.MarketData instrument, boolean scheduled, Checkpoint checkpoint, SyncSource source) {
         String id = instrument.id();
         var key = MarketDataClient.Key.forInstrument(instrument.kind(), instrument.isin(), instrument.symbol());
-        if (remote.enabled() && !scheduled && instrument.providerSymbol() == null) {
-            LocalDate today = LocalDate.now(ZoneOffset.UTC);
-            return fetchAndSave(id, null, range(new Request(null, null, false), null, today),
-                    false, today, key, false, checkpoint);
-        }
-        var mapping = scheduled ? mapping(id)
+        var mapping = scheduled ? feeds.mapping(id, true) : instrument.providerSymbol() == null ? null
                 : FeedMapping.of(instrument.providerSymbol(), instrument.providerCurrency(), false);
-        if (!mapping.symbol().equals(instrument.providerSymbol()) || !mapping.currency().equals(instrument.providerCurrency())) {
+        if (scheduled && (mapping == null || !mapping.symbol().equals(instrument.providerSymbol())
+                || !mapping.currency().equals(instrument.providerCurrency()))) {
             throw ApiProblem.conflict("Die Anbieterzuordnung wurde seit dem Start geändert.");
         }
-        boolean reportsDue = mapping.fundamentals() && feeds.reportsDue(id, mapping.source());
-        return run(id, new Request(null, null, reportsDue), mapping, instrument.kind(), key, checkpoint);
+        boolean reportsDue = scheduled && mapping.fundamentals() && feeds.reportsDue(id, mapping.source());
+        return run(id, new Request(null, null, reportsDue, source), mapping, instrument.kind(), key, checkpoint);
     }
 
     private Run run(String id, Request request, FeedMapping mapping, InstrumentKind kind, MarketDataClient.Key key, Checkpoint checkpoint) {
+        var source = SyncSource.resolve(request.source(), remote.enabled());
+        if (source == SyncSource.DIRECT) {
+            if (!directEnabled()) throw ApiProblem.conflict("Für den Kursabruf fehlt der EODHD-API-Token.");
+            if (mapping == null) throw ApiProblem.conflict("Bitte zuerst EODHD-Symbol und Kurswährung speichern.");
+        } else if (!key.valid()) {
+            throw ApiProblem.conflict("Für Market Data fehlt die ISIN oder das Kryptokürzel.");
+        }
         boolean includeFundamentals = request.includeFundamentals(mapping, kind);
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        // A local BTC/EUR quote says nothing about the coverage of BTC/USD in Market Data.
-        boolean remoteCoin = remote.enabled() && key.assetCode() != null;
-        LocalDate lastPrice = !remoteCoin && request.from() == null && request.to() == null
+        // A local EODHD mapping cannot describe coverage of other listings in Market Data.
+        LocalDate lastPrice = source == SyncSource.DIRECT && request.from() == null && request.to() == null
                 ? prices.latestPriceDate(id, mapping.source(), mapping.currency(), today) : null;
-        return fetchAndSave(id, mapping, range(request, lastPrice, today), includeFundamentals, today, key, kind != InstrumentKind.CRYPTO, checkpoint);
-    }
-
-    private Run fetchAndSave(String id, FeedMapping mapping, Range range, boolean includeFundamentals,
-                             LocalDate today, MarketDataClient.Key key, boolean security, Checkpoint checkpoint) {
+        Range range = range(request, lastPrice, today);
         Instant startedAt = Instant.now();
         var execution = status.start(id, range, startedAt);
         int prices = checkpoint == null ? 0 : checkpoint.prices();
         boolean splitsDue = checkpoint == null || checkpoint.splits() == null;
         int splits = splitsDue ? 0 : checkpoint.splits();
-        boolean received = prices > 0 || splits > 0;
+        LocalDate latest = checkpoint == null ? null : checkpoint.latestPriceDate();
         int periods = 0;
         Failure failure = null;
         String stage = "PRICES";
         try {
             if (checkpoint == null) {
-                var result = fetchPrices(id, key, mapping, range);
-                received = result.received();
+                var result = fetchPrices(id, key, mapping, range, source);
+                latest = result.latestPriceDate();
                 prices = result.prices();
                 splits = result.splits();
             }
-            if (security && !remote.enabled() && splitsDue) {
+            if (kind != InstrumentKind.CRYPTO && source == SyncSource.DIRECT && splitsDue) {
                 stage = "SPLITS";
                 var actions = provider.splits(id, mapping, today);
                 if (!actions.isEmpty()) {
                     splits = importer.commitSplits(actions);
-                    received = true;
                 }
             }
             if (includeFundamentals) {
                 stage = "FUNDAMENTALS";
-                periods = fundamentals.syncReports(id, provider.source(), mapping, today);
+                periods = fundamentals.syncReports(source, id, provider.source(), mapping, today);
             }
         } catch (ProviderError error) {
             failure = new Failure(stage, error.code(), error.getMessage());
@@ -138,33 +137,25 @@ public class MarketSync {
         }
         int upserted = prices + periods + splits;
         State state = failure == null
-                ? (received || periods > 0 ? State.SUCCESS : State.NO_DATA)
+                ? (latest != null || upserted > 0 ? State.SUCCESS : State.NO_DATA)
                 : (upserted == 0 ? State.FAILED : State.PARTIAL);
-        var result = new Run(state, range.from(), range.to(), startedAt, Instant.now(), prices, periods, splits, failure);
+        var result = new Run(state, range.from(), range.to(), startedAt, Instant.now(), prices, periods, splits, failure, latest);
         status.finish(id, execution, result);
         return result;
     }
 
-    record SeriesResult(boolean received, int prices, int splits) {}
+    record SeriesResult(LocalDate latestPriceDate, int prices, int splits) {}
 
-    private SeriesResult fetchPrices(String id, MarketDataClient.Key key, FeedMapping mapping, Range range) {
-        if (remote.enabled()) {
+    private SeriesResult fetchPrices(String id, MarketDataClient.Key key, FeedMapping mapping, Range range, SyncSource source) {
+        if (source == SyncSource.MARKET_DATA) {
             var data = MarketDataReader.prices(remote, key, mapping, range.from(), range.to());
             var actions = MarketDataReader.splits(remote, key, id);
             return importer.commitSeries(id, data, actions);
         }
         var rows = provider.prices(mapping, range.from(), range.to());
-        if (rows.isEmpty()) return new SeriesResult(false, 0, 0);
-        var result = prices.upsertPrices(id, new PriceBatchInput(mapping.source(), mapping.currency(), rows));
-        return new SeriesResult(true, result.upserted(), 0);
-    }
-
-    private FeedMapping mapping(String id) {
-        FeedMapping mapping = feeds.activeMapping(id);
-        if (mapping == null) {
-            throw ApiProblem.notFound("This instrument has no configured EODHD mapping.");
-        }
-        return mapping;
+        if (rows.isEmpty()) return new SeriesResult(null, 0, 0);
+        var result = prices.importDirect(id, new PriceBatchInput(mapping.source(), mapping.currency(), rows));
+        return new SeriesResult(rows.stream().map(row -> row.date()).max(LocalDate::compareTo).orElseThrow(), result.upserted(), 0);
     }
 
     static Range range(Request request, LocalDate latestPrice, LocalDate today) {
@@ -184,10 +175,10 @@ public class MarketSync {
 
     record Range(LocalDate from, LocalDate to) {}
 
-    public record Request(LocalDate from, LocalDate to, Boolean fundamentals) {
+    public record Request(LocalDate from, LocalDate to, Boolean fundamentals, SyncSource source) {
         boolean includeFundamentals(FeedMapping mapping, InstrumentKind kind) {
-            boolean include = fundamentals == null ? mapping.fundamentals() : fundamentals;
-            if (include && (!mapping.fundamentals() || kind != InstrumentKind.STOCK)) {
+            boolean include = fundamentals == null ? mapping != null && mapping.fundamentals() : fundamentals;
+            if (include && (mapping == null || !mapping.fundamentals() || kind != InstrumentKind.STOCK)) {
                 throw ApiProblem.badRequest("Fundamentals sync is not enabled for this stock.");
             }
             return include;
@@ -207,8 +198,10 @@ public class MarketSync {
             int pricesUpserted,
             int fundamentalsUpserted,
             int splitsUpserted,
-            Failure failure) {}
+            Failure failure,
+            LocalDate latestPriceDate) {}
 
     public record Status(String instrumentId, String symbol, String source, String quoteCurrency,
-                         boolean fundamentalsEnabled, Run lastRun) {}
+                         boolean fundamentalsEnabled, Run lastRun, boolean marketDataConfigured,
+                         boolean marketDataEligible, boolean eodhdConfigured, boolean secConfigured) {}
 }

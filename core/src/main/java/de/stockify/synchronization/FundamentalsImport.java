@@ -45,11 +45,12 @@ class FundamentalsImport {
     ImportPreview preview(String id, ImportRequest request) {
         if (request == null || request.provider == null) throw ApiProblem.badRequest("Bitte eine Datenquelle auswählen.");
         var profile = stockProfile(id);
+        var source = SyncSource.resolve(request.source, remote.enabled());
         Download download;
         try {
-            download = download(profile, request.provider, request.cik, LocalDate.now(ZoneOffset.UTC), new HashMap<>());
+            download = download(source, profile, request.provider, request.cik, LocalDate.now(ZoneOffset.UTC), new HashMap<>());
         } catch (ProviderError error) {
-            if (remote.enabled()) throw ApiProblem.badGateway(error.getMessage());
+            if (source == SyncSource.MARKET_DATA) throw ApiProblem.badGateway(error.getMessage());
             throw switch (error.code()) {
                 case "ACCESS_DENIED" -> ApiProblem.conflict("EODHD verweigert den Zugriff. Prüfe den API-Token und den Zugang zu Fundamentaldaten.");
                 case "SYMBOL_NOT_FOUND" -> ApiProblem.notFound("EODHD kennt das gespeicherte Symbol nicht.");
@@ -66,10 +67,10 @@ class FundamentalsImport {
     }
 
     boolean secEnabled() {
-        return remote.enabled() || providers.get(ProviderId.SEC).enabled();
+        return providers.get(ProviderId.SEC).enabled();
     }
 
-    OptionalInt importReports(FeedRepository.MarketData instrument, ProviderId provider, Map<String, Download> companies) {
+    OptionalInt importReports(SyncSource source, FeedRepository.MarketData instrument, ProviderId provider, Map<String, Download> companies) {
         var profile = stockProfile(instrument.id());
         if (provider == ProviderId.EODHD && (!Objects.equals(instrument.providerSymbol(), profile.providerSymbol())
                 || !Objects.equals(instrument.providerCurrency(), profile.quoteCurrency()))) {
@@ -80,15 +81,15 @@ class FundamentalsImport {
                 || (profile.secCik() != null && !profile.secCik().equals(instrument.secCik())))) {
             throw ApiProblem.conflict("Die Zuordnung wurde seit dem Start geändert. Bitte den Abruf erneut starten.");
         }
-        return saveDownload(instrument.id(), download(profile, provider, instrument.secCik(), LocalDate.now(ZoneOffset.UTC), companies));
+        return saveDownload(instrument.id(), download(source, profile, provider, instrument.secCik(), LocalDate.now(ZoneOffset.UTC), companies));
     }
 
-    int syncReports(String id, ProviderId provider, FeedMapping mapping, LocalDate through) {
+    int syncReports(SyncSource source, String id, ProviderId provider, FeedMapping mapping, LocalDate through) {
         var profile = stockProfile(id);
         if (!mapping.symbol().equals(profile.providerSymbol()) || !mapping.currency().equals(profile.quoteCurrency())) {
             throw new ProviderError("MAPPING_CHANGED", "Die Anbieterzuordnung wurde während des Abrufs geändert.");
         }
-        var download = download(profile, provider, null, through, new HashMap<>());
+        var download = download(source, profile, provider, null, through, new HashMap<>());
         return saveDownload(id, download).orElse(0);
     }
 
@@ -98,8 +99,8 @@ class FundamentalsImport {
         return OptionalInt.of(store.importPeriods(id, input).upserted());
     }
 
-    private Download download(CatalogService.Profile profile, ProviderId provider, String cik, LocalDate through, Map<String, Download> companies) {
-        if (remote.enabled()) return MarketDataReader.reports(remote, profile, provider, cik, through);
+    private Download download(SyncSource source, CatalogService.Profile profile, ProviderId provider, String cik, LocalDate through, Map<String, Download> companies) {
+        if (source == SyncSource.MARKET_DATA) return MarketDataReader.reports(remote, profile, provider, cik, through);
         return providers.get(provider).reports(profile, cik, through, companies);
     }
 
@@ -146,7 +147,7 @@ class FundamentalsImport {
         previews.values().removeIf(preview -> !now.isBefore(preview.expiresAt));
     }
 
-    record ImportRequest(ProviderId provider, String cik) {}
+    record ImportRequest(ProviderId provider, String cik, SyncSource source) {}
     record ImportPreview(String previewId, String source, String issuer, List<FundamentalsInput> periods) {}
     record ImportSelection(String previewId, List<PeriodKey> periods) {}
     record PeriodKey(int fiscalYear, FiscalPeriod fiscalPeriod, String currency) {

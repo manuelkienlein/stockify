@@ -4,8 +4,10 @@ import { apiError } from '~/shared/api/http'
 import { companyMetrics, financialValue, type CompanyMetric } from '~/features/research/utils/company-metrics'
 import { choices } from '~/features/catalog/utils/catalog-options'
 import { fetchFinancialSeries, type FinancialPeriod } from '~/features/research/api/research-backend'
+import type { Status } from '~/shared/api/generated/stockify'
 
 const props = defineProps<{
+  syncStatus?: Status
   id: string
   instrumentCurrency: string
   currencies: string[]
@@ -115,7 +117,7 @@ function selectReport(key: string) {
   selectScope(row?.shareRevision && !row.companyRevision ? 'SHARE' : 'COMPANY')
 }
 
-async function loadReports(preferredReport?: FinancialPeriod) {
+async function loadReports(preferredReport?: FinancialPeriod, preserveEdits = false) {
   reportsBusy.value = true
   reportsError.value = ''
   try {
@@ -129,7 +131,7 @@ async function loadReports(preferredReport?: FinancialPeriod) {
           Number(b.fiscalPeriod === 'FY') - Number(a.fiscalPeriod === 'FY') ||
           b.fiscalPeriod.localeCompare(a.fiscalPeriod),
       )
-    if (!preferredReport || !dirty.value) {
+    if ((!preferredReport && !preserveEdits) || !dirty.value) {
       const current = existing.value
       const imported = preferredReport && reports.value.find((item) => reportKey(item) === reportKey(preferredReport))
       const row =
@@ -143,6 +145,7 @@ async function loadReports(preferredReport?: FinancialPeriod) {
   }
 }
 onMounted(() => loadReports())
+defineExpose({ refresh: () => loadReports(undefined, true) })
 
 async function saveReport() {
   issue.value = saved.value = ''
@@ -196,7 +199,7 @@ async function saveReport() {
 <template>
   <section class="surface">
     <h2>Unternehmensberichte</h2>
-    <CatalogReportImport :id="id" :known-cik="knownCik" @imported="loadReports" />
+    <CatalogReportImport :id="id" :sync-status="syncStatus" :known-cik="knownCik" @imported="loadReports" />
     <form @submit.prevent="saveReport">
       <label v-if="reports.length" class="report-picker"
         >Bericht auswählen

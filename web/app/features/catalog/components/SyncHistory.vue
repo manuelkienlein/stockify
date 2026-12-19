@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { catalogClient } from '~/features/catalog/api/catalog'
+import { sourceLabel } from '~/features/catalog/utils/sync-source'
 import { apiError } from '~/shared/api/http'
 import type { BatchRun, Mode, SyncJobSummary } from '~/shared/api/generated/stockify'
 
@@ -63,7 +64,7 @@ const rows = computed(() =>
             <td>
               <time :datetime="row.startedAt">{{ dateTime.format(new Date(row.startedAt)) }}</time>
             </td>
-            <td>{{ labels[row.mode] }}</td>
+            <td>{{ sourceLabel(row.source, row.mode) }} · {{ labels[row.mode] }}</td>
             <td>{{ row.scheduled ? 'Zeitplan' : 'Manuell' }}</td>
             <td>{{ states[row.state] }}</td>
             <td>{{ row.completed }} von {{ row.total }}</td>

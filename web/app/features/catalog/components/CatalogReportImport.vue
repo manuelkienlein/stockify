@@ -1,16 +1,34 @@
 <script setup lang="ts">
+import { syncSource } from '~/features/catalog/utils/sync-source'
 import { catalogClient } from '~/features/catalog/api/catalog'
 import { apiError } from '~/shared/api/http'
 import { companyMetrics } from '~/features/research/utils/company-metrics'
 import { longDate } from '~/shared/utils/format'
 import type { FinancialPeriod } from '~/features/research/api/research-backend'
-import type { FundamentalsInput as Report, ImportPreview as Preview } from '~/shared/api/generated/stockify'
+import type { Status, FundamentalsInput as Report, ImportPreview as Preview } from '~/shared/api/generated/stockify'
 
-const props = defineProps<{ id: string; knownCik?: string }>()
+const props = defineProps<{ id: string; knownCik?: string; syncStatus?: Status }>()
 const emit = defineEmits<{ imported: [report: FinancialPeriod] }>()
 const apiBase = useApiBase()
 const api = catalogClient(apiBase)
 const provider = ref<'SEC' | 'EODHD'>('SEC')
+const direct = ref(false)
+const source = computed(() => syncSource(!!props.syncStatus?.marketDataConfigured, direct.value))
+const sourceHint = computed(() => {
+  const config = props.syncStatus
+  if (!config) return ''
+  if (source.value === 'MARKET_DATA') return config.marketDataEligible ? '' : 'Für Market Data fehlt eine gültige ISIN.'
+  if (provider.value === 'SEC')
+    return config.secConfigured
+      ? ''
+      : 'Für SEC EDGAR direkt eine Kontakt-E-Mail in STOCKIFY_MARKET_SEC_CONTACT in Core hinterlegen.'
+  if (!config.eodhdConfigured) return 'Für den Direktabruf fehlt der EODHD-API-Token in Core.'
+  return config.symbol ? '' : 'Speichere zuerst das EODHD-Symbol und die Kurswährung.'
+})
+watch([provider, () => props.syncStatus], () => {
+  direct.value = false
+  clearPreview()
+})
 const cik = ref('')
 const preview = ref<Preview>()
 const selected = ref<string[]>([])
@@ -36,12 +54,17 @@ function clearPreview() {
 }
 
 async function fetchReports() {
+  if (!props.syncStatus || sourceHint.value) return
   clearPreview()
   busy.value = 'preview'
   try {
     const result = await api('previewReportImport', {
       path: { instrumentId: props.id },
-      body: { provider: provider.value, cik: provider.value === 'SEC' ? cik.value || props.knownCik : undefined },
+      body: {
+        source: source.value,
+        provider: provider.value,
+        cik: provider.value === 'SEC' ? cik.value || props.knownCik : undefined,
+      },
     })
     preview.value = result
     selected.value = result.periods.map(periodKey)
@@ -84,17 +107,24 @@ async function saveReports() {
   <div class="report-import">
     <form class="import-controls" @submit.prevent="fetchReports">
       <label
-        >Datenquelle
-        <select v-model="provider" :disabled="!!busy" @change="clearPreview">
+        >Berichte
+        <select v-model="provider" :disabled="!!busy">
           <option value="SEC">SEC EDGAR · Jahres- und Quartalszahlen</option>
           <option value="EODHD">EODHD · Jahreszahlen</option>
+        </select>
+      </label>
+      <label v-if="syncStatus?.marketDataConfigured"
+        >Abrufquelle
+        <select v-model="direct" :disabled="!!busy" @change="clearPreview">
+          <option :value="false">Market Data (Standard)</option>
+          <option :value="true">{{ provider === 'SEC' ? 'SEC EDGAR direkt' : 'EODHD direkt · 10 Credits' }}</option>
         </select>
       </label>
       <label v-if="provider === 'SEC'"
         >SEC-CIK <span class="text-muted">(optional für US-Aktien)</span>
         <input
           v-model.trim="cik"
-          :placeholder="knownCik ?? 'Automatisch über US-Ticker'"
+          :placeholder="knownCik ?? (source === 'MARKET_DATA' ? 'Suche per ISIN' : 'Automatisch über US-Ticker')"
           type="text"
           inputmode="numeric"
           pattern="[0-9]{1,10}"
@@ -103,10 +133,15 @@ async function saveReports() {
           @input="clearPreview"
         />
       </label>
-      <UButton type="submit" icon="i-lucide-download" :loading="busy === 'preview'" :disabled="!!busy"
+      <UButton
+        type="submit"
+        icon="i-lucide-download"
+        :loading="busy === 'preview'"
+        :disabled="!!busy || !syncStatus || !!sourceHint"
         >Berichte per API laden</UButton
       >
     </form>
+    <p v-if="sourceHint" role="status" class="text-muted">{{ sourceHint }}</p>
     <p v-if="issue" role="alert" class="text-error">{{ issue }}</p>
     <p v-if="status" role="status">{{ status }}</p>
     <div v-if="preview" class="preview">

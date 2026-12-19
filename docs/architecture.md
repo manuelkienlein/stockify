@@ -54,10 +54,10 @@ Im gemeinsamen [Compose-Projekt](../compose.yaml) laufen beide Datenbanken auf d
 | --- | --- | --- |
 | Ohne Anbieterzugang | Niemand, wenn nur der Basis-Stack läuft | Admin gibt Werte ein oder [importiert CSV oder ZIP](administration.md#marktdaten-teilen). |
 | [Direktbetrieb](configuration.md#direkte-anbieter-in-core) | Core fragt EODHD für Kurse, Splits und ggf. Berichte sowie SEC EDGAR für Berichte ab. | Core speichert die Ergebnisse direkt. Wechselkurse lassen sich separat eintragen oder importieren. |
-| [Verbundenes Market Data](installation.md#core-mit-market-data-verbinden) | Der Go-Dienst fragt die eingestellten Anbieter ab, einschließlich der EZB für Wechselkurse. | Core liest gespeicherte Daten über die API. Bei Nichterreichbarkeit unterbleiben direkte Anbieteranfragen. |
+| [Verbundenes Market Data](installation.md#core-mit-market-data-verbinden) | Der Go-Dienst fragt die eingestellten Anbieter ab, einschließlich der EZB für Wechselkurse. | Core liest standardmäßig gespeicherte Daten über die API. Nur bei ausdrücklicher Auswahl fragt Core EODHD oder SEC EDGAR direkt ab. |
 | [Eigenständiges Market Data](../market-data/README.md#eigenständiger-betrieb) | Der Go-Dienst hat eigene Zugänge und Zeitpläne. Er kann auch nur mit Dateien arbeiten. | Optional per [manuellem ZIP-Import](../market-data/README.md#manueller-import-in-stockify) oder über eine explizit eingerichtete API-Verbindung. |
 
-**Das Compose-Profil startet einen Dienst.** Erst URL und Leseschlüssel schalten Core auf diesen Dienst um. Betreibst du beide ohne Verbindung mit demselben Anbieterzugang, führen sie getrennte Verbrauchszähler.
+**Das Compose-Profil startet einen Dienst.** Erst URL und Leseschlüssel schalten Core auf diesen Dienst um. Verwenden beide denselben Anbieterzugang, führen sie trotzdem getrennte Verbrauchszähler.
 
 ### Zwei Zeitpläne, zwei Datenstände
 
@@ -67,7 +67,7 @@ Mit den Standardzeiten startet Market Data den Kursabruf um **22:30 UTC**. Um **
 | --- | --- |
 | Anbieterabruf in Market Data | Der Dienst lädt Daten gemäß [Intervallen und Kontingent](../market-data/README.md#eodhd-kontingent). Ein Eintrag im Katalog allein garantiert keinen aktuellen Kurs. |
 | **Mit Market Data synchronisieren** in Core | [MarketDataPull](../core/src/main/java/de/stockify/synchronization/MarketDataPull.java) lädt ein gemeinsames ZIP. Beim ersten Mal pro Dienstadresse umfasst es die gesamte verfügbare Historie. Später gilt der letzte erfolgreiche Stand mit einer Stunde Überlappung. |
-| **Abrufen** für ein Instrument in Core | Der [Leser](../core/src/main/java/de/stockify/synchronization/MarketDataReader.java) sucht nach ISIN oder Krypto-Kürzel und filtert nach Quelle und gegebenenfalls Anbietersymbol. Der Zeitstempel des gesamten Katalogs bleibt gleich. |
+| **Abrufen** für ein Instrument in Core | Der [Leser](../core/src/main/java/de/stockify/synchronization/MarketDataReader.java) sucht standardmäßig nach ISIN oder Krypto-Kürzel. Für Direktabrufe nutzt Core bei EODHD das gespeicherte Symbol und bei SEC EDGAR die CIK oder die US-Tickersuche. Der Zeitstempel des gesamten Katalogs bleibt gleich. |
 
 [MarketDataImport](../core/src/main/java/de/stockify/synchronization/MarketDataImport.java) speichert Katalogänderungen und den neuen Datenstand in derselben Transaktion. Bei einem Fehler bleibt der vorige Stand gültig. Beim automatischen Import werden Löschungen ausgelassen. Manuelle Splits kommen mit, manuelle Kurse, Wechselkurse und Berichte lassen sich über die [ZIP-Vorschau](../market-data/README.md#manueller-import-in-stockify) übernehmen.
 

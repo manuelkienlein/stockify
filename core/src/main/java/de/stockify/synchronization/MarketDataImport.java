@@ -11,8 +11,8 @@ import jakarta.transaction.Transactional;
 import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import javax.sql.DataSource;
 
@@ -40,10 +40,17 @@ class MarketDataImport {
 
     // A conflicting action must roll back the associated price update too.
     @Transactional
-    MarketSync.SeriesResult commitSeries(String id, Optional<MarketDataReader.Quotes> data, List<MarketEventsService.ActionInput> actions) {
+    MarketSync.SeriesResult commitSeries(String id, List<MarketDataReader.Quotes> data, List<MarketEventsService.ActionInput> actions) {
         int splits = commitSplits(actions);
-        int changed = data.map(q -> prices.importRevisions(id, q.batch(), q.revisions()).upserted()).orElse(0);
-        return new MarketSync.SeriesResult(data.isPresent() || !actions.isEmpty(), changed, splits);
+        int changed = 0;
+        LocalDate latest = null;
+        for (var quotes : data) {
+            changed += prices.importRevisions(id, quotes.batch(), quotes.revisions()).upserted();
+            for (var date : quotes.revisions().keySet()) {
+                if (latest == null || date.isAfter(latest)) latest = date;
+            }
+        }
+        return new MarketSync.SeriesResult(latest, changed, splits);
     }
 
     // Only the worker that still owns the lease may publish data and advance the checkpoint.

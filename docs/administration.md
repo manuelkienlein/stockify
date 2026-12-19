@@ -54,7 +54,7 @@ Unter **Unternehmensberichte → Berichte per API laden** können Admins die ver
 
 ### Bevorzugte Kursquelle
 
-Unter **Notierungen und Kursquellen** siehst du die lokal gespeicherten Reihen eines Instruments. Für eine importierte Amazon-Notierung können dort der Handelsplatz `XNAS`, das Symbol `AMZN`, die Währung `USD` und das Anbietersymbol `AMZN.US` stehen. Das Eingabefeld unter **Direktabruf über EODHD** kann dabei leer bleiben.
+Unter **Notierungen und Kursquellen** siehst du die lokal gespeicherten Reihen eines Instruments. Für eine importierte Amazon-Notierung können dort der Handelsplatz `XNAS`, das Symbol `AMZN`, die Währung `USD` und das Anbietersymbol `AMZN.US` stehen. Das Eingabefeld unter **EODHD-Zuordnung** kann dabei leer bleiben.
 
 Wähle die gewünschte Reihe und klicke auf **Kurswahl speichern**. Die Auswahl gilt für alle Depots der Instanz, auch für historische Bewertungen. Du kannst sie mit **Automatisch auswählen** und **Kurswahl speichern** zurücksetzen. Bestehende Kurse und Abrufpläne bleiben erhalten.
 
@@ -71,9 +71,15 @@ Unter **Einstellungen → Admin → Datenabrufe** siehst du die zuletzt gespeich
 
 ### Welche Quelle wird abgefragt?
 
-**Direktbetrieb.** Hinterlege die [Anbieterzugänge in Core](configuration.md#direkte-anbieter-in-core). Für den manuellen Kursabruf braucht das Instrument ein EODHD-Symbol und die richtige Handelswährung. Für automatische Aktualisierungen wähle unter **Direktabruf über EODHD** zusätzlich **Kurse regelmäßig abrufen** und speichere die Stammdaten. Ein Kursabruf für ein Wertpapier umfasst auch die Split-Historie. Für Berichte wählst du den Anbieter und prüfst die Zuordnung zur Gesellschaft.
+**Direktbetrieb.** Hinterlege die [Anbieterzugänge in Core](configuration.md#direkte-anbieter-in-core). Für den manuellen Kursabruf braucht das Instrument ein EODHD-Symbol und die richtige Handelswährung. Für automatische Aktualisierungen wähle unter **EODHD-Zuordnung** zusätzlich **Kurse regelmäßig abrufen** und speichere die Stammdaten. Ein Kursabruf für ein Wertpapier umfasst auch die Split-Historie. Für Berichte wählst du den Anbieter und prüfst die Zuordnung zur Gesellschaft.
 
-**Mit Market Data.** Bei [aktiver Verbindung](installation.md#core-mit-market-data-verbinden) liest Core die im Go-Dienst gespeicherten Daten. Wenn Werte fehlen, kannst du neue Anbieterabfragen [in Market Data](../market-data/README.md#synchronisierungen-starten-und-prüfen) starten.
+**Mit Market Data.** Bei [aktiver Verbindung](installation.md#core-mit-market-data-verbinden) ist **Market Data** für Einzelabrufe, Sammelabrufe und Berichtsvorschauen vorausgewählt. Core liest den gespeicherten Stand des Dienstes. Wenn Werte fehlen, kannst du neue Anbieterabfragen [in Market Data](../market-data/README.md#synchronisierungen-starten-und-prüfen) starten.
+
+**SEC EDGAR direkt.** Wähle unter **Instrumente aktualisieren** die Datenart **Jahres- und Quartalsberichte · SEC EDGAR** und die Abrufquelle **SEC EDGAR direkt**. Im Instrumentenkatalog findest du die gleiche Wahl unter **Unternehmensberichte**. Core benötigt eine Kontakt-E-Mail in `STOCKIFY_MARKET_SEC_CONTACT` und für die Aktie eine SEC-CIK oder eine US-ISIN mit Ticker. In der Vorschau kannst du die CIK auch direkt eintragen. Der Abruf verbraucht keine EODHD-Credits.
+
+**EODHD direkt.** Wähle unter **Instrumente aktualisieren** zuerst die Datenart und dann die Abrufquelle **EODHD direkt**. Das funktioniert für Kurse mit Splits und für EODHD-Jahresberichte. Core verwendet seinen eigenen [API-Token und sein Kontingent](configuration.md#direkte-anbieter-in-core). Nur Instrumente mit gespeichertem EODHD-Symbol und Kurswährung sind dafür geeignet. Der Zeitplan bleibt bei Market Data. Bei einem Fehler wechselt Core niemals automatisch zum Direktabruf.
+
+Im Instrumentenkatalog findest du dieselbe Wahl unter **Kurse und Splits abrufen**. Speichere Änderungen an der Zuordnung vor dem Abruf. Der Zeitplan darf ausgeschaltet sein. Das Ergebnis mit dem letzten gelieferten Kurstag steht direkt unter der Schaltfläche.
 
 Der automatische Abgleich übernimmt auch manuell erfasste Splits. Für Kurse, Wechselkurse und Berichte aus der Quelle `MANUAL` verwende den [ZIP-Import mit Vorschau](../market-data/README.md#manueller-import-in-stockify). Löschungen werden nicht übertragen.
 
@@ -82,10 +88,10 @@ Unter **Anbieterabrufe in Market Data** siehst du die verbleibenden EODHD-Einhei
 ### Umfang wählen
 
 - **Mit Market Data synchronisieren** (nur bei aktiver Verbindung) übernimmt Stammdaten, Kurse, Splits, Wechselkurse und Berichte des gesamten Katalogs. Der erste Lauf liest die volle Historie ein. Später kannst du **Gesamte Historie erneut einlesen** wählen, um auch ältere Lücken zu schließen. Andernfalls übernimmt Core die Änderungen seit dem letzten erfolgreichen Abgleich. Manuelle Korrekturen bleiben erhalten. Die Seite zeigt den Fortschritt und den nächsten [geplanten Abgleich](configuration.md#zeitpläne-in-core) in deiner lokalen Zeitzone.
-- **Abrufen** in einer Zeile startet den gewählten Abruf für dieses Instrument. Beim Kursabruf prüft Stockify auch die Splits. Andere gesetzte Häkchen spielen dabei keine Rolle. Bei verbundenem Core und Wertpapieren ohne lokale EODHD-Zuordnung muss die ISIN im Abrufzeitraum eine eindeutige Kursreihe liefern. Bei Coins sucht Stockify nach dem Kürzel. Ist etwa nur BTC in USD verfügbar, ergänzt der Abruf die USD-Reihe und behält bisherige EUR-Kurse und die bevorzugte Notierung bei. Bei mehreren möglichen Reihen hilft der Katalogabgleich.
-- **Auswahl abrufen** verarbeitet die markierten Instrumente. Liegen einzelne davon außerhalb des Filters, kannst du nur die sichtbare Auswahl abrufen. Der Fortschrittsbalken zählt die bearbeiteten Instrumente.
+- **Abrufen** in einer Zeile startet den gewählten Abruf für dieses Instrument. Beim Kursabruf prüft Stockify auch die Splits. Andere gesetzte Häkchen spielen dabei keine Rolle. Market Data liefert für Wertpapiere die EODHD-Kursreihen der ISIN aus den letzten 365 Tagen. Core speichert eindeutig unterscheidbare Reihen getrennt. Bei Coins sucht Stockify nach dem Kürzel. Ist etwa nur BTC in USD verfügbar, ergänzt der Abruf die USD-Reihe und behält bisherige EUR-Kurse und die bevorzugte Notierung bei. Bei mehrdeutigen Notierungen hilft der Katalogabgleich.
+- Für den ganzen Bestand lösche Suchtext und Filter, wähle **Alle abrufbaren Instrumente auswählen** und starte den Abruf. Mit aktivem Filter markiert **Alle im Filter auswählen** nur die sichtbaren Treffer. Liegen einzelne davon außerhalb des Filters, kannst du nur die sichtbare Auswahl abrufen. Der Fortschrittsbalken zählt die bearbeiteten Instrumente.
 
-**Bereits aktuell** bedeutet, dass es keine Änderungen zu speichern gab. **Keine passenden Daten in Market Data** bedeutet, dass für die Datenart und den abgefragten Zeitraum keine passenden Anbieterwerte vorliegen. Vorhandene Werte bleiben erhalten. Nach Abschluss aktualisiert sich die Tabelle automatisch.
+**Keine Änderung** bedeutet, dass keine neuen Werte gespeichert wurden. Prüfe den letzten gelieferten Kurstag. Auch ein älterer Kurs kann der jüngste Stand der Quelle sein. **Keine passenden Daten in Market Data** bedeutet, dass für die Datenart und den abgefragten Zeitraum keine passenden Anbieterwerte vorliegen. Vorhandene Werte bleiben erhalten. Nach Abschluss aktualisiert sich die Tabelle automatisch.
 
 Unter **Letzte Abrufe** stehen die zehn jüngsten Instrumentenabrufe. Unterbrochene Läufe werden nach einem Neustart automatisch fortgesetzt. Im Direktbetrieb zeigt die Seite das verbleibende [EODHD-Kontingent](../core/README.md#eodhd-kontingent).
 

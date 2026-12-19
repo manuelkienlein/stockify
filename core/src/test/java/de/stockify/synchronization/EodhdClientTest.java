@@ -136,19 +136,19 @@ class EodhdClientTest {
         var defaults = new ObjectMapper().readValue("{}", MarketSync.Request.class);
         assertTrue(defaults.includeFundamentals(enabled, stock));
         assertFalse(defaults.includeFundamentals(prices, stock));
-        assertFalse(new MarketSync.Request(null, NOW, false).includeFundamentals(enabled, stock));
-        var requested = new MarketSync.Request(null, NOW, true);
+        assertFalse(new MarketSync.Request(null, NOW, false, null).includeFundamentals(enabled, stock));
+        var requested = new MarketSync.Request(null, NOW, true, null);
         assertThrows(ApiProblem.class, () -> requested.includeFundamentals(prices, stock));
         assertThrows(ApiProblem.class, () -> requested.includeFundamentals(enabled, MarketModels.InstrumentKind.ETF));
     }
 
     @Test
     void dateRangeBackfillsInitiallyThenOverlapsAndBoundsRequests() {
-        var defaults = new MarketSync.Request(null, null, false);
+        var defaults = new MarketSync.Request(null, null, false, null);
         assertEquals(new MarketSync.Range(NOW.minusDays(364), NOW), MarketSync.range(defaults, null, NOW));
         assertEquals(new MarketSync.Range(NOW.minusDays(15), NOW), MarketSync.range(defaults, NOW.minusDays(2), NOW));
-        assertThrows(ApiProblem.class, () -> MarketSync.range(new MarketSync.Request(NOW.minusDays(730), NOW, false), null, NOW));
-        assertThrows(ApiProblem.class, () -> MarketSync.range(new MarketSync.Request(NOW, NOW.plusDays(1), false), null, NOW));
+        assertThrows(ApiProblem.class, () -> MarketSync.range(new MarketSync.Request(NOW.minusDays(730), NOW, false, null), null, NOW));
+        assertThrows(ApiProblem.class, () -> MarketSync.range(new MarketSync.Request(NOW, NOW.plusDays(1), false, null), null, NOW));
     }
 
     @Test

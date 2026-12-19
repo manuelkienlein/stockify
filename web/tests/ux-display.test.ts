@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { fromInstrument } from '../app/features/catalog/api/instruments.ts'
+import { sourceLabel, syncSource } from '../app/features/catalog/utils/sync-source.ts'
 import { selectedInstruments } from '../app/features/catalog/utils/sync-selection.ts'
 import { catalogProgress, syncProgress } from '../app/features/catalog/utils/sync-progress.ts'
 import { bookingAmount, valuationDisplay } from '../app/features/portfolio/utils/display.ts'
@@ -32,13 +33,23 @@ test('catalog progress follows the reported stage and only counts committed chan
   assert.equal(catalogProgress({ ...pending, state: 'FAILED' }), 'Abgleich fehlgeschlagen')
 })
 
+test('connected manual sync defaults to Market Data and identifies the selected direct provider', () => {
+  assert.equal(syncSource(true, false), 'MARKET_DATA')
+  assert.equal(syncSource(true, true), 'DIRECT')
+  assert.equal(syncSource(false, false), 'DIRECT')
+  assert.equal(sourceLabel('MARKET_DATA', 'SEC_REPORTS'), 'Market Data')
+  assert.equal(sourceLabel('DIRECT', 'SEC_REPORTS'), 'SEC EDGAR direkt')
+  assert.equal(sourceLabel('DIRECT', 'EODHD_REPORTS'), 'EODHD direkt')
+  assert.equal(sourceLabel('DIRECT', 'PRICES'), 'EODHD direkt')
+})
+
 test('instrument progress distinguishes up-to-date and empty data and retains partial saves', () => {
   const counts = syncProgress({
     outcomes: [
-      { instrumentId: 'updated', state: 'SAVED', saved: 8, message: null },
-      { instrumentId: 'current', state: 'SAVED', saved: 0, message: null },
-      { instrumentId: 'missing', state: 'NO_DATA', saved: 0, message: null },
-      { instrumentId: 'partial', state: 'FAILED', saved: 2, message: 'Berichte fehlen' },
+      { instrumentId: 'updated', latestPriceDate: '2026-01-02', state: 'SAVED', saved: 8, message: null },
+      { instrumentId: 'current', latestPriceDate: '2026-01-02', state: 'SAVED', saved: 0, message: null },
+      { instrumentId: 'missing', latestPriceDate: null, state: 'NO_DATA', saved: 0, message: null },
+      { instrumentId: 'partial', latestPriceDate: '2026-01-02', state: 'FAILED', saved: 2, message: 'Berichte fehlen' },
     ],
   })
   assert.deepEqual(counts, { saved: 1, current: 1, empty: 1, failed: 1, records: 10 })

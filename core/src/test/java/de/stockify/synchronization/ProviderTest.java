@@ -60,7 +60,7 @@ class ProviderTest {
             }
         };
         var sync = new MarketSync(null, prices, provider, null, null, status, MarketDataClientTest.direct(), null);
-        assertEquals(MarketSync.State.NO_DATA, sync.runPrices(instrument, false, null).state());
+        assertEquals(MarketSync.State.NO_DATA, sync.runPrices(instrument, false, null, null).state());
     }
 
     @Test
@@ -100,11 +100,11 @@ class ProviderTest {
             }
         };
         var sync = new MarketSync(null, prices, provider, null, null, status, MarketDataClientTest.direct(), importer);
-        var run = sync.runPrices(stock, false, null);
+        var run = sync.runPrices(stock, false, null, null);
         assertEquals(MarketSync.State.SUCCESS, run.state());
         assertEquals(1, run.splitsUpserted());
         assertEquals(0, run.pricesUpserted());
-        var resumed = sync.runPrices(stock, false, new MarketSync.Checkpoint(4, null));
+        var resumed = sync.runPrices(stock, false, new MarketSync.Checkpoint(4, null, null), null);
         assertEquals(1, provider.calls);
         assertEquals(4, resumed.pricesUpserted());
         assertEquals(1, resumed.splitsUpserted());

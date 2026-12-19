@@ -15,43 +15,42 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 import static de.stockify.marketdata.MarketModels.*;
 
-/** Select exactly one source series. A MANUAL row never becomes a provider observation. */
+/** Keep listings separate. A MANUAL row never becomes a provider observation. */
 final class MarketDataReader {
     private MarketDataReader() {}
 
     record Quotes(PriceBatchInput batch, Map<LocalDate, Instant> revisions) {}
-    private record Series(String symbol, String currency, long listingId) {}
+    private record Series(long listingId, List<PriceInput> prices, Map<LocalDate, Instant> revisions) {
+        Series(long listingId) { this(listingId, new ArrayList<>(), new HashMap<>()); }
+    }
 
     private static String filter(ProviderId provider, String symbol) {
         return "&provider=" + provider.name() + (symbol == null ? "" :
                 "&providerSymbol=" + URLEncoder.encode(symbol, StandardCharsets.UTF_8));
     }
 
-    static Optional<Quotes> prices(MarketDataClient client, MarketDataClient.Key key, FeedMapping mapping, LocalDate from, LocalDate to) {
+    static List<Quotes> prices(MarketDataClient client, MarketDataClient.Key key, FeedMapping mapping, LocalDate from, LocalDate to) {
         try {
-            var result = readPrices(client, key, mapping, from, to);
-            // A missing coin pair may have a unique stored alternative. Never
-            // relax the selection after a failed request or for a security.
-            if (result.isEmpty() && key.assetCode() != null && mapping != null) {
-                return readPrices(client, key, null, from, to);
-            }
-            return result;
+            // A security can have newer prices on a different exchange than the direct feed.
+            // Coins retain the configured pair preference and unique alternative rule.
+            var pair = key.assetCode() == null ? null : mapping;
+            var result = readPrices(client, key, pair, from, to);
+            return result.isEmpty() && pair != null ? readPrices(client, key, null, from, to) : result;
         } catch (ApiProblem | java.time.DateTimeException | IllegalArgumentException e) {
             throw MarketDataClient.invalid();
         }
     }
 
-    private static Optional<Quotes> readPrices(MarketDataClient client, MarketDataClient.Key key, FeedMapping mapping,
-                                               LocalDate from, LocalDate to) {
-        var series = new HashSet<Series>();
-        var revisions = new HashMap<LocalDate, Instant>();
-        var prices = new ArrayList<PriceInput>();
+    private static List<Quotes> readPrices(MarketDataClient client, MarketDataClient.Key key, FeedMapping mapping,
+                                           LocalDate from, LocalDate to) {
+        var series = new LinkedHashMap<FeedMapping, Series>();
+        var listings = new HashMap<Long, FeedMapping>();
         String query = filter(ProviderId.EODHD, mapping == null ? null : mapping.symbol()) + "&from=" + from + "&to=" + to;
         client.rows("prices", key, query, row -> {
             String symbol = row.path("providerSymbol").asText("");
@@ -63,27 +62,30 @@ final class MarketDataReader {
                     || key.assetCode() != null && !symbol.equals(key.assetCode() + "-" + currency + ".CC")) {
                 throw MarketDataClient.invalid();
             }
-            series.add(new Series(symbol, currency, listing.longValue()));
-            if (series.size() > 1) {
+            var feed = FeedMapping.of(symbol, currency, false);
+            if (!symbol.equals(feed.symbol()) || !currency.equals(feed.currency())) throw MarketDataClient.invalid();
+            var group = series.computeIfAbsent(feed, _ -> new Series(listing.longValue()));
+            var previous = listings.putIfAbsent(listing.longValue(), feed);
+            if (group.listingId() != listing.longValue() || previous != null && !previous.equals(feed)
+                    || key.assetCode() != null && series.size() > 1) {
                 throw new ProviderError("MARKET_DATA_AMBIGUOUS",
                         "Mehrere Kursreihen gefunden. Bitte den gesamten Katalog synchronisieren.");
             }
             LocalDate date = LocalDate.parse(row.path("date").asText());
             Instant sourceUpdated = Instant.parse(row.path("sourceUpdatedAt").asText());
             if (date.isBefore(from) || date.isAfter(to) || sourceUpdated.isAfter(Instant.parse(row.path("updatedAt").asText()))
-                    || revisions.put(date, sourceUpdated) != null) {
+                    || group.revisions().put(date, sourceUpdated) != null) {
                 throw MarketDataClient.invalid();
             }
-            prices.add(new PriceInput(date, amount(row,"open"), amount(row,"high"), amount(row,"low"),
+            group.prices().add(new PriceInput(date, amount(row,"open"), amount(row,"high"), amount(row,"low"),
                     amount(row,"close"), amount(row,"volume"), null, amount(row,"adjustedClose")));
         });
-        if (series.isEmpty()) return Optional.empty();
-        var selected = series.iterator().next();
-        var feed = FeedMapping.of(selected.symbol(), selected.currency(), false);
-        if (!selected.symbol().equals(feed.symbol()) || !selected.currency().equals(feed.currency())) throw MarketDataClient.invalid();
-        var batch = new PriceBatchInput(feed.source(), feed.currency(), List.copyOf(prices));
-        MarketValidation.priceBatch(batch);
-        return Optional.of(new Quotes(batch, Map.copyOf(revisions)));
+        var result = new ArrayList<Quotes>();
+        series.forEach((feed, group) -> {
+            var batch = new PriceBatchInput(feed.source(), feed.currency(), List.copyOf(group.prices()));
+            result.add(new Quotes(MarketValidation.priceBatch(batch), Map.copyOf(group.revisions())));
+        });
+        return result;
     }
 
     // Fetch the complete, small event list even for a short price window.

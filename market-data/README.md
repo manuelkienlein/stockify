@@ -90,7 +90,7 @@ docker compose -f compose.yaml -f compose.dev.yaml --profile market-data exec -T
 
 Der Import lässt vorhandene Aktivierungen unverändert. Eine deaktivierte Zuordnung kannst du mit `PUT /api/listings/{id}/feeds/eodhd/BTC-USD.CC` und `{"interval":"DAILY"}` aktivieren. Verwende für Ether `ETH-USD.CC`. Mit `GET /api/prices?assetCode=BTC` kannst du die gespeicherten Werte prüfen.
 
-In Stockify übernimmt **Mit Market Data synchronisieren** die Instrumente und verfügbare Anbieterkurse. Der Einzelabruf im verbundenen Core liest gespeicherte Anbieterdaten aus Market Data und startet keinen Anbieterauftrag. Für manuell importierte Werte verwende den [ZIP-Import mit Vorschau](#manueller-import-in-stockify). Automatische Abgleiche überspringen manuelle Kurse, Wechselkurse und Berichte. Manuelle Splits werden übernommen.
+In Stockify übernimmt **Mit Market Data synchronisieren** die Instrumente und verfügbare Anbieterkurse. Der Einzelabruf im verbundenen Core liest standardmäßig gespeicherte Anbieterdaten aus Market Data und startet dort keinen Anbieterauftrag. Bei **EODHD direkt** oder **SEC EDGAR direkt** verwendet Core seine eigenen Anbieterzugänge. Für manuell importierte Werte verwende den [ZIP-Import mit Vorschau](#manueller-import-in-stockify). Automatische Abgleiche überspringen manuelle Kurse, Wechselkurse und Berichte. Manuelle Splits werden übernommen.
 
 ### Instrumente in der Startdatei
 

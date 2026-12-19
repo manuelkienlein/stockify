@@ -64,7 +64,7 @@ STOCKIFY_MARKET_DATA_URL=http://market-data:8080
 STOCKIFY_MARKET_DATA_API_KEY=${MARKET_DATA_API_KEY}
 ```
 
-Die URL darf auf `/api` enden. Entferne beim Update einen alten Versionszusatz in der URL, sonst lehnt Core die Konfiguration beim Start ab. Trage den Schlüssel ohne `Bearer` ein. Ist nur einer der beiden Werte gesetzt, startet Core nicht. Mit aktiver Verbindung liest Core ausschließlich gespeicherte Daten aus Market Data. Auch bei einem Ausfall erfolgt kein direkter Anbieterabruf. Ohne Verbindung können beide Dienste getrennt Kontingent verbrauchen.
+Die URL darf auf `/api` enden. Entferne beim Update einen alten Versionszusatz in der URL, sonst lehnt Core die Konfiguration beim Start ab. Trage den Schlüssel ohne `Bearer` ein. Ist nur einer der beiden Werte gesetzt, startet Core nicht. Mit aktiver Verbindung liest Core standardmäßig gespeicherte Daten aus Market Data. Bei Ausfällen erfolgt kein automatischer Wechsel zu einem direkten Anbieter.
 
 ### Welche Zugangsdaten gehören wohin?
 
@@ -172,7 +172,7 @@ Damit sind EODHD und die EZB deaktiviert. Lasse auch den SEC-Kontakt leer, um ma
 
 ### Direkte Anbieter in Core
 
-Diese Einstellungen gelten nur ohne Verbindung zu Market Data. Die zugehörigen Symbole, Handelswährungen, SEC-Kennungen und Feeds pflegst du im Instrumentenkatalog.
+Ohne Verbindung zu Market Data gelten die Einstellungen für manuelle und geplante Abrufe. Mit Verbindung nutzt Core die eigenen Anbieterzugänge nur bei manueller Auswahl von **EODHD direkt** oder **SEC EDGAR direkt**. Beide Dienste zählen ihren Verbrauch getrennt, auch wenn sie denselben Token verwenden. Die zugehörigen Symbole, Handelswährungen, SEC-Kennungen und Feeds pflegst du im Instrumentenkatalog.
 
 | Variable | Standard | Verwendung |
 | --- | --- | --- |

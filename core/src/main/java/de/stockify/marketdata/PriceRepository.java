@@ -87,7 +87,7 @@ public class PriceRepository {
 
     @Transactional
     public PriceBatchResult upsertPrices(String id, PriceBatchInput batch) {
-        return store(id, batch, null);
+        return store(id, batch, null, false);
     }
 
     @Transactional
@@ -96,10 +96,16 @@ public class PriceRepository {
                 || batch.prices().stream().anyMatch(price -> revisions.get(price.date()) == null)) {
             throw new IllegalArgumentException("Expected versioned provider prices");
         }
-        return store(id, batch, revisions);
+        return store(id, batch, revisions, false);
     }
 
-    private PriceBatchResult store(String id, PriceBatchInput batch, Map<LocalDate, Instant> revisions) {
+    // A direct observation must not turn a versioned feed into an unversioned local override.
+    @Transactional
+    public PriceBatchResult importDirect(String id, PriceBatchInput batch) {
+        return store(id, batch, null, true);
+    }
+
+    private PriceBatchResult store(String id, PriceBatchInput batch, Map<LocalDate, Instant> revisions, boolean direct) {
         String sql = """
                 INSERT INTO market_price (feed_id, quote_date, open_price, high_price, low_price,
                                           close_price, volume, recorded_at, adjusted_close, source_updated_at)
@@ -108,8 +114,16 @@ public class PriceRepository {
                 SET open_price = EXCLUDED.open_price, high_price = EXCLUDED.high_price, low_price = EXCLUDED.low_price,
                     close_price = EXCLUDED.close_price, volume = EXCLUDED.volume, recorded_at = EXCLUDED.recorded_at,
                     adjusted_close = EXCLUDED.adjusted_close, source_updated_at = EXCLUDED.source_updated_at
-                WHERE EXCLUDED.source_updated_at IS NULL OR EXCLUDED.source_updated_at > market_price.source_updated_at
+                WHERE (EXCLUDED.source_updated_at IS NULL OR EXCLUDED.source_updated_at > market_price.source_updated_at)
                 """;
+        if (direct) sql += """
+                AND (market_price.open_price, market_price.high_price, market_price.low_price,
+                     market_price.close_price, market_price.volume, market_price.adjusted_close)
+                    IS DISTINCT FROM
+                    (EXCLUDED.open_price, EXCLUDED.high_price, EXCLUDED.low_price,
+                     EXCLUDED.close_price, EXCLUDED.volume, EXCLUDED.adjusted_close)
+                """;
+        var observedAt = direct ? OffsetDateTime.now(ZoneOffset.UTC) : null;
         try (Connection connection = dataSource.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
             requireInstrument(connection, id);
             long feed;
@@ -131,7 +145,7 @@ public class PriceRepository {
                 statement.setBigDecimal(7, price.volume());
                 statement.setObject(8, price.recordedAt());
                 statement.setBigDecimal(9, price.adjustedClose());
-                statement.setObject(10, revisions == null ? null : revisions.get(price.date()).atOffset(ZoneOffset.UTC));
+                statement.setObject(10, revisions == null ? observedAt : revisions.get(price.date()).atOffset(ZoneOffset.UTC));
                 statement.addBatch();
             }
             int changed = 0;

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import MarketDataStatusPanel from '~/features/catalog/components/MarketDataStatusPanel.vue'
 import SyncHistory from '~/features/catalog/components/SyncHistory.vue'
+import { sourceLabel, syncSource } from '~/features/catalog/utils/sync-source'
 import { selectedInstruments } from '~/features/catalog/utils/sync-selection'
 import { catalogProgress, syncProgress } from '~/features/catalog/utils/sync-progress'
 import { pagePaths } from '~/shared/utils/page-paths'
@@ -10,7 +11,7 @@ import { longDate, money } from '~/shared/utils/format'
 import type { Mode, MarketData as Instrument, BatchRun as Run, Overview } from '~/shared/api/generated/stockify'
 
 const modeLabel: Record<Mode, string> = {
-  PRICES: 'Tageskurse und Splits · EODHD',
+  PRICES: 'Tageskurse und Splits',
   SEC_REPORTS: 'Jahres- und Quartalsberichte · SEC EDGAR',
   EODHD_REPORTS: 'Jahresberichte · EODHD',
 }
@@ -44,12 +45,21 @@ let timer: number | undefined
 
 useSeoMeta({ title: 'Datenabrufe | Stockify' })
 
+const remote = computed(() => overview.value?.marketData)
+const direct = ref(false)
+const source = computed(() => syncSource(!!remote.value, direct.value))
+const viaService = computed(() => source.value === 'MARKET_DATA')
 const items = computed(() =>
-  (overview.value?.instruments ?? []).map(({ instrument, availableModes }) => ({ ...instrument, availableModes })),
+  (overview.value?.instruments ?? []).map(({ instrument, availableModes, directModes }) => ({
+    ...instrument,
+    availableModes: viaService.value ? availableModes : directModes,
+  })),
 )
 const eligible = computed(() => items.value.filter((row) => row.availableModes.includes(mode.value)))
-const configured = computed(() =>
-  mode.value === 'SEC_REPORTS' ? overview.value?.secConfigured : overview.value?.eodhdConfigured,
+const configured = computed(
+  () =>
+    viaService.value ||
+    (mode.value === 'SEC_REPORTS' ? overview.value?.secConfigured : overview.value?.eodhdConfigured),
 )
 const visible = computed(() => {
   const term = search.value.trim().toLocaleLowerCase('de')
@@ -71,7 +81,6 @@ const scope = computed(() => selectedInstruments(eligible.value, visibleEligible
 const order = computed(() => scope.value.all)
 const visibleOrder = computed(() => scope.value.visible)
 const visibleSelected = computed(() => visibleOrder.value.length)
-const remote = computed(() => overview.value?.marketData)
 const pulling = computed(() => remote.value?.state === 'QUEUED' || remote.value?.state === 'RUNNING')
 const catalogBusy = computed(() => starting.value === 'catalog' || pulling.value)
 const busy = computed(
@@ -80,25 +89,35 @@ const busy = computed(
 const activeRow = computed(() => {
   if (startingRow.value) return startingRow.value
   const job = run.value
-  return job?.state === 'RUNNING' && job.mode === mode.value && job.instrumentIds.length === 1 ? job.currentId : null
+  return job?.state === 'RUNNING' &&
+    job.mode === mode.value &&
+    job.source === source.value &&
+    job.instrumentIds.length === 1
+    ? job.currentId
+    : null
 })
 const quota = computed(() => overview.value?.eodhd)
 const cost = computed(() =>
-  remote.value || mode.value === 'SEC_REPORTS'
+  viaService.value || mode.value === 'SEC_REPORTS'
     ? 0
     : ((mode.value === 'PRICES' ? quota.value?.pricesCost : quota.value?.fundamentalsCost) ?? 0),
 )
 const securities = computed(() => new Set(items.value.filter((row) => row.kind !== 'CRYPTO').map((row) => row.id)))
 function creditCost(ids: string[]) {
   // For securities the direct provider charges one more request for split history.
-  const splits = !remote.value && mode.value === 'PRICES' ? ids.filter((id) => securities.value.has(id)).length : 0
+  const splits = !viaService.value && mode.value === 'PRICES' ? ids.filter((id) => securities.value.has(id)).length : 0
   return cost.value * ids.length + splits
 }
 const estimate = computed(() => creditCost(order.value))
 const insufficient = computed(() => cost.value > 0 && cost.value > (quota.value?.callsRemaining ?? 0))
 const outcomes = computed(() => new Map(run.value?.outcomes.map((outcome) => [outcome.instrumentId, outcome])))
-const rowResults = computed(() => (run.value?.mode === mode.value ? outcomes.value : undefined))
-const runIds = computed(() => new Set(run.value?.mode === mode.value ? run.value.instrumentIds : []))
+const matchesRun = computed(() => run.value?.mode === mode.value && run.value.source === source.value)
+const rowResults = computed(() => (matchesRun.value ? outcomes.value : undefined))
+function resultDate(id: string) {
+  const date = rowResults.value?.get(id)?.latestPriceDate
+  return date ? longDate(date) : ''
+}
+const runIds = computed(() => new Set(matchesRun.value ? run.value?.instrumentIds : []))
 const progress = computed(() => run.value && syncProgress(run.value))
 const currentName = computed(() => items.value.find((row) => row.id === run.value?.currentId)?.name)
 
@@ -121,14 +140,27 @@ watch(run, (current, previous) => {
   if (current.mode === 'PRICES') void refreshBackend()
   const counts = syncProgress(current)
   const failed = current.state === 'STOPPED' || counts.failed > 0
+  const latest = current.instrumentIds.length === 1 ? current.outcomes[0]?.latestPriceDate : null
   toast.add({
-    title: failed ? 'Abruf mit Fehlern beendet' : 'Abruf abgeschlossen',
-    description: `${counts.saved} aktualisiert · ${counts.current} bereits aktuell · ${counts.empty} ohne Daten · ${counts.failed} fehlgeschlagen`,
+    title: failed ? 'Abruf mit Fehlern beendet' : 'Abruf abgeschlossen · ' + sourceLabel(current.source, current.mode),
+    description:
+      latest && !failed
+        ? (counts.saved ? 'Daten gespeichert' : 'Keine Änderung') +
+          ' · Letzter gelieferter Kurs vom ' +
+          longDate(latest)
+        : `${counts.saved} aktualisiert · ${counts.current} unverändert · ${counts.empty} ohne Daten · ${counts.failed} fehlgeschlagen`,
     color: failed ? 'error' : counts.empty ? 'warning' : 'success',
   })
 })
 
-watch(mode, () => {
+watch(
+  mode,
+  () => {
+    direct.value = false
+  },
+  { flush: 'sync' },
+)
+watch([mode, source], () => {
   filter.value = 'all'
   selected.value = new Set()
 })
@@ -148,7 +180,9 @@ async function load(silent = false) {
   issue.value = ''
   try {
     const data = await api('getMarketDataOverview', { signal: controller.signal })
-    if (!overview.value && data.latest?.state === 'RUNNING') mode.value = data.latest.mode
+    if (!overview.value && data.latest?.state === 'RUNNING') {
+      mode.value = data.latest.mode
+    }
     overview.value = data
     statusRevision.value++
     run.value = data.latest
@@ -237,10 +271,11 @@ async function start(ids: string[], origin: 'row' | 'selection' | 'filtered') {
   startingRow.value = origin === 'row' ? ids[0] : undefined
   try {
     run.value = await api('createMarketDataRun', {
-      body: { mode: mode.value, instrumentIds: ids },
+      body: { mode: mode.value, instrumentIds: ids, source: source.value },
       signal: controller.signal,
     })
-    schedulePoll()
+    if (run.value.state === 'RUNNING') schedulePoll()
+    else await load(true)
   } catch (e) {
     if (controller.signal.aborted) return
     await load(true)
@@ -255,6 +290,7 @@ function resumeSelection() {
   if (!run.value) return
   const stopped = run.value
   mode.value = stopped.mode
+  direct.value = !!remote.value && stopped.source === 'DIRECT'
   void nextTick(() => {
     selected.value = new Set(
       stopped.instrumentIds.filter(
@@ -265,7 +301,7 @@ function resumeSelection() {
 }
 
 function reason(row: Instrument) {
-  if (remote.value && !row.isin && row.kind !== 'CRYPTO') return 'ISIN fehlt'
+  if (viaService.value && !row.isin && row.kind !== 'CRYPTO') return 'ISIN fehlt'
   if (mode.value !== 'PRICES' && row.kind !== 'STOCK') return 'Berichte nur für Aktien'
   if (mode.value === 'SEC_REPORTS') return row.ambiguousSecCik ? 'Mehrere SEC-Zuordnungen' : 'SEC-Zuordnung fehlt'
   return 'EODHD-Symbol fehlt'
@@ -370,7 +406,10 @@ onBeforeUnmount(() => {
                     : 'Abruf abgeschlossen'
               }}
             </h2>
-            <p class="text-muted">{{ modeLabel[run.mode] }} · {{ dateTime.format(new Date(run.startedAt)) }}</p>
+            <p class="text-muted">
+              {{ sourceLabel(run.source, run.mode) }} · {{ modeLabel[run.mode] }} ·
+              {{ dateTime.format(new Date(run.startedAt)) }}
+            </p>
           </div>
           <UButton
             v-if="run.state === 'STOPPED' || (run.state === 'FINISHED' && progress.failed > 0)"
@@ -391,13 +430,12 @@ onBeforeUnmount(() => {
         />
         <p role="status">
           {{ run.outcomes.length }} von {{ run.instrumentIds.length }} bearbeitet · {{ progress.saved }} aktualisiert ·
-          {{ progress.current }} bereits aktuell · {{ progress.empty }} ohne Daten ·
-          {{ progress.failed }} fehlgeschlagen
+          {{ progress.current }} unverändert · {{ progress.empty }} ohne Daten · {{ progress.failed }} fehlgeschlagen
           <span v-if="run.instrumentIds.length > run.outcomes.length">
             · {{ run.instrumentIds.length - run.outcomes.length }} offen</span
           >
           <span v-if="progress.records">
-            · {{ progress.records }} {{ run.mode === 'PRICES' ? 'Kurse' : 'Berichte' }} gespeichert</span
+            · {{ progress.records }} {{ run.mode === 'PRICES' ? 'Datensätze' : 'Berichte' }} gespeichert</span
           ><span v-if="run.waitingUntil">
             · Minutenlimit, wartet bis {{ dateTime.format(new Date(run.waitingUntil)) }}</span
           ><span v-else-if="currentName"> · aktuell {{ currentName }}</span>
@@ -410,12 +448,19 @@ onBeforeUnmount(() => {
       <SyncHistory v-if="run" :latest="run" :labels="modeLabel" />
 
       <section class="surface data-panel" aria-label="Marktdaten je Instrument">
-        <h2 class="px-4 pt-4">Einzelne Instrumente</h2>
+        <h2 class="px-4 pt-4">Instrumente aktualisieren</h2>
         <div class="panel-controls">
           <label
             >Datenart
             <select v-model="mode" :disabled="busy">
               <option v-for="(label, value) in modeLabel" :key="value" :value="value">{{ label }}</option>
+            </select>
+          </label>
+          <label v-if="remote"
+            >Abrufquelle
+            <select v-model="direct" :disabled="busy">
+              <option :value="false">Market Data (Standard)</option>
+              <option :value="true">{{ sourceLabel('DIRECT', mode) }}</option>
             </select>
           </label>
           <label
@@ -456,9 +501,12 @@ onBeforeUnmount(() => {
             <p v-if="cost && quota" class="text-muted">
               Tageskontingent erneuert sich {{ dateTime.format(new Date(quota.resetsAt)) }}.
             </p>
-            <p v-if="remote" class="text-muted">Abrufe übernehmen ausschließlich in Market Data gespeicherte Daten.</p>
+            <p v-if="viaService" class="text-muted">
+              Übernimmt den gespeicherten Stand aus Market Data. Es wird kein Anbieterabruf gestartet.
+            </p>
             <p v-else-if="!configured" class="text-muted">
-              {{ mode === 'SEC_REPORTS' ? 'SEC-Kontakt-E-Mail' : 'EODHD-API-Token' }} im Backend hinterlegen.
+              {{ mode === 'SEC_REPORTS' ? 'Kontakt-E-Mail in STOCKIFY_MARKET_SEC_CONTACT' : 'EODHD-API-Token' }} in Core
+              hinterlegen.
             </p>
             <p v-else-if="cost && quota?.blockedUntil" class="text-muted">
               EODHD hat den Abruf bis {{ dateTime.format(new Date(quota.blockedUntil)) }} begrenzt.
@@ -477,6 +525,22 @@ onBeforeUnmount(() => {
             </p>
           </div>
           <div class="flex flex-wrap items-center justify-end gap-2">
+            <UButton
+              v-if="visibleEligible.length > visibleSelected"
+              color="neutral"
+              variant="outline"
+              :disabled="busy || !configured"
+              @click="
+                selectIds(
+                  visibleEligible.map((row) => row.id),
+                  true,
+                )
+              "
+              >{{
+                search || filter !== 'all' ? 'Alle im Filter auswählen' : 'Alle abrufbaren Instrumente auswählen'
+              }}
+              ({{ visibleEligible.length }})</UButton
+            >
             <UButton
               v-if="order.length"
               color="neutral"
@@ -536,7 +600,9 @@ onBeforeUnmount(() => {
                 </th>
                 <th scope="col">Instrument</th>
                 <th scope="col">Letzter gespeicherter Kurs</th>
-                <th scope="col">{{ remote ? 'Zuordnung' : 'EODHD-Anschluss' }}</th>
+                <th scope="col">
+                  {{ viaService ? 'Zuordnung' : mode === 'SEC_REPORTS' ? 'SEC-Zuordnung' : 'EODHD-Anschluss' }}
+                </th>
                 <th scope="col">Letzte Berichte</th>
                 <th scope="col">Abruf</th>
               </tr>
@@ -565,16 +631,25 @@ onBeforeUnmount(() => {
                   <span v-else class="text-muted">Kein Kurs</span>
                 </td>
                 <td>
-                  <template v-if="remote">
+                  <template v-if="viaService">
                     {{ row.isin || (row.kind === 'CRYPTO' ? row.symbol : 'ISIN fehlt') }}
                     <small v-if="row.kind === 'CRYPTO' && !row.isin">Kryptokürzel</small>
-                    <small v-if="mode === 'PRICES' && row.isin">{{ row.providerSymbol || 'Suche per ISIN' }}</small>
+                    <small v-if="mode === 'PRICES' && row.isin">Suche per ISIN</small>
+                  </template>
+                  <template v-else-if="mode === 'SEC_REPORTS'">
+                    {{
+                      row.availableModes.includes(mode)
+                        ? row.secCik
+                          ? 'CIK ' + row.secCik
+                          : 'Suche per US-Ticker'
+                        : reason(row)
+                    }}
                   </template>
                   <template v-else-if="row.providerSymbol">
                     {{ row.providerSymbol }} · {{ row.providerCurrency }}
                     <small
                       >{{ row.latestProviderQuote ? longDate(row.latestProviderQuote) : 'Kein Anbieterkurs' }} ·
-                      {{ row.scheduled ? 'Mit Zeitplan' : 'Manuell' }}</small
+                      {{ row.scheduled && !remote ? 'Mit Zeitplan' : 'Manuell' }}</small
                     >
                   </template>
                   <span v-else class="text-muted">Kein Symbol hinterlegt</span>
@@ -592,33 +667,53 @@ onBeforeUnmount(() => {
                 <td>
                   <small
                     v-if="rowResults?.get(row.id)?.state === 'SAVED' && !rowResults.get(row.id)?.saved"
-                    class="result-positive"
-                    >Bereits aktuell</small
+                    class="text-muted"
+                    >Keine Änderung</small
                   >
                   <small v-else-if="rowResults?.get(row.id)?.state === 'SAVED'" class="result-positive"
                     >{{ rowResults.get(row.id)?.saved }}
-                    {{ run?.mode === 'PRICES' ? 'Datensätze' : 'Berichte' }} gespeichert</small
+                    {{
+                      run?.mode === 'PRICES'
+                        ? rowResults.get(row.id)?.saved === 1
+                          ? 'Datensatz'
+                          : 'Datensätze'
+                        : rowResults.get(row.id)?.saved === 1
+                          ? 'Bericht'
+                          : 'Berichte'
+                    }}
+                    gespeichert</small
                   >
                   <small v-else-if="rowResults?.get(row.id)?.state === 'FAILED'" class="text-error">{{
                     rowResults.get(row.id)?.message
                   }}</small>
                   <small v-else-if="rowResults?.get(row.id)">{{
-                    remote ? 'Keine passenden Daten in Market Data' : 'Keine Daten vom Anbieter'
+                    viaService ? 'Keine passenden Daten in Market Data' : 'Keine Daten vom Anbieter'
                   }}</small>
-                  <small v-else-if="run?.mode === mode && run.currentId === row.id">Abruf läuft …</small>
+                  <small v-else-if="matchesRun && run?.currentId === row.id">Abruf läuft …</small>
                   <small v-else-if="runIds.has(row.id)">{{
                     run?.state === 'RUNNING' ? 'Ausstehend' : 'Ausgelassen'
                   }}</small>
+                  <small v-if="rowResults?.get(row.id)?.latestPriceDate">
+                    Letzter gelieferter Kurs {{ resultDate(row.id) }}
+                  </small>
+                  <small
+                    v-else-if="
+                      mode === 'PRICES' && rowResults?.get(row.id)?.state === 'SAVED' && rowResults.get(row.id)?.saved
+                    "
+                  >
+                    Kein Kurs geliefert
+                  </small>
                   <UButton
                     v-if="row.availableModes.includes(mode)"
                     type="button"
                     size="xs"
                     variant="ghost"
                     :disabled="busy || !configured || insufficient"
-                    :aria-label="`${modeLabel[mode]} für ${row.name} abrufen`"
+                    :aria-label="`${modeLabel[mode]} für ${row.name} über ${sourceLabel(source, mode)} abrufen`"
                     :loading="activeRow === row.id"
                     @click="start([row.id], 'row')"
-                    >Abrufen</UButton
+                    >Abrufen · {{ sourceLabel(source, mode)
+                    }}{{ cost ? ' · ' + calls(creditCost([row.id])) : '' }}</UButton
                   >
                   <small v-else>{{ reason(row) }}</small>
                 </td>

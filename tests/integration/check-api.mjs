@@ -115,8 +115,11 @@ export async function checkApi(request, { adminSession, memberSession, member, p
   const sync = '/api/v1/catalog/instruments/' + instrumentId + '/sync-runs'
   await problem(sync, 403, standard.auth)
   await problem(sync, 403, { ...memberKey.auth, method: 'POST', body: {} })
-  // This fixture has a disabled feed. Authorization succeeds without contacting a provider.
-  await problem(sync, 404, adminKey.auth)
+  // Manual sync status remains available with a disabled schedule.
+  const syncStatus = await request(sync, adminKey.auth)
+  assert.equal(syncStatus.instrumentId, instrumentId)
+  assert.equal(syncStatus.marketDataConfigured, false)
+  await problem(sync, 409, { ...adminKey.auth, method: 'POST', body: { source: 'MARKET_DATA' } })
   await request('/api/v1/portfolios', adminKey.auth)
   await problem(home, 404, adminKey.auth)
   await request('/api/v1/admin/market-data', adminKey.auth)

@@ -784,4 +784,13 @@ BEGIN
     VALUES (gen_random_uuid(),'book-one','example','2025-03-04','BUY',100,0,1,100,resolve_currency('EUR'),'MANUAL');
     ASSERT (SELECT sum(quantity)=1.6 FROM portfolio_events('book-one','2025-03-04') WHERE instrument_id='example');
 END $$;
+\ir ../../core/src/main/resources/db/migration/V45__sync_source.sql
+DO $$
+BEGIN
+    ASSERT (SELECT sync_source = 'DIRECT' FROM market_sync_run WHERE scheduled);
+    ASSERT (SELECT sync_source IS NULL FROM market_sync_run WHERE NOT scheduled);
+    UPDATE market_sync_run SET sync_source='MARKET_DATA' WHERE NOT scheduled;
+    UPDATE market_sync_item SET latest_price_date='2026-01-02' WHERE state='SAVED';
+    ASSERT (SELECT latest_price_date=DATE '2026-01-02' FROM market_sync_item WHERE state='SAVED');
+END $$;
 ROLLBACK;

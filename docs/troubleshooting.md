@@ -89,10 +89,12 @@ Bei angebundenem Market Data kannst du mit dem Leseschlüssel [das Instrument, d
 
 | Beobachtung | Was du prüfen kannst |
 | --- | --- |
-| **Bereits aktuell** | Die gefundenen Daten sind bereits gespeichert. Vergleiche das Datum beim Anbieterabruf mit dem letzten Core-Import. |
+| **Keine Änderung** beim Einzelabruf | Vergleiche den letzten gelieferten Kurstag mit dem gespeicherten Kurs. Ist schon der gelieferte Stand alt, prüfe den Anbieterabruf in Market Data oder wähle bewusst **EODHD direkt**. |
+| **EODHD direkt** ist nicht verfügbar | Prüfe den Core-Token `STOCKIFY_MARKET_EODHD_API_TOKEN` und speichere Symbol und Kurswährung unter **EODHD-Zuordnung**. Der Token des Go-Dienstes gilt nur dort. |
 | **Keine passenden Daten in Market Data** | Prüfe Zeitraum, ISIN oder Coin-Kürzel, Quelle und Anbietersymbol. Erst in Market Data den [Anbieterabruf](../market-data/README.md#synchronisierungen-starten-und-prüfen) prüfen, danach in Core erneut übernehmen. |
 | Mehrere Kursreihen passen | Synchronisiere den gesamten Katalog. Prüfe anschließend [Notierung und Kurspräferenz](administration.md#bevorzugte-kursquelle). |
 | Nur manche Instrumente werden aktualisiert | Prüfe [Abrufintervall](../market-data/README.md#abrufintervall-pro-kursquelle), letzte Versuche und [Tagesbudget](../market-data/README.md#eodhd-kontingent). Splits, Wiederholungen und Berichte können zusätzliche Einheiten verbrauchen. |
+| **SEC EDGAR direkt** ist nicht verfügbar | Für den Direktabruf braucht Core eine Kontakt-E-Mail in `STOCKIFY_MARKET_SEC_CONTACT`. Die Einstellung im Go-Dienst gilt nur dort. |
 | SEC-Berichte fehlen | Prüfe die CIK der Gesellschaft, die [Kontaktvariable für die Startart](configuration.md#welche-zugangsdaten-gehören-wohin) und den Zeitplan. In der Go-Vorlage ist der Berichtszeitplan deaktiviert. |
 | Manuelle Kurse fehlen nach dem Abgleich | Verwende für manuelle Kurse, Wechselkurse und Berichte den [ZIP-Import mit Vorschau](../market-data/README.md#manueller-import-in-stockify). Manuelle Splits nimmt der automatische Abgleich mit. |
 

@@ -49,6 +49,16 @@ jobs:
             for service in core web market-data; do
               image="$registry/stockify-$service:$tag"
               docker tag "stockify-$service:dev" "$image"
-              docker push "$image"
+              if ! docker push "$image"; then
+                if [[ "$tag" == dev ]]; then
+                  # CI tests only linux/amd64. Retry without the OCI index and attestations.
+                  echo "::warning::Retrying $image with the linux/amd64 manifest only"
+                  if docker push --platform linux/amd64 "$image"; then
+                    continue
+                  fi
+                fi
+                echo "::error::Failed to publish $image. If GHCR denied access, check Package settings → Manage Actions access → $GITHUB_REPOSITORY (Write)."
+                exit 1
+              fi
             done
           done

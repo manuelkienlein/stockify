@@ -216,6 +216,13 @@ func TestHTTPMetrics(t *testing.T) {
 		`market_data_http_request_duration_seconds_bucket{le="+Inf"} 2`,
 		`market_data_http_request_duration_seconds_count 2`,
 		`market_data_build_info{`,
+		`go_goroutines `,
+		`market_data_http_requests_in_flight 1`,
+		`market_data_active_imports 0`,
+		`market_data_http_rate_limited_total 0`,
+		`market_data_pending_price_refreshes 0`,
+		`market_data_db_wait_duration_seconds_total 0`,
+		`market_data_sync_next_scheduled_seconds{scope="prices"} 0`,
 	} {
 		if !strings.Contains(metrics, fragment) {
 			t.Error("missing metric", fragment)

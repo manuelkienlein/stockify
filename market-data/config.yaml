@@ -12,6 +12,8 @@ retention:
   job_days: 365 # Job summaries. Market data never expires.
 
 scheduler:
+  catch_up_on_startup: true # Only the last missed slot of an unchanged schedule.
+  catch_up_max_age: 24h # Also bounds the wait for busy scopes (1m to 168h).
   timezone: UTC # Applies to all schedules, e.g. Europe/Berlin for local time.
 
 providers:

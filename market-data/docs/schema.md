@@ -145,6 +145,8 @@ Pro Quelle, Währungspaar und Tag ist nur eine Richtung zulässig. Für `ECB` is
 
 `catalog_initialization` merkt sich den erfolgreichen [Erstimport](../README.md#einmalige-initialisierung). Ein später geleerter Katalog bleibt auch nach dem Neustart leer. Für laufende Abrufe zählt der gespeicherte Katalog.
 
+[Migration 005](../internal/postgres/migrations/005_schedule.sql) legt `sync_schedule` an. Pro aktivem Bereich speichert sie den Zeitplan mit Zeitzone und gegebenenfalls Stammdatenmodus. `last_slot` beginnt beim Aktivierungszeitpunkt. Für jeden Cron-Auftrag schreibt der Dienst den vorgesehenen Termin und legt den Auftrag in derselben Transaktion an. Ist die Warteschlange belegt, bleibt der Termin offen. Nach dem Start zählt der Termin auch dann als bearbeitet, wenn der Abruf fehlschlägt. Die Bereinigung der Jobhistorie verändert diesen Stand nicht.
+
 Ein **Auftrag** (`sync_job`) beschreibt den [Arbeitsumfang eines Laufs](trace-a-price.md#wie-verarbeitet-der-dienst-einen-kursauftrag). Ein **Einzelabruf** (`sync_run`) protokolliert die Arbeit an einer Quelle oder einem Instrument. Ein Auftrag kann viele Einzelabrufe haben. Ein Einzelabruf kann mehrere HTTP-Anfragen an einen Anbieter benötigen, etwa für mehrere Zeitabschnitte. Deshalb unterscheiden sich die Anzahl der Abrufe, die geschriebenen Zeilen und die verbrauchten API-Einheiten.
 
 | Bereich des Auftrags (`scope`) | Datensatz im Einzelabruf (`dataset`) | Bezug |

@@ -266,6 +266,12 @@ docker compose up -d --force-recreate --no-deps --wait market-data
 | `initial_history_days` | 365 | Anfängliche Historie je neuer Reihe in Kalendertagen |
 | `overlap_days` | 14 | Vorlauf ab dem letzten gespeicherten Datum, um Korrekturen zu übernehmen |
 | `scheduler.timezone` | UTC | Zeitzone für die fünfstelligen Cron-Ausdrücke |
+| `scheduler.catch_up_on_startup` | `true` | Beim Start je aktivem Zeitplan den jüngsten verpassten Termin nachholen |
+| `scheduler.catch_up_max_age` | `24h` | Höchstalter eines Termins beim Nachholen und beim Warten auf eine Sperre, von `1m` bis `168h` |
+
+**Neustart während eines Termins.** Ist der Dienst von 22:25 bis 22:35 Uhr offline, startet er den verpassten Kurslauf von 22:30 Uhr beim Hochfahren. Nach längerer Downtime reicht ein Lauf je Zeitplan. Bei der ersten Aktivierung, nach einer Änderung von Cron-Ausdruck, Zeitzone oder Stammdatenmodus und beim ersten Start nach Migration 005 beginnt die Erfassung mit dem aktuellen Zeitpunkt. Der Dienst startet dann keine rückwirkenden Abrufe.
+
+Hat ein anderer Auftrag die Sperre, versucht der Zeitplan alle fünf Sekunden erneut, den Auftrag anzulegen. Der nächste reguläre Termin oder das Höchstalter beendet das Warten. Ein bereits gestarteter Auftrag zählt auch bei Abbruch, Teilabschluss oder ausgeschöpftem Budget als bearbeitet. Ein Nachholauftrag verbraucht das reguläre Anbieterkontingent. Mit `MARKET_DATA_SCHEDULER_CATCH_UP_ON_STARTUP=false` schaltest du das Nachholen beim Start aus.
 
 Bei gleicher Startminute können unabhängige Aufgaben [parallel laufen](#synchronisierungen-starten-und-prüfen). Ein einzelner CLI-Aufruf von `sync` arbeitet seine Aufgaben nacheinander ab. Der nächste Lauf holt fehlende Tage ab dem zuletzt gespeicherten Datum nach. Es werden keine Kurse für fehlende Handelstage erfunden.
 
@@ -283,6 +289,10 @@ EODHD-Kursanfragen umfassen bis zu 730 Kalendertage. Das Tageslimit gilt pro UTC
 ### EODHD-Kontingent
 
 **Reihenfolge bei knappem Budget.** Der Kurslauf berücksichtigt die [Abrufintervalle](#abrufintervall-pro-kursquelle) der Quellen. Unter den fälligen Quellen kommen noch nie abgefragte Reihen ohne Kurse zuerst. Dann zählt der spätere Tag aus dem jüngsten Kurs und dem letzten Abrufversuch. Bei Gleichstand haben ältere oder fehlende Kurse Vorrang, danach der frühere Versuch und zuletzt die Quellen-ID. Damit blockieren auch Feiertage, leere Antworten und fehlerhafte Symbole die übrigen Quellen nicht. Eine Ablehnung vor dem Abruf wegen des Tageslimits erhält den Platz in der Warteschlange.
+
+Wenn eine Splitprüfung die letzte verfügbare Einheit verbraucht hat, kommt der Kurs beim nächsten Versuch vor einer erneut fälligen Splitprüfung an die Reihe. Bei einer einzigen täglichen Einheit und täglicher Splitprüfung wechseln sich beide ab. Wurde nach dem Kursabruf eine historische Korrektur wegen des Kontingents zurückgestellt, kann der nächste reguläre Lauf zuerst ein Korrekturfenster bearbeiten.
+
+**Lange manuelle Importe.** Bei explizitem `--from` beginnt ein erneut gestarteter Auftrag wieder am angegebenen Datum. Teile große Nachimporte bei knappem Budget in abgeschlossene Zeiträume mit `--from` und `--to` auf. Prüfe vor dem nächsten Abschnitt den Jobstatus. Für 30 Jahre brauchst du pro Feed rund 16 Kursanfragen zuzüglich möglicher Splitabfragen und Wiederholungen.
 
 Bei 60 täglich fälligen Aktien mit je einer Notierung und 20 Einheiten pro Tag dauert eine reine Kursrunde drei Tage. Fallen für alle 60 zusätzlich erstmalige Split-Prüfungen an, sind es bei jeweils einem Kurs- und Splitabruf 120 Einheiten, also sechs Tagesbudgets. Weitere Notierungen, Kryptowährungen, Wiederholungen und Nachlieferungen benötigen ebenfalls Einheiten.
 
@@ -578,6 +588,29 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/metrics"
 - `stalePriceFeeds` und `market_data_stale_price_feeds` zählen aktive, automatisch abrufbare Quellen ohne Kurs innerhalb der letzten 4, 11 oder 35 Tage für `DAILY`, `WEEKLY` bzw. `MONTHLY`. Unter `listings` findest du pro EODHD-Quelle die verfügbaren Zeitpunkte `lastAttemptAt`, `lastSuccessAt` und `nextSyncAt` sowie bei Fehlern `consecutiveFailures`.
 - Die Metriken umfassen außerdem HTTP-Anzahlen je Statusklasse, ein Histogramm der HTTP-Laufzeiten (`market_data_http_request_duration_seconds`), Datenbankverbindungen, aktive Exporte, Auftragsdauer und Build-Informationen. `eodhd.remaining` berücksichtigt die Reserve. `priceUnits` und `fundamentalUnits` zählen die lokal reservierten Einheiten pro Datensatz.
 
+### Monitoring im Betrieb
+
+Der authentifizierte Endpunkt `/api/metrics` verwendet den offiziellen Prometheus-Client für Go. Ein Abfrageintervall von 30 Sekunden ist ein sinnvoller Startwert. Die Datenbankabfrage für Status und Metriken hat fünf Sekunden Zeit. Prozesszähler beginnen nach jedem Neustart bei null. In PostgreSQL gespeicherte Auftragszahlen können durch die Bereinigung der Historie sinken.
+
+| Beobachtung | PromQL-Beispiel |
+| --- | --- |
+| HTTP-Fehler in den letzten fünf Minuten | `sum(increase(market_data_http_requests_total{class="5xx"}[5m]))` |
+| Provider mit HTTP 429 | `sum by (provider) (increase(market_data_provider_requests_total{result="429"}[15m]))` |
+| Wiederholungen nach Anbieterfehlern | `increase(market_data_provider_retries_total[1h])` |
+| Wegen Sperren oder Altersgrenze verfallene Termine | `increase(market_data_scheduler_events_total{event="expired"}[1h])` |
+| Kursquellen mit offenen historischen Korrekturen | `market_data_pending_price_refreshes` |
+| Wartezeit auf Datenbankverbindungen in Sekunden | `rate(market_data_db_wait_duration_seconds_total[5m])` |
+
+`pendingPriceRefreshes` in `/api/status` zählt dieselben Quellen mit offenen Korrekturen. Für die Aktualität eines teilweise abgeschlossenen Laufs verwende `market_data_sync_last_successful_run_seconds` zusammen mit `market_data_stale_price_feeds`. Das nächste geplante Startdatum liefert `market_data_sync_next_scheduled_seconds`. Der Wert `0` bedeutet, dass es keinen bekannten Zeitpunkt gibt.
+
+`market_data_scheduler_events_total` unterscheidet Nachholversuche (`catch_up`), Wartezeiten auf belegte Bereiche (`busy`) und verfallene Termine (`expired`). Die Anbieterzähler erfassen die HTTP-Versuche dieses Prozesses. Das persistente Tagesbudget erfasst auch andere Prozesse mit derselben Datenbank. Die Histogramme `market_data_provider_request_duration_seconds` und `market_data_http_request_duration_seconds` trennen externe Anfragen und eingehende HTTP-Aufrufe.
+
+### Logs zu einer Anfrage finden
+
+Jede HTTP-Antwort enthält eine vom Dienst erzeugte `X-Request-ID`. Suche in den JSON-Logs nach derselben `request_id`. Das Zugriffsprotokoll nennt Methode, Routenmuster, HTTP-Status, Dauer und Antwortgröße. Header, Query-Parameter und Inhalte der Anfrage bleiben außen vor. Erfolgreiche Healthchecks und Prometheus-Abfragen erscheinen erst mit `LOG_LEVEL=debug` (gemeinsamer Stack `MARKET_DATA_LOG_LEVEL=debug`).
+
+Für einen Sync findest du unter `job` die ID aus `/api/sync-jobs`. Beim Einreihen verbindet das Log diese ID mit der `request_id`. Für Einzelabrufe und die Laufzeiten der Anbieteranfragen aktiviere `debug`. Start und Ende nennen auch Bereich und Ursprung, bei Cron-Aufträgen zusätzlich den vorgesehenen Zeitpunkt `scheduled_for`. Bei einem Abbruch nach Beginn eines Downloads beendet der Dienst die Verbindung, damit ein unvollständiges Archiv erkennbar bleibt.
+
 ### Stammdaten per API verwalten
 
 Setze für Schreibzugriffe `MARKET_DATA_ADMIN_KEY` in der jeweiligen `.env` und erstelle den Container neu. Erzeuge dafür einen eigenen Wert mit `openssl rand -hex 32`. Der Admin-Schlüssel erlaubt Lesen und Schreiben. `MARKET_DATA_API_KEY` erlaubt weiterhin nur Lesen. Verwende den Admin-Schlüssel für die folgenden Beispiele auch in der aufrufenden Shell.
@@ -621,7 +654,7 @@ curl -fsS -H "$admin" -X PUT --json '{"name":"Kanadischer Dollar","fxEnabled":fa
 
 - Verwende für Core, Web und Market Data dieselbe veröffentlichte Versionsnummer. Vergleiche nach dem Start die Labels `version` und `revision` der Metrik `market_data_build_info` unter `GET /api/metrics` mit Tag und Commit.
 - Verwende eine eigene PostgreSQL-Datenbank und eine direkte Verbindung oder einen Pool mit fester Sitzungszuordnung. Eine Auftragssperre muss über mehrere Transaktionen hinweg auf derselben Datenbanksitzung bleiben. Ein Pool mit wechselnden Sitzungen pro Transaktion ist dafür ungeeignet.
-- Für den ersten Betrieb empfiehlt sich eine Instanz mit aktivem Zeitplan. Bei mehreren Instanzen startet jede ihren eigenen Zeitplan. Die Datenbanksperren verhindern gleichzeitige Aufträge desselben Bereichs. Ein verspäteter zweiter Start nach Abschluss des ersten Auftrags kann erneut Anbieterkontingent verbrauchen.
+- Starte zunächst eine Instanz. Verwende bei mehreren Instanzen dieselben aktiven Zeitpläne, Zeitzonen und Einstellungen. PostgreSQL koordiniert die Vergabe jedes Cron-Termins und schützt vor parallelen Abrufen im selben Bereich. Unterschiedliche Zeitpläne auf derselben Datenbank würden die gespeicherten Termine gegenseitig verändern.
 - Beende vor einem Schemawechsel laufende Aufträge und alte Instanzen. Starte zuerst eine Instanz mit `sync --only catalog` oder `serve`. Der Dienst lehnt neuere Datenbankschemata ab. Ein älteres Image allein macht eine Migration nicht rückgängig. Prüfe vor dem Update die Wiederherstellung des bisherigen Datenbankstands.
 - Beide Compose-Dateien gewähren dem Dienst 25 Sekunden zum Beenden. Er stoppt Zeitplan und Worker, protokolliert unterbrochene Abrufe und wartet bis zu 15 Sekunden auf laufende HTTP-Anfragen und Hintergrundarbeiten. Prüfe nach dem Start `/health` sowie die Auftragsübersicht. Unterbrochene Anbieterabrufe werden nicht automatisch wiederholt.
 - Überwache `/api/status`, `/api/metrics` und den freien Platz für temporäre Exporte. Ein erfolgreicher Healthcheck bestätigt die Erreichbarkeit der Datenbank. Die Aktualität der Daten erkennst du an den Kursdaten und den letzten erfolgreichen Aufträgen.

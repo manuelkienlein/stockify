@@ -1092,7 +1092,7 @@ paths:
       responses:
         default: {$ref: '#/components/responses/Failure'}
         '200':
-          description: Prometheus text format 0.0.4 with catalog, quota and job metrics
+          description: Prometheus text format with catalog, quota, sync, HTTP, provider, Go runtime and database metrics
           content:
             text/plain:
               schema: {type: string}
@@ -1402,6 +1402,7 @@ components:
         dbInUse: {type: integer}
         dbMax: {type: integer}
         stalePriceFeeds: {type: integer}
+        pendingPriceRefreshes: {type: integer, description: Feeds with pending historical price corrections}
         duePriceFeeds: {type: integer, description: Automatic EODHD feeds currently due}
         dueSplitChecks: {type: integer, description: Securities due for a shared split check}
         latestPriceDate: {type: string, format: date}

@@ -95,6 +95,14 @@ class MarketDataChecks:
     def cli(self, *args, data=None):
         return self.stack.run("exec", "-T", "market-data", "market-data", *args, data=data)
 
+    def build_info(self, metrics):
+        # Prometheus labels are unordered. Compare fields independently.
+        lines = [line for line in metrics.decode().splitlines() if line.startswith("market_data_build_info{")]
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].endswith("} 1"))
+        labels = dict(pair.split("=", 1) for pair in lines[0].split("{", 1)[1][:-3].split(","))
+        return {key: json.loads(value) for key, value in labels.items()}
+
     def test_health_and_access(self):
         self.assertEqual(self.market.request("/health"), {"status": "ready"})
         error = self.market.request(MARKET_API + "/prices", status=401)
@@ -106,7 +114,11 @@ class MarketDataChecks:
         self.assertIn("asOf", self.read("/status"))
         metrics = self.read("/metrics")
         self.assertIn(b'market_data_sync_jobs{scope="prices",status="queued"} 0', metrics)
-        self.assertRegex(metrics, rb'(?m)^market_data_build_info\{version="[^"]+",revision="[^"]+",go_version="[^"]+"\} 1$')
+        build = self.build_info(metrics)
+        for key in ("version", "revision", "go_version"):
+            self.assertTrue(build[key])
+        self.assertIn(b"market_data_http_requests_in_flight ", metrics)
+        self.assertIn(b"go_goroutines ", metrics)
         admin = self.stack.env.get("MARKET_DATA_ADMIN_KEY")
         if admin:
             self.assertIn("asOf", self.market.request(MARKET_API + "/status", token=admin))
@@ -255,8 +267,8 @@ class Development(StockifyChecks, unittest.TestCase):
     def test_market_data_build_matches_checkout(self):
         version = self.stack.env.get("STOCKIFY_VERSION") or "dev"
         revision = self.stack.env.get("STOCKIFY_REVISION") or "unknown"
-        expected = f'market_data_build_info{{version="{version}",revision="{revision}",'
-        self.assertIn(expected.encode(), self.read("/metrics"))
+        build = self.build_info(self.read("/metrics"))
+        self.assertEqual((build["version"], build["revision"]), (version, revision))
 
     def test_core_previews_market_data_archive(self):
         api = Client(self.stack.url("core", 8080) + CORE_API)

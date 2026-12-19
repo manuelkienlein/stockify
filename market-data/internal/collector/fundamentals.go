@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"time"
 
 	"stockify/market-data/internal/market"
+	"stockify/market-data/internal/observability"
 )
 
 type FundamentalsProvider interface {
@@ -69,7 +69,7 @@ func (f Fundamentals) Sync(ctx context.Context, req Request, today time.Time) er
 			}
 			continue
 		}
-		slog.Info("stock synced", "scope", scope, "isin", i.ISIN, "rowsChanged", count)
+		observability.Logger(ctx).Debug("stock synced", "run", run, "isin", i.ISIN, "changed", count)
 	}
 	return errors.Join(failures...)
 }

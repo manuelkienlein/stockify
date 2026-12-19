@@ -228,3 +228,68 @@ func TestQuotaBeforePriceLeavesAttemptUntouched(t *testing.T) {
 		t.Fatal(err, s)
 	}
 }
+
+// Simulate the persisted checkpoints across process restarts with a single
+// daily credit. A refused attempt does not advance either checkpoint.
+type dailyBudget struct {
+	*splitFixture
+	credit bool
+	calls  string
+}
+
+func (s *dailyBudget) Prices(_ context.Context, _ string, _, to time.Time) ([]market.Price, error) {
+	if !s.credit {
+		return nil, market.ErrDailyLimit
+	}
+	s.credit = false
+	s.calls += "P"
+	return []market.Price{{Date: to.Format(time.DateOnly), Close: "100"}}, nil
+}
+
+func (s *dailyBudget) Splits(context.Context, string, string, time.Time) ([]market.Split, error) {
+	if !s.credit {
+		return nil, market.ErrDailyLimit
+	}
+	s.credit = false
+	s.calls += "S"
+	return nil, nil
+}
+
+func TestDailySplitAndPriceTakeTurns(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	f := market.Feed{ID: 1, Symbol: "AAPL.US", ISIN: "US0378331005", Last: &start, LastAttempt: &start, SplitChecked: &start}
+	s := &dailyBudget{splitFixture: &splitFixture{}}
+	c := Collector{Store: s, Provider: s, Splits: s, Schedule: config.Schedule{Splits: true, SplitIntervalDays: 1, Overlap: 14}}
+	for day := 1; day <= 6; day++ {
+		today := start.AddDate(0, 0, day)
+		s.credit = true
+		_, actions := c.plan([]market.Feed{f}, today)
+		err := c.run(t.Context(), f, Request{To: today}, actions[f.ISIN])
+		if !errors.Is(err, market.ErrDailyLimit) {
+			t.Fatal(err)
+		}
+		if s.received {
+			f.LastAttempt = &today
+			f.Last = &today
+		} else {
+			f.SplitChecked = &today
+		}
+	}
+	if s.calls != "SPSPSP" {
+		t.Fatal(s.calls)
+	}
+}
+
+func TestOnePriorityCorrectionBeforeNewPrices(t *testing.T) {
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	s := &dailyBudget{splitFixture: &splitFixture{first: today.AddDate(-5, 0, 0), last: today.AddDate(-2, 0, 0)}, credit: true}
+	c := Collector{Store: s, Provider: s, Schedule: config.Schedule{Overlap: 14}}
+	f := market.Feed{ID: 1, Symbol: "AAPL.US", ISIN: "US0378331005", Last: &today, RefreshFirst: true}
+	if err := c.run(t.Context(), f, Request{}, nil); !errors.Is(err, market.ErrDailyLimit) || s.advances != 1 || s.received {
+		t.Fatal("expected one checkpoint before the regular price request", err, s.advances, s.received)
+	}
+	s.credit = true
+	if err := c.run(t.Context(), f, Request{From: today, To: today}, nil); err != nil || s.advances != 1 || !s.received {
+		t.Fatal("explicit window must not be displaced", err, s.advances, s.received)
+	}
+}

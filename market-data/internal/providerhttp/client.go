@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"stockify/market-data/internal/observability"
 )
 
 type Client struct {
@@ -51,12 +53,23 @@ func (c *Client) Fetch(ctx context.Context, endpoint string, limit int64) ([]byt
 	if c.userAgent != "" {
 		req.Header.Set("User-Agent", c.userAgent)
 	}
+	start := time.Now()
+	result := "transport_error"
+	defer func() {
+		elapsed := time.Since(start)
+		observability.ProviderAttempt(c.provider, result, elapsed)
+		observability.Logger(ctx).Debug("provider request", "provider", c.provider, "result", result, "duration_ms", elapsed.Milliseconds())
+	}()
 	res, err := c.Do(req)
 	if err != nil {
 		return nil, c.transportError(ctx)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
+		result = fmt.Sprintf("%dxx", res.StatusCode/100)
+		if res.StatusCode == http.StatusTooManyRequests {
+			result = "429"
+		}
 		return nil, &StatusError{Code: res.StatusCode, RetryAfter: res.Header.Get("Retry-After"), provider: c.provider}
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
@@ -64,8 +77,10 @@ func (c *Client) Fetch(ctx context.Context, endpoint string, limit int64) ([]byt
 		return nil, c.transportError(ctx)
 	}
 	if int64(len(body)) > limit {
+		result = "too_large"
 		return nil, fmt.Errorf("%s %w", c.provider, ErrTooLarge)
 	}
+	result = "2xx"
 	return body, nil
 }
 

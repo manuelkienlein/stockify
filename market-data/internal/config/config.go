@@ -46,6 +46,9 @@ func (c Config) validate() error {
 	if _, err := time.LoadLocation(c.Scheduler.Timezone); err != nil || c.Scheduler.Timezone == "" {
 		return errors.New("invalid scheduler.timezone")
 	}
+	if age := c.Scheduler.CatchUpMaxAge; age < time.Minute || age > 7*24*time.Hour {
+		return errors.New("scheduler.catch_up_max_age must be between 1m and 168h")
+	}
 	fund := c.Sync.Fundamentals
 	if fund.HistoryYears < 1 || fund.HistoryYears > 20 {
 		return errors.New("invalid sync.fundamentals.history_years (1..20)")

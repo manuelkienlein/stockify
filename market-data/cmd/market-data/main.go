@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -188,7 +189,13 @@ func serve(a jobs.Service, ctx context.Context, key, adminKey string, selected j
 		return err
 	}
 	workersDone := make(chan struct{})
-	go func() { defer close(workersDone); a.Work(ctx) }()
+	go func() {
+		defer close(workersDone)
+		var workers sync.WaitGroup
+		workers.Go(func() { a.Work(ctx) })
+		workers.Go(timer.CatchUp)
+		workers.Wait()
+	}()
 	timer.Start()
 	server := &http.Server{
 		Addr: listener.Addr().String(),
@@ -207,7 +214,7 @@ func serve(a jobs.Service, ctx context.Context, key, adminKey string, selected j
 	}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
-	slog.Info("market-data started", "address", server.Addr, "prices", selected.Prices, "fx", selected.FX, "fundamentals", selected.Fundamentals)
+	slog.Info("market-data started", "address", server.Addr, "prices", selected.Prices, "fx", selected.FX, "fundamentals", selected.Fundamentals, "metadata", selected.Metadata, "timezone", a.Config.Scheduler.Timezone, "catch_up", a.Config.Scheduler.CatchUpOnStartup)
 	err = nil
 	select {
 	case <-ctx.Done():

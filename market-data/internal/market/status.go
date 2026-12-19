@@ -3,22 +3,25 @@ package market
 import "time"
 
 type Status struct {
-	DueFeeds     int64        `json:"duePriceFeeds"`
-	DueSplits    int64        `json:"dueSplitChecks"`
-	StaleFeeds   int64        `json:"stalePriceFeeds"`
-	DBOpen       int          `json:"dbOpen"`
-	DBInUse      int          `json:"dbInUse"`
-	DBMax        int          `json:"dbMax"`
-	AsOf         time.Time    `json:"asOf"`
-	Instruments  int64        `json:"instruments"`
-	Listings     int64        `json:"listings"`
-	ActiveFeeds  int64        `json:"activePriceFeeds"`
-	FXCurrencies int64        `json:"fxCurrencies"`
-	LatestPrice  string       `json:"latestPriceDate,omitempty"`
-	LatestFX     string       `json:"latestRateDate,omitempty"`
-	LatestReport string       `json:"latestReportEnd,omitempty"`
-	EODHD        Quota        `json:"eodhd"`
-	Sync         []SyncStatus `json:"sync"`
+	PendingRefreshes int64         `json:"pendingPriceRefreshes"`
+	DBWaitCount      int64         `json:"-"`
+	DBWaitDuration   time.Duration `json:"-"`
+	DueFeeds         int64         `json:"duePriceFeeds"`
+	DueSplits        int64         `json:"dueSplitChecks"`
+	StaleFeeds       int64         `json:"stalePriceFeeds"`
+	DBOpen           int           `json:"dbOpen"`
+	DBInUse          int           `json:"dbInUse"`
+	DBMax            int           `json:"dbMax"`
+	AsOf             time.Time     `json:"asOf"`
+	Instruments      int64         `json:"instruments"`
+	Listings         int64         `json:"listings"`
+	ActiveFeeds      int64         `json:"activePriceFeeds"`
+	FXCurrencies     int64         `json:"fxCurrencies"`
+	LatestPrice      string        `json:"latestPriceDate,omitempty"`
+	LatestFX         string        `json:"latestRateDate,omitempty"`
+	LatestReport     string        `json:"latestReportEnd,omitempty"`
+	EODHD            Quota         `json:"eodhd"`
+	Sync             []SyncStatus  `json:"sync"`
 }
 
 type Quota struct {

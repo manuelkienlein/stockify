@@ -62,7 +62,7 @@ func New(store Store, key, adminKey string, opts Options) http.Handler {
 	if opts.MaxExports <= 0 {
 		opts.MaxExports = 2
 	}
-	h := handler{store, opts, make(chan struct{}, opts.MaxExports), new(httpMetrics)}
+	h := handler{store, opts, make(chan struct{}, opts.MaxExports), newHTTPMetrics()}
 	mux := http.NewServeMux()
 	api := http.NewServeMux()
 	h.registerRoutes(mux, api)
@@ -170,7 +170,7 @@ func jsonResponse(w http.ResponseWriter, v any) {
 }
 
 func fail(w http.ResponseWriter, err error) {
-	slog.Error("API request failed", "error", err)
+	slog.Error("API request failed", "request_id", w.Header().Get("X-Request-ID"), "error", err)
 	problem(w, "request failed", 500)
 }
 

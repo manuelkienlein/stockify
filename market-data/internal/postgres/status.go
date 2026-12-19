@@ -12,6 +12,7 @@ func (s *Store) Status(ctx context.Context) (market.Status, error) {
 	var v market.Status
 	pool := s.Stats()
 	v.DBOpen, v.DBInUse, v.DBMax = pool.OpenConnections, pool.InUse, pool.MaxOpenConnections
+	v.DBWaitCount, v.DBWaitDuration = pool.WaitCount, pool.WaitDuration
 	q := &v.EODHD
 	err := s.QueryRowContext(ctx, `SELECT now(),(SELECT count(*) FROM instrument),(SELECT count(*) FROM listing),
         (SELECT count(*) FROM price_feed WHERE enabled AND provider='EODHD'),
@@ -33,9 +34,10 @@ func (s *Store) Status(ctx context.Context) (market.Status, error) {
         (SELECT count(*) FROM instrument i LEFT JOIN split_check sc ON sc.instrument_id=i.id
           WHERE $1::int>0 AND i.kind<>'CRYPTO' AND (sc.checked_on IS NULL OR sc.checked_on<=current_date-$1::int)
             AND EXISTS (SELECT FROM listing l JOIN price_feed f ON f.listing_id=l.id
-              WHERE l.instrument_id=i.id AND f.provider='EODHD' AND f.enabled AND f.sync_interval<>'MANUAL'))
+              WHERE l.instrument_id=i.id AND f.provider='EODHD' AND f.enabled AND f.sync_interval<>'MANUAL')),
+        (SELECT count(DISTINCT feed_id) FROM price_refresh WHERE effective_date<=current_date)
         FROM provider_usage WHERE provider='EODHD'`, s.SplitIntervalDays).Scan(&v.AsOf, &v.Instruments, &v.Listings, &v.ActiveFeeds, &v.FXCurrencies,
-		&v.LatestPrice, &v.LatestFX, &v.LatestReport, &q.Used, &q.LastMinute, &q.BlockedUntil, &q.PriceUnits, &q.FundamentalUnits, &q.RemoteDaily, &q.Checked, &v.StaleFeeds, &v.DueFeeds, &v.DueSplits)
+		&v.LatestPrice, &v.LatestFX, &v.LatestReport, &q.Used, &q.LastMinute, &q.BlockedUntil, &q.PriceUnits, &q.FundamentalUnits, &q.RemoteDaily, &q.Checked, &v.StaleFeeds, &v.DueFeeds, &v.DueSplits, &v.PendingRefreshes)
 	if err != nil {
 		return v, err
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +13,7 @@ import (
 
 	"stockify/market-data/internal/config"
 	"stockify/market-data/internal/market"
+	"stockify/market-data/internal/observability"
 )
 
 type Provider interface {
@@ -137,14 +137,25 @@ func (c Collector) run(ctx context.Context, f market.Feed, r Request, actions *s
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		cause = errors.Join(cause, c.Store.FinishPrice(finish, id, count, cause, received))
-		slog.Info("sync finished", "symbol", f.Symbol, "changed", count, "error", cause)
+		observability.Logger(ctx).Debug("price run finished", "run", id, "symbol", f.Symbol, "changed", count, "error", cause)
 	}()
-	// Check an overdue history before refreshing an existing series. Even
-	// a one-credit budget can then complete both tasks across two days.
 	if f.SplitOnly {
 		return c.checkSplits(ctx, actions, f.ISIN, &count)
 	}
-	if actions != nil && actions.due && f.Last != nil {
+	// After a deferred refresh, spend at most one request on corrections
+	// before regular work. Explicit backfills keep their requested range.
+	if f.RefreshFirst && r.From.IsZero() && r.To.IsZero() {
+		if err := c.refreshHistory(ctx, f, to.AddDate(0, 0, 1), nil, &count); err != nil {
+			return err
+		}
+	}
+	// A split can spend the last credit before a price request. FinishPrice
+	// leaves LastAttempt unchanged in that case, so give the feed first
+	// turn next time, even if its shared split check is already due again.
+	priceFirst := f.Last == nil || f.SplitChecked != nil &&
+		(f.LastAttempt == nil || f.LastAttempt.Before(*f.SplitChecked))
+	check := actions != nil && actions.due && priceFirst
+	if actions != nil && actions.due && !priceFirst {
 		err := c.checkSplits(ctx, actions, f.ISIN, &count)
 		if errors.Is(err, market.ErrDailyLimit) || errors.Is(err, market.ErrBlocked) || errors.Is(err, market.ErrCredentials) {
 			return err
@@ -160,7 +171,6 @@ func (c Collector) run(ctx context.Context, f market.Feed, r Request, actions *s
 	if f.ISIN != "" && r.To.IsZero() {
 		fresh = make(map[string]bool)
 	}
-	check := actions != nil && actions.due && f.Last == nil
 	for !from.After(to) {
 		end := from.AddDate(0, 0, 729)
 		if end.After(to) {
@@ -202,6 +212,7 @@ func (c Collector) run(ctx context.Context, f market.Feed, r Request, actions *s
 
 // Work backwards from the last affected bar, excluding the fresh tail.
 // Checkpoint only after every previously known trading day has been returned.
+// A nil fresh set is the one-window priority pass before the regular fetch.
 func (c Collector) refreshHistory(ctx context.Context, f market.Feed, before time.Time, fresh map[string]bool, count *int) error {
 	for {
 		days, err := c.Store.RefreshWindow(ctx, f.ID, before)
@@ -238,7 +249,7 @@ func (c Collector) refreshHistory(ctx context.Context, f market.Feed, before tim
 		if err := c.Store.AdvanceRefresh(ctx, f.ID, begin, done); err != nil {
 			return err
 		}
-		if done {
+		if done || fresh == nil {
 			return nil
 		}
 		before = begin

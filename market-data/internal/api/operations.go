@@ -1,15 +1,15 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"mime"
 	"net/http"
-	"runtime"
 	"strconv"
 	"time"
 
-	"stockify/market-data/internal/buildinfo"
 	"stockify/market-data/internal/importcsv"
 	"stockify/market-data/internal/market"
 )
@@ -25,6 +25,8 @@ func (h handler) importCSV(w http.ResponseWriter, r *http.Request) {
 		problem(w, err.Error(), 400)
 		return
 	}
+	h.metrics.imports.Inc()
+	defer h.metrics.imports.Dec()
 	batch, err := importcsv.Read(r.PathValue("dataset"), r.Body)
 	if errors.Is(err, importcsv.ErrTooLarge) {
 		problem(w, err.Error(), 413)
@@ -68,6 +70,7 @@ func (h handler) enqueue(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, r, 0, "", err)
 		return
 	}
+	slog.Info("sync job queued", "request_id", w.Header().Get("X-Request-ID"), "job", j.ID, "scope", req.Scope())
 	w.Header().Set("Location", r.URL.Path+"/"+strconv.FormatInt(j.ID, 10))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
@@ -119,7 +122,9 @@ func (h handler) status(w http.ResponseWriter, r *http.Request) {
 		problem(w, "unexpected query", 400)
 		return
 	}
-	v, err := h.store.Status(r.Context())
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	v, err := h.store.Status(ctx)
 	if err != nil {
 		fail(w, err)
 		return
@@ -130,37 +135,16 @@ func (h handler) status(w http.ResponseWriter, r *http.Request) {
 		v.EODHD.Daily = min(v.EODHD.Daily, v.EODHD.RemoteDaily)
 	}
 	v.EODHD.Remaining = max(0, v.EODHD.Daily-v.EODHD.Reserve-v.EODHD.Used)
-	if r.URL.Path == "/api/status" {
-		if h.options.Schedule != nil {
-			for i := range v.Sync {
-				v.Sync[i].Enabled, v.Sync[i].Next = h.options.Schedule(v.Sync[i].Scope)
-			}
+	if h.options.Schedule != nil {
+		for i := range v.Sync {
+			v.Sync[i].Enabled, v.Sync[i].Next = h.options.Schedule(v.Sync[i].Scope)
 		}
+	}
+	if r.URL.Path == "/api/status" {
 		jsonResponse(w, v)
 		return
 	}
-
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-	fmt.Fprintf(w, "market_data_instruments %d\nmarket_data_listings %d\nmarket_data_active_price_feeds %d\nmarket_data_fx_currencies %d\n",
-		v.Instruments, v.Listings, v.ActiveFeeds, v.FXCurrencies)
-	fmt.Fprintf(w, "market_data_eodhd_units_today %d\nmarket_data_eodhd_daily_limit %d\nmarket_data_eodhd_requests_last_minute %d\nmarket_data_eodhd_minute_limit %d\n",
-		v.EODHD.Used, v.EODHD.Daily, v.EODHD.LastMinute, v.EODHD.Minute)
-	fmt.Fprintf(w, "market_data_eodhd_blocked_until_seconds %d\n", unix(v.EODHD.BlockedUntil))
-	h.metrics.write(w)
-	fmt.Fprintf(w, "market_data_build_info{version=%q,revision=%q,go_version=%q} 1\n", buildinfo.Version, buildinfo.Revision, runtime.Version())
-	fmt.Fprintf(w, "market_data_due_price_feeds %d\nmarket_data_due_split_checks %d\n", v.DueFeeds, v.DueSplits)
-	fmt.Fprintf(w, "market_data_stale_price_feeds %d\nmarket_data_db_connections_open %d\nmarket_data_db_connections_in_use %d\nmarket_data_db_connections_max %d\nmarket_data_active_exports %d\n", v.StaleFeeds, v.DBOpen, v.DBInUse, v.DBMax, len(h.exports))
-	fmt.Fprintf(w, "market_data_eodhd_units_remaining %d\nmarket_data_eodhd_units_reserved %d\nmarket_data_eodhd_price_units_today %d\nmarket_data_eodhd_fundamental_units_today %d\n", v.EODHD.Remaining, v.EODHD.Reserve, v.EODHD.PriceUnits, v.EODHD.FundamentalUnits)
-	for _, s := range v.Sync {
-		fmt.Fprintf(w, "market_data_sync_last_duration_seconds{scope=%q} %g\n", s.Scope, s.Duration)
-		for _, value := range []struct {
-			name string
-			n    int64
-		}{{"queued", s.Queued}, {"running", s.Running}, {"ok", s.Succeeded}, {"failed", s.Failed}, {"deferred", s.Deferred}, {"partial", s.Partial}, {"cancelled", s.Cancelled}} {
-			fmt.Fprintf(w, "market_data_sync_jobs{scope=%q,status=%q} %d\n", s.Scope, value.name, value.n)
-		}
-		fmt.Fprintf(w, "market_data_sync_last_success_seconds{scope=%q} %d\nmarket_data_sync_last_failure_seconds{scope=%q} %d\n", s.Scope, unix(s.LastSuccess), s.Scope, unix(s.LastFailure))
-	}
+	h.serveMetrics(w, r, v)
 }
 
 func unix(t *time.Time) int64 {

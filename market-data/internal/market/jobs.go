@@ -88,9 +88,12 @@ func (r *SyncRequest) Normalize(today time.Time) error {
 }
 
 var ErrCredentials = errors.New("provider credentials rejected")
+var ErrAlreadyScheduled = errors.New("cron slot already claimed")
 var ErrCancelled = errors.New("job cancelled")
 
 type Job struct {
+	ScheduledFor time.Time `json:"-"` // UTC cron slot. Zero for unscheduled jobs.
+
 	Planned         int         `json:"plannedRuns"`
 	Completed       int         `json:"completedRuns"`
 	CancelRequested bool        `json:"cancelRequested"`

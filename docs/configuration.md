@@ -125,6 +125,8 @@ In beiden Compose-Varianten gilt für die überschreibbaren YAML-Einstellungen d
 | `retention.run_days` | `MARKET_DATA_RETENTION_RUN_DAYS` | `90` |
 | `retention.job_days` | `MARKET_DATA_RETENTION_JOB_DAYS` | `365` |
 | `scheduler.timezone` | `MARKET_DATA_SCHEDULER_TIMEZONE` | `Europe/Berlin` |
+| `scheduler.catch_up_on_startup` | `MARKET_DATA_SCHEDULER_CATCH_UP_ON_STARTUP` | `true` holt den jüngsten verpassten Termin je aktivem Zeitplan nach |
+| `scheduler.catch_up_max_age` | `MARKET_DATA_SCHEDULER_CATCH_UP_MAX_AGE` | `24h` ab Termin, zulässig sind `1m` bis `168h` |
 | `providers.eodhd.daily_limit` | `MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT` | `20` |
 | `providers.eodhd.reserve` | `MARKET_DATA_PROVIDERS_EODHD_RESERVE` | `0` |
 | `providers.eodhd.check_usage` | `MARKET_DATA_PROVIDERS_EODHD_CHECK_USAGE` | `false` |

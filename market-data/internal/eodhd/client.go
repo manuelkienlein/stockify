@@ -13,6 +13,7 @@ import (
 
 	"stockify/market-data/internal/config"
 	"stockify/market-data/internal/market"
+	"stockify/market-data/internal/observability"
 	"stockify/market-data/internal/providerhttp"
 )
 
@@ -58,6 +59,9 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, cost int, s
 		}
 		if err := c.reserve(ctx, cost); err != nil {
 			return nil, err
+		}
+		if attempt > 0 {
+			observability.Retry("EODHD")
 		}
 		body, err := c.http.Fetch(ctx, endpoint, size)
 		if errors.Is(err, providerhttp.ErrTransport) {

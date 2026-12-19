@@ -12,6 +12,8 @@ import (
 func TestSettingsPrecedence(t *testing.T) {
 	// Even an omitted section must be configurable from the environment.
 	t.Setenv("MARKET_DATA_SCHEDULER_TIMEZONE", "Europe/Berlin")
+	t.Setenv("MARKET_DATA_SCHEDULER_CATCH_UP_ON_STARTUP", "false")
+	t.Setenv("MARKET_DATA_SCHEDULER_CATCH_UP_MAX_AGE", "90m")
 	t.Setenv("MARKET_DATA_PROVIDERS_EODHD_DAILY_LIMIT", "123")
 	t.Setenv("MARKET_DATA_PROVIDERS_EODHD_REQUESTS_PER_MINUTE", "")
 	t.Setenv("MARKET_DATA_SYNC_FX_TIMEOUT", "2m30s")
@@ -31,7 +33,7 @@ sync:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Scheduler.Timezone != "Europe/Berlin" || c.Providers.EODHD.Daily != 123 || c.Providers.EODHD.Minute != 10 ||
+	if c.Scheduler.CatchUpOnStartup || c.Scheduler.CatchUpMaxAge != 90*time.Minute || c.Scheduler.Timezone != "Europe/Berlin" || c.Providers.EODHD.Daily != 123 || c.Providers.EODHD.Minute != 10 ||
 		c.Sync.FX.Timeout != 150*time.Second || c.Sync.Prices.Enabled || c.Sync.Prices.Splits || c.Sync.Prices.Overlap != 0 ||
 		c.Sync.Prices.SplitIntervalDays != 14 || c.Sync.Prices.Cron != "0 1 * * *" ||
 		!slices.Equal(c.Sync.Fundamentals.Providers, []string{"sec", "eodhd"}) {

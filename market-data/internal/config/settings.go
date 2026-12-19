@@ -18,7 +18,11 @@ type Config struct {
 		Port       int
 		MaxExports int `yaml:"max_exports"`
 	}
-	Scheduler struct{ Timezone string }
+	Scheduler struct {
+		Timezone         string
+		CatchUpOnStartup bool          `yaml:"catch_up_on_startup"`
+		CatchUpMaxAge    time.Duration `yaml:"catch_up_max_age"`
+	}
 	Providers struct{ EODHD Provider }
 	Sync      struct {
 		Prices       Schedule
@@ -91,6 +95,8 @@ func settings() *viper.Viper {
 	v.SetDefault("providers.eodhd.check_usage", false)
 	v.SetDefault("sync.prices.default_interval", "DAILY")
 	v.SetDefault("scheduler.timezone", "UTC")
+	v.SetDefault("scheduler.catch_up_on_startup", true)
+	v.SetDefault("scheduler.catch_up_max_age", 24*time.Hour)
 
 	v.SetDefault("providers.eodhd.enabled", true)
 	v.SetDefault("providers.eodhd.daily_limit", 20)

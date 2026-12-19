@@ -90,6 +90,7 @@ type Feed struct {
 	LastClose    string
 	SplitChecked *time.Time
 	SplitOnly    bool
+	RefreshFirst bool
 	ISIN         string
 	ID           int64
 	Symbol       string

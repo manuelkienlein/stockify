@@ -1,12 +1,14 @@
 package api
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
+	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -29,6 +31,7 @@ type observedWriter struct {
 	http.ResponseWriter
 	status   int
 	suppress bool
+	bytes    int64
 }
 
 func (w *observedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -40,8 +43,9 @@ func (w *observedWriter) WriteHeader(status int) {
 	w.status = status
 	if status >= 400 && w.Header().Get("Content-Type") != problemMediaType {
 		w.Header().Del("Content-Length")
+		w.status = 0
+		problem(w, http.StatusText(status), status)
 		w.suppress = true
-		problem(w.ResponseWriter, http.StatusText(status), status)
 		return
 	}
 	w.ResponseWriter.WriteHeader(status)
@@ -54,56 +58,74 @@ func (w *observedWriter) Write(data []byte) (int, error) {
 	if w.status == 0 {
 		w.status = 200
 	}
-	return w.ResponseWriter.Write(data)
+	n, err := w.ResponseWriter.Write(data)
+	w.bytes += int64(n)
+	return n, err
 }
 
-// Fixed status classes avoid instrument IDs, search strings or credentials in labels.
-var latencyBounds = [...]time.Duration{
-	5 * time.Millisecond, 25 * time.Millisecond, 100 * time.Millisecond,
-	500 * time.Millisecond, time.Second, 5 * time.Second, 30 * time.Second,
-}
-
-type httpMetrics struct {
-	buckets [len(latencyBounds) + 1]atomic.Uint64
-	classes [6]atomic.Uint64
-	nanos   atomic.Uint64
+// Only use server-defined route patterns. Redirects and unmatched paths can
+// contain arbitrary input. Never log query strings, tokens or request bodies.
+func route(r *http.Request) string {
+	_, pattern, matched := strings.Cut(r.Pattern, " ")
+	if matched {
+		return pattern
+	}
+	if r.Pattern == "/api/" {
+		return "/api/"
+	}
+	return "unmatched"
 }
 
 func (m *httpMetrics) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		var id [16]byte
+		rand.Read(id[:])
+		requestID := hex.EncodeToString(id[:])
+		w.Header().Set("X-Request-ID", requestID)
 		observed := &observedWriter{ResponseWriter: w}
+		m.active.Inc()
+		defer func() {
+			m.active.Dec()
+			recovered := recover()
+			abort := recovered == http.ErrAbortHandler
+			if recovered != nil && !abort {
+				m.panics.Inc()
+				// Panic values may contain request payloads or credentials.
+				slog.Error("HTTP handler panic", "request_id", requestID, "route", route(r), "stack", string(debug.Stack()))
+				if observed.status == 0 {
+					w.Header().Del("Content-Length")
+					w.Header().Del("Content-Disposition")
+					problem(observed, "request failed", http.StatusInternalServerError)
+				} else {
+					abort = true
+				}
+			}
+			status := observed.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			if status == http.StatusTooManyRequests {
+				m.limited.Inc()
+			}
+			elapsed := time.Since(start)
+			m.duration.Observe(elapsed.Seconds())
+			m.requests.WithLabelValues(strconv.Itoa(status/100) + "xx").Inc()
+			level := slog.LevelInfo
+			switch {
+			case status >= 500:
+				level = slog.LevelError
+			case abort || status >= 400:
+				level = slog.LevelWarn
+			case r.Pattern == "GET /health" || r.Pattern == "GET /api/metrics":
+				level = slog.LevelDebug
+			}
+			slog.Log(r.Context(), level, "http request", "request_id", requestID, "method", r.Method, "route", route(r),
+				"status", status, "duration_ms", float64(elapsed.Microseconds())/1000, "response_bytes", observed.bytes, "aborted", abort)
+			if abort {
+				panic(http.ErrAbortHandler)
+			}
+		}()
 		next.ServeHTTP(observed, r)
-		status := observed.status
-		if status == 0 {
-			status = 200
-		}
-		m.classes[status/100].Add(1)
-		elapsed := time.Since(start)
-		m.nanos.Add(uint64(elapsed))
-		bucket := 0
-		for bucket < len(latencyBounds) && elapsed > latencyBounds[bucket] {
-			bucket++
-		}
-		m.buckets[bucket].Add(1)
 	})
-}
-
-func (m *httpMetrics) write(w http.ResponseWriter) {
-	fmt.Fprintln(w, "# TYPE market_data_http_requests_total counter")
-	for i := 1; i <= 5; i++ {
-		count := m.classes[i].Load()
-		fmt.Fprintf(w, "market_data_http_requests_total{class=\"%dxx\"} %d\n", i, count)
-	}
-	// Sum disjoint buckets at scrape time. Concurrent requests cannot
-	// cause a later cumulative bucket to be smaller than an earlier one.
-	fmt.Fprintln(w, "# TYPE market_data_http_request_duration_seconds histogram")
-	var total uint64
-	for i, upper := range latencyBounds {
-		total += m.buckets[i].Load()
-		fmt.Fprintf(w, "market_data_http_request_duration_seconds_bucket{le=\"%g\"} %d\n", upper.Seconds(), total)
-	}
-	total += m.buckets[len(latencyBounds)].Load()
-	fmt.Fprintf(w, "market_data_http_request_duration_seconds_bucket{le=\"+Inf\"} %d\n", total)
-	fmt.Fprintf(w, "market_data_http_request_duration_seconds_sum %f\nmarket_data_http_request_duration_seconds_count %d\n", float64(m.nanos.Load())/1e9, total)
 }

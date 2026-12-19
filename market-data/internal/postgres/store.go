@@ -167,7 +167,16 @@ func (s *Store) Feeds(ctx context.Context, symbol string) ([]market.Feed, error)
         $2::boolean AND coalesce(f.next_sync_at>now(),false) AS split_only,
         CASE WHEN $2::boolean AND f.next_sync_at>now() THEN
             (SELECT max(started_at) FROM sync_run WHERE feed_id=f.id AND dataset='splits' AND status='failed')
-        ELSE f.last_attempt_at END
+        ELSE f.last_attempt_at END,
+        -- A deferred run that advanced last_attempt_at already received prices.
+        -- Give a pending correction one turn. After a history-only attempt the
+        -- timestamps no longer match, even if the quota was exhausted again.
+        CASE WHEN f.last_attempt_at IS NOT NULL AND EXISTS (
+            SELECT FROM price_refresh WHERE feed_id=f.id AND effective_date<=current_date
+        ) THEN coalesce((
+            SELECT r.status='deferred' AND r.started_at=f.last_attempt_at FROM sync_run r
+            WHERE r.feed_id=f.id AND r.dataset='prices' ORDER BY r.id DESC LIMIT 1
+        ),false) ELSE false END
  FROM price_feed f JOIN listing l ON l.id=f.listing_id JOIN instrument i ON i.id=l.instrument_id
  LEFT JOIN split_check sc ON sc.instrument_id=i.id
  LEFT JOIN LATERAL (
@@ -184,7 +193,7 @@ func (s *Store) Feeds(ctx context.Context, symbol string) ([]market.Feed, error)
 	var feeds []market.Feed
 	for rows.Next() {
 		var f market.Feed
-		if err := rows.Scan(&f.ID, &f.Symbol, &f.ISIN, &f.Last, &f.LastClose, &f.SplitChecked, &f.SplitOnly, &f.LastAttempt); err != nil {
+		if err := rows.Scan(&f.ID, &f.Symbol, &f.ISIN, &f.Last, &f.LastClose, &f.SplitChecked, &f.SplitOnly, &f.LastAttempt, &f.RefreshFirst); err != nil {
 			return nil, err
 		}
 		feeds = append(feeds, f)

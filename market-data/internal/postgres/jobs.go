@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"stockify/market-data/internal/market"
+	"stockify/market-data/internal/observability"
 )
 
 // Distinct histories, shared provider locks. Catalog edits and a second job
@@ -48,17 +49,43 @@ func (s *Store) Recover(ctx context.Context) error {
 	return nil
 }
 
-func (s *Store) createJob(ctx context.Context, r market.SyncRequest, origin, status string) (market.Job, error) {
-	j := market.Job{Request: r, Origin: origin, Status: status}
+// Claim a scheduled slot and create its job atomically. A busy queue rolls
+// back the claim. Any committed attempt counts, including interrupted jobs.
+func (s *Store) createJob(ctx context.Context, j market.Job, status string) (market.Job, error) {
+	j.Status = status
+	r := j.Request
+	query := s.QueryRowContext
+	var tx *sql.Tx
+	if !j.ScheduledFor.IsZero() {
+		var err error
+		tx, err = s.BeginTx(ctx, nil)
+		if err != nil {
+			return j, err
+		}
+		defer tx.Rollback()
+		var claimed string
+		err = tx.QueryRowContext(ctx, `UPDATE sync_schedule SET last_slot=$2
+            WHERE scope=$1 AND last_slot<$2 RETURNING scope`, r.Scope(), j.ScheduledFor).Scan(&claimed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return j, market.ErrAlreadyScheduled
+		}
+		if err != nil {
+			return j, err
+		}
+		query = tx.QueryRowContext
+	}
 	data, err := json.Marshal(r)
 	if err != nil {
 		return j, err
 	}
-	err = s.QueryRowContext(ctx, `INSERT INTO sync_job(scope,request,origin,status,started_at)
+	err = query(ctx, `INSERT INTO sync_job(scope,request,origin,status,started_at)
         VALUES($1,$2,$3,$4,CASE WHEN $4='running' THEN clock_timestamp() END)
-        ON CONFLICT DO NOTHING RETURNING id,created_at,started_at`, r.Scope(), string(data), origin, status).Scan(&j.ID, &j.Created, &j.Started)
+        ON CONFLICT DO NOTHING RETURNING id,created_at,started_at`, r.Scope(), string(data), j.Origin, status).Scan(&j.ID, &j.Created, &j.Started)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = market.ErrBusy
+	}
+	if err == nil && tx != nil {
+		err = tx.Commit()
 	}
 	return j, err
 }
@@ -70,7 +97,7 @@ func (s *Store) Enqueue(ctx context.Context, r market.SyncRequest) (market.Job, 
 			return err
 		}
 		var err error
-		job, err = s.createJob(ctx, r, "api", "queued")
+		job, err = s.createJob(ctx, market.Job{Request: r, Origin: "api"}, "queued")
 		return err
 	})
 	return job, err
@@ -132,7 +159,7 @@ func (s *Store) RunJob(ctx context.Context, j market.Job, run func(context.Conte
 				return err
 			}
 		} else {
-			job, err := s.createJob(ctx, j.Request, j.Origin, "running")
+			job, err := s.createJob(ctx, j, "running")
 			if err != nil {
 				return err
 			}
@@ -142,8 +169,13 @@ func (s *Store) RunJob(ctx context.Context, j market.Job, run func(context.Conte
 		local.jobID = j.ID
 		local.scheduled = j.Origin == "cron"
 		local.historical = j.Request.To != ""
-		slog.Info("sync job started", "job", j.ID, "scope", scope, "origin", j.Origin)
-		cause := local.runCancellable(ctx, run)
+		start := time.Now()
+		logger := slog.With("job", j.ID, "scope", scope, "origin", j.Origin)
+		if !j.ScheduledFor.IsZero() {
+			logger = logger.With("scheduled_for", j.ScheduledFor.UTC())
+		}
+		logger.Info("sync job started")
+		cause := local.runCancellable(observability.WithLogger(ctx, logger), run)
 		status, code := outcome(cause)
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -158,7 +190,11 @@ func (s *Store) RunJob(ctx context.Context, j market.Job, run func(context.Conte
 		if status == "cancelled" {
 			cause = market.ErrCancelled
 		}
-		slog.Info("sync job finished", "job", j.ID, "scope", scope, "status", status, "errorCode", code)
+		if err != nil {
+			logger.Error("sync job finalization failed", "error", err)
+		} else {
+			logger.Info("sync job finished", "status", status, "errorCode", code, "duration_ms", time.Since(start).Milliseconds())
+		}
 		return errors.Join(cause, err)
 	})
 }

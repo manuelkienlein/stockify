@@ -16,7 +16,7 @@ func TestConfiguration(t *testing.T) {
 	}
 	for _, bad := range []string{
 		"unknown: true", "{}\n---\nx: 1", "instruments_file: instruments.csv",
-		"scheduler: {timezone: bad/zone}",
+		"scheduler: {timezone: bad/zone}", "scheduler: {catch_up_max_age: 59s}", "scheduler: {catch_up_max_age: 169h}",
 		"sync: {prices: {cron: '* *'}}",
 		"sync: {prices: {concurrency: 0}}",
 		"archive: {enabled: false}",

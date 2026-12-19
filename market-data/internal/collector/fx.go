@@ -3,11 +3,11 @@ package collector
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"time"
 
 	"stockify/market-data/internal/config"
 	"stockify/market-data/internal/market"
+	"stockify/market-data/internal/observability"
 )
 
 type RateProvider interface {
@@ -69,7 +69,7 @@ func (c FX) Sync(ctx context.Context, req Request) (cause error) {
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		cause = errors.Join(cause, c.Store.Finish(finish, id, changed, cause))
-		slog.Info("ECB sync finished", "changed", changed, "error", cause)
+		observability.Logger(ctx).Debug("ECB run finished", "run", id, "changed", changed, "error", cause)
 	}()
 	last, err := c.Store.LastRates(ctx)
 	if err != nil {

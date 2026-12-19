@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"stockify/market-data/internal/jobs"
 	"stockify/market-data/internal/market"
 	"stockify/market-data/internal/postgres"
+	"stockify/market-data/internal/scheduler"
 )
 
 func TestPriceIntervalsAndCatalogPages(t *testing.T) {
@@ -270,4 +272,114 @@ func TestIndependentWeeklySplitSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkDue(0, 1)
+}
+
+func TestCronCatchUpAndRestart(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	app := jobs.Service{Store: db}
+	app.Config.Scheduler.Timezone = "UTC"
+	app.Config.Scheduler.CatchUpOnStartup = true
+	app.Config.Scheduler.CatchUpMaxAge = time.Hour
+	app.Config.Sync.Prices.Cron = fmt.Sprintf("%d * * * *", time.Now().UTC().Add(-5*time.Minute).Minute())
+	start := func(enabled bool) {
+		t.Helper()
+		timer, err := scheduler.New(ctx, app, jobs.Selection{Prices: enabled})
+		if err != nil {
+			t.Fatal(err)
+		}
+		timer.CatchUp()
+	}
+	stale := func() {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, "UPDATE sync_schedule SET last_slot=now()-interval '10 minutes'"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(want int) {
+		t.Helper()
+		list, err := db.Jobs(ctx, 0, "", 100, 0)
+		if err != nil || len(list) != want {
+			t.Fatal(list, err)
+		}
+		for _, j := range list {
+			if j.Origin != "cron" || j.Status != "ok" {
+				t.Fatal(j)
+			}
+		}
+	}
+	start(true)
+	count(0)
+	stale()
+	app.Config.Scheduler.CatchUpOnStartup = false
+	start(true)
+	count(0)
+	app.Config.Scheduler.CatchUpOnStartup = true
+	start(true)
+	count(1)
+	start(true)
+	count(1)
+	stale()
+	start(false)
+	start(true)
+	count(1)
+	stale()
+	app.Config.Sync.Prices.Cron = fmt.Sprintf("%d * * * *", time.Now().UTC().Add(-3*time.Minute).Minute())
+	start(true)
+	count(1)
+}
+
+func TestCronSlotClaims(t *testing.T) {
+	ctx := t.Context()
+	db := isolated(t)
+	slots, err := db.ConfigureSchedules(ctx, map[string]string{"prices": "UTC * * * * *"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := market.Job{Origin: "cron", Request: market.SyncRequest{Dataset: "prices", Provider: "eodhd"}, ScheduledFor: slots["prices"].Add(time.Minute)}
+	queued, err := db.Enqueue(ctx, j.Request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	run := func(context.Context, *postgres.Store) error { calls++; return market.ErrDailyLimit }
+	if err := db.RunJob(ctx, j, run); !errors.Is(err, market.ErrBusy) {
+		t.Fatal(err)
+	}
+	if err := db.CancelJob(ctx, queued.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RunJob(ctx, j, run); !errors.Is(err, market.ErrDailyLimit) {
+		t.Fatal(err)
+	}
+	if err := db.RunJob(ctx, j, run); !errors.Is(err, market.ErrAlreadyScheduled) || calls != 1 {
+		t.Fatal(err, calls)
+	}
+}
+
+func TestDeferredRefreshTurn(t *testing.T) {
+	db := isolated(t)
+	ctx := t.Context()
+	initialize(t, db, testInstruments()[:1])
+	if _, err := db.ExecContext(ctx, `INSERT INTO price_refresh(feed_id,effective_date,through_date)
+        SELECT id,current_date,current_date-1 FROM price_feed WHERE provider='EODHD'`); err != nil {
+		t.Fatal(err)
+	}
+	status, err := db.Status(ctx)
+	if err != nil || status.PendingRefreshes != 1 {
+		t.Fatal(status, err)
+	}
+	for _, step := range []struct{ want, received bool }{{false, true}, {true, false}, {false, true}} {
+		feeds, err := db.Feeds(ctx, "AAPL.US")
+		if err != nil || len(feeds) != 1 || feeds[0].RefreshFirst != step.want {
+			t.Fatal(feeds, err)
+		}
+		run, err := db.Start(ctx, feeds[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.FinishPrice(ctx, run, 0, market.ErrDailyLimit, step.received); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

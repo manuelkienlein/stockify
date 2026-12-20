@@ -13,6 +13,7 @@ Starte mit dem [richtigen Depot](#depots-und-währungen). Dann kannst du [eine C
 - **Jahresberichte** mit auswählbarem Kalenderjahr, Vermögensverlauf, Ein- und Auszahlungen sowie Ranglisten geschlossener Trades. Bei vollständigen Bewertungen kommen Anfangs- und Endwert, Jahresrendite, Drawdown und annualisierte Volatilität hinzu. Die Druckansicht lässt sich als PDF speichern.
 - **Research** mit markierbaren Zeiträumen im Linien- oder Kerzenchart, gebuchtem Bestandsverlauf und Dividenden nach Monat oder Jahr. Bei verfügbaren Kursen lässt sich der Bestand mit dem Kurs vergleichen. Dazu kommen Drawdown, Jahreskennzahlen und Transaktionen.
 - **Watchlist** für Wertpapiere, die du im Blick behalten willst. Über den Stern in Research kannst du auch Instrumente ohne Depotbestand hinzufügen.
+- **[Kursalarme](#kursalarme)** für Zielkurse und Rückgänge vom letzten 52-Wochen-Hoch.
 - **Steuern** mit Jahresfilter, gebuchten Steuerzahlungen und einer getrennten Modellrechnung für Verlustverkauf und Rückkauf. Die Rechnung verwendet offene Kauflose und manuell eingegebene verrechenbare Gewinne.
 
 ## Depots und Währungen
@@ -107,6 +108,26 @@ Stockify berücksichtigt bekannte Splits ab dem Ex-Tag automatisch. Bei einem Sp
 - **Mit Trade-Republic-CSV** gilt die gebuchte Stückzahländerung im jeweiligen Depot. Bei gleichem Wertpapier und Ex-Tag ersetzt sie die automatische Berechnung, auch wenn sie erst später eintrifft. Ist der Split nur im Brokerexport enthalten, verwendet Research das aus dem Depotbestand ermittelte Verhältnis nur für dieses Depot.
 
 Unter **Transaktionen** siehst du die automatisch berücksichtigten Splits. Bei fehlendem Vorbestand oder nicht exakt darstellbaren Bruchstücken prüfe den Hinweis und importiere die tatsächliche Stückzahländerung des Brokers. Weicht das Buchungsdatum vom Ex-Tag ab, prüfe beide Daten vor dem Import. Ein Admin kann [fehlende Katalogsplits ergänzen](administration.md#splits-und-wechselkurse).
+
+## Kursalarme
+
+Öffne **Analyse → Kursalarme → Kursalarm anlegen** oder wähle in **Research** beim Wertpapier **Kursalarm**. Du kannst mehrere Alarme für dasselbe Instrument anlegen, auch ohne Position oder Watchlist-Eintrag. Sie gehören zu deinem Konto und bleiben beim Depotwechsel aktiv.
+
+1. Wähle das Wertpapier und prüfe Kurswährung und Datum. Bei mehreren Kursreihen kannst du die Währung auswählen. Stockify rechnet für Alarme keine Währungen um.
+2. Wähle die Bedingung und gib den Zielkurs oder den prozentualen Rückgang ein. Die Grenze selbst zählt als Treffer.
+3. Prüfe die Vorschau und wähle **Alarm anlegen**. Ist die Bedingung bereits erfüllt, wird der Alarm sofort ausgelöst. Fehlt noch ein Kurs, wartet Stockify auf die erste verfügbare Bewertung.
+
+| Regel | Beispiel | Erste passende Bewertung |
+| --- | --- | --- |
+| Kurs erreicht oder überschreitet | 120 EUR | 120 EUR oder mehr |
+| Kurs erreicht oder unterschreitet | 90 EUR | 90 EUR oder weniger |
+| Rückgang vom 52-Wochen-Hoch | 15 % bei einem bisherigen Hoch von 120 EUR | 102 EUR oder weniger |
+
+Beim Drawdown zählt der höchste splitbereinigte Schlusskurs in den 364 Kalendertagen bis einschließlich des jeweiligen Kurstags. Steigt das Hoch auf 140 EUR, steigt die Schwelle im Beispiel auf 119 EUR. Fällt ein altes Hoch aus dem Zeitraum, kann die Schwelle wieder sinken. Bei kürzerer Historie zählt der verfügbare Zeitraum.
+
+**Entscheidend sind die in Stockify gespeicherten Schlusskurse.** Tageshochs, Tagestiefs und deine Kaufkurse lösen keinen Alarm aus. Core prüft alle 15 Sekunden auf neue oder veränderte Schlusskurse. Wie aktuell diese sind, hängt von den eingerichteten Datenabrufen und Importen ab. Die Prüfung läuft auch bei geschlossenem Browser. Ein Alarm löst keinen zusätzlichen Anbieterabruf aus.
+
+Bei einem Treffer erhältst du einmalig eine Nachricht im [Postfach](#postfach). Unter **Aktiv** kannst du Alarme bearbeiten oder löschen. Unter **Ausgelöst** siehst du den auslösenden Kurs und kannst die Bedingung über **Neu anlegen** übernehmen. Alarm und Nachricht lassen sich unabhängig voneinander löschen.
 
 ## Postfach
 

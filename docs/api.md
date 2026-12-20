@@ -209,6 +209,26 @@ Jeder erfolgreiche Aufruf legt eine neue Nachricht an und liefert sie mit HTTP 2
 
 Änderungen und Löschungen liefern bei Erfolg HTTP 204. Bei einer fremden oder unbekannten Nachrichten-ID erhältst du HTTP 404.
 
+## Kursalarme
+
+Mit einer Sitzung oder einem persönlichen Schlüssel kannst du die [Kursalarme](usage.md#kursalarme) des eigenen Kontos verwalten. Alle Pfade sind relativ zu `/api/v1`.
+
+| Aufruf | Wirkung |
+| --- | --- |
+| `GET /users/me/price-alerts/quotes?instrumentId=example` | Währungen mit letztem Kurstag, Schlusskurs und 52-Wochen-Hoch. Fehlende Werte sind `null`. |
+| `GET /users/me/price-alerts` | Aktive Alarme zuerst. `triggeredAt` ist bis zur Auslösung `null`. `quote` enthält den zuletzt geprüften oder auslösenden Kurs. |
+| `POST /users/me/price-alerts` | Erstellt einen eigenständigen Alarm, prüft den letzten Schlusskurs und liefert den Alarm mit HTTP 201. |
+| `PUT /users/me/price-alerts/{alertId}` | Ersetzt die Einstellungen eines aktiven Alarms desselben Instruments und prüft erneut. Bereits ausgelöste Alarme liefern HTTP 409. |
+| `DELETE /users/me/price-alerts/{alertId}` | Entfernt den Alarm mit HTTP 204. Die Nachricht bleibt erhalten. |
+
+Für POST und PUT verwende die Instrument-ID aus dem Core-Katalog und eine der angebotenen Kurswährungen. Das folgende Beispiel setzt einen Drawdown von 15 Prozent.
+
+```json
+{"instrumentId":"example","currency":"EUR","rule":"DRAWDOWN","threshold":"15"}
+```
+
+Für `DRAWDOWN` muss der Prozentsatz größer als 0 und kleiner als 100 sein. Für `AT_OR_ABOVE` und `AT_OR_BELOW` ist `threshold` ein positiver Preis in der gewählten Währung. Werte werden als Dezimalstrings mit Punkt übertragen. Jeder POST legt einen weiteren Alarm an.
+
 ## Katalog pflegen
 
 Für jede Sammlung gelten dieselben Methoden. `GET` listet die Einträge auf, `POST` legt einen Eintrag an und liefert `201` mit `Location`. Auf der URL eines Eintrags liest `GET` den Datensatz, `PUT` ersetzt seine bearbeitbaren Felder und `DELETE` entfernt ihn mit `204`. Für Änderungen benötigst du eine Admin-Sitzung oder ein Admin-Token. Alle Codes bleiben beim Bearbeiten unverändert und müssen im Pfad und JSON übereinstimmen.

@@ -1,3 +1,4 @@
+import { checkPriceAlerts } from './check-price-alerts.mjs'
 import { checkNotifications } from './check-notifications.mjs'
 import { checkAdministration } from './check-administration.mjs'
 import assert from 'node:assert/strict'
@@ -146,6 +147,7 @@ export async function checkApi(request, { adminSession, memberSession, member, p
   })
   await problem(location, 404, memberKey.auth)
   await checkNotifications(request, problem, { memberSession, member, adminKey, standard, memberKey })
+  await checkPriceAlerts(request, problem, { memberSession, memberKey, adminKey })
   await checkAdministration(request, problem, issue, {
     memberSession, member, adminKey, standard, memberKey, instrumentId,
   })

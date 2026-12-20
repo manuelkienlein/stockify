@@ -39,7 +39,7 @@ Die [OpenAPI-Beschreibung](src/main/resources/META-INF/openapi.json) definiert d
 
 Die [Postfach-API](../docs/api.md#postfach) trennt den Versand durch Admins vom Lesen und Ändern eigener Nachrichten. Die Tabelle `notification` gehört zum Konto. Beim Löschen des Kontos entfernt PostgreSQL dessen Nachrichten.
 
-Core-Funktionen können den [NotificationPublisher](src/main/java/de/stockify/notification/NotificationPublisher.java) per CDI injizieren. Ein künftiger Kursalarm könnte beim Erreichen der Schwelle diesen Aufruf verwenden.
+Core-Funktionen können den [NotificationPublisher](src/main/java/de/stockify/notification/NotificationPublisher.java) per CDI injizieren. Das folgende Beispiel zeigt den Aufruf für einen einfachen Kurshinweis.
 
 ```java
 @Inject NotificationPublisher notifications;
@@ -57,6 +57,16 @@ Die aufrufende Funktion bestimmt den Empfänger aus dem zugehörigen Konto und e
 Für spätere E-Mail- oder Push-Zustellung kann ein Beobachter anhand von Konto und Typ die Kanalwahl prüfen und in derselben Transaktion einen Versandauftrag speichern. Ein Worker kann diese Aufträge nach dem Commit abarbeiten. Das CDI-Ereignis selbst ist keine dauerhafte Warteschlange.
 
 Neue Typen ergänzt du in `NotificationPublisher.Type` und `NotificationType` im [OpenAPI-Vertrag](src/main/resources/META-INF/openapi.json). Erzeuge danach über `npm --prefix web run api:generate` im Projektstamm den Client neu und ergänze [Beschriftung und Symbol](../web/app/features/notifications/utils/types.ts). Wenn ein weiteres Core-Modul den Publisher verwendet, trage seine Abhängigkeit von `notification` in [ModuleDependenciesTest](src/test/java/de/stockify/ModuleDependenciesTest.java) ein.
+
+### Kursalarme
+
+[Bedienung](../docs/usage.md#kursalarme) · [API](../docs/api.md#kursalarme) · [Implementierung](src/main/java/de/stockify/pricealert/) · [Datenbank](src/main/resources/db/migration/V47__price_alerts.sql)
+
+`PriceAlertWorker` prüft alle 15 Sekunden die neuesten lokalen Kurse für aktive Kombinationen aus Instrument und Währung. Bei einem neuen Kurstag oder einer Korrektur des letzten Schlusskurses wertet `PriceAlertService` alle betroffenen Alarme aus. Für Drawdowns erfolgt spätestens beim nächsten stündlichen Prüflauf auch eine Neuberechnung des Hochs, wenn bei unverändertem Schlusskurs ältere Kurse ergänzt wurden.
+
+Bei Neuanlage, Änderung und erstmalig verfügbarer Historie zählt nur der letzte Schlusskurs. Danach berücksichtigt der Dienst alle seit dem letzten geprüften Kurstag gespeicherten Tageswerte in zeitlicher Reihenfolge, einschließlich Korrekturen am letzten geprüften Tag. Die erste passende Beobachtung beendet den Alarm. Die Auswertung verwendet die bevorzugte Kursreihe pro Tag und Währung und die Splitfaktoren des gemeinsamen Katalogs. Splits nach dem Setzen eines festen Zielkurses passen dessen Stückelung ebenfalls an.
+
+Pro Kursreihe sperrt der Worker aktive Alarme mit `FOR UPDATE SKIP LOCKED`. Die Fortschreibung des Prüfstands, der Auslösezeitpunkt und die Zustellung über `NotificationPublisher` liegen in derselben Transaktion. Bei einem Fehler kann der nächste Lauf erneut prüfen. Bereits ausgelöste Alarme bleiben als Verlauf erhalten.
 
 ### Depots und Buchungen
 

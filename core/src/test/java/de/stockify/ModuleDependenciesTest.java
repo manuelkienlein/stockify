@@ -20,6 +20,7 @@ class ModuleDependenciesTest {
         Map.entry("shared", Set.of()),
         Map.entry("auth", Set.of("shared")),
         Map.entry("notification", Set.of("auth", "shared")),
+        Map.entry("pricealert", Set.of("auth", "shared", "marketdata", "notification")),
         Map.entry("marketdata", Set.of("auth", "shared")),
         Map.entry("catalog", Set.of("auth", "shared", "marketdata")),
         Map.entry("exchange", Set.of("auth", "shared", "marketdata")),

@@ -76,6 +76,7 @@ const workspaceGroups: NavigationGroup[] = [
       { title: 'Jahresberichte', path: pagePaths.annualReports, icon: 'i-lucide-calendar-range' },
       { title: 'Research', path: pagePaths.research, icon: 'i-lucide-search' },
       { title: 'Watchlist', path: pagePaths.watchlist, icon: 'i-lucide-bookmark' },
+      { title: 'Kursalarme', path: pagePaths.priceAlerts, icon: 'i-lucide-bell-ring' },
     ],
   },
 ]
@@ -88,7 +89,10 @@ function isActive(path: string) {
 
 const current = computed(() => groups.value.flatMap((group) => group.items).find((item) => isActive(item.path)))
 const requiresCatalog = computed(
-  () => current.value?.path === pagePaths.research || current.value?.path === pagePaths.watchlist,
+  () =>
+    current.value?.path === pagePaths.research ||
+    current.value?.path === pagePaths.watchlist ||
+    current.value?.path === pagePaths.priceAlerts,
 )
 const canShowPage = computed(() => {
   if (settingsPage.value || inboxPage.value)

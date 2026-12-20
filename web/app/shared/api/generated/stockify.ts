@@ -698,6 +698,33 @@ export type Price = {
   volume: string | null
 }
 
+export type PriceAlert = {
+  id: string
+  instrumentId: string
+  name: string
+  quote: PriceAlertQuote
+  rule: PriceAlertRule
+  symbol: string
+  threshold: string
+  triggeredAt: string | null
+}
+
+export type PriceAlertInput = {
+  currency: string
+  instrumentId: string
+  rule: PriceAlertRule
+  threshold: string
+}
+
+export type PriceAlertQuote = {
+  close: string | null
+  currency: string
+  date: string | null
+  peak: string | null
+}
+
+export type PriceAlertRule = "AT_OR_ABOVE" | "AT_OR_BELOW" | "DRAWDOWN"
+
 export type PriceBatchInput = {
   currency: string
   prices: Array<PriceInput>
@@ -1163,6 +1190,11 @@ export const operations = {
   changePassword: { method: 'PUT', path: '/api/v1/users/me/password' },
   getPortfolioPreferences: { method: 'GET', path: '/api/v1/users/me/portfolio' },
   selectPortfolio: { method: 'PUT', path: '/api/v1/users/me/portfolio' },
+  listPriceAlerts: { method: 'GET', path: '/api/v1/users/me/price-alerts' },
+  createPriceAlert: { method: 'POST', path: '/api/v1/users/me/price-alerts' },
+  listPriceAlertQuotes: { method: 'GET', path: '/api/v1/users/me/price-alerts/quotes' },
+  deletePriceAlert: { method: 'DELETE', path: '/api/v1/users/me/price-alerts/{alertId}' },
+  replacePriceAlert: { method: 'PUT', path: '/api/v1/users/me/price-alerts/{alertId}' },
   deleteUser: { method: 'DELETE', path: '/api/v1/users/{userId}' },
   getUser: { method: 'GET', path: '/api/v1/users/{userId}' },
   replaceUser: { method: 'PUT', path: '/api/v1/users/{userId}' },
@@ -1291,6 +1323,11 @@ export interface ApiRequests {
   changePassword: { path?: never; query?: never; body: PasswordChange }
   getPortfolioPreferences: { path?: never; query?: never; body?: never }
   selectPortfolio: { path?: never; query?: never; body: PortfolioSelection }
+  listPriceAlerts: { path?: never; query?: never; body?: never }
+  createPriceAlert: { path?: never; query?: never; body: PriceAlertInput }
+  listPriceAlertQuotes: { path?: never; query: { instrumentId: string }; body?: never }
+  deletePriceAlert: { path: { alertId: string }; query?: never; body?: never }
+  replacePriceAlert: { path: { alertId: string }; query?: never; body: PriceAlertInput }
   deleteUser: { path: { userId: UUID }; query?: never; body?: never }
   getUser: { path: { userId: UUID }; query?: never; body?: never }
   replaceUser: { path: { userId: UUID }; query?: never; body: UserUpdate }
@@ -1419,6 +1456,11 @@ export interface ApiResponses {
   changePassword: void
   getPortfolioPreferences: PortfolioPreferences
   selectPortfolio: void
+  listPriceAlerts: Array<PriceAlert>
+  createPriceAlert: PriceAlert
+  listPriceAlertQuotes: Array<PriceAlertQuote>
+  deletePriceAlert: void
+  replacePriceAlert: PriceAlert
   deleteUser: void
   getUser: User
   replaceUser: User

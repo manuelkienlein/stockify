@@ -3057,6 +3057,85 @@
         }
       }
     },
+    "/api/v1/users/me/price-alerts": {
+      "get": {
+        "operationId": "listPriceAlerts",
+        "tags": ["Price alerts"],
+        "summary": "List my active and triggered price alerts",
+        "security": [{"session": []}, {"accessToken": []}],
+        "responses": {
+          "200": {"description": "List my active and triggered price alerts", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/PriceAlert"}}}}},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      },
+      "post": {
+        "operationId": "createPriceAlert",
+        "tags": ["Price alerts"],
+        "summary": "Create a one-shot alert and check the latest close immediately",
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PriceAlertInput"}}}},
+        "responses": {
+          "201": {"description": "Create a one-shot alert and check the latest close immediately", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PriceAlert"}}}},
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
+    "/api/v1/users/me/price-alerts/quotes": {
+      "get": {
+        "operationId": "listPriceAlertQuotes",
+        "tags": ["Price alerts"],
+        "summary": "List quote currencies with latest close and 52-week closing high",
+        "security": [{"session": []}, {"accessToken": []}],
+        "parameters": [{"in": "query", "name": "instrumentId", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "List quote currencies with latest close and 52-week closing high", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/PriceAlertQuote"}}}}},
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
+    "/api/v1/users/me/price-alerts/{alertId}": {
+      "put": {
+        "operationId": "replacePriceAlert",
+        "tags": ["Price alerts"],
+        "summary": "Edit an active alert on the same instrument and check it immediately",
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "parameters": [{"in": "path", "name": "alertId", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PriceAlertInput"}}}},
+        "responses": {
+          "200": {"description": "Edit an active alert on the same instrument and check it immediately", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PriceAlert"}}}},
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "409": {"$ref": "#/components/responses/Problem409"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      },
+      "delete": {
+        "operationId": "deletePriceAlert",
+        "tags": ["Price alerts"],
+        "summary": "Delete my alert without changing inbox messages",
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "parameters": [{"in": "path", "name": "alertId", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+        "responses": {
+          "204": {"description": "Delete my alert without changing inbox messages"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
     "/api/v1/users/me/portfolio": {
       "get": {
         "operationId": "getPortfolioPreferences",
@@ -4525,6 +4604,41 @@
           "values": {"type": "object", "additionalProperties": {"type": "string"}}
         },
         "required": ["id", "scope", "version", "origin", "publishedOn", "recordedAt", "documents", "periodStart", "values"]
+      },
+      "PriceAlertRule": {"type": "string", "enum": ["AT_OR_ABOVE", "AT_OR_BELOW", "DRAWDOWN"]},
+      "PriceAlertInput": {
+        "type": "object",
+        "required": ["instrumentId", "currency", "rule", "threshold"],
+        "properties": {
+          "instrumentId": {"type": "string"},
+          "currency": {"type": "string"},
+          "rule": {"$ref": "#/components/schemas/PriceAlertRule"},
+          "threshold": {"type": "string", "format": "decimal", "description": "Positive price in quote currency or drawdown percentage strictly between 0 and 100."}
+        }
+      },
+      "PriceAlertQuote": {
+        "type": "object",
+        "required": ["currency", "date", "close", "peak"],
+        "properties": {
+          "currency": {"type": "string"},
+          "date": {"type": ["string", "null"], "format": "date"},
+          "close": {"type": ["string", "null"], "format": "decimal"},
+          "peak": {"type": ["string", "null"], "format": "decimal", "description": "Highest split-adjusted close in the 364 calendar days ending on this quote date."}
+        }
+      },
+      "PriceAlert": {
+        "type": "object",
+        "required": ["id", "instrumentId", "name", "symbol", "rule", "threshold", "quote", "triggeredAt"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "instrumentId": {"type": "string"},
+          "name": {"type": "string"},
+          "symbol": {"type": "string"},
+          "rule": {"$ref": "#/components/schemas/PriceAlertRule"},
+          "threshold": {"type": "string", "format": "decimal"},
+          "quote": {"$ref": "#/components/schemas/PriceAlertQuote"},
+          "triggeredAt": {"type": ["string", "null"], "format": "date-time"}
+        }
       },
       "NotificationType": {"type": "string", "enum": ["MESSAGE", "SYSTEM", "PRICE_ALERT", "IMPORT"]},
       "NotificationDraft": {

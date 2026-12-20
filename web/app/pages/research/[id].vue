@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PriceAlertDialog from '~/features/price-alerts/components/PriceAlertDialog.vue'
 import { tradesInCurrentUnits, withBrokerSplits } from '~/features/research/utils/splits'
 import { pagePaths } from '~/shared/utils/page-paths'
 import { numberFormat, percent, tone, longDate } from '~/shared/utils/format'
@@ -7,6 +8,7 @@ import { fetchMarketQuotes, type MarketQuotes } from '~/features/research/api/re
 
 const { baseCurrency, money } = usePortfolioCurrency()
 
+const alertOpen = ref(false)
 const route = useRoute()
 const {
   catalogAssets: assets,
@@ -100,6 +102,7 @@ const quoteMoney = (value: number, decimals = 2) => money(value, decimals, quote
         </div>
       </div>
       <div class="detail-actions">
+        <UButton icon="i-lucide-bell-plus" variant="outline" @click="alertOpen = true">Kursalarm</UButton>
         <UButton
           :variant="isWatched ? 'soft' : 'outline'"
           :color="isWatched ? 'primary' : 'neutral'"
@@ -111,6 +114,15 @@ const quoteMoney = (value: number, decimals = 2) => money(value, decimals, quote
         </UButton>
       </div>
     </header>
+
+    <PriceAlertDialog
+      v-if="alertOpen"
+      :key="asset.id"
+      :instrument-id="asset.id"
+      :preferred-currency="quoteCurrency"
+      @close="alertOpen = false"
+      @saved="alertOpen = false"
+    />
 
     <div class="asset-details-grid">
       <ResearchPriceChart

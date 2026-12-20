@@ -20,6 +20,7 @@ export const pagePaths = {
   research,
   researchInstrument: (id: string) => research + '/' + encodeURIComponent(id),
   watchlist: '/watchlist',
+  priceAlerts: '/price-alerts',
   notifications: '/notifications',
   account: '/settings/account',
   apiKeys: '/settings/api-keys',

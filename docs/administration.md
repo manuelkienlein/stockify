@@ -27,7 +27,7 @@ Persönliche API-Schlüssel haben eigene Rollen und Laufzeiten. Ein Admin kann a
 
 Öffne **Einstellungen → Admin → Benutzer**, suche das Konto und wähle **Nachricht**. Prüfe die angezeigte E-Mail-Adresse, wähle den Nachrichtentyp und gib Betreff und Text ein. Mit **Senden** erscheint die Nachricht im [persönlichen Postfach](usage.md#postfach). Zum Testen kannst du dein eigenes Konto auswählen.
 
-Der Typ **Kursalarm** kennzeichnet eine Nachricht. Er richtet keine Kursüberwachung ein. Derzeit erfolgt die Zustellung ausschließlich in Stockify. Als Admin kannst du fremde Postfächer und Lesestände nicht abrufen.
+Der Typ **Kursalarm** kennzeichnet eine manuelle Nachricht. Für eine automatische Prüfung legt der Nutzer selbst einen [Kursalarm](usage.md#kursalarme) an. Derzeit erfolgt die Zustellung ausschließlich in Stockify. Als Admin kannst du fremde Postfächer und Lesestände nicht abrufen.
 
 ## Offene Zuordnungen
 

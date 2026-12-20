@@ -794,4 +794,15 @@ BEGIN
     ASSERT (SELECT latest_price_date=DATE '2026-01-02' FROM market_sync_item WHERE state='SAVED');
 END $$;
 \ir ../../core/src/main/resources/db/migration/V46__notifications.sql
+\ir ../../core/src/main/resources/db/migration/V47__price_alerts.sql
+DO $$
+DECLARE
+    feed bigint := ensure_price_feed('example','MANUAL','CHF');
+BEGIN
+    INSERT INTO market_price(feed_id,quote_date,close_price) VALUES
+        (feed,'2025-03-05',200),(feed,'2025-03-06',150),(feed,'2026-03-04',110);
+    ASSERT (SELECT close_price=110 AND quote_date=DATE '2026-03-04' FROM price_alert_latest('example','CHF'));
+    ASSERT (SELECT peak_price=150 FROM price_alert_history('example','CHF','2026-03-04'));
+    ASSERT (SELECT count(*)=3 FROM price_alert_history('example','CHF','2025-03-05'));
+END $$;
 ROLLBACK;

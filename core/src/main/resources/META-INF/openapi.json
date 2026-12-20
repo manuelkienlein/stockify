@@ -2956,6 +2956,107 @@
         }
       }
     },
+    "/api/v1/users/me/notifications": {
+      "get": {
+        "operationId": "listNotifications",
+        "tags": ["Notifications"],
+        "summary": "List the current user's messages, newest first",
+        "security": [{"session": []}, {"accessToken": []}],
+        "parameters": [
+          {"in": "query", "name": "unreadOnly", "schema": {"type": "boolean", "default": false}},
+          {"in": "query", "name": "limit", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}},
+          {"in": "query", "name": "offset", "schema": {"type": "integer", "minimum": 0, "default": 0}}
+        ],
+        "responses": {
+          "200": {"description": "Inbox", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Notification"}}}}},
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
+    "/api/v1/users/me/notifications/unread-count": {
+      "get": {
+        "operationId": "getUnreadNotificationCount",
+        "tags": ["Notifications"],
+        "summary": "Count unread messages in the current user's inbox",
+        "security": [{"session": []}, {"accessToken": []}],
+        "responses": {
+          "200": {"description": "Unread count", "content": {"application/json": {"schema": {"type": "integer", "format": "int64", "minimum": 0}}}},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
+    "/api/v1/users/me/notifications/read": {
+      "put": {
+        "operationId": "markAllNotificationsRead",
+        "tags": ["Notifications"],
+        "summary": "Mark all messages in the current user's inbox as read",
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "responses": {
+          "204": {"description": "Marked as read"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
+    "/api/v1/users/me/notifications/{notificationId}/read": {
+      "put": {
+        "operationId": "setNotificationRead",
+        "tags": ["Notifications"],
+        "summary": "Mark a message as read or unread",
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "parameters": [{"in": "path", "name": "notificationId", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotificationReadState"}}}},
+        "responses": {
+          "204": {"description": "Read state saved"},
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
+    "/api/v1/users/me/notifications/{notificationId}": {
+      "delete": {
+        "operationId": "deleteNotification",
+        "tags": ["Notifications"],
+        "summary": "Permanently remove a message from the current user's inbox",
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "parameters": [{"in": "path", "name": "notificationId", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+        "responses": {
+          "204": {"description": "Deleted"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
+    "/api/v1/users/{userId}/notifications": {
+      "post": {
+        "operationId": "sendNotification",
+        "tags": ["Notifications"],
+        "summary": "Send a plain-text message to one user",
+        "description": "Administrator access required. The sender receives the new message once and cannot inspect the recipient's inbox.",
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "parameters": [{"in": "path", "name": "userId", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotificationDraft"}}}},
+        "responses": {
+          "201": {"description": "Delivered to inbox", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Notification"}}}},
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
     "/api/v1/users/me/portfolio": {
       "get": {
         "operationId": "getPortfolioPreferences",
@@ -4424,6 +4525,33 @@
           "values": {"type": "object", "additionalProperties": {"type": "string"}}
         },
         "required": ["id", "scope", "version", "origin", "publishedOn", "recordedAt", "documents", "periodStart", "values"]
+      },
+      "NotificationType": {"type": "string", "enum": ["MESSAGE", "SYSTEM", "PRICE_ALERT", "IMPORT"]},
+      "NotificationDraft": {
+        "type": "object",
+        "required": ["type", "title", "body"],
+        "properties": {
+          "type": {"$ref": "#/components/schemas/NotificationType"},
+          "title": {"type": "string", "minLength": 1, "maxLength": 160},
+          "body": {"type": "string", "minLength": 1, "maxLength": 4000}
+        }
+      },
+      "Notification": {
+        "type": "object",
+        "required": ["id", "type", "title", "body", "createdAt", "readAt"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "type": {"$ref": "#/components/schemas/NotificationType"},
+          "title": {"type": "string"},
+          "body": {"type": "string"},
+          "createdAt": {"type": "string", "format": "date-time"},
+          "readAt": {"type": ["string", "null"], "format": "date-time"}
+        }
+      },
+      "NotificationReadState": {
+        "type": "object",
+        "required": ["read"],
+        "properties": {"read": {"type": "boolean"}}
       },
       "Role": {"type": "string", "enum": ["USER", "ADMIN"]},
       "Run": {

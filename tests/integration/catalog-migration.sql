@@ -793,4 +793,5 @@ BEGIN
     UPDATE market_sync_item SET latest_price_date='2026-01-02' WHERE state='SAVED';
     ASSERT (SELECT latest_price_date=DATE '2026-01-02' FROM market_sync_item WHERE state='SAVED');
 END $$;
+\ir ../../core/src/main/resources/db/migration/V46__notifications.sql
 ROLLBACK;

@@ -528,6 +528,27 @@ export type Month = {
   totals: Totals
 }
 
+export type Notification = {
+  body: string
+  createdAt: string
+  id: string
+  readAt: string | null
+  title: string
+  type: NotificationType
+}
+
+export type NotificationDraft = {
+  body: string
+  title: string
+  type: NotificationType
+}
+
+export type NotificationReadState = {
+  read: boolean
+}
+
+export type NotificationType = "MESSAGE" | "SYSTEM" | "PRICE_ALERT" | "IMPORT"
+
 export type OffsetDateTime = string
 
 export type OpenLot = {
@@ -1134,12 +1155,18 @@ export const operations = {
   createAccessToken: { method: 'POST', path: '/api/v1/users/me/access-tokens' },
   revokeAccessToken: { method: 'DELETE', path: '/api/v1/users/me/access-tokens/{tokenId}' },
   getAccessToken: { method: 'GET', path: '/api/v1/users/me/access-tokens/{tokenId}' },
+  listNotifications: { method: 'GET', path: '/api/v1/users/me/notifications' },
+  markAllNotificationsRead: { method: 'PUT', path: '/api/v1/users/me/notifications/read' },
+  getUnreadNotificationCount: { method: 'GET', path: '/api/v1/users/me/notifications/unread-count' },
+  deleteNotification: { method: 'DELETE', path: '/api/v1/users/me/notifications/{notificationId}' },
+  setNotificationRead: { method: 'PUT', path: '/api/v1/users/me/notifications/{notificationId}/read' },
   changePassword: { method: 'PUT', path: '/api/v1/users/me/password' },
   getPortfolioPreferences: { method: 'GET', path: '/api/v1/users/me/portfolio' },
   selectPortfolio: { method: 'PUT', path: '/api/v1/users/me/portfolio' },
   deleteUser: { method: 'DELETE', path: '/api/v1/users/{userId}' },
   getUser: { method: 'GET', path: '/api/v1/users/{userId}' },
   replaceUser: { method: 'PUT', path: '/api/v1/users/{userId}' },
+  sendNotification: { method: 'POST', path: '/api/v1/users/{userId}/notifications' },
 } as const
 
 export interface ApiRequests {
@@ -1256,12 +1283,18 @@ export interface ApiRequests {
   createAccessToken: { path?: never; query?: never; body: TokenInput }
   revokeAccessToken: { path: { tokenId: UUID }; query?: never; body?: never }
   getAccessToken: { path: { tokenId: UUID }; query?: never; body?: never }
+  listNotifications: { path?: never; query?: { unreadOnly?: boolean; limit?: number; offset?: number }; body?: never }
+  markAllNotificationsRead: { path?: never; query?: never; body?: never }
+  getUnreadNotificationCount: { path?: never; query?: never; body?: never }
+  deleteNotification: { path: { notificationId: string }; query?: never; body?: never }
+  setNotificationRead: { path: { notificationId: string }; query?: never; body: NotificationReadState }
   changePassword: { path?: never; query?: never; body: PasswordChange }
   getPortfolioPreferences: { path?: never; query?: never; body?: never }
   selectPortfolio: { path?: never; query?: never; body: PortfolioSelection }
   deleteUser: { path: { userId: UUID }; query?: never; body?: never }
   getUser: { path: { userId: UUID }; query?: never; body?: never }
   replaceUser: { path: { userId: UUID }; query?: never; body: UserUpdate }
+  sendNotification: { path: { userId: string }; query?: never; body: NotificationDraft }
 }
 
 export interface ApiResponses {
@@ -1378,10 +1411,16 @@ export interface ApiResponses {
   createAccessToken: IssuedToken
   revokeAccessToken: void
   getAccessToken: AccessToken
+  listNotifications: Array<Notification>
+  markAllNotificationsRead: void
+  getUnreadNotificationCount: number
+  deleteNotification: void
+  setNotificationRead: void
   changePassword: void
   getPortfolioPreferences: PortfolioPreferences
   selectPortfolio: void
   deleteUser: void
   getUser: User
   replaceUser: User
+  sendNotification: Notification
 }

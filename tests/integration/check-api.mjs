@@ -1,3 +1,4 @@
+import { checkNotifications } from './check-notifications.mjs'
 import { checkAdministration } from './check-administration.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -144,6 +145,7 @@ export async function checkApi(request, { adminSession, memberSession, member, p
     status: 204,
   })
   await problem(location, 404, memberKey.auth)
+  await checkNotifications(request, problem, { memberSession, member, adminKey, standard, memberKey })
   await checkAdministration(request, problem, issue, {
     memberSession, member, adminKey, standard, memberKey, instrumentId,
   })

@@ -187,6 +187,28 @@ Alle Pfade in diesem Abschnitt sind relativ zu `/api/v1`. Wer sich selbst regist
 
 Für die Verwaltung anderer Konten ist eine Admin-Sitzung oder ein Admin-Token erforderlich. Damit lassen sich auch Administratoren anlegen. Schütze dieses Token wie einen Administratorzugang. Eigene Kontoänderungen und Selbstlöschung sind über die Verwaltung gesperrt. Die Verwaltungsrechte geben keinen direkten Zugriff auf fremde Depots.
 
+## Postfach
+
+Sitzungen und persönliche Schlüssel greifen auf das eigene Postfach zu. Für das Senden an ein Konto brauchst du Adminrechte. Mit der [Hilfsfunktion aus der ersten Abfrage](#erste-abfrage) und einem Admin-Token kannst du eine Nachricht an dein eigenes Konto schicken.
+
+```bash
+user_id=$(stockify_request "$api/users/me" | jq -r .id)
+stockify_request "$api/users/$user_id/notifications" \
+  --json '{"type":"SYSTEM","title":"Wartung","body":"Stockify wird am Sonntag um 10 Uhr aktualisiert."}'
+```
+
+Jeder erfolgreiche Aufruf legt eine neue Nachricht an und liefert sie mit HTTP 201 zurück. Erlaubt sind `MESSAGE`, `SYSTEM`, `PRICE_ALERT` und `IMPORT`. Betreff und Text sind Pflichtfelder mit maximal 160 bzw. 4.000 Zeichen. Der Inhalt wird als Klartext angezeigt.
+
+| Aufruf relativ zu `/api/v1` | Wirkung |
+| --- | --- |
+| `GET /users/me/notifications?unreadOnly=true&limit=25&offset=0` | Neueste zuerst. Ohne Filter kommen alle Nachrichten, maximal 100 pro Seite. `readAt: null` bedeutet ungelesen. |
+| `GET /users/me/notifications/unread-count` | Anzahl ungelesener Nachrichten als Zahl |
+| `PUT /users/me/notifications/{notificationId}/read` | Mit `{"read":true}` als gelesen markieren oder mit `{"read":false}` zurücksetzen |
+| `PUT /users/me/notifications/read` | Alle ungelesenen Nachrichten als gelesen markieren |
+| `DELETE /users/me/notifications/{notificationId}` | Nachricht dauerhaft entfernen |
+
+Änderungen und Löschungen liefern bei Erfolg HTTP 204. Bei einer fremden oder unbekannten Nachrichten-ID erhältst du HTTP 404.
+
 ## Katalog pflegen
 
 Für jede Sammlung gelten dieselben Methoden. `GET` listet die Einträge auf, `POST` legt einen Eintrag an und liefert `201` mit `Location`. Auf der URL eines Eintrags liest `GET` den Datensatz, `PUT` ersetzt seine bearbeitbaren Felder und `DELETE` entfernt ihn mit `204`. Für Änderungen benötigst du eine Admin-Sitzung oder ein Admin-Token. Alle Codes bleiben beim Bearbeiten unverändert und müssen im Pfad und JSON übereinstimmen.

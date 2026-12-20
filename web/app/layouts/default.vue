@@ -13,6 +13,18 @@ import { longDate } from '~/shared/utils/format'
 // The layout decides whether NuxtPage mounts. Its deferred route would stall if the depot failed to load.
 const route = useRouter().currentRoute
 const auth = useAuth()
+const { unread, refreshCount } = useNotificationCount()
+const inboxPage = computed(() => isActive(pagePaths.notifications))
+const inboxLabel = computed(() => (unread.value ? `Postfach, ${unread.value} ungelesen` : 'Postfach'))
+let inboxTimer: number | undefined
+function checkInbox() {
+  if (!document.hidden) void refreshCount()
+}
+watch(
+  () => auth.user.value?.id,
+  () => refreshCount(true),
+  { immediate: true },
+)
 const settingsPage = computed(() => isSettingsPage(route.value.path))
 const workspacePath = ref<string>(pagePaths.home)
 const toast = useToast()
@@ -79,7 +91,7 @@ const requiresCatalog = computed(
   () => current.value?.path === pagePaths.research || current.value?.path === pagePaths.watchlist,
 )
 const canShowPage = computed(() => {
-  if (settingsPage.value)
+  if (settingsPage.value || inboxPage.value)
     return !!auth.user.value && (!isAdminPage(route.value.path) || auth.user.value.role === 'ADMIN')
   return backendStatus.value === 'ready' && (!requiresCatalog.value || !!catalog.value)
 })
@@ -215,12 +227,16 @@ if (import.meta.client) {
 }
 
 onMounted(() => {
+  inboxTimer = window.setInterval(checkInbox, 30_000)
+  document.addEventListener('visibilitychange', checkInbox)
   window.addEventListener('keydown', handleShortcut)
   window.addEventListener('focus', checkVisibleBackend)
   document.addEventListener('visibilitychange', checkVisibleBackend)
   healthTimer = window.setInterval(checkVisibleBackend, 10_000)
 })
 onBeforeUnmount(() => {
+  window.clearInterval(inboxTimer)
+  document.removeEventListener('visibilitychange', checkInbox)
   window.removeEventListener('keydown', handleShortcut)
   window.removeEventListener('focus', checkVisibleBackend)
   document.removeEventListener('visibilitychange', checkVisibleBackend)
@@ -295,6 +311,17 @@ watch(backendStatus, (status) => {
       </nav>
 
       <div v-if="auth.user.value" class="sidebar-foot">
+        <NuxtLink
+          v-if="!settingsPage"
+          :to="pagePaths.notifications"
+          class="nav-item"
+          :class="{ 'nav-item--active': inboxPage }"
+          :aria-label="inboxLabel"
+          @click="menuOpen && inboxPage && closeNavigation()"
+        >
+          <UIcon name="i-lucide-inbox" class="nav-icon" />Postfach
+          <span v-if="unread" class="inbox-count">{{ unread > 99 ? '99+' : unread }}</span>
+        </NuxtLink>
         <NuxtLink v-if="!settingsPage" :to="pagePaths.account" class="nav-item mb-2">
           <UIcon name="i-lucide-settings" class="nav-icon" />Einstellungen
         </NuxtLink>
@@ -331,7 +358,9 @@ watch(backendStatus, (status) => {
           />
           <div class="breadcrumbs" aria-label="Aktueller Bereich">
             <span>{{ settingsPage ? 'Einstellungen' : 'Arbeitsbereich' }}</span
-            ><UIcon name="i-lucide-chevron-right" /><strong>{{ current?.title ?? 'Stockify' }}</strong>
+            ><UIcon name="i-lucide-chevron-right" /><strong>{{
+              inboxPage ? 'Postfach' : (current?.title ?? 'Stockify')
+            }}</strong>
           </div>
         </div>
         <div v-if="!settingsPage" class="topbar-actions">
@@ -352,6 +381,10 @@ watch(backendStatus, (status) => {
             <UIcon name="i-lucide-calendar-days" aria-hidden="true" /> {{ longDate(serverSummary.asOf) }} ·
             {{ serverSummary.currency }}
           </div>
+          <NuxtLink class="inbox-bell" :to="pagePaths.notifications" :aria-label="inboxLabel" :title="inboxLabel">
+            <UIcon name="i-lucide-bell" />
+            <span v-if="unread" class="inbox-dot" />
+          </NuxtLink>
         </div>
       </header>
 
@@ -362,7 +395,7 @@ watch(backendStatus, (status) => {
         tabindex="-1"
       >
         <UAlert
-          v-if="stale && !settingsPage"
+          v-if="stale && !settingsPage && !inboxPage"
           role="status"
           color="warning"
           variant="subtle"
@@ -537,6 +570,42 @@ watch(backendStatus, (status) => {
   margin-top: auto;
   padding: 14px;
 }
+.inbox-count {
+  margin-left: auto;
+  background: var(--primary);
+  color: white;
+  padding: 2px 6px;
+  min-width: 20px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 650;
+  border-radius: 999px;
+}
+.inbox-bell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 19px;
+}
+.inbox-bell:hover,
+.inbox-bell.router-link-active {
+  background: #f0edff;
+  color: var(--primary);
+}
+.inbox-dot {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid white;
+  border-radius: 50%;
+  background: var(--primary);
+}
 .account-trigger {
   display: flex;
   gap: 10px;
@@ -700,6 +769,11 @@ watch(backendStatus, (status) => {
     padding-inline: 22px;
   }
 }
+@media (min-width: 761px) and (max-width: 980px) {
+  .market-date {
+    display: none;
+  }
+}
 @media (max-width: 760px) {
   .sidebar {
     visibility: hidden;
@@ -750,7 +824,8 @@ watch(backendStatus, (status) => {
     display: none;
   }
 }
-@media (max-width: 500px) {
+@media (max-width: 540px), (min-width: 761px) and (max-width: 860px) {
+  .search-trigger kbd,
   .search-trigger span:not(.iconify) {
     display: none;
   }

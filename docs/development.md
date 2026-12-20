@@ -125,6 +125,7 @@ Nuxt erzeugt die Seiten aus `web/app/pages`. Verwende englische, kleingeschriebe
 | Depot | `/portfolio/positions`, `/portfolio/transactions`, `/portfolio/taxes` |
 | Auswertungen | `/analytics/performance`, `/analytics/annual-reports`, `/analytics/annual-reports/2025` |
 | Research und Watchlist | `/research`, `/research/:id`, `/watchlist` |
+| Postfach | `/notifications` |
 | Persönliche Einstellungen | `/settings/account`, `/settings/api-keys` |
 | Benutzer und Instrumente | `/admin/users`, `/admin/instruments`, `/admin/instruments/new`, `/admin/instruments/:id/edit` |
 | Datenverwaltung | `/admin/import-export`, `/admin/market-data`, `/admin/data-sync`, `/admin/instrument-mappings` |

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SendNotificationDialog from '~/features/notifications/components/SendNotificationDialog.vue'
 import type { User, Role } from '~/shared/api/generated/stockify'
 import { createApiClient } from '~/shared/api/http'
 import { authErrorStatus } from '~/features/auth/composables/useAuth'
@@ -31,6 +32,7 @@ const users = shallowRef<User[]>([])
 const more = ref(false)
 const loading = ref(true)
 const failed = ref(false)
+const recipient = ref<User>()
 const dialog = ref<{ user?: User; remove?: boolean }>()
 
 async function load(start = offset.value) {
@@ -105,26 +107,37 @@ function saved() {
               <p class="font-medium wrap-anywhere">{{ user.email }}</p>
               <p class="text-sm text-muted">{{ user.role === 'ADMIN' ? 'Administrator' : 'Benutzer' }}</p>
             </div>
-            <span v-if="user.id === auth.user.value?.id" class="tag">Dein Konto</span>
-            <div v-else class="flex gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span v-if="user.id === auth.user.value?.id" class="tag">Dein Konto</span>
               <UButton
                 size="sm"
                 color="neutral"
                 variant="outline"
-                icon="i-lucide-pencil"
-                :aria-label="`${user.email} bearbeiten`"
-                @click="dialog = { user }"
-                >Bearbeiten</UButton
+                icon="i-lucide-mail"
+                :aria-label="`Nachricht an ${user.email} senden`"
+                @click="recipient = user"
+                >Nachricht</UButton
               >
-              <UButton
-                size="sm"
-                color="error"
-                variant="ghost"
-                icon="i-lucide-trash-2"
-                :aria-label="`${user.email} löschen`"
-                @click="dialog = { user, remove: true }"
-                >Löschen</UButton
-              >
+              <template v-if="user.id !== auth.user.value?.id">
+                <UButton
+                  size="sm"
+                  color="neutral"
+                  variant="outline"
+                  icon="i-lucide-pencil"
+                  :aria-label="`${user.email} bearbeiten`"
+                  @click="dialog = { user }"
+                  >Bearbeiten</UButton
+                >
+                <UButton
+                  size="sm"
+                  color="error"
+                  variant="ghost"
+                  icon="i-lucide-trash-2"
+                  :aria-label="`${user.email} löschen`"
+                  @click="dialog = { user, remove: true }"
+                  >Löschen</UButton
+                >
+              </template>
             </div>
           </li>
         </ul>
@@ -137,6 +150,7 @@ function saved() {
         </div>
       </template>
     </section>
+    <SendNotificationDialog v-if="recipient" :recipient="recipient" @close="recipient = undefined" />
     <AdminUserDialog v-if="dialog" v-bind="dialog" @close="dialog = undefined" @saved="saved" />
   </div>
 </template>

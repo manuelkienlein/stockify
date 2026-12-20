@@ -40,6 +40,10 @@ export async function checkAdministration(request, problem, issue, { memberSessi
   })
   const session = login.headers.get('set-cookie').split(';')[0]
   const personal = await issue(session)
+  // Inbox contents are removed with the account and do not block deletion of an unused portfolio.
+  await request(path + '/notifications', {
+    ...auth, method: 'POST', status: 201, body: { type: 'MESSAGE', title: 'Welcome', body: 'Test' },
+  })
   const updated = { email: 'changed-' + tag + '@example.test', role: 'ADMIN' }
   assert.deepEqual(await request(path, { ...auth, method: 'PUT', body: updated }), { ...temp, ...updated })
   assert.deepEqual(await request(path), { ...temp, ...updated })

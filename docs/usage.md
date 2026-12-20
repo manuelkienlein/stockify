@@ -108,6 +108,15 @@ Stockify berücksichtigt bekannte Splits ab dem Ex-Tag automatisch. Bei einem Sp
 
 Unter **Transaktionen** siehst du die automatisch berücksichtigten Splits. Bei fehlendem Vorbestand oder nicht exakt darstellbaren Bruchstücken prüfe den Hinweis und importiere die tatsächliche Stückzahländerung des Brokers. Weicht das Buchungsdatum vom Ex-Tag ab, prüfe beide Daten vor dem Import. Ein Admin kann [fehlende Katalogsplits ergänzen](administration.md#splits-und-wechselkurse).
 
+## Postfach
+
+Öffne **Postfach** in der Seitenleiste oder die Glocke oben rechts. Die Zahl in der Seitenleiste zeigt die ungelesenen Nachrichten für dein Konto über alle Depots hinweg. Stockify prüft bei sichtbarem Tab alle 30 Sekunden, ob sich die Anzahl geändert hat. Über **Aktualisieren** kannst du sofort nachsehen.
+
+- Mit **Ungelesen** blendest du bereits gelesene Nachrichten aus.
+- Das Briefsymbol markiert eine Nachricht als gelesen oder wieder als ungelesen. Beim Öffnen des Postfachs bleibt der Lesestatus erhalten.
+- **Alle als gelesen markieren** gilt für das gesamte Postfach, auch für weitere Seiten.
+- Über den Papierkorb löschst du eine Nachricht nach Bestätigung dauerhaft.
+
 ## Einstellungen
 
 Öffne **Einstellungen** unten links über deinem Benutzerkonto. Auf kleinen Bildschirmen öffnest du dazu zuerst das Menü oben links. Mit **Zum Arbeitsbereich** kehrst du zur vorherigen Seite zurück.

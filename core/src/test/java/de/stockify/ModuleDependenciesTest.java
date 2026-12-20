@@ -16,17 +16,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Check compiled dependencies, including fully qualified uses, without starting Quarkus. */
 class ModuleDependenciesTest {
     private static final Pattern PROJECT_CLASS = Pattern.compile("de/stockify/([^/]+)/");
-    private static final Map<String, Set<String>> ALLOWED = Map.of(
-        "shared", Set.of(),
-        "auth", Set.of("shared"),
-        "marketdata", Set.of("auth", "shared"),
-        "catalog", Set.of("auth", "shared", "marketdata"),
-        "exchange", Set.of("auth", "shared", "marketdata"),
-        "watchlist", Set.of("auth", "shared", "marketdata"),
-        "fundamentals", Set.of("auth", "shared", "marketdata"),
-        "ledger", Set.of("auth", "shared", "marketdata"),
-        "portfolio", Set.of("auth", "shared", "catalog", "ledger"),
-        "synchronization", Set.of("auth", "shared", "marketdata", "catalog", "fundamentals", "exchange")
+    private static final Map<String, Set<String>> ALLOWED = Map.ofEntries(
+        Map.entry("shared", Set.of()),
+        Map.entry("auth", Set.of("shared")),
+        Map.entry("notification", Set.of("auth", "shared")),
+        Map.entry("marketdata", Set.of("auth", "shared")),
+        Map.entry("catalog", Set.of("auth", "shared", "marketdata")),
+        Map.entry("exchange", Set.of("auth", "shared", "marketdata")),
+        Map.entry("watchlist", Set.of("auth", "shared", "marketdata")),
+        Map.entry("fundamentals", Set.of("auth", "shared", "marketdata")),
+        Map.entry("ledger", Set.of("auth", "shared", "marketdata")),
+        Map.entry("portfolio", Set.of("auth", "shared", "catalog", "ledger")),
+        Map.entry("synchronization", Set.of("auth", "shared", "marketdata", "catalog", "fundamentals", "exchange"))
     );
 
     @Test

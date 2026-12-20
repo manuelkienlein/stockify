@@ -23,6 +23,12 @@ Das erste registrierte Konto erhält Adminrechte. Wer sich danach selbst registr
 
 Persönliche API-Schlüssel haben eigene Rollen und Laufzeiten. Ein Admin kann auch einen Schlüssel mit Benutzerrechten erstellen. Bei einem Passwortwechsel bleiben Schlüssel gültig. [Schlüssel ausstellen und widerrufen](usage.md#api-schlüssel)
 
+### Nachricht senden
+
+Öffne **Einstellungen → Admin → Benutzer**, suche das Konto und wähle **Nachricht**. Prüfe die angezeigte E-Mail-Adresse, wähle den Nachrichtentyp und gib Betreff und Text ein. Mit **Senden** erscheint die Nachricht im [persönlichen Postfach](usage.md#postfach). Zum Testen kannst du dein eigenes Konto auswählen.
+
+Der Typ **Kursalarm** kennzeichnet eine Nachricht. Er richtet keine Kursüberwachung ein. Derzeit erfolgt die Zustellung ausschließlich in Stockify. Als Admin kannst du fremde Postfächer und Lesestände nicht abrufen.
+
 ## Offene Zuordnungen
 
 Wenn bei einem Trade-Republic-Import ein Wertpapier fehlt, kann der Nutzer die zugehörigen Buchungen vormerken. Für die Zuordnung brauchst du die Kennung des Instruments. Der Nutzer muss dir dafür keine Kopie der Brokerdatei schicken.

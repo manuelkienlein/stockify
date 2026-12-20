@@ -35,6 +35,29 @@ Die [OpenAPI-Beschreibung](src/main/resources/META-INF/openapi.json) definiert d
 | `GET`, `POST /users/me/access-tokens`, `GET`, `DELETE /users/me/access-tokens/{tokenId}` | In der Kontositzung persönliche Tokens ausstellen und widerrufen sowie aktive und abgelaufene Tokens auflisten, abrufen und entfernen |
 | `GET`, `PUT /users/me/portfolio` | Aktives Depot und zusätzliche Anzeigewährung in einer Sitzung lesen oder ändern |
 
+### Postfach
+
+Die [Postfach-API](../docs/api.md#postfach) trennt den Versand durch Admins vom Lesen und Ändern eigener Nachrichten. Die Tabelle `notification` gehört zum Konto. Beim Löschen des Kontos entfernt PostgreSQL dessen Nachrichten.
+
+Core-Funktionen können den [NotificationPublisher](src/main/java/de/stockify/notification/NotificationPublisher.java) per CDI injizieren. Ein künftiger Kursalarm könnte beim Erreichen der Schwelle diesen Aufruf verwenden.
+
+```java
+@Inject NotificationPublisher notifications;
+
+void notifyPriceReached(UUID userId, String symbol, String formattedPrice) {
+    notifications.publish(userId, new NotificationPublisher.Draft(
+            NotificationPublisher.Type.PRICE_ALERT,
+            symbol + " hat das Kursziel erreicht",
+            "Aktueller Kurs: " + formattedPrice));
+}
+```
+
+Die aufrufende Funktion bestimmt den Empfänger aus dem zugehörigen Konto und entscheidet, wann ein Ereignis erstmals eintritt. Jeder Aufruf erzeugt eine eigene Nachricht. `publish` nimmt an einer laufenden Transaktion teil oder startet eine neue. Nach dem Einfügen löst es das CDI-Ereignis `NotificationPublisher.Published` mit Konto-ID und Nachricht aus. Änderungen am Lesestatus lösen kein Ereignis aus.
+
+Für spätere E-Mail- oder Push-Zustellung kann ein Beobachter anhand von Konto und Typ die Kanalwahl prüfen und in derselben Transaktion einen Versandauftrag speichern. Ein Worker kann diese Aufträge nach dem Commit abarbeiten. Das CDI-Ereignis selbst ist keine dauerhafte Warteschlange.
+
+Neue Typen ergänzt du in `NotificationPublisher.Type` und `NotificationType` im [OpenAPI-Vertrag](src/main/resources/META-INF/openapi.json). Erzeuge danach über `npm --prefix web run api:generate` im Projektstamm den Client neu und ergänze [Beschriftung und Symbol](../web/app/features/notifications/utils/types.ts). Wenn ein weiteres Core-Modul den Publisher verwendet, trage seine Abhängigkeit von `notification` in [ModuleDependenciesTest](src/test/java/de/stockify/ModuleDependenciesTest.java) ein.
+
 ### Depots und Buchungen
 
 | Methode und Pfad | Funktion |

@@ -61,8 +61,8 @@ async function submit() {
     <template #body>
       <form class="grid gap-5" @submit.prevent="submit">
         <p v-if="remove" class="text-sm wrap-anywhere">
-          Das Konto <strong>{{ user?.email }}</strong> und sein leeres Standarddepot werden dauerhaft gelöscht. Nur
-          ungenutzte Konten lassen sich löschen.
+          Das Konto <strong>{{ user?.email }}</strong> mit seinem Postfach und seinem leeren Standarddepot wird
+          dauerhaft gelöscht. Nur ungenutzte Konten lassen sich löschen.
         </p>
         <template v-else>
           <UFormField label="E-Mail-Adresse" name="email">

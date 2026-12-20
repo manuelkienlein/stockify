@@ -32,12 +32,15 @@ public class MarketEventsService {
     public record Rate(String baseCurrency, String quoteCurrency, LocalDate date, String rate, String source) {}
     public record Changes(int changed) {}
 
-    public List<Action> actions() {
+    public List<Action> actions(String instrumentId) {
+        String id = instrumentId == null ? null : MarketValidation.instrumentId(instrumentId);
         try (var conn=db.getConnection(); var stmt=query(conn, """
                 SELECT a.id,i.id,i.name,a.ex_date,a.new_units,a.old_units,d.source
                 FROM corporate_action a JOIN instrument i ON i.id=a.instrument_id
-                JOIN source_catalog d ON d.id=a.source_id ORDER BY a.ex_date DESC,i.id
-                """); var rows=stmt.executeQuery()) {
+                JOIN source_catalog d ON d.id=a.source_id
+                WHERE a.instrument_id=coalesce(?,a.instrument_id)
+                ORDER BY a.ex_date DESC,i.id
+                """,id); var rows=stmt.executeQuery()) {
             var result=new ArrayList<Action>();
             while (rows.next()) result.add(new Action(rows.getObject(1,UUID.class), rows.getString(2),
                     rows.getString(3),rows.getObject(4,LocalDate.class),rows.getInt(5),rows.getInt(6),rows.getString(7)));

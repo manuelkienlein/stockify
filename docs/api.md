@@ -128,6 +128,10 @@ Für mehrere Buchungen prüft `POST /portfolios/{portfolioId}/import-previews` d
 
 Als Admin setzt du die Präferenz mit `PUT /catalog/instruments/{id}/preferred-price-feed` und einem JSON-Objekt wie `{"feedId":"42"}`. Verwende die Zeichenkette aus `id` der gewünschten Kursreihe. Die ID gilt nur in dieser Instanz. Für unbekannte oder einem anderen Instrument zugeordnete Reihen antwortet die API mit `404`. Mit `DELETE` auf demselben Pfad stellst du die automatische Auswahl wieder her. Beide Änderungen liefern bei Erfolg `204` und lassen die Abrufkonfiguration unverändert.
 
+## Splits im Katalog
+
+`GET /catalog/corporate-actions?instrumentId=acme` liefert die Splits eines Instruments absteigend nach Ex-Tag, einschließlich geplanter Termine. Ohne `instrumentId` umfasst die Liste den gesamten Katalog. Das Verhältnis gibt an, wie viele neue Anteile (`newUnits`) aus den bisherigen Anteilen (`oldUnits`) entstehen.
+
 ## Längere Abrufe und Fehler
 
 ### Einzelabruf und Sammelabruf

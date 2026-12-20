@@ -13,21 +13,24 @@ const loading = ref(true)
 const saving = ref(false)
 const issue = ref('')
 const saved = ref(false)
+let request = 0
 
 async function refresh() {
+  const currentRequest = ++request
   loading.value = true
   issue.value = ''
   saved.value = false
   try {
     const rows = await api('listInstrumentPriceFeeds', { path: { id: props.id } })
+    if (currentRequest !== request) return
     const pending = selected.value !== current.value
     feeds.value = rows
     current.value = rows.find((row) => row.preferred)?.id ?? ''
     if (!pending || (selected.value && !rows.some((row) => row.id === selected.value))) selected.value = current.value
   } catch (e) {
-    issue.value = apiError(e)
+    if (currentRequest === request) issue.value = apiError(e)
   } finally {
-    loading.value = false
+    if (currentRequest === request) loading.value = false
   }
 }
 
@@ -56,8 +59,8 @@ defineExpose({ refresh })
   <section class="surface feeds" aria-labelledby="price-feed-title">
     <div class="surface-heading">
       <div>
-        <h2 id="price-feed-title">Notierungen und Kursquellen</h2>
-        <p>Die Auswahl gilt für alle Depots und ändert keine automatischen Abrufe.</p>
+        <h2 id="price-feed-title">Kursreihen für die Bewertung</h2>
+        <p>Die bevorzugte Kursreihe gilt für alle Depots. Die Abrufquelle bleibt unverändert.</p>
       </div>
     </div>
     <p v-if="issue" role="alert">
@@ -75,22 +78,20 @@ defineExpose({ refresh })
           <input v-model="selected" type="radio" name="price-feed" value="" />
           Automatisch auswählen
         </label>
-        <div class="overflow-x-auto">
-          <table class="data-table">
+        <ResponsiveTable label="Gespeicherte Kursreihen">
+          <table class="data-table row-cards">
             <thead>
               <tr>
                 <th scope="col">Bevorzugt</th>
-                <th scope="col">Handelsplatz</th>
-                <th scope="col">Symbol</th>
+                <th scope="col">Notierung</th>
                 <th scope="col">Währung</th>
                 <th scope="col">Anbieter</th>
-                <th scope="col">Anbietersymbol</th>
                 <th scope="col">Letzter Kurstag</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="feed in feeds" :key="feed.id" :class="{ chosen: selected === feed.id }">
-                <td>
+                <td data-label="Bevorzugt">
                   <input
                     v-model="selected"
                     type="radio"
@@ -103,25 +104,26 @@ defineExpose({ refresh })
                     "
                   />
                 </td>
-                <td>
-                  {{ feed.venue || '–' }}<small v-if="feed.mic && feed.mic !== feed.venue"> · {{ feed.mic }}</small>
+                <td data-label="Notierung">
+                  {{ [feed.symbol, feed.venue].filter(Boolean).join(' · ') || '–' }}
+                  <small v-if="feed.mic && feed.mic !== feed.venue"> · {{ feed.mic }}</small>
                 </td>
-                <td>{{ feed.symbol || '–' }}</td>
-                <td>{{ feed.currency }}</td>
-                <td>{{ feed.provider === 'MANUAL' ? 'Manuell' : feed.provider }}</td>
-                <td>{{ feed.providerSymbol || '–' }}</td>
-                <td>{{ feed.latestQuoteDate ? longDate(feed.latestQuoteDate) : 'Noch kein Kurs' }}</td>
+                <td data-label="Währung">{{ feed.currency }}</td>
+                <td data-label="Anbieter">
+                  {{ feed.provider === 'MANUAL' ? 'Manuell' : feed.provider }}
+                  <span v-if="feed.providerSymbol" class="text-muted"> · {{ feed.providerSymbol }}</span>
+                </td>
+                <td data-label="Letzter Kurstag">
+                  {{ feed.latestQuoteDate ? longDate(feed.latestQuoteDate) : 'Noch kein Kurs' }}
+                </td>
               </tr>
             </tbody>
           </table>
-        </div>
+        </ResponsiveTable>
       </fieldset>
-      <p>
-        Es zählt der jüngste verfügbare Kurstag. Bei gleichem Datum haben manuelle Kurse Vorrang vor der gewählten
-        Reihe. Die automatische Depotbewertung bevorzugt Eurokurse.
-      </p>
-      <div class="flex flex-wrap items-center gap-3">
-        <UButton type="submit" :loading="saving" :disabled="selected === current">Kurswahl speichern</UButton>
+      <p>Es zählt der jüngste Kurstag. Bei gleichem Datum haben manuelle Kurse Vorrang.</p>
+      <div v-if="selected !== current || saved" class="flex flex-wrap items-center gap-3">
+        <UButton v-if="selected !== current" type="submit" :loading="saving">Kurswahl speichern</UButton>
         <span v-if="saved" role="status">Kurswahl gespeichert.</span>
       </div>
     </form>

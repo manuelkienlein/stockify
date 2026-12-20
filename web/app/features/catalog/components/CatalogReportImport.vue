@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { syncSource } from '~/features/catalog/utils/sync-source'
+import { reportSources } from '~/features/catalog/utils/sync-source'
 import { catalogClient } from '~/features/catalog/api/catalog'
 import { apiError } from '~/shared/api/http'
 import { companyMetrics } from '~/features/research/utils/company-metrics'
@@ -7,29 +7,30 @@ import { longDate } from '~/shared/utils/format'
 import type { FinancialPeriod } from '~/features/research/api/research-backend'
 import type { Status, FundamentalsInput as Report, ImportPreview as Preview } from '~/shared/api/generated/stockify'
 
-const props = defineProps<{ id: string; knownCik?: string; syncStatus?: Status }>()
+const props = defineProps<{ id: string; knownCik?: string; syncStatus?: Status; mappingChanged: boolean }>()
 const emit = defineEmits<{ imported: [report: FinancialPeriod] }>()
 const apiBase = useApiBase()
 const api = catalogClient(apiBase)
-const provider = ref<'SEC' | 'EODHD'>('SEC')
-const direct = ref(false)
-const source = computed(() => syncSource(!!props.syncStatus?.marketDataConfigured, direct.value))
+const options = computed(() => reportSources(!!props.syncStatus?.marketDataConfigured))
+const selection = ref(0)
+const choice = computed(() => options.value[selection.value] ?? options.value[0]!)
 const sourceHint = computed(() => {
   const config = props.syncStatus
   if (!config) return ''
-  if (source.value === 'MARKET_DATA') return config.marketDataEligible ? '' : 'Für Market Data fehlt eine gültige ISIN.'
-  if (provider.value === 'SEC')
+  if (props.mappingChanged) return 'Speichere die geänderten Stammdaten vor dem Abruf.'
+  if (choice.value.source === 'MARKET_DATA')
+    return config.marketDataEligible ? '' : 'Für Market Data fehlt eine gültige ISIN.'
+  if (choice.value.provider === 'SEC')
     return config.secConfigured
       ? ''
       : 'Für SEC EDGAR direkt eine Kontakt-E-Mail in STOCKIFY_MARKET_SEC_CONTACT in Core hinterlegen.'
   if (!config.eodhdConfigured) return 'Für den Direktabruf fehlt der EODHD-API-Token in Core.'
   return config.symbol ? '' : 'Speichere zuerst das EODHD-Symbol und die Kurswährung.'
 })
-watch([provider, () => props.syncStatus], () => {
-  direct.value = false
-  clearPreview()
+watch(options, () => {
+  selection.value = 0
 })
-const cik = ref('')
+watch([selection, () => props.syncStatus, () => props.mappingChanged], clearPreview)
 const preview = ref<Preview>()
 const selected = ref<string[]>([])
 const busy = ref<'preview' | 'save'>()
@@ -54,18 +55,20 @@ function clearPreview() {
 }
 
 async function fetchReports() {
-  if (!props.syncStatus || sourceHint.value) return
+  if (busy.value || !props.syncStatus || sourceHint.value) return
+  const config = props.syncStatus
   clearPreview()
   busy.value = 'preview'
   try {
     const result = await api('previewReportImport', {
       path: { instrumentId: props.id },
       body: {
-        source: source.value,
-        provider: provider.value,
-        cik: provider.value === 'SEC' ? cik.value || props.knownCik : undefined,
+        source: choice.value.source,
+        provider: choice.value.provider,
+        cik: choice.value.provider === 'SEC' ? props.knownCik : undefined,
       },
     })
+    if (config !== props.syncStatus || props.mappingChanged) return
     preview.value = result
     selected.value = result.periods.map(periodKey)
   } catch (e) {
@@ -107,41 +110,34 @@ async function saveReports() {
   <div class="report-import">
     <form class="import-controls" @submit.prevent="fetchReports">
       <label
-        >Berichte
-        <select v-model="provider" :disabled="!!busy">
-          <option value="SEC">SEC EDGAR · Jahres- und Quartalszahlen</option>
-          <option value="EODHD">EODHD · Jahreszahlen</option>
-        </select>
-      </label>
-      <label v-if="syncStatus?.marketDataConfigured"
         >Abrufquelle
-        <select v-model="direct" :disabled="!!busy" @change="clearPreview">
-          <option :value="false">Market Data (Standard)</option>
-          <option :value="true">{{ provider === 'SEC' ? 'SEC EDGAR direkt' : 'EODHD direkt · 10 Credits' }}</option>
+        <select v-model="selection" :disabled="!!busy || !syncStatus">
+          <option v-for="(option, index) in options" :key="option.label" :value="index">{{ option.label }}</option>
         </select>
-      </label>
-      <label v-if="provider === 'SEC'"
-        >SEC-CIK <span class="text-muted">(optional für US-Aktien)</span>
-        <input
-          v-model.trim="cik"
-          :placeholder="knownCik ?? (source === 'MARKET_DATA' ? 'Suche per ISIN' : 'Automatisch über US-Ticker')"
-          type="text"
-          inputmode="numeric"
-          pattern="[0-9]{1,10}"
-          maxlength="10"
-          :disabled="!!busy"
-          @input="clearPreview"
-        />
       </label>
       <UButton
         type="submit"
         icon="i-lucide-download"
         :loading="busy === 'preview'"
         :disabled="!!busy || !syncStatus || !!sourceHint"
-        >Berichte per API laden</UButton
+        >Vorschau laden</UButton
       >
     </form>
     <p v-if="sourceHint" role="status" class="text-muted">{{ sourceHint }}</p>
+    <p v-else-if="syncStatus" class="text-muted">
+      <template v-if="choice.provider === 'SEC'">
+        Jahres- und Quartalszahlen ·
+        {{
+          knownCik
+            ? 'CIK ' + knownCik
+            : choice.source === 'MARKET_DATA'
+              ? 'Suche per ISIN'
+              : 'Suche per US-ISIN und Ticker'
+        }}
+        <span v-if="!knownCik"> · CIK unter „Stammdaten → Gesellschaft“ hinterlegen</span>
+      </template>
+      <template v-else>Jahreszahlen{{ choice.source === 'DIRECT' ? ' · 10 EODHD-Credits' : '' }}</template>
+    </p>
     <p v-if="issue" role="alert" class="text-error">{{ issue }}</p>
     <p v-if="status" role="status">{{ status }}</p>
     <div v-if="preview" class="preview">
@@ -203,9 +199,7 @@ async function saveReports() {
 
 <style scoped>
 .report-import {
-  padding-block: 0.75rem 1rem;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 1rem;
+  margin-top: 0.75rem;
 }
 .import-controls {
   display: flex;
@@ -216,8 +210,7 @@ async function saveReports() {
 label {
   font-size: 0.85rem;
 }
-select,
-input:not([type='checkbox']) {
+select {
   display: block;
   width: 100%;
   margin-top: 0.25rem;

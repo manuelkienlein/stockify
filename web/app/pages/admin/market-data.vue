@@ -12,6 +12,7 @@ const { currencies, loadCurrencies } = useCurrencyCodes()
 const api = catalogClient(apiBase)
 const toast = useToast()
 const today = new Date().toLocaleDateString('sv-SE')
+const initialInstrument = useRoute().query.instrumentId
 const split = reactive({ instrumentId: '', exDate: today, newUnits: 2, oldUnits: 1 })
 const rate = reactive({ currency: 'USD', target: 'EUR', date: today, value: '' })
 const rates = ref<Rate[]>([])
@@ -61,6 +62,19 @@ async function run(work: () => Promise<unknown>) {
     busy.value = false
   }
 }
+watch(
+  assets,
+  (rows) => {
+    if (
+      !split.instrumentId &&
+      typeof initialInstrument === 'string' &&
+      rows.some((item) => item.id === initialInstrument)
+    ) {
+      split.instrumentId = initialInstrument
+    }
+  },
+  { once: true },
+)
 onMounted(() => run(() => Promise.all([loadCurrencies(), readActions(), readRates()])))
 watch([() => rate.currency, () => rate.target, () => rate.date], () => {
   rate.value = ''

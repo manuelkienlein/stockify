@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { fromInstrument } from '../app/features/catalog/api/instruments.ts'
-import { sourceLabel, syncSource } from '../app/features/catalog/utils/sync-source.ts'
+import { reportSources, sourceLabel, syncSource } from '../app/features/catalog/utils/sync-source.ts'
 import { selectedInstruments } from '../app/features/catalog/utils/sync-selection.ts'
 import { catalogProgress, syncProgress } from '../app/features/catalog/utils/sync-progress.ts'
 import { bookingAmount, valuationDisplay } from '../app/features/portfolio/utils/display.ts'
@@ -122,4 +122,19 @@ test('token previews handle leap days, day durations, and unlimited lifetimes', 
   assert.equal(estimatedExpiry('P1Y', now)?.toISOString(), '2025-02-28T22:15:00.000Z')
   assert.equal(estimatedExpiry('P30D', now)?.toISOString(), '2024-03-30T22:15:00.000Z')
   assert.equal(estimatedExpiry('UNLIMITED', now), null)
+})
+
+test('report selection defaults to Market Data when connected, keeping both direct providers available', () => {
+  const connected = reportSources(true)
+  assert.deepEqual(
+    connected.map(({ source, provider }) => [source, provider]),
+    [
+      ['MARKET_DATA', 'SEC'],
+      ['MARKET_DATA', 'EODHD'],
+      ['DIRECT', 'SEC'],
+      ['DIRECT', 'EODHD'],
+    ],
+  )
+  assert.equal(new Set(connected.map((option) => option.label)).size, 4)
+  assert.deepEqual(reportSources(false), connected.slice(2))
 })

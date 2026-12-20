@@ -7,8 +7,11 @@ useSeoMeta({ title: 'Instrument bearbeiten | Stockify' })
 </script>
 <template>
   <div class="grid gap-4">
-    <NuxtLink class="text-muted" :to="pagePaths.instruments">← Instrumentenkatalog</NuxtLink>
-    <header class="view-heading"><h1>Instrument bearbeiten</h1></header>
+    <nav aria-label="Brotkrumen" class="flex flex-wrap items-center gap-2 text-sm text-muted">
+      <NuxtLink class="hover:underline" :to="pagePaths.instruments">Instrumentenkatalog</NuxtLink>
+      <UIcon name="i-lucide-chevron-right" />
+      <span aria-current="page">Instrument bearbeiten</span>
+    </nav>
     <CatalogEditor :key="id" :id="id" />
   </div>
 </template>

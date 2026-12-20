@@ -188,6 +188,9 @@
         "operationId": "listCorporateActions",
         "tags": ["Catalog"],
         "summary": "List stock splits",
+        "parameters": [
+          {"name": "instrumentId", "in": "query", "schema": {"type": "string"}}
+        ],
         "security": [{"session": []}, {"accessToken": []}],
         "responses": {
           "200": {

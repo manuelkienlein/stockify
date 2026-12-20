@@ -44,29 +44,37 @@ Bei einer gewöhnlichen Stockify-CSV kann die Vorschau ein fehlendes Wertpapier 
 
 Eine weitere Börsennotierung derselben Aktie gehört zum vorhandenen Instrument. Eine andere Aktiengattung mit eigener ISIN bekommt einen eigenen Eintrag. Das [Beispiel mit zwei Handelsplätzen](data-model.md#von-der-firma-zum-tageskurs) zeigt, wann du eine neue Notierung oder Kursquelle brauchst.
 
-Unter **Einstellungen → Admin → Instrumentenkatalog** öffnen Admins ein Instrument aus der Tabelle oder wählen **Instrument anlegen**. Auf der Detailseite bearbeiten sie Emittent, Branche, Beschreibungen, Fondsprofil und EODHD-Zuordnung. Bei Aktien erfassen Admins Jahres- und Quartalsberichte. Research berechnet das historische Jahres-KGV aus Schlusskurs und Jahresgewinn je Aktie. Auch Wertpapiere außerhalb des eigenen Depots lassen sich in Research öffnen und beobachten.
+Unter **Einstellungen → Admin → Instrumentenkatalog** öffnen Admins ein Instrument aus der Tabelle oder wählen **Instrument anlegen**. Bei gespeicherten Instrumenten gibt es je nach Typ bis zu drei Tabs.
+
+- **Stammdaten** enthält Instrument, Gesellschaft und bei Fonds das Fondsprofil. Die optionale **EODHD-Zuordnung** lässt sich aufklappen.
+- **Kurse & Splits** zeigt den Abruf, die Kursreihen für die Bewertung und alle Katalogsplits für dieses Instrument. Bei Kryptowährungen heißt der Tab **Kurse**.
+- **Berichte** ist für Aktien verfügbar. Hier kannst du Jahres- und Quartalsberichte abrufen, anlegen und korrigieren.
+
+Research berechnet das historische Jahres-KGV aus Schlusskurs und Jahresgewinn je Aktie. Auch Wertpapiere außerhalb des eigenen Depots lassen sich in Research öffnen und beobachten.
 
 Wähle bei mehreren Aktienklassen unter **Gesellschaft zuordnen** dieselbe Gesellschaft. Um sie umzubenennen, ändere bei einer schon verknüpften Aktie den **Namen der Gesellschaft**. Das wirkt sich auf alle verknüpften Instrumente aus. Bei vorhandenen Berichten schützt Stockify die Zuordnung vor einem versehentlichen Wechsel.
 
-Bei Aktien kannst du die **SEC-CIK des Unternehmens** in den Stammdaten eintragen. Das ist die Kennung, unter der das Unternehmen seine Berichte bei der US-Börsenaufsicht SEC einreicht. Sie gilt für alle Aktienklassen derselben Gesellschaft. Stockify verhindert, dass du dieselbe CIK einer zweiten Gesellschaft zuweist. Unter **Einstellungen → Admin → Datenabrufe** kannst du auch nach der CIK suchen.
+Bei Aktien kannst du die **SEC-CIK** unter **Stammdaten → Gesellschaft** eintragen. Das ist die Kennung, unter der das Unternehmen seine Berichte bei der US-Börsenaufsicht SEC einreicht. Sie gilt für alle Aktienklassen derselben Gesellschaft. Stockify verhindert, dass du dieselbe CIK einer zweiten Gesellschaft zuweist. Unter **Einstellungen → Admin → Datenabrufe** kannst du auch nach der CIK suchen.
 
 Wähle beim Bearbeiten eines Berichts zwischen **Unternehmenszahlen** und **Aktienwerte und Kennzahlen**. Umsatz oder Gewinn gelten für die gesamte Gesellschaft. Eine Änderung am Gewinn je Aktie gilt nur für die gewählte Klasse. Unter **Änderungsverlauf und Quellen** siehst du die einzelnen Fassungen und verfügbare SEC-Belege. Eigene Korrekturen bleiben beim erneuten Abruf erhalten. Leere das korrigierte Feld und speichere, um wieder den Anbieterwert zu verwenden. Bei einer zwischenzeitlichen Änderung lade den Bericht neu und prüfe den aktuellen Stand.
 
-Unter **Unternehmensberichte → Berichte per API laden** können Admins die verfügbaren Zahlen von SEC EDGAR oder EODHD prüfen und ausgewählte Berichte speichern. Die Zugangseinstellungen stehen im [Core-Leitfaden](../core/README.md#unternehmensberichte-per-api-importieren).
+Unter **Berichte → Vorschau laden** können Admins die verfügbaren Zahlen von SEC EDGAR oder EODHD prüfen und ausgewählte Berichte speichern. Die Zugangseinstellungen stehen im [Core-Leitfaden](../core/README.md#unternehmensberichte-per-api-importieren).
 
 ### Tageskurs von Hand ergänzen
 
-Öffne im **Instrumentenkatalog** ein gespeichertes Instrument. Wähle **Kurs eintragen**, gib das Kursdatum, optional die Uhrzeit, den Kurs und seine Währung ein. Prüfe danach in **Research** Datum und Währung. Falls das Depot in einer anderen Währung geführt wird, braucht es zum Kurstag einen passenden Wechselkurs. Für längere Reihen eignet sich der [CSV-Import](#kurse-aus-einer-anderen-anwendung-importieren).
+Öffne im **Instrumentenkatalog** ein gespeichertes Instrument. Wähle unter **Kurse & Splits** die Aktion **Kurs eintragen**, gib das Kursdatum, optional die Uhrzeit, den Kurs und seine Währung ein. Prüfe danach in **Research** Datum und Währung. Falls das Depot in einer anderen Währung geführt wird, braucht es zum Kurstag einen passenden Wechselkurs. Für längere Reihen eignet sich der [CSV-Import](#kurse-aus-einer-anderen-anwendung-importieren).
 
 ### Bevorzugte Kursquelle
 
-Unter **Notierungen und Kursquellen** siehst du die lokal gespeicherten Reihen eines Instruments. Für eine importierte Amazon-Notierung können dort der Handelsplatz `XNAS`, das Symbol `AMZN`, die Währung `USD` und das Anbietersymbol `AMZN.US` stehen. Das Eingabefeld unter **EODHD-Zuordnung** kann dabei leer bleiben.
+Unter **Kurse & Splits → Kursreihen für die Bewertung** siehst du die lokal gespeicherten Reihen eines Instruments. Für eine importierte Amazon-Notierung können dort der Handelsplatz `XNAS`, das Symbol `AMZN`, die Währung `USD` und das Anbietersymbol `AMZN.US` stehen. Das Eingabefeld unter **EODHD-Zuordnung** kann dabei leer bleiben.
 
 Wähle die gewünschte Reihe und klicke auf **Kurswahl speichern**. Die Auswahl gilt für alle Depots der Instanz, auch für historische Bewertungen. Du kannst sie mit **Automatisch auswählen** und **Kurswahl speichern** zurücksetzen. Bestehende Kurse und Abrufpläne bleiben erhalten.
 
 Stockify verwendet den jüngsten zum Stichtag nutzbaren Kurstag. Bei mehreren Kursen an diesem Tag haben manuelle Kurse Vorrang vor der gewählten Reihe. Ohne feste Auswahl bevorzugt die Depotbewertung bei gleichem Datum Kurse in der jeweiligen Depotwährung. Für den Vergleich zweier Stichtage muss dieselbe Reihe beide Kurse liefern.
 
 ## Splits und Wechselkurse
+
+Im Tab **Kurse & Splits** zeigt die Liste je Katalogsplit Ex-Tag, Verhältnis und Quelle. „1 für 4“ bedeutet, dass aus vier bisherigen Anteilen ein neuer Anteil wird. Künftige Ex-Tage sind als geplant markiert. Über **Splits verwalten** öffnest du die Verwaltung mit dem gewählten Instrument. Depotbezogene Splitbuchungen bleiben im jeweiligen Depot.
 
 - **Split.** Prüfe zuerst Instrument, Ex-Tag und vorhandene Ereignisse. Erfasse bei einem Split von 2 für 1 zwei neue Stücke je altem Stück. Für einen Reverse Split von 1 für 5 ist es ein neues Stück je fünf alten Stücken. Die [Depotberechnung](usage.md#aktiensplits-und-reverse-splits) berücksichtigt die Änderung automatisch.
 - **Wechselkurs.** Gib an, wie viel eine Einheit der Ausgangswährung in der Zielwährung wert ist. Bei EUR als Basis und USD als Ziel entspricht der Wert 1,20 einem Kurs von 1,20 USD je EUR. Prüfe Datum und Richtung unter **Positionen** bei einer passenden Fremdwährungsposition. Der Abrechnungskurs einer schon gebuchten Transaktion bleibt erhalten.
@@ -81,11 +89,11 @@ Unter **Einstellungen → Admin → Datenabrufe** siehst du die zuletzt gespeich
 
 **Mit Market Data.** Bei [aktiver Verbindung](installation.md#core-mit-market-data-verbinden) ist **Market Data** für Einzelabrufe, Sammelabrufe und Berichtsvorschauen vorausgewählt. Core liest den gespeicherten Stand des Dienstes. Wenn Werte fehlen, kannst du neue Anbieterabfragen [in Market Data](../market-data/README.md#synchronisierungen-starten-und-prüfen) starten.
 
-**SEC EDGAR direkt.** Wähle unter **Instrumente aktualisieren** die Datenart **Jahres- und Quartalsberichte · SEC EDGAR** und die Abrufquelle **SEC EDGAR direkt**. Im Instrumentenkatalog findest du die gleiche Wahl unter **Unternehmensberichte**. Core benötigt eine Kontakt-E-Mail in `STOCKIFY_MARKET_SEC_CONTACT` und für die Aktie eine SEC-CIK oder eine US-ISIN mit Ticker. In der Vorschau kannst du die CIK auch direkt eintragen. Der Abruf verbraucht keine EODHD-Credits.
+**SEC EDGAR direkt.** Wähle unter **Instrumente aktualisieren** die Datenart **Jahres- und Quartalsberichte · SEC EDGAR** und die Abrufquelle **SEC EDGAR direkt**. Im Instrumentenkatalog findest du die gleiche Wahl unter **Berichte → Abrufquelle**. Core benötigt eine Kontakt-E-Mail in `STOCKIFY_MARKET_SEC_CONTACT` und für die Aktie eine SEC-CIK oder eine US-ISIN mit Ticker. Die Vorschau verwendet die gespeicherte CIK. Fehlt diese, kann Stockify eine eindeutige CIK aus früheren SEC-Berichten übernehmen. Der Abruf verbraucht keine EODHD-Credits.
 
 **EODHD direkt.** Wähle unter **Instrumente aktualisieren** zuerst die Datenart und dann die Abrufquelle **EODHD direkt**. Das funktioniert für Kurse mit Splits und für EODHD-Jahresberichte. Core verwendet seinen eigenen [API-Token und sein Kontingent](configuration.md#direkte-anbieter-in-core). Nur Instrumente mit gespeichertem EODHD-Symbol und Kurswährung sind dafür geeignet. Der Zeitplan bleibt bei Market Data. Bei einem Fehler wechselt Core niemals automatisch zum Direktabruf.
 
-Im Instrumentenkatalog findest du dieselbe Wahl unter **Kurse und Splits abrufen**. Speichere Änderungen an der Zuordnung vor dem Abruf. Der Zeitplan darf ausgeschaltet sein. Das Ergebnis mit dem letzten gelieferten Kurstag steht direkt unter der Schaltfläche.
+Im Instrumentenkatalog findest du dieselbe Wahl im Tab **Kurse & Splits**. Speichere Änderungen an der Zuordnung vor dem Abruf. Der Zeitplan darf ausgeschaltet sein. Das Ergebnis mit dem letzten gelieferten Kurstag steht direkt unter der Schaltfläche.
 
 Der automatische Abgleich übernimmt auch manuell erfasste Splits. Für Kurse, Wechselkurse und Berichte aus der Quelle `MANUAL` verwende den [ZIP-Import mit Vorschau](../market-data/README.md#manueller-import-in-stockify). Löschungen werden nicht übertragen.
 

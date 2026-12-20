@@ -3,13 +3,10 @@ import { pagePaths } from '~/shared/utils/page-paths'
 import { blankProfile, catalogClient } from '~/features/catalog/api/catalog'
 import { apiError } from '~/shared/api/http'
 import { choices } from '~/features/catalog/utils/catalog-options'
-import { longDate } from '~/shared/utils/format'
-import { sourceLabel } from '~/features/catalog/utils/sync-source'
-import type { Organization, References, Status, SyncSource } from '~/shared/api/generated/stockify'
+import type { InstrumentInput, Organization, References, Status } from '~/shared/api/generated/stockify'
 
 const props = defineProps<{ id?: string }>()
 const apiBase = useApiBase()
-const { refreshBackend } = usePortfolio()
 const api = catalogClient(apiBase)
 const profile = ref(blankProfile())
 const route = useRoute()
@@ -50,14 +47,49 @@ function selectIssuer(event: Event) {
   })
   issuerBaseline = issuerSnapshot()
 }
-const priceFeeds = useTemplateRef('priceFeeds')
+const prices = useTemplateRef('prices')
+const mapping = useTemplateRef('mapping')
+const instrument = shallowRef<InstrumentInput>()
+const tab = ref('profile')
+const visited = reactive(new Set<string>())
+watch(tab, (value) => visited.add(value))
+const tabs = computed(() => [
+  { label: 'Stammdaten', value: 'profile', slot: 'profile', icon: 'i-lucide-file-text' },
+  ...(instrument.value
+    ? [
+        {
+          label: instrument.value.kind === 'CRYPTO' ? 'Kurse' : 'Kurse & Splits',
+          value: 'prices',
+          slot: 'prices',
+          icon: 'i-lucide-chart-line',
+        },
+      ]
+    : []),
+  ...(instrument.value?.kind === 'STOCK'
+    ? [{ label: 'Berichte', value: 'reports', slot: 'reports', icon: 'i-lucide-chart-column' }]
+    : []),
+])
+async function configure(direct: boolean) {
+  tab.value = 'profile'
+  await nextTick()
+  if (direct && mapping.value) {
+    mapping.value.open = true
+    mapping.value.querySelector('input')?.focus()
+  }
+}
 const reports = useTemplateRef('reports')
 const syncStatus = shallowRef<Status>()
-const syncSource = ref<SyncSource>('MARKET_DATA')
 const syncing = ref(false)
 const syncIssue = ref('')
-const syncMessage = ref('')
+let statusRequest = 0
 const savedMapping = ref('')
+const mappingChanged = computed(() => savedMapping.value !== mappingSnapshot())
+const reportMappingChanged = computed(
+  () =>
+    mappingChanged.value ||
+    savedCik.value !== (profile.value.secCik || null) ||
+    savedIssuer.value !== (profile.value.issuerId || null),
+)
 function mappingSnapshot() {
   const { instrument, providerSymbol, quoteCurrency, syncFundamentals } = profile.value
   return JSON.stringify([
@@ -69,69 +101,19 @@ function mappingSnapshot() {
     syncFundamentals,
   ])
 }
-const syncHint = computed(() => {
-  const status = syncStatus.value
-  if (!status) return 'Abrufquellen werden geladen …'
-  if (savedMapping.value !== mappingSnapshot()) return 'Speichere die geänderte Zuordnung vor dem Abruf.'
-  if (syncSource.value === 'MARKET_DATA') {
-    return status.marketDataEligible ? '' : 'Für Market Data fehlt eine gültige ISIN oder ein Kryptokürzel.'
-  }
-  if (!status.eodhdConfigured) return 'Für den Direktabruf fehlt der EODHD-API-Token in Core.'
-  return status.symbol ? '' : 'Speichere zuerst das EODHD-Anbietersymbol und die Kurswährung.'
-})
-watch(syncSource, () => {
-  syncIssue.value = syncMessage.value = ''
-})
-
 async function loadSyncStatus() {
   if (!props.id) return
-  syncIssue.value = syncMessage.value = ''
+  const current = ++statusRequest
+  syncIssue.value = ''
   syncStatus.value = undefined
   try {
     const status = await api('getInstrumentSyncStatus', { path: { id: props.id } })
-    syncStatus.value = status
-    syncSource.value = status.marketDataConfigured ? 'MARKET_DATA' : 'DIRECT'
+    if (current === statusRequest) syncStatus.value = status
   } catch (e) {
-    syncIssue.value = apiError(e)
+    if (current === statusRequest) syncIssue.value = apiError(e)
   }
 }
 
-async function syncPrices() {
-  if (!props.id || busy.value || syncing.value || syncHint.value) return
-  syncing.value = true
-  syncIssue.value = syncMessage.value = ''
-  const source = syncSource.value
-  try {
-    const result = await api('createInstrumentSyncRun', { path: { id: props.id }, body: { source } })
-    const date = result.latestPriceDate
-    const details = [
-      date ? 'Letzter gelieferter Kurs vom ' + longDate(date) + '.' : 'Kein Kurs im abgefragten Zeitraum.',
-    ]
-    if (result.pricesUpserted)
-      details.push(result.pricesUpserted === 1 ? '1 Kurs gespeichert.' : result.pricesUpserted + ' Kurse gespeichert.')
-    else if (date) details.push('Keine Kursänderung.')
-    if (result.splitsUpserted)
-      details.push(result.splitsUpserted === 1 ? '1 Split ergänzt.' : result.splitsUpserted + ' Splits ergänzt.')
-    if (result.fundamentalsUpserted)
-      details.push(
-        result.fundamentalsUpserted === 1
-          ? '1 Bericht gespeichert.'
-          : result.fundamentalsUpserted + ' Berichte gespeichert.',
-      )
-    syncMessage.value = sourceLabel(source, 'PRICES') + ' · ' + details.join(' ')
-    syncIssue.value = result.failure?.message || ''
-    await Promise.all([
-      priceFeeds.value?.refresh(),
-      refreshBackend(),
-      result.fundamentalsUpserted && reports.value?.refresh(),
-    ])
-  } catch (e) {
-    syncIssue.value = apiError(e)
-  } finally {
-    syncing.value = false
-  }
-}
-const manualPriceOpen = ref(false)
 const loading = ref(false)
 const issuerError = ref('')
 const ready = ref(false)
@@ -179,8 +161,11 @@ async function loadProfile() {
   try {
     if (props.id) profile.value = await api('getInstrumentProfile', { path: { id: props.id } })
     savedMapping.value = mappingSnapshot()
-    if (props.id) await loadSyncStatus()
-    savedCik.value = profile.value.secCik ?? null
+    if (props.id) {
+      instrument.value = { ...profile.value.instrument }
+      void loadSyncStatus()
+    }
+    savedCik.value = profile.value.secCik || null
     issuerChoice.value = profile.value.issuerId || (profile.value.issuer || profile.value.secCik ? 'new' : 'none')
     issuerBaseline = issuerSnapshot()
     savedIssuer.value = profile.value.issuerId ?? null
@@ -207,7 +192,7 @@ async function submit() {
     }
     if (props.id) await api('replaceInstrumentProfile', { path: { id: props.id }, body })
     else await api('createInstrumentProfile', { body })
-    if (props.id) await Promise.all([loadProfile(), loadOrganizations(), priceFeeds.value?.refresh()])
+    if (props.id) await Promise.all([loadProfile(), loadOrganizations(), prices.value?.refresh()])
     saved.value = 'Gespeichert.'
     if (fromMapping) await navigateTo(pagePaths.instrumentMappings)
     else if (!props.id) await navigateTo(pagePaths.editInstrument(profile.value.instrument.id))
@@ -226,273 +211,328 @@ async function submit() {
       {{ issue }}
       <UButton v-if="!ready" variant="outline" @click="loadProfile">Erneut laden</UButton>
     </p>
-    <form v-if="ready" class="surface" @submit.prevent="submit()">
-      <h2>{{ id ? profile.instrument.name : 'Stammdaten' }}</h2>
-      <p>Felder mit * sind Pflichtfelder.</p>
-      <p v-if="fromMapping">Prüfe die Angaben aus dem Import. Nach dem Speichern kannst du das Instrument zuordnen.</p>
-      <fieldset :disabled="busy">
-        <label
-          >Katalog-ID *<input
-            v-model.trim="profile.instrument.id"
-            required
-            pattern="[a-z0-9][a-z0-9._\-]{0,95}"
-            :disabled="!!id"
-          /><small v-if="!id"
-            >1–96 Zeichen. Beginne mit einem Kleinbuchstaben (a–z) oder einer Ziffer. Danach sind auch Punkt,
-            Unterstrich und Bindestrich erlaubt.</small
-          ></label
-        >
-        <label>Name *<input v-model.trim="profile.instrument.name" required maxlength="200" /></label>
-        <label
-          >Instrumententyp<select v-model="profile.instrument.kind">
-            <option value="STOCK">Aktie</option>
-            <option>ETF</option>
-            <option value="BOND_ETF">Anleihen-ETF</option>
-            <option value="FUND">Fonds</option>
-            <option>ETC</option>
-            <option value="CRYPTO">Krypto</option>
-          </select></label
-        >
-        <label>Symbol *<input v-model.trim="profile.instrument.symbol" required /></label>
-        <label>ISIN<input v-model.trim="profile.instrument.isin" maxlength="12" /></label>
-        <label
-          >Instrumentenwährung *<select v-model="profile.instrument.currency" required>
-            <option value="">Bitte wählen</option>
-            <option v-for="item in currencies" :key="item" :value="item">
-              {{ item
-              }}{{ currencyNames.get(item) && currencyNames.get(item) !== item ? ' · ' + currencyNames.get(item) : '' }}
-            </option>
-          </select></label
-        >
-        <label v-if="industrySector">Sektor der Branche<input :value="industrySector" readonly /></label>
-        <label v-else
-          >Sektor des Instruments<select v-model="profile.instrument.sector">
-            <option value="">Bitte wählen</option>
-            <option v-for="item in sectors" :key="item">{{ item }}</option>
-          </select></label
-        >
-        <label
-          >Land / Domizil<select v-model="profile.instrument.country">
-            <option value="">Bitte wählen</option>
-            <option v-for="item in countries" :key="item">{{ item }}</option>
-          </select></label
-        >
-        <label>Produktbeschreibung<textarea v-model="profile.description" rows="3" /></label>
-      </fieldset>
-      <h3>Unternehmen oder Emittent</h3>
-      <p v-if="issuerError" role="alert">
-        Katalogoptionen konnten nicht geladen werden. {{ issuerError }}
-        <UButton type="button" variant="link" @click="loadOrganizations">Erneut laden</UButton>
-      </p>
-      <p v-if="issuerChoice === 'none'">Beim Speichern hat dieses Instrument keine zugeordnete Gesellschaft.</p>
-      <p v-else-if="profile.issuerId && !linkingIssuer">
-        Änderungen an „{{ profile.issuer }}“ gelten für alle Instrumente dieser Gesellschaft.
-      </p>
-      <p v-else-if="issuerChoice === 'new'">
-        Gib den Namen oder bei Aktien die SEC-CIK ein. Bei einem Treffer wird die bestehende Gesellschaft zugeordnet.
-      </p>
-      <p v-if="profile.instrument.kind === 'STOCK' && profile.secCik && !profile.issuer">
-        Ohne eingetragenen Gesellschaftsnamen verwendet Stockify beim Speichern den Namen des Instruments oder die zuvor
-        zugeordnete Gesellschaft.
-      </p>
-      <fieldset :disabled="busy">
-        <label
-          >Gesellschaft zuordnen
-          <select :value="issuerChoice" @change="selectIssuer">
-            <option value="none">Keine Zuordnung</option>
-            <option value="new">Gesellschaft anlegen</option>
-            <option
-              v-if="profile.issuerId && !organizations.some((item) => item.id === profile.issuerId)"
-              :value="profile.issuerId"
+    <header v-if="instrument" class="view-heading flex-wrap">
+      <div>
+        <h1>{{ instrument.name }}</h1>
+        <p class="view-subtitle">
+          {{ [instrument.symbol, instrument.isin, instrument.currency].filter(Boolean).join(' · ') }}
+        </p>
+      </div>
+      <UButton
+        color="neutral"
+        variant="outline"
+        trailing-icon="i-lucide-arrow-up-right"
+        :to="pagePaths.researchInstrument(instrument.id)"
+        >Research</UButton
+      >
+    </header>
+    <UTabs
+      v-if="ready"
+      v-model="tab"
+      :items="tabs"
+      :unmount-on-hide="false"
+      variant="link"
+      :ui="{
+        list: id ? 'w-full overflow-x-auto' : 'hidden',
+        trigger: 'shrink-0 flex-none whitespace-nowrap',
+        content: 'min-w-0 pt-2',
+      }"
+    >
+      <template #profile>
+        <form class="surface" @submit.prevent="submit()" @input="saved = ''">
+          <div class="surface-heading">
+            <h2>Instrument</h2>
+            <span v-if="id" class="text-sm text-muted break-all">Katalog-ID · {{ id }}</span>
+          </div>
+          <p v-if="fromMapping">
+            Prüfe die Angaben aus dem Import. Nach dem Speichern kannst du das Instrument zuordnen.
+          </p>
+          <fieldset :disabled="busy">
+            <label v-if="!id" class="wide"
+              >Katalog-ID *<input
+                v-model.trim="profile.instrument.id"
+                required
+                pattern="[a-z0-9][a-z0-9._\-]{0,95}"
+              /><small
+                >1–96 Zeichen. Beginne mit einem Kleinbuchstaben (a–z) oder einer Ziffer. Danach sind auch Punkt,
+                Unterstrich und Bindestrich erlaubt.</small
+              ></label
             >
-              {{ profile.issuer }}
-            </option>
-            <option v-for="o in organizations" :key="o.id" :value="o.id">
-              {{ o.name }}{{ o.secCik ? ' · ' + o.secCik : '' }}
-            </option>
-          </select>
-        </label>
-      </fieldset>
-      <p v-if="linkingIssuer">Speichere zuerst die Zuordnung. Anschließend kannst du die gemeinsamen Angaben ändern.</p>
-      <fieldset v-if="issuerChoice !== 'none'" :disabled="busy || linkingIssuer">
-        <label
-          >Name der Gesellschaft<input
-            v-model.trim="profile.issuer"
-            maxlength="200"
-            :required="!!profile.issuerId || !profile.secCik"
-        /></label>
-        <label
-          >Branche<select v-model="profile.industry">
-            <option value="">Bitte wählen</option>
-            <option v-for="item in industries" :key="item">{{ item }}</option>
-          </select></label
-        >
-        <label v-if="profile.instrument.kind === 'STOCK'"
-          >SEC-CIK des Unternehmens (optional)<input
-            v-model.trim="profile.secCik"
-            inputmode="numeric"
-            pattern="[0-9]{1,10}"
-            maxlength="10"
-            placeholder="z. B. 0001000184"
-        /></label>
-        <label
-          >Sitzland<select v-model="profile.issuerCountry">
-            <option value="">Bitte wählen</option>
-            <option v-for="item in countries" :key="item">{{ item }}</option>
-          </select></label
-        >
-        <label>Unternehmensbeschreibung<textarea v-model="profile.companyDescription" rows="3" /></label>
-      </fieldset>
-      <template v-if="fund">
-        <h3>Fondsprofil</h3>
-        <fieldset :disabled="busy">
-          <label
-            >Abgebildeter Index (optional)<input
-              v-model.trim="profile.benchmark"
-              maxlength="200"
-              placeholder="z. B. MSCI World"
-          /></label>
-          <label
-            >Laufende Kosten (% p. a.)<input
-              v-model="profile.expenseRatio"
-              type="number"
-              step="0.00001"
-              min="0"
-              max="100"
-          /></label>
-          <label
-            >Ertragsverwendung<select v-model="profile.distribution">
-              <option value="">Unbekannt</option>
-              <option value="DISTRIBUTING">Ausschüttend</option>
-              <option value="ACCUMULATING">Thesaurierend</option>
-            </select></label
-          >
-          <label>Replikationsmethode<input v-model.trim="profile.replication" /></label>
-        </fieldset>
+            <label class="half">Name *<input v-model.trim="profile.instrument.name" required maxlength="200" /></label>
+            <label
+              >Instrumententyp<select v-model="profile.instrument.kind">
+                <option value="STOCK">Aktie</option>
+                <option>ETF</option>
+                <option value="BOND_ETF">Anleihen-ETF</option>
+                <option value="FUND">Fonds</option>
+                <option>ETC</option>
+                <option value="CRYPTO">Krypto</option>
+              </select></label
+            >
+            <label>Symbol *<input v-model.trim="profile.instrument.symbol" required /></label>
+            <label>ISIN<input v-model.trim="profile.instrument.isin" maxlength="12" /></label>
+            <label
+              >Instrumentenwährung *<select v-model="profile.instrument.currency" required>
+                <option value="">Bitte wählen</option>
+                <option v-for="item in currencies" :key="item" :value="item">
+                  {{ item
+                  }}{{
+                    currencyNames.get(item) && currencyNames.get(item) !== item ? ' · ' + currencyNames.get(item) : ''
+                  }}
+                </option>
+              </select></label
+            >
+            <label v-if="industrySector">Sektor der Branche<input :value="industrySector" readonly /></label>
+            <label v-else
+              >Sektor des Instruments<select v-model="profile.instrument.sector">
+                <option value="">Bitte wählen</option>
+                <option v-for="item in sectors" :key="item">{{ item }}</option>
+              </select></label
+            >
+            <label
+              >Land / Domizil<select v-model="profile.instrument.country">
+                <option value="">Bitte wählen</option>
+                <option v-for="item in countries" :key="item">{{ item }}</option>
+              </select></label
+            >
+            <label class="wide">Produktbeschreibung<textarea v-model="profile.description" rows="2" /></label>
+          </fieldset>
+          <h3>Gesellschaft</h3>
+          <p v-if="issuerError" role="alert">
+            Katalogoptionen konnten nicht geladen werden. {{ issuerError }}
+            <UButton type="button" variant="link" @click="loadOrganizations">Erneut laden</UButton>
+          </p>
+          <p v-if="profile.issuerId && !linkingIssuer">
+            Änderungen an „{{ profile.issuer }}“ gelten für alle Instrumente dieser Gesellschaft.
+          </p>
+          <p v-else-if="issuerChoice === 'new'">
+            Gib den Namen oder bei Aktien die SEC-CIK ein. Bei einem Treffer wird die bestehende Gesellschaft
+            zugeordnet.
+          </p>
+          <p v-if="profile.instrument.kind === 'STOCK' && profile.secCik && !profile.issuer">
+            Ohne eingetragenen Gesellschaftsnamen verwendet Stockify beim Speichern den Namen des Instruments oder die
+            zuvor zugeordnete Gesellschaft.
+          </p>
+          <fieldset class="issuer-fields" :disabled="busy">
+            <label class="half"
+              >Gesellschaft zuordnen
+              <select :value="issuerChoice" @change="selectIssuer">
+                <option value="none">Keine Zuordnung</option>
+                <option value="new">Gesellschaft anlegen</option>
+                <option
+                  v-if="profile.issuerId && !organizations.some((item) => item.id === profile.issuerId)"
+                  :value="profile.issuerId"
+                >
+                  {{ profile.issuer }}
+                </option>
+                <option v-for="o in organizations" :key="o.id" :value="o.id">
+                  {{ o.name }}{{ o.secCik ? ' · ' + o.secCik : '' }}
+                </option>
+              </select>
+            </label>
+            <template v-if="issuerChoice !== 'none'">
+              <p v-if="linkingIssuer" class="wide">
+                Speichere zuerst die Zuordnung. Anschließend kannst du die gemeinsamen Angaben ändern.
+              </p>
+              <label class="half"
+                >Name der Gesellschaft<input
+                  v-model.trim="profile.issuer"
+                  :disabled="linkingIssuer"
+                  maxlength="200"
+                  :required="!!profile.issuerId || !profile.secCik"
+              /></label>
+              <label
+                >Branche<select v-model="profile.industry" :disabled="linkingIssuer">
+                  <option value="">Bitte wählen</option>
+                  <option v-for="item in industries" :key="item">{{ item }}</option>
+                </select></label
+              >
+              <label v-if="profile.instrument.kind === 'STOCK'"
+                >SEC-CIK<input
+                  v-model.trim="profile.secCik"
+                  :disabled="linkingIssuer"
+                  inputmode="numeric"
+                  pattern="[0-9]{1,10}"
+                  maxlength="10"
+                  placeholder="z. B. 0001000184"
+              /></label>
+              <label
+                >Sitzland<select v-model="profile.issuerCountry" :disabled="linkingIssuer">
+                  <option value="">Bitte wählen</option>
+                  <option v-for="item in countries" :key="item">{{ item }}</option>
+                </select></label
+              >
+              <label class="wide"
+                >Unternehmensbeschreibung<textarea
+                  v-model="profile.companyDescription"
+                  :disabled="linkingIssuer"
+                  rows="2"
+                />
+              </label>
+            </template>
+          </fieldset>
+          <template v-if="fund">
+            <h3>Fondsprofil</h3>
+            <fieldset :disabled="busy">
+              <label
+                >Abgebildeter Index (optional)<input
+                  v-model.trim="profile.benchmark"
+                  maxlength="200"
+                  placeholder="z. B. MSCI World"
+              /></label>
+              <label
+                >Laufende Kosten (% p. a.)<input
+                  v-model="profile.expenseRatio"
+                  type="number"
+                  step="0.00001"
+                  min="0"
+                  max="100"
+              /></label>
+              <label
+                >Ertragsverwendung<select v-model="profile.distribution">
+                  <option value="">Unbekannt</option>
+                  <option value="DISTRIBUTING">Ausschüttend</option>
+                  <option value="ACCUMULATING">Thesaurierend</option>
+                </select></label
+              >
+              <label>Replikationsmethode<input v-model.trim="profile.replication" /></label>
+            </fieldset>
+          </template>
+          <details ref="mapping" @invalid.capture="mapping && (mapping.open = true)">
+            <summary>
+              EODHD-Zuordnung
+              <span class="text-sm text-muted font-normal">{{
+                profile.providerSymbol
+                  ? [profile.providerSymbol, profile.quoteCurrency].filter(Boolean).join(' · ')
+                  : 'Optional'
+              }}</span>
+            </summary>
+            <p v-if="syncStatus?.marketDataConfigured">
+              Automatische Abrufe laufen über Market Data. Ein EODHD-Symbol grenzt die Auswahl der Notierung ein.
+            </p>
+            <p v-else>Für den Direktabruf sind Symbol und Handelswährung erforderlich.</p>
+            <fieldset :disabled="busy">
+              <label class="half"
+                >EODHD-Anbietersymbol<input
+                  v-model.trim="profile.providerSymbol"
+                  placeholder="AAPL.US"
+                  :required="profile.syncEnabled || (profile.syncFundamentals && profile.instrument.kind === 'STOCK')"
+              /></label>
+              <label class="half"
+                >Kurswährung<select v-model="profile.quoteCurrency" :required="!!profile.providerSymbol">
+                  <option value="">Bitte wählen</option>
+                  <option v-for="item in currencies" :key="item" :value="item">
+                    {{ item
+                    }}{{
+                      currencyNames.get(item) && currencyNames.get(item) !== item ? ' · ' + currencyNames.get(item) : ''
+                    }}
+                  </option>
+                </select></label
+              >
+              <label class="check"
+                ><input v-model="profile.syncEnabled" type="checkbox" /> Kurse regelmäßig abrufen (nur im
+                Direktbetrieb)</label
+              >
+              <label v-if="profile.instrument.kind === 'STOCK'" class="check"
+                ><input v-model="profile.syncFundamentals" type="checkbox" /> Jahresberichte mit abrufen</label
+              >
+            </fieldset>
+          </details>
+          <div class="flex flex-wrap items-center gap-3">
+            <UButton type="submit" :loading="busy" :disabled="syncing">Stammdaten speichern</UButton>
+            <span v-if="saved" role="status" class="text-sm">{{ saved }}</span>
+            <span class="text-sm text-muted">* Pflichtfeld</span>
+          </div>
+        </form>
       </template>
-      <h3>EODHD-Zuordnung</h3>
-      <p v-if="id">
-        Für den Direktabruf sind Symbol und Handelswährung erforderlich.
-        <template v-if="syncStatus?.marketDataConfigured"
-          >Der automatische Abgleich läuft über Market Data. Für dessen Kurse reicht die ISIN oder das
-          Kryptokürzel.</template
-        >
+      <template #prices>
+        <CatalogPriceSync
+          v-if="instrument && visited.has('prices')"
+          ref="prices"
+          :instrument="instrument"
+          :status="syncStatus"
+          :busy="busy"
+          :mapping-changed="mappingChanged"
+          v-model:syncing="syncing"
+          @configure="configure"
+          @reports-updated="reports?.refresh()"
+        />
+      </template>
+      <template #reports>
+        <CatalogReports
+          v-if="instrument && visited.has('reports')"
+          ref="reports"
+          :sync-status="syncStatus"
+          :id="instrument.id"
+          :instrument-currency="instrument.currency"
+          :currencies="currencies"
+          :issuer-cik="savedCik"
+          :mapping-changed="busy || reportMappingChanged"
+        />
+      </template>
+    </UTabs>
+    <template v-if="tab !== 'profile' && !syncStatus">
+      <p v-if="syncIssue" role="alert" class="text-error text-sm">
+        {{ syncIssue }} <UButton variant="link" @click="loadSyncStatus">Abrufquellen erneut laden</UButton>
       </p>
-      <fieldset :disabled="busy">
-        <label
-          >EODHD-Anbietersymbol<input
-            v-model.trim="profile.providerSymbol"
-            placeholder="AAPL.US"
-            :required="profile.syncEnabled || (profile.syncFundamentals && profile.instrument.kind === 'STOCK')"
-        /></label>
-        <label
-          >Kurswährung<select v-model="profile.quoteCurrency" :required="!!profile.providerSymbol">
-            <option value="">Bitte wählen</option>
-            <option v-for="item in currencies" :key="item" :value="item">
-              {{ item
-              }}{{ currencyNames.get(item) && currencyNames.get(item) !== item ? ' · ' + currencyNames.get(item) : '' }}
-            </option>
-          </select></label
-        >
-        <label
-          ><input v-model="profile.syncEnabled" type="checkbox" /> Kurse regelmäßig abrufen (nur im
-          Direktbetrieb)</label
-        >
-        <label v-if="profile.instrument.kind === 'STOCK'"
-          ><input v-model="profile.syncFundamentals" type="checkbox" /> Jahresberichte mit abrufen</label
-        >
-      </fieldset>
-      <UButton type="submit" :loading="busy" :disabled="syncing">Stammdaten speichern</UButton>
-      <p v-if="saved" role="status" class="mt-2">{{ saved }}</p>
-    </form>
-    <section v-if="ready && id" class="surface grid gap-3" aria-labelledby="sync-title">
-      <h2 id="sync-title">Kurse und Splits abrufen</h2>
-      <div v-if="syncStatus" class="flex flex-wrap items-end gap-3">
-        <label v-if="syncStatus.marketDataConfigured"
-          >Abrufquelle
-          <select v-model="syncSource" :disabled="busy || syncing">
-            <option value="MARKET_DATA">Market Data (Standard)</option>
-            <option value="DIRECT">EODHD direkt</option>
-          </select>
-        </label>
-        <UButton
-          type="button"
-          icon="i-lucide-download"
-          :loading="syncing"
-          :disabled="busy || syncing || !!syncHint"
-          @click="syncPrices"
-        >
-          {{ syncSource === 'MARKET_DATA' ? 'Aus Market Data übernehmen' : 'Direkt bei EODHD abrufen' }}
-        </UButton>
-      </div>
-      <p v-if="syncHint && !syncIssue">{{ syncHint }}</p>
-      <template v-else-if="syncStatus && !syncHint">
-        <p v-if="syncSource === 'MARKET_DATA'">
-          Liest die in Market Data gespeicherten Daten. Es wird kein Anbieterabruf gestartet.
-        </p>
-        <p v-else>
-          {{ syncStatus.symbol }} · {{ syncStatus.quoteCurrency }} ·
-          {{ (profile.instrument.kind === 'CRYPTO' ? 1 : 2) + (syncStatus.fundamentalsEnabled ? 10 : 0) }}
-          {{ profile.instrument.kind === 'CRYPTO' ? 'EODHD-Credit' : 'EODHD-Credits' }} in Core
-        </p>
-        <p v-if="syncStatus.fundamentalsEnabled">Der Abruf umfasst auch EODHD-Jahresberichte.</p>
-      </template>
-      <div v-if="syncMessage" role="status" class="text-sm">{{ syncMessage }}</div>
-      <div v-if="syncIssue" role="alert" class="text-sm text-error">
-        {{ syncIssue }}
-        <UButton v-if="!syncStatus" variant="link" @click="loadSyncStatus">Erneut laden</UButton>
-      </div>
-    </section>
-    <CatalogPriceFeeds v-if="ready && id" :key="id" ref="priceFeeds" :id="id" />
-    <section v-if="ready && id" class="surface">
-      <h2>Manueller Kurs</h2>
-      <UButton class="mt-2" variant="outline" @click="manualPriceOpen = true">Kurs eintragen</UButton>
-      <ResearchManualPrice
-        v-model:open="manualPriceOpen"
-        :asset="profile.instrument"
-        :api-base="apiBase"
-        @saved="priceFeeds?.refresh()"
-      />
-    </section>
-    <CatalogReports
-      ref="reports"
-      :sync-status="syncStatus"
-      v-if="ready && id && profile.instrument.kind === 'STOCK'"
-      :key="id"
-      :id="id"
-      :instrument-currency="profile.instrument.currency"
-      :currencies="currencies"
-      :issuer-cik="savedCik"
-    />
+      <p v-else role="status">Abrufquellen werden geladen …</p>
+    </template>
   </div>
 </template>
+
 <style scoped>
 .catalog-editor {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
+.view-heading {
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
 .surface {
-  padding: 1.25rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  container-type: inline-size;
 }
-.surface h2 {
-  font-size: 1.2rem;
+.surface h3,
+details {
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+.surface h3,
+summary {
   font-weight: 650;
 }
-.surface h3 {
-  margin-top: 1rem;
-  font-weight: 650;
+details {
+  margin-bottom: 1rem;
+}
+summary {
+  cursor: pointer;
+}
+summary span {
+  margin-left: 0.5rem;
 }
 .surface p {
   color: var(--muted);
   font-size: 0.875rem;
+  margin-top: 0.35rem;
 }
 fieldset {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 0.8rem;
-  margin: 1rem 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
+  margin: 1rem 0 1.25rem;
+  min-width: 0;
+}
+.wide {
+  grid-column: 1 / -1;
+}
+.half,
+.check {
+  grid-column: span 2;
 }
 label {
+  min-width: 0;
   display: block;
   font-size: 0.85rem;
 }
@@ -506,7 +546,34 @@ select {
   border: 1px solid var(--line);
   border-radius: 0.5rem;
 }
-input[type='checkbox'] {
-  vertical-align: middle;
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+@container (min-width: 50.01rem) {
+  .issuer-fields {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .issuer-fields > label:not(.wide, .half) {
+    grid-column: span 2;
+  }
+  .issuer-fields > .half {
+    grid-column: span 3;
+  }
+}
+@container (max-width: 50rem) {
+  fieldset {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 30rem) {
+  fieldset {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .half,
+  .check {
+    grid-column: auto;
+  }
 }
 </style>

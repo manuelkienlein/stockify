@@ -25,8 +25,8 @@ public class MarketEventsResource {
     }
 
     @GET @Path("corporate-actions")
-    public List<Action> actions() {
-        return events.actions();
+    public List<Action> actions(@QueryParam("instrumentId") String instrumentId) {
+        return events.actions(instrumentId);
     }
 
     @POST @Path("corporate-actions")

@@ -1211,7 +1211,7 @@ export interface ApiRequests {
   getMarketDataRun: { path: { runId: UUID }; query?: never; body?: never }
   getMarketDataStatus: { path?: never; query?: never; body?: never }
   getOperationalMetrics: { path?: never; query?: never; body?: never }
-  listCorporateActions: { path?: never; query?: never; body?: never }
+  listCorporateActions: { path?: never; query?: { instrumentId?: string }; body?: never }
   createCorporateAction: { path?: never; query?: never; body: ActionInput }
   deleteCorporateAction: { path: { id: UUID }; query?: never; body?: never }
   listCountries: { path?: never; query?: never; body?: never }

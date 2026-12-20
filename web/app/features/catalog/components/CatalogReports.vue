@@ -8,6 +8,7 @@ import type { Status } from '~/shared/api/generated/stockify'
 
 const props = defineProps<{
   syncStatus?: Status
+  mappingChanged: boolean
   id: string
   instrumentCurrency: string
   currencies: string[]
@@ -198,8 +199,17 @@ async function saveReport() {
 
 <template>
   <section class="surface">
-    <h2>Unternehmensberichte</h2>
-    <CatalogReportImport :id="id" :sync-status="syncStatus" :known-cik="knownCik" @imported="loadReports" />
+    <h2>Berichte abrufen</h2>
+    <CatalogReportImport
+      :id="id"
+      :sync-status="syncStatus"
+      :known-cik="knownCik"
+      :mapping-changed="mappingChanged"
+      @imported="loadReports"
+    />
+  </section>
+  <section class="surface mt-4">
+    <h2>Gespeicherte Berichte</h2>
     <form @submit.prevent="saveReport">
       <label v-if="reports.length" class="report-picker"
         >Bericht auswählen
@@ -211,92 +221,96 @@ async function saveReport() {
           </option>
         </select>
       </label>
-      <template v-if="existing">
-        <fieldset :disabled="busy || reportsBusy">
-          <label
-            >Berichtsteil bearbeiten
-            <select :value="scope" @change="switchSelection($event, 'scope')">
-              <option value="COMPANY">Unternehmenszahlen</option>
-              <option value="SHARE">Aktienwerte und Kennzahlen</option>
-            </select>
-          </label>
-        </fieldset>
-        <p v-if="scope === 'COMPANY'">
-          Änderungen an den Unternehmenszahlen gelten für alle Aktienklassen dieser Gesellschaft.
-        </p>
-        <p v-else>Diese Änderung gilt nur für die gewählte Aktie. Gemeinsame Unternehmenszahlen bleiben erhalten.</p>
-        <p v-if="existing.source !== 'MANUAL'">
-          Manuelle Korrekturen bleiben bei erneuten Abrufen erhalten. Leere ein korrigiertes Feld, um wieder den
-          Anbieterwert zu verwenden.
-        </p>
-        <p v-if="existing.corrected">Dieser Bericht enthält manuelle Korrekturen.</p>
-      </template>
       <p v-if="reportsBusy" role="status">Berichte werden geladen …</p>
       <p v-if="reportsError" role="alert">
         {{ reportsError }} <UButton type="button" variant="link" @click="loadReports()">Berichte erneut laden</UButton>
       </p>
-      <p>2,5 Mio. {{ currency }} als 2500000 eingeben.</p>
-      <fieldset :disabled="busy || reportsBusy || !!reportsError" @input="dirty = true">
-        <label v-if="!existing"
-          >Geschäftsjahr<input v-model="year" type="number" min="1900" max="2100" required
-        /></label>
-        <label v-if="!existing"
-          >Berichtszeitraum<select v-model="period">
-            <option value="FY">Gesamtjahr</option>
-            <option v-for="q in 4" :key="q" :value="'Q' + q">{{ q }}. Quartal</option>
-          </select></label
-        >
-        <label>Veröffentlicht am (optional)<input v-model="published" type="date" :min="reportEnd" /></label>
-        <label v-if="!existing"
-          >Berichtswährung<select v-model="currency" required>
-            <option value="">Bitte wählen</option>
-            <option v-for="item in currencies" :key="item">{{ item }}</option>
-          </select></label
-        >
-        <label
-          v-for="metric in amounts.filter((m) => !existing || (scope === 'COMPANY') === (m.unit === 'amount'))"
-          :key="metric.key"
-          >{{ metric.label }} ({{ currency }})
-          <input
-            v-model.trim="values[metric.key]"
-            :placeholder="metric.unit === 'perShare' ? 'z. B. 3,25' : 'z. B. 2500000'"
-            inputmode="decimal"
-            pattern="-?[0-9]+([.,][0-9]+)?"
-          />
-        </label>
-      </fieldset>
-      <details v-if="!existing || scope === 'SHARE'" open>
-        <summary>Bewertung, Wachstum und Margen</summary>
-        <p>
-          Du kannst berechnete Werte überschreiben. Leere die Eingabe und speichere, um wieder den berechneten Wert zu
-          verwenden.
-        </p>
-        <p v-if="existing && !(Number(existing.periodEndClose) > 0)">
-          Kursbasierte Kennzahlen benötigen einen Schlusskurs in {{ currency }} zum Berichtsende oder aus den sieben
-          Tagen davor.
-        </p>
+      <p v-else-if="!reportsBusy && !reports.length">Noch keine Berichte gespeichert.</p>
+      <details>
+        <summary>{{ existing ? 'Kennzahlen bearbeiten' : 'Bericht manuell anlegen' }}</summary>
+        <template v-if="existing">
+          <fieldset :disabled="busy || reportsBusy">
+            <label
+              >Berichtsteil bearbeiten
+              <select :value="scope" @change="switchSelection($event, 'scope')">
+                <option value="COMPANY">Unternehmenszahlen</option>
+                <option value="SHARE">Aktienwerte und Kennzahlen</option>
+              </select>
+            </label>
+          </fieldset>
+          <p v-if="scope === 'COMPANY'">
+            Änderungen an den Unternehmenszahlen gelten für alle Aktienklassen dieser Gesellschaft.
+          </p>
+          <p v-else>Diese Änderung gilt nur für die gewählte Aktie. Gemeinsame Unternehmenszahlen bleiben erhalten.</p>
+          <p v-if="existing.source !== 'MANUAL'">
+            Manuelle Korrekturen bleiben bei erneuten Abrufen erhalten. Leere ein korrigiertes Feld, um wieder den
+            Anbieterwert zu verwenden.
+          </p>
+          <p v-if="existing.corrected">Dieser Bericht enthält manuelle Korrekturen.</p>
+        </template>
+        <p>2,5 Mio. {{ currency }} als 2500000 eingeben.</p>
         <fieldset :disabled="busy || reportsBusy || !!reportsError" @input="dirty = true">
-          <label v-for="metric in ratios" :key="metric.key"
-            >{{ metric.label }} ({{ metric.unit }})
+          <label v-if="!existing"
+            >Geschäftsjahr<input v-model="year" type="number" min="1900" max="2100" required
+          /></label>
+          <label v-if="!existing"
+            >Berichtszeitraum<select v-model="period">
+              <option value="FY">Gesamtjahr</option>
+              <option v-for="q in 4" :key="q" :value="'Q' + q">{{ q }}. Quartal</option>
+            </select></label
+          >
+          <label>Veröffentlicht am (optional)<input v-model="published" type="date" :min="reportEnd" /></label>
+          <label v-if="!existing"
+            >Berichtswährung<select v-model="currency" required>
+              <option value="">Bitte wählen</option>
+              <option v-for="item in currencies" :key="item">{{ item }}</option>
+            </select></label
+          >
+          <label
+            v-for="metric in amounts.filter((m) => !existing || (scope === 'COMPANY') === (m.unit === 'amount'))"
+            :key="metric.key"
+            >{{ metric.label }} ({{ currency }})
             <input
-              :value="values[metric.key] ?? calculatedRatios[metric.key] ?? ''"
-              :placeholder="metric.unit === '%' ? 'z. B. 4,5 für 4,5 %' : 'z. B. 2,75'"
+              v-model.trim="values[metric.key]"
+              :placeholder="metric.unit === 'perShare' ? 'z. B. 3,25' : 'z. B. 2500000'"
               inputmode="decimal"
               pattern="-?[0-9]+([.,][0-9]+)?"
-              @input="values[metric.key] = ($event.target as HTMLInputElement).value.trim()"
-              @blur="values[metric.key] === '' && (values[metric.key] = undefined)"
             />
-            <small v-if="values[metric.key] == null && calculatedRatios[metric.key] !== undefined" class="text-muted"
-              >Berechnet</small
-            >
           </label>
         </fieldset>
+        <details v-if="!existing || scope === 'SHARE'">
+          <summary>Bewertung, Wachstum und Margen</summary>
+          <p>
+            Du kannst berechnete Werte überschreiben. Leere die Eingabe und speichere, um wieder den berechneten Wert zu
+            verwenden.
+          </p>
+          <p v-if="existing && !(Number(existing.periodEndClose) > 0)">
+            Kursbasierte Kennzahlen benötigen einen Schlusskurs in {{ currency }} zum Berichtsende oder aus den sieben
+            Tagen davor.
+          </p>
+          <fieldset :disabled="busy || reportsBusy || !!reportsError" @input="dirty = true">
+            <label v-for="metric in ratios" :key="metric.key"
+              >{{ metric.label }} ({{ metric.unit }})
+              <input
+                :value="values[metric.key] ?? calculatedRatios[metric.key] ?? ''"
+                :placeholder="metric.unit === '%' ? 'z. B. 4,5 für 4,5 %' : 'z. B. 2,75'"
+                inputmode="decimal"
+                pattern="-?[0-9]+([.,][0-9]+)?"
+                @input="values[metric.key] = ($event.target as HTMLInputElement).value.trim()"
+                @blur="values[metric.key] === '' && (values[metric.key] = undefined)"
+              />
+              <small v-if="values[metric.key] == null && calculatedRatios[metric.key] !== undefined" class="text-muted"
+                >Berechnet</small
+              >
+            </label>
+          </fieldset>
+        </details>
+        <p v-if="issue" role="alert">{{ issue }}</p>
+        <p v-if="saved" role="status">{{ saved }}</p>
+        <UButton type="submit" :loading="busy" :disabled="reportsBusy || !!reportsError">{{
+          existing ? 'Änderungen speichern' : 'Bericht anlegen'
+        }}</UButton>
       </details>
-      <p v-if="issue" role="alert">{{ issue }}</p>
-      <p v-if="saved" role="status">{{ saved }}</p>
-      <UButton type="submit" :loading="busy" :disabled="reportsBusy || !!reportsError">{{
-        existing ? 'Änderungen speichern' : 'Bericht anlegen'
-      }}</UButton>
     </form>
     <CatalogReportHistory v-if="existing" :key="selectedKey + historyVersion" :id="id" :period="existing" />
   </section>

@@ -151,6 +151,10 @@ export async function checkMarketEvents(request, assertDecimals, memberSession) 
   await post(catalog, { ...action, exDate: '2021-01-08', newUnits: 1, oldUnits: 2 })
   const future = { ...action, exDate: '2100-01-01' }
   await post(catalog, future)
+  const instrumentActions = await request(catalog + '?instrumentId=' + id)
+  assert.deepEqual(instrumentActions.map(item => item.exDate), [future.exDate, '2021-01-08', action.exDate])
+  assert.deepEqual(await request(catalog + '?instrumentId=missing-' + id), [])
+  await request(catalog + '?instrumentId=invalid!', { status: 400 })
   // Opposite splits cancel. A future split cannot affect today's chart.
   assertDecimals((await chart())[0], { close: '30', splitAdjustedClose: '30' })
   const futureId = (await request(catalog)).find(item => item.instrumentId === id && item.exDate === future.exDate).id

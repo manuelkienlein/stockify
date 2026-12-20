@@ -3450,7 +3450,12 @@
           "totalProfit": {"anyOf": [{"$ref": "#/components/schemas/Decimal"}, {"type": "null"}]},
           "basisComplete": {"type": "boolean"},
           "openLots": {"type": "array", "items": {"$ref": "#/components/schemas/OpenLot"}},
-          "splits": {"type": "array", "items": {"$ref": "#/components/schemas/SplitAdjustment"}}
+          "splits": {"type": "array", "items": {"$ref": "#/components/schemas/SplitAdjustment"}},
+          "dividendQuantities": {
+            "type": "object",
+            "description": "Units held at each dividend booking, keyed by transaction UUID. Unknown quantities are omitted.",
+            "additionalProperties": {"$ref": "#/components/schemas/Decimal"}
+          }
         },
         "required": [
           "instrumentId",
@@ -3468,7 +3473,8 @@
           "totalProfit",
           "basisComplete",
           "openLots",
-          "splits"
+          "splits",
+          "dividendQuantities"
         ]
       },
       "SyncSource": {

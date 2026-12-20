@@ -66,6 +66,7 @@ export type ApplySplit = {
 export type AssetResult = {
   basisComplete: boolean
   buyCosts: Decimal
+  dividendQuantities: Record<string, Decimal>
   dividends: Decimal
   fees: Decimal
   instrumentId: string

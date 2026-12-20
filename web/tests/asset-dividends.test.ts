@@ -40,3 +40,50 @@ test('a single payment renders a period, and missing payments stay empty', () =>
   ])
   assert.deepEqual(calculateAssetDividends('msft', transactions, 'year'), { periods: [], payments: [], total: 0 })
 })
+
+test('dividends use booked units and only their own tax or refund even on the same day', () => {
+  const date = '2026-03-16'
+  const { payments, total } = calculateAssetDividends(
+    'aapl',
+    [
+      { ...row('a', date, 'dividend', 10), reference: 'tr:1:a', fee: 0.5 },
+      { ...row('b', date, 'dividend', 4), reference: 'tr:1:b' },
+      { ...row('c', date, 'tax', 2), reference: 'tr:1:a:tax' },
+      { ...row('d', date, 'taxRefund', 0.25), reference: 'tr:1:b:tax' },
+      { ...row('e', date, 'tax', 1), reference: 'tr:1:sale:tax' },
+      { ...row('f', date, 'tax', 3, 'msft'), reference: 'tr:1:a:tax' },
+    ],
+    'month',
+    { a: '2.5', b: '4' },
+  )
+  assert.equal(total, 14)
+  assert.deepEqual(
+    payments.map((p) => [p.id, p.bookedQuantity, p.grossPerShare, p.tax, p.net]),
+    [
+      ['b', 4, 1, 0.25, 4.25],
+      ['a', 2.5, 4, -2, 7.5],
+    ],
+  )
+})
+
+test('missing history and closed positions have no per-share figure and unlinked taxes stay separate', () => {
+  const date = '2026-03-16'
+  const { payments } = calculateAssetDividends(
+    'aapl',
+    [
+      row('a', date, 'dividend', 10),
+      { ...row('b', date, 'dividend', 4), reference: 'tr:1:b' },
+      row('c', date, 'tax', 2),
+      { ...row('d', '2026-03-17', 'tax', 1), reference: 'tr:1:b:tax' },
+    ],
+    'year',
+    { b: '0' },
+  )
+  assert.deepEqual(
+    payments.map((p) => [p.id, p.bookedQuantity, p.grossPerShare, p.tax, p.net]),
+    [
+      ['b', 0, null, null, 4],
+      ['a', null, null, null, 10],
+    ],
+  )
+})

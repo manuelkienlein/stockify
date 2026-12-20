@@ -18,6 +18,34 @@ class PortfolioEngineTest {
     private static final Instrument ACME = new Instrument("acme", "ACME", "Acme Corp.", "STOCK");
 
     @Test
+    void dividendQuantitiesFollowBookingOrderAndUseUnitsAtTheTime() {
+        var day = LocalDate.of(2026, 1, 6);
+        var buy = entry(1, "2026-01-05", BUY, "125", "0", "2.5", "50");
+        var before = entry(2, "2026-01-05", DIVIDEND, "1", "0", null, null);
+        var split = new Entry(null, 0, day, null, SPLIT, BigDecimal.ZERO, BigDecimal.ZERO,
+                new BigDecimal("2.5"), null, "EODHD", ACME, true);
+        var after = entry(3, "2026-01-06", DIVIDEND, "1", "0", null, null);
+        var sale = entry(4, "2026-01-06", SELL, "150", "0", "5", "30");
+        var closed = entry(5, "2026-01-06", DIVIDEND, "1", "0", null, null);
+        var summary = summarize("example", "EUR", day, List.of(sale, closed, after, before, split, buy), Map.of());
+        var units = summary.assetResults().getFirst().dividendQuantities();
+        assertDecimal("2.5", units.get(before.id()));
+        assertDecimal("5", units.get(after.id()));
+        assertDecimal("0", units.get(closed.id()));
+    }
+
+    @Test
+    void dividendQuantitiesAreOmittedForMissingOrUncertainHoldings() {
+        var events = List.of(
+                entry(1, "2026-01-01", DIVIDEND, "1", "0", null, null),
+                entry(2, "2026-01-02", BUY, "25", "0", "1", "25"),
+                entry(3, "2026-01-03", SELL, "50", "0", "2", "25"),
+                entry(4, "2026-01-04", DIVIDEND, "1", "0", null, null));
+        var summary = summarize("example", "EUR", LocalDate.of(2026, 1, 4), events, Map.of());
+        assertTrue(summary.assetResults().getFirst().dividendQuantities().isEmpty());
+    }
+
+    @Test
     void virtualSplitsKeepMarketValueAndFifoBasisWithoutCreatingTransactions() {
         var day = LocalDate.of(2026, 1, 6);
         var buy = entry(1, "2026-01-05", BUY, "1000", "0", "10", "100");

@@ -1,4 +1,4 @@
-import { compareTransactions } from '../../../shared/domain/portfolio-data.ts'
+import { cashMovement, compareTransactions } from '../../../shared/domain/portfolio-data.ts'
 import type { Transaction } from '../../../shared/domain/portfolio-data'
 
 export type DividendGrouping = 'month' | 'year'
@@ -22,9 +22,32 @@ export function calculateAssetDividends(
   assetId: string,
   transactions: readonly Transaction[],
   grouping: DividendGrouping,
+  dividendQuantities: Readonly<Record<string, string>> = {},
 ) {
   const observed = transactions.filter((row) => row.assetId === assetId).sort(compareTransactions)
-  const payments = observed.filter((row) => row.type === 'dividend')
+  // The Trade Republic importer gives the tax leg the same reference plus ":tax".
+  const taxes = new Map<string, Transaction>()
+  for (const row of observed) {
+    if ((row.type === 'tax' || row.type === 'taxRefund') && row.reference?.startsWith('tr:')) {
+      taxes.set(row.reference, row)
+    }
+  }
+
+  const payments = observed
+    .filter((row) => row.type === 'dividend')
+    .map((payment) => {
+      const units = dividendQuantities[payment.id]
+      const bookedQuantity = units == null ? null : Number(units)
+      const taxRow = payment.reference ? taxes.get(payment.reference + ':tax') : undefined
+      const tax = taxRow?.date === payment.date ? cashMovement(taxRow) : null
+      return {
+        ...payment,
+        bookedQuantity,
+        grossPerShare: bookedQuantity !== null && bookedQuantity > 0 ? payment.amount / bookedQuantity : null,
+        tax,
+        net: cashMovement(payment) + (tax ?? 0),
+      }
+    })
   const first = observed[0]
   const last = observed.at(-1)
 

@@ -3,6 +3,7 @@ package de.stockify.portfolio;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public final class PortfolioViews {
@@ -59,7 +60,8 @@ public final class PortfolioViews {
             BigDecimal totalProfit,
             boolean basisComplete,
             List<OpenLot> openLots,
-            List<SplitAdjustment> splits) {}
+            List<SplitAdjustment> splits,
+            Map<UUID, BigDecimal> dividendQuantities) {}
 
     public record SplitAdjustment(LocalDate date, BigDecimal beforeUnits, BigDecimal afterUnits,
                                   boolean inCatalog, UUID transactionId) {}

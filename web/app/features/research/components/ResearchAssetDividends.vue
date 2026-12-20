@@ -4,13 +4,19 @@ import { calculateAssetDividends, type DividendGrouping } from '~/features/resea
 import { longDate } from '~/shared/utils/format'
 import type { Asset, Transaction } from '~/shared/domain/portfolio-data'
 
-const { baseCurrency, money } = usePortfolioCurrency()
+const { baseCurrency, money, signedMoney } = usePortfolioCurrency()
+const { serverSummary } = usePortfolio()
 
 const props = defineProps<{ asset: Asset; transactions: Transaction[] }>()
 const grouping = ref<DividendGrouping>('month')
 const view = ref<'payments' | 'cumulative'>('payments')
 const allPayments = ref(false)
-const dividends = computed(() => calculateAssetDividends(props.asset.id, props.transactions, grouping.value))
+const dividends = computed(() => {
+  const result = serverSummary.value?.assetResults.find((item) => item.instrumentId === props.asset.id)
+  return calculateAssetDividends(props.asset.id, props.transactions, grouping.value, result?.dividendQuantities)
+})
+const showFees = computed(() => dividends.value.payments.some((payment) => payment.fee > 0))
+const quantityFormat = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 18 })
 const payments = computed(() => (allPayments.value ? dividends.value.payments : dividends.value.payments.slice(0, 8)))
 const last = computed(() => dividends.value.payments[0])
 const monthFormat = new Intl.DateTimeFormat('de-DE', { month: 'short', year: '2-digit', timeZone: 'UTC' })
@@ -83,15 +89,14 @@ const chartOptions = computed<EChartsOption>(() => {
     <header class="surface-heading dividend-heading">
       <div>
         <h2>Dividendenzahlungen</h2>
-        <p>Gebuchte Bruttobeträge für {{ asset.name }} in {{ baseCurrency }}.</p>
+        <p>{{ asset.name }} · Angaben in {{ baseCurrency }}</p>
       </div>
-      <span class="tag">Brutto</span>
     </header>
 
     <template v-if="last">
       <dl class="dividend-metrics">
         <div>
-          <dt>Summe</dt>
+          <dt>Summe brutto</dt>
           <dd>{{ money(dividends.total) }}</dd>
         </div>
         <div>
@@ -99,7 +104,7 @@ const chartOptions = computed<EChartsOption>(() => {
           <dd>{{ dividends.payments.length }}</dd>
         </div>
         <div>
-          <dt>Letzte Buchung · {{ longDate(last.date) }}</dt>
+          <dt>Letzte Bruttozahlung · {{ longDate(last.date) }}</dt>
           <dd>{{ money(last.amount) }}</dd>
         </div>
       </dl>
@@ -120,10 +125,12 @@ const chartOptions = computed<EChartsOption>(() => {
         :height="235"
         :label="`${view === 'cumulative' ? 'Kumulierte Dividenden' : 'Dividendenzahlungen'} von ${asset.name} nach ${grouping === 'month' ? 'Monaten' : 'Jahren'}`"
       />
-      <p class="dividend-note">Leere Monate oder Jahre im erfassten Zeitraum haben keine gebuchten Zahlungen.</p>
+      <p class="dividend-note">
+        Das Diagramm zeigt Bruttobeträge. In leeren Zeiträumen wurden keine Dividenden gebucht.
+      </p>
 
-      <div class="dividend-history" role="region" aria-label="Gebuchte Dividenden" tabindex="0">
-        <table class="data-table">
+      <ResponsiveTable class="dividend-history" label="Gebuchte Dividenden">
+        <table class="data-table row-cards">
           <caption class="sr-only">
             Dividendenbuchungen für
             {{
@@ -132,20 +139,46 @@ const chartOptions = computed<EChartsOption>(() => {
           </caption>
           <thead>
             <tr>
-              <th scope="col">Buchungsdatum</th>
-              <th scope="col">Quelle</th>
-              <th class="numeric" scope="col">Bruttobetrag</th>
+              <th scope="col">Buchung</th>
+              <th class="numeric" scope="col">Stück bei Buchung</th>
+              <th class="numeric" scope="col">Brutto je Stück</th>
+              <th class="numeric" scope="col">Brutto</th>
+              <th class="numeric" scope="col">Steuer</th>
+              <th v-if="showFees" class="numeric" scope="col">Gebühr</th>
+              <th class="numeric" scope="col">Netto</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="payment in payments" :key="payment.id">
-              <td>{{ longDate(payment.date) }}</td>
-              <td>{{ payment.reference?.startsWith('tr:') ? 'Trade Republic' : payment.source }}</td>
-              <td class="numeric">{{ money(payment.amount) }}</td>
+              <td>
+                <time :datetime="payment.date">{{ longDate(payment.date) }}</time>
+                <small class="dividend-source">{{
+                  payment.reference?.startsWith('tr:') ? 'Trade Republic' : payment.source
+                }}</small>
+              </td>
+              <td class="numeric" data-label="Stück bei Buchung">
+                {{ payment.bookedQuantity === null ? '–' : quantityFormat.format(payment.bookedQuantity) }}
+              </td>
+              <td class="numeric" data-label="Brutto je Stück">
+                {{
+                  money(payment.grossPerShare, payment.grossPerShare !== null && payment.grossPerShare < 0.01 ? 8 : 4)
+                }}
+              </td>
+              <td class="numeric" data-label="Brutto">{{ money(payment.amount) }}</td>
+              <td class="numeric" data-label="Steuer">{{ signedMoney(payment.tax) }}</td>
+              <td v-if="showFees" class="numeric" data-label="Gebühr">{{ payment.fee ? money(-payment.fee) : '–' }}</td>
+              <td class="numeric" data-label="Netto">
+                <strong>{{ money(payment.net) }}</strong>
+              </td>
             </tr>
           </tbody>
         </table>
-      </div>
+      </ResponsiveTable>
+      <p class="dividend-note dividend-details">
+        Brutto je Stück wird aus dem Bestand bei Buchung berechnet. Dieser kann vom Bestand am Dividendenstichtag
+        abweichen. Netto berücksichtigt nur zugeordnete Steuern und Gebühren. Ein Strich bei der Steuer bedeutet, dass
+        keine Steuerbuchung verknüpft ist.
+      </p>
       <UButton
         v-if="dividends.payments.length > 8"
         type="button"
@@ -208,14 +241,20 @@ const chartOptions = computed<EChartsOption>(() => {
   margin-bottom: 12px;
 }
 .dividend-history {
-  overflow-x: auto;
-  position: relative;
   border: 1px solid var(--line);
   border-radius: 8px;
 }
 .dividend-history .data-table td,
 .dividend-history .data-table th {
   white-space: nowrap;
+}
+.dividend-source {
+  display: block;
+  color: var(--muted);
+}
+.dividend-details {
+  margin-block: 10px 0;
+  line-height: 1.5;
 }
 .dividend-more {
   margin-top: 10px;

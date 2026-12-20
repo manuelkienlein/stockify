@@ -48,6 +48,7 @@ final class PortfolioEngine {
         private final Instrument instrument;
         private final ArrayDeque<Lot> lots = new ArrayDeque<>();
         private final List<SplitAdjustment> splits = new ArrayList<>();
+        private final Map<UUID, BigDecimal> dividendQuantities = new LinkedHashMap<>();
         private final Booked booked = new Booked();
         private BigDecimal quantity = ZERO;
         private BigDecimal tradeFees = ZERO;
@@ -340,6 +341,13 @@ final class PortfolioEngine {
         var realizedTrades = new ArrayList<RealizedTrade>();
         for (Entry entry : through(entries, asOf)) {
             var realized = book.apply(entry);
+            if (entry.type() == BookingType.DIVIDEND && entry.instrument() != null) {
+                var holding = book.holdings.get(entry.instrument().id());
+                // A closed position is known to be zero. A missing purchase history is unknown.
+                if (!holding.basisUncertain && holding.buyCosts.signum() > 0) {
+                    holding.dividendQuantities.put(entry.id(), holding.quantity);
+                }
+            }
             if (realized != null) realizedTrades.add(realized);
             booked.record(entry, realized == null ? ZERO : realized.profit());
         }
@@ -377,7 +385,8 @@ final class PortfolioEngine {
                 .toList() : List.of();
         return new AssetResult(holding.instrument.id(), holding.quantity, booked.realized, unrealized, booked.dividends,
                 booked.interest, booked.taxPaid, booked.taxRefunded, otherFees, holding.tradeFees, holding.buyCosts,
-                holding.soldProceeds, profit, basisComplete, lots, List.copyOf(holding.splits));
+                holding.soldProceeds, profit, basisComplete, lots, List.copyOf(holding.splits),
+                Map.copyOf(holding.dividendQuantities));
     }
 
     private static OpenLot openLot(Lot lot, Valuation valuation) {

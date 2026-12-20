@@ -109,6 +109,15 @@ Stockify berücksichtigt bekannte Splits ab dem Ex-Tag automatisch. Bei einem Sp
 
 Unter **Transaktionen** siehst du die automatisch berücksichtigten Splits. Bei fehlendem Vorbestand oder nicht exakt darstellbaren Bruchstücken prüfe den Hinweis und importiere die tatsächliche Stückzahländerung des Brokers. Weicht das Buchungsdatum vom Ex-Tag ab, prüfe beide Daten vor dem Import. Ein Admin kann [fehlende Katalogsplits ergänzen](administration.md#splits-und-wechselkurse).
 
+## Dividendenzahlungen
+
+Unter **Research → Wertpapier → Dividenden** zeigt das Diagramm die gebuchten Bruttobeträge. Die Tabelle darunter führt die einzelnen Zahlungen in Depotwährung auf.
+
+- **Stück bei Buchung** berücksichtigt die bis dahin gebuchten Käufe, Verkäufe und wirksamen Splits. Bei fehlender Kaufhistorie oder unklarem Bestand steht ein Strich.
+- **Brutto je Stück** ergibt sich aus Bruttobetrag geteilt durch den damaligen Bestand. Der Bestand am Dividendenstichtag kann abweichen. Bei null oder unbekannter Stückzahl bleibt der Wert offen.
+- **Steuer** zeigt verknüpfte Abzüge mit Minuszeichen und Erstattungen mit Pluszeichen. Beim Trade-Republic-Import ordnet Stockify die Steuer über die Buchungsreferenz zu. Ein Strich bedeutet, dass keine Steuerbuchung verknüpft ist.
+- **Netto** berücksichtigt nur die zugeordneten Steuern und Gebühren. Eine separat erfasste Steuer am gleichen Tag fließt ohne passende Referenz nicht ein.
+
 ## Kursalarme
 
 Öffne **Analyse → Kursalarme → Kursalarm anlegen** oder wähle in **Research** beim Wertpapier **Kursalarm**. Du kannst mehrere Alarme für dasselbe Instrument anlegen, auch ohne Position oder Watchlist-Eintrag. Sie gehören zu deinem Konto und bleiben beim Depotwechsel aktiv.

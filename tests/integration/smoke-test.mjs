@@ -267,6 +267,8 @@ assertDecimals(summary, {
   realizedProfit: '217.2', unrealizedProfit: '13.8', dividends: '10', taxPaid: '3', fees: '4',
 })
 assert.ok(summary.warnings.some(warning => warning.code === 'STALE_MARKET_PRICE' && warning.instrumentId === instrumentId))
+const dividendId = ledger.items.find(item => item.type === 'DIVIDEND').id
+assertDecimals(summary.assetResults[0].dividendQuantities, { [dividendId]: '3' })
 assert.equal(summary.positions.length, 1)
 const [position] = summary.positions
 assert.equal(position.instrumentId, instrumentId)

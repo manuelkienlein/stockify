@@ -104,6 +104,43 @@ class LedgerRepository {
         }
     }
 
+    Portfolio renamePortfolio(Connection connection, UUID ownerId, String id, String name) throws SQLException {
+        try (var statement = connection.prepareStatement("""
+            UPDATE portfolio SET name = ? WHERE id = ? AND owner_id = ?
+            RETURNING id, name, currency_code(base_currency_id) AS base_currency, created_at
+            """)) {
+            statement.setString(1, name);
+            statement.setString(2, id);
+            statement.setObject(3, ownerId);
+            try (var rows = statement.executeQuery()) {
+                if (!rows.next()) throw ApiProblem.notFound("Depot nicht gefunden.");
+                return portfolio(rows);
+            }
+        }
+    }
+
+    void deleteEmptyPortfolio(Connection connection, UUID ownerId, String id) throws SQLException {
+        // The active portfolio FK is deferred. Serialize this check with changes to the selection.
+        try (var lock = connection.prepareStatement("SELECT portfolio_id FROM \"user\" WHERE id = ? FOR UPDATE")) {
+            lock.setObject(1, ownerId);
+            try (var rows = lock.executeQuery()) {
+                if (!rows.next()) throw ApiProblem.notFound("Benutzer nicht gefunden.");
+                if (id.equals(rows.getString(1))) throw ApiProblem.conflict("Wähle zuerst ein anderes Depot aus.");
+            }
+        }
+        // Non-cascading foreign keys also protect cancelled entries and concurrent writes.
+        try (var statement = connection.prepareStatement("DELETE FROM portfolio WHERE id = ? AND owner_id = ?")) {
+            statement.setString(1, id);
+            statement.setObject(2, ownerId);
+            if (statement.executeUpdate() == 0) throw ApiProblem.notFound("Depot nicht gefunden.");
+        } catch (SQLException ex) {
+            if ("23503".equals(ex.getSQLState())) {
+                throw ApiProblem.conflict("Das Depot enthält noch Buchungen, Importe oder Watchlist-Einträge.");
+            }
+            throw ex;
+        }
+    }
+
     LedgerOverview overview(Connection connection, String portfolioId) throws SQLException {
         String sql = """
             SELECT count(*) AS total, min(booking_date) AS first_date,

@@ -58,7 +58,11 @@ async function save() {
       <span class="tag">{{ auth.user.value?.role === 'ADMIN' ? 'Administrator' : 'Benutzer' }}</span>
     </section>
 
-    <PortfolioSettings />
+    <NuxtLink :to="pagePaths.portfolios" class="surface mb-5 flex items-center gap-3 p-5 hover:border-primary">
+      <UIcon name="i-lucide-wallet" class="text-primary" />
+      <span class="flex-1 font-medium">Depots und Anzeigewährung verwalten</span>
+      <UIcon name="i-lucide-chevron-right" class="text-muted" />
+    </NuxtLink>
 
     <section class="surface grid items-start gap-6 p-5 sm:p-6 lg:grid-cols-[2fr_3fr] lg:gap-12">
       <div class="surface-heading">

@@ -12,6 +12,7 @@ import {
 
 const { baseCurrency, money } = usePortfolioCurrency()
 
+defineProps<{ destination: string }>()
 const open = defineModel<boolean>('open', { required: true })
 const { catalogAssets: assets, addTransactions } = usePortfolio()
 const { loadCatalog } = useInstrumentCatalog()
@@ -202,7 +203,7 @@ async function save() {
   <UModal
     v-model:open="open"
     title="Transaktion erfassen"
-    :description="`Beträge und Gebühren werden in derselben Währung erfasst. Das Depot rechnet in ${baseCurrency}.`"
+    :description="`${destination} · Beträge und Gebühren werden in derselben Währung erfasst.`"
     :dismissible="!saving"
     :close="!saving"
     :ui="{ content: 'sm:max-w-lg' }"

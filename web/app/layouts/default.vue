@@ -33,6 +33,7 @@ const { stale, backendStatus, initializeBackend, checkBackend, refreshBackend, r
   usePortfolio()
 const searchOpen = ref(false)
 const menuOpen = ref(false)
+const portfolioMenuOpen = ref(false)
 const sidebar = useTemplateRef<HTMLElement>('sidebar')
 function closeNavigation() {
   menuOpen.value = false
@@ -40,6 +41,7 @@ function closeNavigation() {
 }
 watch(menuOpen, async (open, _, cleanup) => {
   if (!open) return
+  portfolioMenuOpen.value = false
   const desktop = window.matchMedia('(min-width:761px)')
   const resize = () => {
     if (desktop.matches) menuOpen.value = false
@@ -148,6 +150,7 @@ watch([searchOpen, search], ([open, term], _, onCleanup) => {
 function openSearch() {
   if (backendStatus.value !== 'ready') return
   search.value = ''
+  portfolioMenuOpen.value = false
   searchOpen.value = true
 }
 
@@ -209,7 +212,7 @@ const accountItems = computed<DropdownMenuItem[][]>(() => [
 if (import.meta.client) {
   watch(
     [() => auth.user.value?.id, () => auth.user.value?.role, settingsPage, () => auth.user.value?.portfolioId],
-    ([id, role, settings], [previousId]) => {
+    ([id, role, settings, portfolio], [previousId, , , previousPortfolio]) => {
       if (!id) {
         resetPortfolio()
         void navigateTo(
@@ -219,7 +222,7 @@ if (import.meta.client) {
       } else if (!settings) {
         void initializeBackend()
       } else {
-        if (previousId && previousId !== id) {
+        if (previousId && (previousId !== id || previousPortfolio !== portfolio)) {
           resetPortfolio()
           workspacePath.value = pagePaths.home
         }
@@ -247,6 +250,7 @@ onBeforeUnmount(() => {
   window.clearInterval(healthTimer)
 })
 watch(route, (to, from) => {
+  portfolioMenuOpen.value = false
   if (isSettingsPage(to.path) && !isSettingsPage(from.path)) workspacePath.value = authReturnPath(from.fullPath)
   if (menuOpen.value) {
     menuOpen.value = false
@@ -360,11 +364,15 @@ watch(backendStatus, (status) => {
             :aria-expanded="menuOpen"
             @click="menuOpen = !menuOpen"
           />
-          <div class="breadcrumbs" aria-label="Aktueller Bereich">
-            <span>{{ settingsPage ? 'Einstellungen' : 'Arbeitsbereich' }}</span
-            ><UIcon name="i-lucide-chevron-right" /><strong>{{
-              inboxPage ? 'Postfach' : (current?.title ?? 'Stockify')
-            }}</strong>
+          <PortfolioSwitcher
+            v-if="auth.user.value && !settingsPage"
+            :key="auth.user.value.id"
+            v-model:open="portfolioMenuOpen"
+          />
+          <div class="breadcrumbs" :class="{ 'workspace-path': !settingsPage }" aria-label="Aktueller Bereich">
+            <span v-if="settingsPage">Einstellungen</span>
+            <UIcon name="i-lucide-chevron-right" />
+            <strong>{{ inboxPage ? 'Postfach' : (current?.title ?? 'Stockify') }}</strong>
           </div>
         </div>
         <div v-if="!settingsPage" class="topbar-actions">
@@ -681,13 +689,21 @@ watch(backendStatus, (status) => {
   display: flex;
   align-items: center;
 }
+.topbar-start {
+  flex: 1;
+  min-width: 0;
+  gap: 12px;
+}
 .breadcrumbs {
+  min-width: 0;
   white-space: nowrap;
   gap: 10px;
   font-size: 13px;
   color: var(--muted);
 }
 .breadcrumbs strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--ink);
   font-weight: 600;
 }
@@ -695,6 +711,7 @@ watch(backendStatus, (status) => {
   color: #8b95a6;
 }
 .topbar-actions {
+  flex-shrink: 0;
   gap: 18px;
 }
 .search-trigger {
@@ -773,7 +790,7 @@ watch(backendStatus, (status) => {
     padding-inline: 22px;
   }
 }
-@media (min-width: 761px) and (max-width: 980px) {
+@media (min-width: 761px) and (max-width: 1060px) {
   .market-date {
     display: none;
   }
@@ -807,6 +824,7 @@ watch(backendStatus, (status) => {
     --topbar-height: 57px;
   }
   .topbar {
+    gap: 8px;
     padding: 0 14px;
   }
   .topbar-start {
@@ -821,17 +839,30 @@ watch(backendStatus, (status) => {
   .main-content {
     padding: 21px 15px 32px;
   }
-  .breadcrumbs > span,
-  .breadcrumbs > :nth-child(2),
+  .breadcrumbs:not(.workspace-path) > :not(strong),
   .market-date,
   .search-trigger kbd {
     display: none;
   }
 }
-@media (max-width: 540px), (min-width: 761px) and (max-width: 860px) {
+@media (max-width: 640px), (min-width: 761px) and (max-width: 940px) {
   .search-trigger kbd,
   .search-trigger span:not(.iconify) {
     display: none;
+  }
+}
+@media (max-width: 510px) {
+  .workspace-path {
+    display: none;
+  }
+}
+@media (max-height: 520px) {
+  .sidebar {
+    overflow-y: auto;
+  }
+  .nav-groups {
+    flex-shrink: 0;
+    overflow-y: visible;
   }
 }
 @media (prefers-reduced-motion: reduce) {

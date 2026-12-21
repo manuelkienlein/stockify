@@ -105,6 +105,16 @@ class ImportPlanTest {
     }
 
     @Test
+    void validatesPortfolioNamesForCreationAndRename() {
+        assertEquals("Langfristig", LedgerValidation.portfolioName("  Langfristig  "));
+        assertEquals("x".repeat(160), LedgerValidation.portfolioName("x".repeat(160)));
+        assertThrows(ApiProblem.class, () -> LedgerValidation.portfolioName(null));
+        assertThrows(ApiProblem.class, () -> LedgerValidation.portfolioName("  "));
+        assertThrows(ApiProblem.class, () -> LedgerValidation.portfolioName("a\nb"));
+        assertThrows(ApiProblem.class, () -> LedgerValidation.portfolioName("x".repeat(161)));
+    }
+
+    @Test
     void derivesMissingTradeAmountWithHalfUpRounding() {
         var trade = new EntryInput("alpha", LocalDate.of(2026, 3, 1), null, BookingType.BUY,
                 null, null, new BigDecimal("0.01005"), new BigDecimal("100"), "EUR", "reference", null);

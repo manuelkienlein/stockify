@@ -655,6 +655,10 @@ export type PortfolioInput = {
   name: string
 }
 
+export type PortfolioName = {
+  name: string
+}
+
 export type PortfolioPreferences = {
   baseCurrency: string
   displayCurrency: string | null
@@ -1148,7 +1152,9 @@ export const operations = {
   upsertPrices: { method: 'POST', path: '/api/v1/instruments/{instrumentId}/prices' },
   listPortfolios: { method: 'GET', path: '/api/v1/portfolios' },
   createPortfolio: { method: 'POST', path: '/api/v1/portfolios' },
+  deletePortfolio: { method: 'DELETE', path: '/api/v1/portfolios/{portfolioId}' },
   getPortfolio: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}' },
+  renamePortfolio: { method: 'PUT', path: '/api/v1/portfolios/{portfolioId}' },
   listPortfolioSplits: { method: 'GET', path: '/api/v1/portfolios/{portfolioId}/corporate-actions' },
   bookSplit: { method: 'PUT', path: '/api/v1/portfolios/{portfolioId}/corporate-actions/{actionId}/booking' },
   createForeignTransaction: { method: 'POST', path: '/api/v1/portfolios/{portfolioId}/foreign-transactions' },
@@ -1281,7 +1287,9 @@ export interface ApiRequests {
   upsertPrices: { path: { instrumentId: string }; query?: never; body: PriceBatchInput }
   listPortfolios: { path?: never; query?: never; body?: never }
   createPortfolio: { path?: never; query?: never; body: PortfolioInput }
+  deletePortfolio: { path: { portfolioId: string }; query?: never; body?: never }
   getPortfolio: { path: { portfolioId: string }; query?: never; body?: never }
+  renamePortfolio: { path: { portfolioId: string }; query?: never; body: PortfolioName }
   listPortfolioSplits: { path: { portfolioId: string }; query?: never; body?: never }
   bookSplit: { path: { actionId: UUID; portfolioId: string }; query?: never; body: ApplySplit }
   createForeignTransaction: { path: { portfolioId: string }; query?: never; body: ForeignBooking }
@@ -1414,7 +1422,9 @@ export interface ApiResponses {
   upsertPrices: PriceBatchResult
   listPortfolios: Array<Portfolio>
   createPortfolio: Portfolio
+  deletePortfolio: void
   getPortfolio: Portfolio
+  renamePortfolio: Portfolio
   listPortfolioSplits: Array<Split>
   bookSplit: Entry
   createForeignTransaction: Entry

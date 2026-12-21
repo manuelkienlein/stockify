@@ -5,6 +5,7 @@ import de.stockify.auth.TokenAccess;
 import de.stockify.shared.ApiProblem;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
@@ -56,6 +57,18 @@ public class LedgerResource {
     @Path("/{portfolioId}")
     public Portfolio portfolio(@PathParam("portfolioId") String portfolioId) {
         return service.portfolio(portfolioId);
+    }
+
+    @PUT
+    @Path("/{portfolioId}")
+    public Portfolio renamePortfolio(@PathParam("portfolioId") String portfolioId, PortfolioName input) {
+        return service.renamePortfolio(account.ownerId(), portfolioId, input);
+    }
+
+    @DELETE
+    @Path("/{portfolioId}")
+    public void deletePortfolio(@PathParam("portfolioId") String portfolioId) {
+        service.deletePortfolio(account.ownerId(), portfolioId);
     }
 
     @GET

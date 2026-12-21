@@ -27,7 +27,7 @@ Der letzte Aufruf sollte `UP` melden. Bei geändertem Web-Port passe die Adresse
 
 ### Nach dem Update ist das Depot leer
 
-1. Prüfe in **Einstellungen → Konto & Sicherheit** die E-Mail-Adresse und das aktive Depot.
+1. Prüfe in **Einstellungen → Konto & Sicherheit** die E-Mail-Adresse und unter **Einstellungen → Depots** das aktive Depot.
 2. Erscheint eine unerwartet leere Installation, pausiere neue Registrierungen und Importe. Prüfe mit `docker compose ls` und `docker volume ls` den früheren Projektnamen und das Volume. Ein anderer Ordnername kann ein neues Compose-Projekt erzeugen.
 3. Vergleiche Datenbankname und Compose-Dateien mit dem Stand vor dem Update. Stelle die bisherige Zuordnung wieder her. Fehlen Daten auch dort, prüfe die [Sicherung in einer neuen Datenbank](backup.md).
 

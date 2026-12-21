@@ -93,6 +93,8 @@ stockify_request "$api/portfolios/$portfolio/transactions?limit=100&offset=0" | 
 ```
 
 - Weitere eigene Depots liefert `GET /portfolios`. Für fremde Depot-IDs antwortet der Server mit `404`.
+- `POST /portfolios` legt mit `{"id":"sparplan","name":"Sparplan","baseCurrency":"EUR"}` ein neues Depot an. Die Auswahl bleibt dabei unverändert. `PUT /portfolios/{portfolioId}` mit `{"name":"ETF-Sparplan"}` ändert nur den Namen.
+- `DELETE /portfolios/{portfolioId}` entfernt ein leeres, inaktives Depot und liefert `204`. Für das aktive Depot oder bei vorhandenen Buchungen, Importen oder Watchlist-Einträgen liefert der Server `409`.
 - Seiten mit `items`, `total`, `offset` und `limit` ab Offset 0 laden. Den Offset um die tatsächlich gelesene Anzahl erhöhen und bei einer leeren Seite oder Erreichen von `total` aufhören. Das Limit liegt zwischen 1 und 1.000. Die Importliste liefert ein Array und endet bei einer kürzeren Seite.
 - `GET /users/me/portfolio` liefert in einer angemeldeten Sitzung das aktive Depot und die optionale Anzeigewährung. Mit `PUT /users/me/portfolio` und `{"portfolioId":"mein-depot","displayCurrency":"USD"}` wählst du ein eigenes Depot. Mit `displayCurrency: null` schaltest du die Zusatzanzeige aus.
 - `POST /portfolios/{portfolioId}/foreign-transactions` erhält die Originalbuchung in `booking` und den Abrechnungskurs in `exchangeRate`. Ein Beispiel enthält die [Core-Dokumentation](../core/README.md).

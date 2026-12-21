@@ -3,9 +3,29 @@ import { pagePaths } from '~/shared/utils/page-paths'
 import { cashMovement, transactionLabels, type Transaction } from '~/shared/domain/portfolio-data'
 import { bookingAmount } from '~/features/portfolio/utils/display'
 import { longDate, numberFormat } from '~/shared/utils/format'
-import { apiError } from '~/shared/api/http'
+import { apiError, createApiClient } from '~/shared/api/http'
 
 const { baseCurrency, money } = usePortfolioCurrency()
+const api = createApiClient(useApiBase())
+const { user } = useAuth()
+const portfolioName = ref('')
+const destination = computed(() => [portfolioName.value || user.value?.portfolioId, baseCurrency.value].join(' · '))
+watch(
+  () => user.value?.portfolioId,
+  async (portfolioId, _, onCleanup) => {
+    portfolioName.value = ''
+    if (!portfolioId) return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    try {
+      const portfolio = await api('getPortfolio', { path: { portfolioId }, signal: controller.signal })
+      if (!controller.signal.aborted) portfolioName.value = portfolio.name
+    } catch {
+      // The portfolio ID still identifies the booking destination when the name is unavailable.
+    }
+  },
+  { immediate: true },
+)
 
 const { assets, overview, removeTransaction } = usePortfolio()
 const route = useRoute()
@@ -165,7 +185,7 @@ async function deleteEntry() {
     <header class="view-heading transactions-heading">
       <div>
         <h1>Transaktionen</h1>
-        <p class="view-subtitle">Trades, Dividenden und Zahlungen aus deinem Trade-Republic-Depot.</p>
+        <p class="view-subtitle wrap-anywhere">{{ destination }}</p>
       </div>
       <div class="transaction-actions">
         <UButton
@@ -385,8 +405,8 @@ async function deleteEntry() {
       </div>
     </section>
 
-    <TransactionsManual v-model:open="manualOpen" />
-    <TransactionsImport v-model:open="importOpen" />
+    <TransactionsManual v-model:open="manualOpen" :destination="destination" />
+    <TransactionsImport v-model:open="importOpen" :destination="destination" />
     <UModal
       v-model:open="deleteOpen"
       @after:enter="focusCancel"

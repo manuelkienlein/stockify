@@ -145,8 +145,8 @@ function signedMoney(value: number | null) {
 <template>
   <div class="overview">
     <header class="view-heading overview-heading">
-      <div>
-        <h1>{{ preferences?.name || 'Portfolio-Übersicht' }}</h1>
+      <div class="min-w-0 max-w-full">
+        <h1>Übersicht</h1>
         <p class="view-subtitle">
           {{
             overview?.total
@@ -340,6 +340,7 @@ function signedMoney(value: number | null) {
   gap: 20px;
 }
 .overview-heading {
+  flex-wrap: wrap;
   margin: 0;
 }
 .overview-actions {

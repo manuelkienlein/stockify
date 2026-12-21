@@ -23,6 +23,7 @@ export const pagePaths = {
   priceAlerts: '/price-alerts',
   notifications: '/notifications',
   account: '/settings/account',
+  portfolios: '/settings/portfolios',
   apiKeys: '/settings/api-keys',
   users: '/admin/users',
   instruments,

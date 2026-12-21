@@ -25,6 +25,8 @@ public final class LedgerModels {
     public record PortfolioInput(String id, String name, String baseCurrency) {
     }
 
+    public record PortfolioName(String name) {}
+
     public record EntryInput(
         String instrumentId, LocalDate date, OffsetDateTime timestamp, BookingType type, BigDecimal amount,
         BigDecimal fee, BigDecimal quantity, BigDecimal unitPrice, String currency, String externalReference, String note,

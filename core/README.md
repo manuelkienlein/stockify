@@ -74,6 +74,8 @@ Pro Kursreihe sperrt der Worker aktive Alarme mit `FOR UPDATE SKIP LOCKED`. Die 
 |---|---|
 | `GET`, `POST /portfolios` | Depots auflisten oder anlegen |
 | `GET /portfolios/{portfolioId}` | Depot und Basiswährung lesen |
+| `PUT /portfolios/{portfolioId}` | Eigenes Depot mit `{"name":"Sparpläne"}` umbenennen |
+| `DELETE /portfolios/{portfolioId}` | Leeres, inaktives Depot löschen. Buchungen, Importe oder Watchlist-Einträge verhindern das Löschen. |
 | `GET`, `POST /portfolios/{portfolioId}/transactions` | Buchungen filtern oder manuell erfassen. `GET` unterstützt `from`, `to`, `type`, `instrumentId`, `q`, `limit`, `offset` und `newestFirst` (Standard `false`). |
 | `GET /portfolios/{portfolioId}/transactions/overview` | Anzahl, Volumina, Erträge, früheste Buchung, Jahre und Instrument-IDs aller aktiven Buchungen im Depot |
 | `POST /portfolios/{portfolioId}/foreign-transactions` | Fremdwährungsbuchung mit Originalwerten und verbindlichem Abrechnungskurs anlegen |

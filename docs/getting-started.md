@@ -7,9 +7,9 @@
 ## Anmelden und Depot auswählen
 
 1. Melde dich mit deinem Konto an oder wähle **Konto erstellen**. Bei der Registrierung brauchst du eine E-Mail-Adresse und ein Passwort mit 12 bis 128 Zeichen. Wer sich zuerst registriert, verwaltet auch die Installation.
-2. Öffne unten links **Einstellungen → Konto & Sicherheit**. Auf kleinen Bildschirmen öffnest du zuerst das Menü oben links.
-3. Unter **Depot & Währung** siehst du das aktive Depot. Dein erstes Depot wird in EUR geführt. Für die Beispiele wähle **Neues Depot**, gib als Namen `Demo` und als Währung `EUR` an und klicke auf **Anlegen und auswählen**. Die Depotwährung lässt sich später nicht ändern.
-4. Über **Zum Arbeitsbereich** gelangst du zurück. Prüfe vor dem Import den Depotnamen oben in der Übersicht.
+2. Öffne unten links **Einstellungen → Depots**. Auf kleinen Bildschirmen öffnest du zuerst das Menü oben links.
+3. Das aktive Depot ist markiert. Dein erstes Depot wird in EUR geführt. Für die Beispiele wähle **Neues Depot**, gib als Namen `Demo` und als Währung `EUR` an und klicke auf **Anlegen und auswählen**. Die Depotwährung lässt sich später nicht ändern.
+4. Über **Zum Arbeitsbereich** gelangst du zurück. Prüfe vor dem Import den Depotnamen in der Kopfzeile.
 
 **Nur ansehen?** Öffne im leeren Depot **Beispiel ohne Buchung ansehen**. Das verändert keine Daten. Wenn du selbst etwas buchen möchtest, wähle einen der beiden folgenden Wege. Die Ergebnisse setzen jeweils ein leeres EUR-Depot voraus.
 
@@ -43,7 +43,7 @@ Das Wertpapier wird hier in USD geführt. Die Beispielbuchungen sind bereits in 
 
 ### Datei prüfen und buchen
 
-Die Vorschau zeigt derzeit auch bei einem eigenen Depot die feste Beschriftung **Trade-Republic-Depot**. Gebucht wird in das aktive Depot. Prüfe deshalb vor dem Öffnen des Dialogs in der Übersicht, dass du **Demo** ausgewählt hast.
+Prüfe vor dem Import, dass der Dialog **Demo · EUR** als Ziel anzeigt. Über die Auswahl in der Kopfzeile kannst du das Depot wechseln.
 
 1. Öffne **Transaktionen → CSV importieren** und wähle die Datei aus.
 2. In der Vorschau sollten unter **Neu** drei Buchungen stehen. Falls nur die Einzahlung erscheint und die Zeilen 3 und 4 beanstandet werden, brich ab. Ergänze zuerst die ISIN im Katalog und öffne die Datei erneut.
@@ -59,6 +59,6 @@ Unter **Positionen** stehen zwei Apple-Aktien. Die **830,96 €** sind das verbl
 
 ## Mit eigenen Daten weiterarbeiten
 
-Wechsle unter **Einstellungen → Konto & Sicherheit → Depot & Währung → Aktives Depot** zurück zu deinem eigenen Depot und wähle **Speichern**. Prüfe die Währung, bevor du den [Trade-Republic-Export importierst](usage.md#trade-republic-regelmäßig-importieren). Vergleiche anschließend Stückzahlen, letzte Buchung und Kontosaldo mit deiner Abrechnung.
+Wähle in der Kopfzeile wieder dein eigenes Depot aus. Prüfe die Währung, bevor du den [Trade-Republic-Export importierst](usage.md#trade-republic-regelmäßig-importieren). Vergleiche anschließend Stückzahlen, letzte Buchung und Kontosaldo mit deiner Abrechnung.
 
 Fehlende Wertpapiere kann die Verwaltung [zuordnen](administration.md#offene-zuordnungen). Fehlt nur der Kursverlauf, lassen sich [Tageskurse per CSV ergänzen](administration.md#kurse-aus-einer-anderen-anwendung-importieren).

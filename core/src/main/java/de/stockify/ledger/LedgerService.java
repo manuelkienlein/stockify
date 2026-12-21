@@ -38,6 +38,20 @@ class LedgerService {
         return repository.withConnection(connection -> requirePortfolio(connection, id, false));
     }
 
+    @Transactional
+    public Portfolio renamePortfolio(UUID ownerId, String id, PortfolioName body) {
+        String name = LedgerValidation.portfolioName(body == null ? null : body.name());
+        return repository.withConnection(connection -> repository.renamePortfolio(connection, ownerId, id, name));
+    }
+
+    @Transactional
+    public void deletePortfolio(UUID ownerId, String id) {
+        repository.withConnection(connection -> {
+            repository.deleteEmptyPortfolio(connection, ownerId, id);
+            return null;
+        });
+    }
+
     public LedgerOverview overview(String portfolioId) {
         return repository.withConnection(connection -> {
             requirePortfolio(connection, portfolioId, false);

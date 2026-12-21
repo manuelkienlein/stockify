@@ -1979,6 +1979,58 @@
           "404": {"$ref": "#/components/responses/Problem404"},
           "default": {"$ref": "#/components/responses/UnexpectedProblem"}
         }
+      },
+      "put": {
+        "operationId": "renamePortfolio",
+        "tags": ["Portfolios and transactions"],
+        "summary": "Rename an owned portfolio without changing its base currency",
+        "security": [{"session": []}, {"accessToken": []}],
+        "parameters": [
+          {
+            "name": "portfolioId",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PortfolioName"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Portfolio"}}}
+          },
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      },
+      "delete": {
+        "operationId": "deletePortfolio",
+        "tags": ["Portfolios and transactions"],
+        "summary": "Delete an empty, inactive portfolio",
+        "security": [{"session": []}, {"accessToken": []}],
+        "parameters": [
+          {
+            "name": "portfolioId",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"}
+          }
+        ],
+        "responses": {
+          "204": {"description": "Portfolio deleted"},
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "404": {"$ref": "#/components/responses/Problem404"},
+          "409": {"$ref": "#/components/responses/Problem409"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
       }
     },
     "/api/v1/portfolios/{portfolioId}/corporate-actions": {
@@ -4390,6 +4442,11 @@
           "source": {"type": ["string", "null"]}
         },
         "required": ["portfolioId", "name", "baseCurrency", "displayCurrency", "exchangeRate", "rateDate", "source"]
+      },
+      "PortfolioName": {
+        "type": "object",
+        "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 160}},
+        "required": ["name"]
       },
       "PortfolioInput": {
         "type": "object",

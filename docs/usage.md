@@ -18,9 +18,15 @@ Starte mit dem [richtigen Depot](#depots-und-währungen). Dann kannst du [eine C
 
 ## Depots und Währungen
 
-Unter **Einstellungen → Konto & Sicherheit → Depot & Währung** kannst du ein Depot anlegen und zwischen deinen Depots wechseln. Das erste Depot bleibt in EUR. Bei weiteren Depots wählst du die Währung beim Anlegen, etwa USD oder CHF. Sie gilt dauerhaft für Verrechnungskonto, Buchungen, Gewinn und Verlust sowie Jahresberichte.
+Klicke in der Kopfzeile des Arbeitsbereichs auf den Depotnamen und wähle das gewünschte Depot aus. Du bleibst beim Wechsel auf der aktuellen Seite. Am Ende der Liste findest du **Depots verwalten**. Die Auswahl bleibt für dein Konto gespeichert. Buchungen, Positionen, Watchlist, Verrechnungskonto und Jahresberichte gehören jeweils zum gewählten Depot. Prüfe vor einem Import, welches Depot aktiv ist.
 
-Optional zeigt die Übersicht den aktuellen Depotwert in einer zweiten Währung an. Der Wechselkurs gilt für die gesamte Summe. Du siehst den Kursstand oder einen Hinweis auf den fehlenden Kurs. Diese persönliche Einstellung lässt Buchungen und historische Berichte unverändert.
+Unter **Einstellungen → Depots** kannst du alle eigenen Depots verwalten.
+
+- **Neues Depot** öffnet die Eingabe für Name und Währung. Mit **Anlegen und auswählen** wechselst du direkt zum neuen, leeren Depot. Dein erstes Depot wird in EUR geführt. Bei weiteren Depots kannst du etwa USD oder CHF wählen.
+- Das Stiftsymbol ändert den Namen. Die Depotwährung gilt dauerhaft für Buchungen und Bewertungen.
+- Über den Papierkorb kannst du nach Bestätigung ein inaktives, leeres Depot löschen. Auch stornierte Buchungen, Importe oder eine gefüllte Watchlist verhindern das Löschen.
+
+Die zusätzliche Anzeigewährung gilt für alle deine Depots. Weicht sie von der Depotwährung ab, zeigt die Übersicht den Depotwert in beiden Währungen. Der Wechselkurs gilt für die gesamte Summe. Du siehst den Kursstand oder einen Hinweis auf den fehlenden Kurs. Diese persönliche Einstellung lässt Buchungen und historische Berichte unverändert.
 
 ### Fremdwährungen
 

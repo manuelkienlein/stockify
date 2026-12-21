@@ -32,7 +32,11 @@ final class LedgerValidation {
             throw ApiProblem.badRequest("Portfolio ID may contain only lowercase letters, digits or hyphens.");
         }
         String baseCurrency = currency(input.baseCurrency());
-        return new PortfolioInput(id, text(input.name(), 160, "Portfolio name", true), baseCurrency);
+        return new PortfolioInput(id, portfolioName(input.name()), baseCurrency);
+    }
+
+    static String portfolioName(String name) {
+        return text(name, 160, "Portfolio name", true);
     }
 
     static InstrumentInput instrument(InstrumentInput input) {

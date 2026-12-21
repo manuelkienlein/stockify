@@ -41,6 +41,7 @@ const personal = {
   title: 'PERSÖNLICH',
   items: [
     { title: 'Konto & Sicherheit', path: pagePaths.account, icon: 'i-lucide-shield-user' },
+    { title: 'Depots', path: pagePaths.portfolios, icon: 'i-lucide-wallet' },
     { title: 'API-Schlüssel', path: pagePaths.apiKeys, icon: 'i-lucide-key-round' },
   ],
 }

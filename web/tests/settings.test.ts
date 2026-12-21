@@ -11,7 +11,7 @@ import { keyExpiry, keyLifetimes, keyList, keyRole } from '../app/features/auth/
 
 test('settings separate personal pages and administration, including direct links', () => {
   const personal = settingsNavigation('USER').flatMap((group) => group.items.map((item) => item.path))
-  assert.deepEqual(personal, ['/settings/account', '/settings/api-keys'])
+  assert.deepEqual(personal, ['/settings/account', '/settings/portfolios', '/settings/api-keys'])
   assert.ok(personal.every((path) => isSettingsPage(path) && !isAdminPage(path)))
   assert.deepEqual(settingsNavigation(), settingsNavigation('USER'))
 

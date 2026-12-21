@@ -61,6 +61,19 @@ export function useAuth() {
     setSession(current)
   }
 
+  async function selectPortfolio(portfolioId: string, displayCurrency: string | null) {
+    const owner = user.value?.id
+    if (!owner) return
+    try {
+      await request('selectPortfolio', { body: { portfolioId, displayCurrency } })
+    } catch (error) {
+      if (user.value?.id === owner && authErrorStatus(error) === 401) setSession(null)
+      throw error
+    }
+    // A session probe sent before the PUT must not restore the previous portfolio.
+    if (user.value?.id === owner) setSession({ ...user.value, portfolioId })
+  }
+
   async function changePassword(currentPassword: string, newPassword: string) {
     const owner = user.value?.id
     await request('changePassword', { body: { currentPassword, newPassword } })
@@ -79,6 +92,7 @@ export function useAuth() {
     checkSession,
     logIn,
     register,
+    selectPortfolio,
     changePassword,
     logOut,
     invalidate: () => setSession(null),

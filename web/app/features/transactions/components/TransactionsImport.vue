@@ -5,7 +5,9 @@ import { numberFormat } from '~/shared/utils/format'
 import { parseTransactionCsv, type CsvPreview } from '~/features/transactions/utils/transaction-csv'
 
 const { baseCurrency } = usePortfolioCurrency()
+defineProps<{ destination: string }>()
 const open = defineModel<boolean>('open', { required: true })
+const { user } = useAuth()
 const { loadCatalog } = useInstrumentCatalog()
 const { archiveUpload, previewImport, importTransactions, importStatus, refreshBackend } = usePortfolio()
 const toast = useToast()
@@ -128,7 +130,9 @@ async function commit() {
   issue.value = ''
   saving.value = true
   try {
+    const portfolioId = user.value?.portfolioId
     if (!uploadId.value) uploadId.value = (await archiveUpload(original.value)).id
+    if (user.value?.portfolioId !== portfolioId) return
     const { added, duplicates, conflicts, pending } = await importTransactions(file, filename.value, uploadId.value)
     const details = [
       duplicates ? `${duplicates} bereits erfasste Buchungen übersprungen.` : '',
@@ -161,7 +165,7 @@ async function commit() {
 <template>
   <UModal
     v-model:open="open"
-    title="CSV importieren"
+    :title="`CSV importieren · ${destination}`"
     description="Wähle einen Trade-Republic-Export oder eine Stockify-CSV und prüfe die Buchungen vor dem Import."
     :dismissible="!saving"
     :close="!saving"
@@ -261,7 +265,7 @@ async function commit() {
           <div class="import-destination">
             <UIcon name="i-lucide-wallet" />
             <div>
-              <strong>Trade-Republic-Depot</strong>
+              <strong class="wrap-anywhere">{{ destination }}</strong>
               <p v-if="brokerFile">
                 Kurse und Bruttobeträge stammen aus dem Export. Nettobeträge berücksichtigen Handelsgebühren. Steuern
                 erscheinen als eigene Buchungen.

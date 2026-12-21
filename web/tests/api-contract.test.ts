@@ -45,6 +45,7 @@ test('self-registration, login and admin provisioning are separate operations', 
 test('managed collections expose the full set of CRUD operations', () => {
   for (const [collection, id] of [
     ['users', 'userId'],
+    ['portfolios', 'portfolioId'],
     ['catalog/organizations', 'id'],
     ['catalog/instruments', 'id'],
     ...['currencies', 'countries', 'sectors', 'industries', 'providers', 'exchanges'].map((name) => [

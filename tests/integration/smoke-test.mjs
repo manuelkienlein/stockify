@@ -583,6 +583,35 @@ await request('/api/v1/catalog/exchange/export/zip', { method: 'POST', body: { i
 assert.deepEqual(await request(watchlistPath), [])
 assert.equal((await request(transactionsPath)).total, bookingCount + 1)
 
+// A regular member can manage multiple independent portfolios, including an empty one.
+const extraId = 'extra-' + suffix
+const extraPath = portfolioCollection + '/' + extraId
+const extra = await request(portfolioCollection, {
+  method: 'POST', session: memberSession, status: 201,
+  body: { id: extraId, name: 'Sparplan', baseCurrency: 'USD' },
+})
+assert.deepEqual(new Set((await request(portfolioCollection, { session: memberSession })).map(p => p.id)),
+  new Set([member.portfolioId, extraId]))
+const rename = { method: 'PUT', body: { name: '  Sparpläne  ' } }
+await request(extraPath, { ...rename, status: 404 })
+await request(extraPath, { method: 'DELETE', status: 404 })
+await request(extraPath, { ...rename, session: memberSession, body: { name: '  ' }, status: 400 })
+assert.deepEqual(await request(extraPath, { ...rename, session: memberSession }), { ...extra, name: 'Sparpläne' })
+const switchMember = portfolioId => request('/api/v1/users/me/portfolio', {
+  method: 'PUT', body: { portfolioId, displayCurrency: null }, status: 204, session: memberSession,
+})
+await switchMember(extraId)
+assert.equal((await request('/api/v1/users/me', { session: memberSession })).portfolioId, extraId)
+assert.equal((await request('/api/v1/users/me/portfolio', { session: memberSession })).name, 'Sparpläne')
+assert.equal((await request(extraPath + '/transactions', { session: memberSession })).total, 0)
+assert.deepEqual(await request(extraPath + '/watchlist', { session: memberSession }), [])
+await request(extraPath, { method: 'DELETE', status: 409, session: memberSession })
+await request(memberPath, { method: 'DELETE', status: 409, session: memberSession })
+await switchMember(member.portfolioId)
+assert.equal((await request(memberTransactions, { session: memberSession })).total, 2)
+await request(extraPath, { method: 'DELETE', status: 204, session: memberSession })
+await request(extraPath, { status: 404, session: memberSession })
+
 await request(fundamentalsPath, { method: 'POST', body: correction, status: 403, session: memberSession })
 await request(fundamentalsPath, {
   method: 'POST', body: { source: 'MANUAL', expectedRevision: '0', periods: [annualFundamentals] }, status: 403, session: memberSession,

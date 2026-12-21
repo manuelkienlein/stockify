@@ -13,7 +13,6 @@ const origins: Record<string, string> = {
   MANUAL: 'Manuell',
   PROVIDER: 'Anbieter',
   ZIP: 'Katalogimport',
-  LEGACY: 'Altbestand',
   CORRECTION: 'Korrektur',
 }
 const labels = new Map(companyMetrics.map((m) => [m.key.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase()), m.label]))

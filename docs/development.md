@@ -168,6 +168,8 @@ mvn -f core/pom.xml -Dtest=MarketDataClientTest test
 | Core | [Flyway](../core/src/main/resources/db/migration/) mit `V<Nummer>__<beschreibung>.sql` | Beim Start von Quarkus |
 | Market Data | [Goose](../market-data/internal/postgres/migrations/) mit `<Nummer>_<beschreibung>.sql` | Bei `serve` und `sync` |
 
+Core startet mit [V1__init.sql](../core/src/main/resources/db/migration/V1__init.sql). Verwende für die Ersteinrichtung eine leere Datenbank. Datenbanken aus früheren Entwicklungsständen mit anderer Flyway-Historie lassen sich damit nicht aktualisieren. Die nächste Migration heißt `V2__<beschreibung>.sql` und liegt im selben Verzeichnis.
+
 Lege für Änderungen an einem veröffentlichten Schema die nächste freie Migration im jeweiligen Dienst an. Prüfe sowohl eine leere Datenbank als auch ein Upgrade mit synthetischen Bestandsdaten. Wenn sich das Schema auf [Backups](backup.md) oder den Austausch von Daten auswirkt, aktualisiere die zugehörigen Prüfungen. Änderungen der Go-Startdateien wirken nur beim [Erstimport](../market-data/README.md#einmalige-initialisierung).
 
 ## Modulgrenzen
@@ -194,14 +196,14 @@ Für die folgenden Core-Integrationstests muss ein lokales Backend mit einer **a
 
 ```bash
 export PGDATABASE=stockify_test_integration
-psql -X -f tests/integration/catalog-migration.sql -f tests/integration/sync-recovery.sql
+psql -X -f tests/integration/core-init.sql -f tests/integration/sync-recovery.sql
 export STOCKIFY_SMOKE_EMAIL=ci-admin@example.test STOCKIFY_SMOKE_PASSWORD=stockify-smoke-password
 node tests/integration/smoke-test.mjs
 psql -X -f tests/integration/portfolio-prices.sql
 python3 tests/integration/check-catalog-exchange.py
 ```
 
-Der [Migrationstest](../tests/integration/catalog-migration.sql) lädt die originalen Migrationen in einem eigenen Schema, prüft das Upgrade befüllter Altversionen und rollt die Transaktion zurück. Er lässt sich auch ohne laufendes Backend einzeln ausführen.
+Der [Initialisierungstest](../tests/integration/core-init.sql) führt V1 in einem eigenen Schema aus. Er prüft die Startdaten, Depotzuordnung, Berichte, Importe, Synchronisation, Wechselkurse, Kurswahl, Splits und Kursalarme und rollt die gesamte Transaktion zurück. Er lässt sich auch ohne laufendes Backend einzeln ausführen.
 
 Der [Kurstest](../tests/integration/portfolio-prices.sql) braucht ein migriertes Testschema mit einem Testnutzer. Er legt 2.000 Kurse an, prüft Stichtagswerte und Wochenverlauf und rollt die Transaktion zurück. Für eine Million Kurse verwende `psql -X -v instruments=500 -v days=2000 -f tests/integration/portfolio-prices.sql`. Die gemeldete Laufzeit betrifft nur die Stichtagsabfrage.
 

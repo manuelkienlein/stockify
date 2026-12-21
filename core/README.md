@@ -9,7 +9,7 @@ Quarkus mit Java 25, PostgreSQL 17 und Flyway. Core verwaltet private Depots pro
 | Thema | Referenz |
 | --- | --- |
 | Anwendung starten | [Konfiguration](#start-und-konfiguration) · [REST-Endpunkte](#rest-api) |
-| Depot verstehen | [Datenmodell und Berechnung](#datenmodell-und-berechnung) · [Splits und Währungen](#splits-und-wechselkurse-ab-v19) · [Kurswahl](#stammdaten-und-kurswahl) |
+| Depot verstehen | [Datenmodell und Berechnung](#datenmodell-und-berechnung) · [Splits und Währungen](#splits-und-wechselkurse) · [Kurswahl](#stammdaten-und-kurswahl) |
 | Unternehmen auswerten | [Berichtsmodell](#berichte-schreiben-und-lesen) · [Import per API](#unternehmensberichte-per-api-importieren) |
 | Daten aktualisieren | [Market Data anbinden](#abruf-über-market-data) · [Direktabruf](#optionaler-eodhd-abgleich) · [Kontingent](#eodhd-kontingent) |
 | Betrieb und Austausch | [Hintergrundaufträge](#datenabrufe-im-admin-bereich) · [Metriken](#betriebsmetriken) · [CSV und ZIP](#katalog-zwischen-instanzen-übertragen) |
@@ -60,7 +60,7 @@ Neue Typen ergänzt du in `NotificationPublisher.Type` und `NotificationType` im
 
 ### Kursalarme
 
-[Bedienung](../docs/usage.md#kursalarme) · [API](../docs/api.md#kursalarme) · [Implementierung](src/main/java/de/stockify/pricealert/) · [Datenbank](src/main/resources/db/migration/V47__price_alerts.sql)
+[Bedienung](../docs/usage.md#kursalarme) · [API](../docs/api.md#kursalarme) · [Implementierung](src/main/java/de/stockify/pricealert/) · [Datenbank](src/main/resources/db/migration/V1__init.sql)
 
 `PriceAlertWorker` prüft alle 15 Sekunden die neuesten lokalen Kurse für aktive Kombinationen aus Instrument und Währung. Bei einem neuen Kurstag oder einer Korrektur des letzten Schlusskurses wertet `PriceAlertService` alle betroffenen Alarme aus. Für Drawdowns erfolgt spätestens beim nächsten stündlichen Prüflauf auch eine Neuberechnung des Hochs, wenn bei unverändertem Schlusskurs ältere Kurse ergänzt wurden.
 
@@ -154,17 +154,17 @@ Geldbeträge, Kurse und Stückzahlen werden als Dezimalstrings übertragen, etwa
 - Ohne vorherigen Kurs oder bei ungeklärtem Bestand bleibt der Tageswert leer. Bei einer Lücke ohne externe Geldflüsse lässt sich die zeitgewichtete Rendite vom letzten bekannten Depotwert aus fortführen. Fehlt die Basis oder fällt eine Nettoein- oder -auszahlung in die Lücke, kennzeichnet `RETURN_RESTART` den Beginn eines neuen Abschnitts. Rendite und maximaler Drawdown für den gesamten Zeitraum bleiben dann leer. Die Volatilität berücksichtigt vollständige Kalendermonate aus allen Abschnitten. Der Jahresvergleich verwendet den Schlusswert des Vorjahres als Basis.
 - Der Kursgewinn im Jahresvergleich ist die Änderung des Wertpapierbestandswerts plus Bruttoverkaufserlöse abzüglich Bruttokaufbeträge. Ein- und Auszahlungen, Zinsen, Dividenden, Gebühren und Steuern werden getrennt erfasst. Der Kursgewinn bleibt ohne belastbare Bewertung an einem der beiden Stichtage offen.
 
-V13 übernimmt bekannte Namen und Codes wie Deutschland und DE in denselben Länderdatensatz. Für nicht zuordenbare Länder bleibt der Code offen. Das ZIP enthält portable Codes, für individuelle Freitexte bleibt der ursprüngliche Name erhalten. Ab V14 speichern Fachtabellen nur die Währungs-ID. API und ZIP lesen den Code aus dem Währungsstamm.
+Core ordnet bekannte Ländernamen und Codes wie Deutschland und DE demselben Datensatz zu. Fachtabellen verweisen über die Währungs-ID auf den Währungsstamm. API und ZIP-Export verwenden den zugehörigen Code.
 
 ### Tabellen und Sichten
 
-Die [Flyway-Migrationen](src/main/resources/db/migration/) definieren das Datenmodell. Erstelle vor einem Upgrade eine [geprüfte Sicherung](../docs/backup.md).
+Beim ersten Start legt Flyway mit [V1__init.sql](src/main/resources/db/migration/V1__init.sql) das Schema und die Referenzdaten in einer leeren Datenbank an. Erstelle vor späteren [Schemaänderungen](../docs/development.md#schemaänderungen) eine [geprüfte Sicherung](../docs/backup.md).
 
 | Tabellen | Aufgabe |
 | --- | --- |
 | `"user"`, `sessions` | Konto, aktives Depot und Anmeldesitzungen |
 | `access_token` | Persönliche API-Zugänge mit Name, Inhaber, Rolle, Hash und optionaler Ablaufzeit |
-| `import_batch` | Ein Datensatz je Depot-Upload mit Eingangszeit, Originaldatei (`bytea`), Status und Ergebniszählern. Offene Buchungen bleiben bis zum Fortsetzen in `pending_payload`. Alte und reine JSON-Importe haben keine Originaldatei. |
+| `import_batch` | Ein Datensatz je Depot-Upload mit Eingangszeit, Originaldatei (`bytea`), Status und Ergebniszählern. Offene Buchungen bleiben bis zum Fortsetzen in `pending_payload`. Reine JSON-Importe haben keine Originaldatei. |
 | `import_instrument_match` | Zuordnung eines im konkreten Import fehlenden Wertpapiers. Die Import-ID bindet sie an das Depot. |
 | `instrument_broker_alias` | Dauerhafte Übersetzung einer Brokerkennung ohne ISIN in ein Kataloginstrument. Weitere Importe verwenden die bereits bestätigte Zuordnung. |
 | `currency`, `country`, `sector`, `industry` | Lokale numerische Primärschlüssel. Währungen haben Code, Namen und Symbol. Länder haben Namen und Ländercode. Sektoren und Branchen haben eigene Codes, die Branche verweist über `sector_id` auf ihren Sektor. |
@@ -184,13 +184,13 @@ Die [Flyway-Migrationen](src/main/resources/db/migration/) definieren das Datenm
 | `market_sync_run`, `market_sync_item` | Status und Fortschritt manueller und geplanter Sammelabrufe mit Ergebnissen je Instrument. |
 | `instrument_sync_status` | Letzter Kursabgleich je Instrument einschließlich Teilfehlern. |
 
-Die Sicht `reported_fundamentals` liefert die aktuellen Werte je Aktie. `financial_report_export` stellt die wirksamen Berichte für den Export zusammen. Die Historie mit früheren Werten ist in `report_history` abrufbar. Migration V41 prüft die ursprünglichen Kennzahlen und die Zuordnung zu den historischen Revisionen vor der Archivlöschung. Bei einer Abweichung bricht sie ab. Das frühere technische Erstellungsdatum der Archivzeile entfällt.
+Die Sicht `reported_fundamentals` liefert die aktuellen Werte je Aktie. `financial_report_export` stellt die wirksamen Berichte für den Export zusammen. Die Historie mit früheren Werten ist in `report_history` abrufbar.
 
-### Splits und Wechselkurse ab V19
+### Splits und Wechselkurse
 
 **Kapitalmaßnahmen.** Core übernimmt Splits beim direkten Kursabruf oder aus Market Data. Ein Admin kann fehlende Ereignisse mit `{"instrumentId":"acme","exDate":"2025-01-07","newUnits":2,"oldUnits":1,"source":"MANUAL"}` ergänzen. Für einen Reverse Split steht die kleinere Zahl in `newUnits`. Die API vergleicht Verhältnisse als Brüche.
 
-Ab V44 berechnet `portfolio_splits` für jedes Depot die Stückzahländerungen chronologisch aus dem Vorbestand. Depot, FIFO, Verlauf und Jahresberichte verwenden diese Änderungen zu Tagesbeginn. Die ursprünglichen Buchungen und der gesamte Einstand bleiben erhalten. Eine aktive Splitbuchung für dasselbe Instrument am Ex-Tag ersetzt das berechnete Ereignis. Eine Stornierung aktiviert die Berechnung wieder. Ein unbekannter Vorbestand oder eine nicht mit 18 Nachkommastellen darstellbare Stückzahl macht die Bewertung unvollständig, bis die tatsächliche Brokerbuchung vorliegt.
+`portfolio_splits` berechnet für jedes Depot die Stückzahländerungen chronologisch aus dem Vorbestand. Depot, FIFO, Verlauf und Jahresberichte verwenden diese Änderungen zu Tagesbeginn. Die ursprünglichen Buchungen und der gesamte Einstand bleiben erhalten. Eine aktive Splitbuchung für dasselbe Instrument am Ex-Tag ersetzt das berechnete Ereignis. Eine Stornierung aktiviert die Berechnung wieder. Ein unbekannter Vorbestand oder eine nicht mit 18 Nachkommastellen darstellbare Stückzahl macht die Bewertung unvollständig, bis die tatsächliche Brokerbuchung vorliegt.
 
 Der Buchungsendpunkt bleibt für vorhandene Clients verfügbar. Er prüft `expectedUnits` und liefert bei Wiederholung dieselbe aktive Buchung. Die folgenden Status beschreiben die Möglichkeit zur expliziten Buchung.
 
@@ -205,7 +205,7 @@ Der Buchungsendpunkt bleibt für vorhandene Clients verfügbar. Er prüft `expec
 
 Ändert eine Korrektur den Vorbestand, müssen betroffene explizit gebuchte Katalogsplits zuerst in umgekehrter Zeitfolge storniert werden. Nach der Korrektur lassen sie sich chronologisch neu buchen. Bei explizit gebuchten Katalogsplits zählt eine deckungsgleiche Brokerbuchung für Instrument und Ex-Tag als Duplikat. Abweichende Stückzahlen führen zu einem Konflikt.
 
-**Depotwahl.** Ein Depot hat eine feste `baseCurrency`. V39 übernimmt für bisherige Depots EUR und erhält die Abrechnungen. Im Web wählt ein Nutzer über `GET` und `PUT /users/me/portfolio` das aktive eigene Depot und optional eine zusätzliche Anzeigewährung für den aktuellen Gesamtwert. Jahresberichte und historische Reihen bleiben in Depotwährung.
+**Depotwahl.** Ein Depot hat eine feste `baseCurrency`. Im Web wählt ein Nutzer über `GET` und `PUT /users/me/portfolio` das aktive eigene Depot und optional eine zusätzliche Anzeigewährung für den aktuellen Gesamtwert. Jahresberichte und historische Reihen bleiben in Depotwährung.
 
 **Abrechnung.** `POST /portfolios/{portfolioId}/foreign-transactions` erwartet einen Abrechnungskurs in Depotwährung je Einheit der Originalwährung. Für ein EUR-Depot ergibt `{"booking":{"type":"DEPOSIT","date":"2025-01-06","currency":"USD","amount":"100"},"exchangeRate":"0.92"}` eine Gutschrift von 92 EUR. Die Originaldaten stehen in `settlement`. Betrag und Gebühr werden getrennt auf die Nachkommastellen der Depotwährung gerundet, etwa 0 für JPY, 2 für EUR oder 3 für KWD. Für eigene Währungscodes gelten 2 Stellen. Der Stückpreis behält bis zu 18 Stellen. Jede Abrechnung speichert ihre Rundungsgenauigkeit. Spätere Marktdaten ändern den gebuchten Kurs nicht.
 
@@ -223,7 +223,7 @@ Neue Länder und Währungen müssen im jeweiligen Stamm vorhanden sein. Bereits 
 
 Kurse folgen der Kette `instrument → market_listing → market_price_feed → market_price`. Jeder Feed verweist auf eine Quelle. Katalog, Research, Depot und Jahres-KGV verwenden die Priorität aus `instrument_price`. Für die benötigte Währung zählt zuerst der jüngste zulässige Handelstag, am gleichen Tag zuerst MANUAL, danach die bevorzugte Kursreihe, danach die kleinste Feed-ID. `preferred_instrument_price` liefert je Instrument, Währung und Tag einen solchen Schlusskurs. Für einen Zweitagesvergleich kommen nur Feeds mit beiden Beobachtungen infrage.
 
-V35 übernimmt die bisherige EODHD-Zuordnung einmalig als Kurspräferenz, auch bei deaktiviertem Zeitplan. Spätere Änderungen an `api_eodhd_feed` haben keinen Einfluss auf die Auswahl. Die Präferenz ist lokal und wird beim CSV- oder ZIP-Austausch nicht übertragen. Der Direktabruf verwendet für dasselbe Instrument, Anbietersymbol und dieselbe Währung eine bereits zugeordnete oder eindeutig vorhandene Kursreihe. Ein Kürzel wie `.US` allein bestimmt keinen Handelsplatz.
+Änderungen an `api_eodhd_feed` haben keinen Einfluss auf die Kurspräferenz. Die Präferenz ist lokal und wird beim CSV- oder ZIP-Austausch nicht übertragen. Der Direktabruf verwendet für dasselbe Instrument, Anbietersymbol und dieselbe Währung eine bereits zugeordnete oder eindeutig vorhandene Kursreihe. Ein Kürzel wie `.US` allein bestimmt keinen Handelsplatz.
 
 ### Berichte schreiben und lesen
 
@@ -231,7 +231,7 @@ Die Berichtsmaske sendet für eine Änderung genau eine Periode, `scope` mit `CO
 
 `record_report` schreibt gemeinsame Beträge und aktienspezifische Werte getrennt. EPS, Buchwert und Dividende je Aktie sowie bisher je Aktie erfasste Verhältniskennzahlen bleiben der jeweiligen Klasse zugeordnet. Korrekturen von Anbieterdaten erhalten eine eigene Revision mit den abweichenden Werten. Nachfolgeimporte ergänzen oder ändern den Anbieterstand. Leeren eines korrigierten Felds stellt den Anbieterwert oder die Berechnung wieder her. Identische Wiederholungen erzeugen keine weitere Fassung.
 
-`current_report` verbindet die jüngste Basis mit der jüngsten Korrektur. `report_values_at(timestamptz)` berücksichtigt nur bis zum Stichtag erfasste und, soweit das Datum bekannt ist, veröffentlichte Fassungen. Die Veröffentlichung wird auf UTC-Tagesbasis geprüft. Der V14-Stand ist ab Migration verfügbar. Die Abfrage rekonstruiert frühere Kennzahlen innerhalb der heutigen Reihenzuordnung. Historische Emittentenzuordnungen und damalige Feed-Einstellungen sind davon ausgenommen.
+`current_report` verbindet die jüngste Basis mit der jüngsten Korrektur. `report_values_at(timestamptz)` berücksichtigt nur bis zum Stichtag erfasste und, soweit das Datum bekannt ist, veröffentlichte Fassungen. Die Veröffentlichung wird auf UTC-Tagesbasis geprüft. Die Abfrage rekonstruiert frühere Kennzahlen innerhalb der heutigen Reihenzuordnung. Historische Emittentenzuordnungen und damalige Feed-Einstellungen sind davon ausgenommen.
 
 ### Sektoren und Branchen
 
@@ -316,7 +316,7 @@ Ein EODHD-Symbol genügt für den manuellen Kursabruf. Der Zeitplan wird in den 
 
 Passe die [Limits für den Direktabruf](../docs/configuration.md#direkte-anbieter-in-core) in der `.env` im Hauptverzeichnis an deinen Tarif an. Einzelabrufe, Sammelabrufe und Zeitpläne teilen ein Tagesbudget für ein EODHD-Konto pro Datenbank. Die Reservierung erfolgt vor dem HTTP-Aufruf und zählt auch bei einem Übertragungsfehler. Alle Instanzen müssen denselben Tarif verwenden. Beim Schlüsselwechsel bleibt der bisherige Tagesverbrauch erhalten.
 
-Flyway V33 übernimmt den Tagesverbrauch und die Sperrfrist aus `api_eodhd_quota` und entfernt die alte Tabelle. Die neue Tabelle enthält weder Schlüssel noch Tarifwerte oder einzelne Anfragezeitpunkte. Das gleitende Minutenlimit gilt pro Backend-Prozess und beginnt nach einem Neustart mit einem leeren Zeitfenster. Bei mehreren Instanzen das Minutenbudget auf die Instanzen aufteilen. V34 ergänzt Laufhistorie und Fortschritt. V45 speichert die Quelle je Sammelabruf und das jüngste gelieferte Kursdatum je Instrument. Noch offene Altaufträge ohne gespeicherte Quelle stoppen nach dem Upgrade und müssen neu gestartet werden. Beende vor dem Upgrade alte Backend-Instanzen und lasse laufende Abrufe abschließen.
+`api_provider_usage` speichert den Tagesverbrauch und die Sperrfrist je Anbieter. Schlüssel, Tarifwerte und einzelne Anfragezeitpunkte bleiben außerhalb der Datenbank. Das gleitende Minutenlimit gilt pro Backend-Prozess und beginnt nach einem Neustart mit einem leeren Zeitfenster. Bei mehreren Instanzen das Minutenbudget auf die Instanzen aufteilen. Core speichert die Quelle je Sammelabruf und das jüngste gelieferte Kursdatum je Instrument.
 
 Andere Anwendungen mit demselben API-Konto sind in diesem Zähler nicht enthalten. Bei einer Tarifgrenze von EODHD pausiert Stockify weitere Abrufe. [EODHD-Tarifgrenzen und Kosten](https://eodhd.com/financial-apis/api-limits)
 
@@ -379,7 +379,7 @@ DE0000000001,EX,2025-01-03,EUR,101.375,EXAMPLE,XETRA,EX,5042
 
 ### Korrekturen aus Market Data
 
-Ab V36 können `prices.csv` für `EODHD.<Symbol>` und `fx_rates.csv` für `ECB` die optionale Spalte `source_updated_at` enthalten. Das kombinierte Market-Data-ZIP liefert den Änderungszeitpunkt in UTC. Ein späterer Stand aktualisiert dieselbe Kursreihe am selben Tag, wenn der bisherige Wert ebenfalls einen solchen Zeitstempel hat. Die Vorschau zählt diese Änderungen unter `updated`. Wiederholungen und ältere Versionen werden übersprungen.
+`prices.csv` für `EODHD.<Symbol>` und `fx_rates.csv` für `ECB` können die optionale Spalte `source_updated_at` enthalten. Das kombinierte Market-Data-ZIP liefert den Änderungszeitpunkt in UTC. Ein späterer Stand aktualisiert dieselbe Kursreihe am selben Tag, wenn der bisherige Wert ebenfalls einen solchen Zeitstempel hat. Die Vorschau zählt diese Änderungen unter `updated`. Wiederholungen und ältere Versionen werden übersprungen.
 
 Bei lokalen Änderungen über die Kurs- und Wechselkurs-API entfällt die importierte Versionsangabe. Damit bleiben diese Werte ebenso wie frühere Importe ohne Zeitstempel geschützt. Manuelle Kurse verwenden weiterhin `recorded_at`.
 

@@ -44,9 +44,9 @@ Im gemeinsamen [Compose-Projekt](../compose.yaml) laufen beide Datenbanken auf d
 
 ### Warum Depotwert und Kursdiagramm voneinander abweichen können
 
-- Die Abrechnung einer Buchung behält den damals erfassten Geldbetrag und Wechselkurs. Für den Marktwert wählt Core dagegen einen Kurs bis zum Stichtag und rechnet ihn bei Bedarf zum Kurstag um. Die SQL-Funktion [portfolio_prices](../core/src/main/resources/db/migration/V42__portfolio_price_selection.sql) berücksichtigt dafür die Depotwährung und die bevorzugte Kursreihe.
+- Die Abrechnung einer Buchung behält den damals erfassten Geldbetrag und Wechselkurs. Für den Marktwert wählt Core dagegen einen Kurs bis zum Stichtag und rechnet ihn bei Bedarf zum Kurstag um. Die SQL-Funktion [portfolio_prices](../core/src/main/resources/db/migration/V1__init.sql) berücksichtigt dafür die Depotwährung und die bevorzugte Kursreihe.
 - Für eine einzelne Bewertung kann der letzte Handelspreis aus dem Depot aushelfen. Der [historische Verlauf](../core/src/main/java/de/stockify/portfolio/PortfolioHistory.java) braucht verwendbare Marktpreise. Fehlende Werte bleiben als Lücken sichtbar.
-- Ein [Split](../core/src/main/resources/db/migration/V44__automatic_splits.sql) ändert ab dem Ex-Tag die rechnerische Stückzahl bei gleichbleibendem Einstand des gesamten Loses. Eine aktive Brokerbuchung für Instrument und Ex-Tag ersetzt das berechnete Ereignis. Research stellt ältere Kurse und Bestände in heutiger Stückelung dar. Der ursprüngliche Buchungsbeleg bleibt erhalten.
+- Ein [Split](../core/src/main/resources/db/migration/V1__init.sql) ändert ab dem Ex-Tag die rechnerische Stückzahl bei gleichbleibendem Einstand des gesamten Loses. Eine aktive Brokerbuchung für Instrument und Ex-Tag ersetzt das berechnete Ereignis. Research stellt ältere Kurse und Bestände in heutiger Stückelung dar. Der ursprüngliche Buchungsbeleg bleibt erhalten.
 
 ## Woher kommen die Marktdaten?
 

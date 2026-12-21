@@ -250,8 +250,7 @@ class SyncJobs {
     }
 
     private static SyncSource source(ResultSet row) throws SQLException {
-        var source = row.getString("sync_source");
-        return source == null ? null : SyncSource.valueOf(source);
+        return SyncSource.valueOf(row.getString("sync_source"));
     }
 
     private static Instant time(ResultSet row, String name) throws SQLException {

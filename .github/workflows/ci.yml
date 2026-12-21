@@ -158,14 +158,16 @@ jobs:
           docker compose --profile market-data build web market-data
           docker compose up --no-build --wait --wait-timeout 180
       - run: curl -fsS http://127.0.0.1:8080/q/health/ready
-      - name: Test catalog migrations and worker recovery
+      - name: Test Core initialization and worker recovery
         env:
           PGHOST: 127.0.0.1
           PGUSER: stockify
           PGDATABASE: stockify
         run: |
           export PGPASSWORD="$STOCKIFY_DB_PASSWORD"
-          psql -X -f tests/integration/catalog-migration.sql -f tests/integration/sync-recovery.sql
+          init_script=$(psql -XAtc "SELECT script FROM flyway_schema_history WHERE version='1' AND success")
+          test "${init_script##*/}" = V1__init.sql
+          psql -X -f tests/integration/core-init.sql -f tests/integration/sync-recovery.sql
       - run: node tests/integration/smoke-test.mjs
       - name: Verify portfolio prices and FX across feeds
         env:

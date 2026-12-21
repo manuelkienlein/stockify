@@ -127,7 +127,7 @@ Angenommen, Core hat aus dem Beispiel nur den EODHD-Kurs für die USD-Notierung 
 2. Am Bewertungstag wählt Core einen Schlusskurs von 200 USD. Mit dem dann geltenden Umrechnungskurs von 0,92 EUR je USD ist die Position **3 × 200 × 0,92 = 552 EUR** wert. Der historische Einstand bleibt 486 EUR.
 3. Am folgenden Tag tritt ein Split im Verhältnis 2 zu 1 in Kraft. Aus drei Stücken werden sechs. Bei einem Kurs von 100 USD und unverändertem Wechselkurs sind sie weiterhin 552 EUR wert. Der gesamte Einstand verteilt sich jetzt auf sechs Stücke.
 
-Für die Bewertung ermittelt [portfolio_prices](../core/src/main/resources/db/migration/V42__portfolio_price_selection.sql) den jüngsten verwendbaren Kurs bis zum Stichtag. Fehlt bei einem Fremdwährungskurs die Umrechnung, kann eine andere Reihe zum Zug kommen. Am selben Tag berücksichtigt Core die [Kurspräferenz](administration.md#bevorzugte-kursquelle) und die Depotwährung. [portfolio_splits](../core/src/main/resources/db/migration/V44__automatic_splits.sql) berücksichtigt eine vorhandene Splitbuchung am Ex-Tag, damit sich die Stückzahl nur einmal ändert.
+Für die Bewertung ermittelt [portfolio_prices](../core/src/main/resources/db/migration/V1__init.sql) den jüngsten verwendbaren Kurs bis zum Stichtag. Fehlt bei einem Fremdwährungskurs die Umrechnung, kann eine andere Reihe zum Zug kommen. Am selben Tag berücksichtigt Core die [Kurspräferenz](administration.md#bevorzugte-kursquelle) und die Depotwährung. [portfolio_splits](../core/src/main/resources/db/migration/V1__init.sql) berücksichtigt eine vorhandene Splitbuchung am Ex-Tag, damit sich die Stückzahl nur einmal ändert.
 
 ## Wem gehören Berichte und Wechselkurse?
 

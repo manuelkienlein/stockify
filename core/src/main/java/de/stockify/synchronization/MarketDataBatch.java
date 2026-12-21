@@ -158,7 +158,7 @@ class MarketDataBatch {
         var instrument = catalog.findMarketData(id).orElse(null);
         var mode = claim.mode();
         var source = claim.source();
-        if (source == null || source == SyncSource.MARKET_DATA && !pull.enabled()
+        if (source == SyncSource.MARKET_DATA && !pull.enabled()
                 || source == SyncSource.DIRECT && pull.enabled() && claim.scheduled()) {
             return failed(id, "Die Abrufquelle hat sich geändert. Bitte den Abruf erneut starten.", true);
         }

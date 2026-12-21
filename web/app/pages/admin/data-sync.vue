@@ -391,6 +391,7 @@ onBeforeUnmount(() => {
           {{ starting === 'catalog' ? 'Abgleich wird gestartet …' : catalogProgress(remote) }}
           <span v-if="pulling"> · {{ remote.full ? 'Gesamte Historie' : 'Änderungen seit dem letzten Abgleich' }}</span>
         </p>
+        <PendingImports v-if="remote.state === 'SUCCEEDED'" notice />
         <p v-if="remote.error" role="alert" class="text-error">{{ remote.error }}</p>
       </section>
       <MarketDataStatusPanel v-if="remote" :revision="statusRevision" />

@@ -1,3 +1,4 @@
+import { checkImportMappings } from './check-import-mappings.mjs'
 import { checkApi } from './check-api.mjs'
 import { checkPriceFeeds } from './check-price-feeds.mjs'
 import { checkMarketEvents } from './check-market-events.mjs'
@@ -146,7 +147,7 @@ assert.equal(deferred.batchId, uploaded.id)
 assert.equal(deferred.pendingId, uploaded.id)
 assert.equal(deferred.pending, bookingCount - 1)
 assert.deepEqual(await request(portfolioPath + '/pending-imports'), [
-  { id: uploaded.id, filename: importBody.filename, bookings: bookingCount - 1, unresolved: 1 },
+  { id: uploaded.id, filename: importBody.filename, bookings: bookingCount - 1, matched: 0, unresolved: 1 },
 ])
 await request(importsPath, { ...deferredRequest, status: 409 })
 assert.equal((await request(transactionsPath)).total, 0)
@@ -156,6 +157,9 @@ await request('/api/v1/catalog/instruments', { method: 'POST', status: 201, body
   description: 'Shared profile', providerSymbol: 'SMOKE.US', quoteCurrency: 'EUR', syncEnabled: false,
 } })
 assert.equal((await request(catalogPath)).secCik, '0000000123')
+assert.deepEqual(await request(portfolioPath + '/pending-imports'), [
+  { id: uploaded.id, filename: importBody.filename, bookings: bookingCount - 1, matched: 1, unresolved: 0 },
+])
 const cikOnlyStock = { id: `cik-only-${suffix}`, symbol: 'CIKONLY', name: `Stock with CIK only ${suffix}`, kind: 'STOCK', currency: 'USD' }
 const cikOnlyPath = '/api/v1/catalog/instruments/' + cikOnlyStock.id
 await request('/api/v1/catalog/instruments', { method: 'POST', status: 201, body: { instrument: cikOnlyStock } })
@@ -695,6 +699,7 @@ console.log('Roles, private ledger and watchlist, shared prices and portfolio P/
 await checkMarketEvents(request, assertDecimals, memberSession)
 await checkPriceFeeds(request, memberSession, instrumentId)
 await checkApi(request, { adminSession, memberSession, member, portfolioPath, instrumentId })
+await checkImportMappings(request)
 
 await request('/api/v1/sessions/current', { method: 'DELETE', status: 204, session: memberSession })
 await request('/api/v1/users/me', { status: 401, session: memberSession })

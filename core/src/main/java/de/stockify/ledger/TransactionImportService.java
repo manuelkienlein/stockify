@@ -68,7 +68,9 @@ class TransactionImportService {
         });
     }
 
-    private ImportResult importBatch(Connection connection, String portfolioId, ImportInput body, boolean commit, UUID resumeId) throws SQLException {
+    private record Resume(UUID id, boolean allowPartial) {}
+
+    private ImportResult importBatch(Connection connection, String portfolioId, ImportInput body, boolean commit, Resume resume) throws SQLException {
         Portfolio portfolio = ledger.requirePortfolio(connection, portfolioId, commit);
         if (body == null || body.source() == null || body.source() == Source.MANUAL) {
             throw ApiProblem.badRequest("An import source of TRADE_REPUBLIC or CSV is required.");
@@ -101,7 +103,11 @@ class TransactionImportService {
                 inputIndices.add(index);
             }
         }
-        UUID batchId = resumeId;
+        // Decide on the same catalog snapshot used to partition the entries, before any write.
+        if (resume != null && !waiting.isEmpty() && (!resume.allowPartial() || entries.isEmpty())) {
+            throw ApiProblem.conflict("Die Instrumentenzuordnung ist noch offen.");
+        }
+        UUID batchId = resume == null ? null : resume.id();
         if (commit && batchId == null) {
             batchId = body.uploadId();
             if (batchId == null) batchId = batches.createBatch(connection, portfolioId, body.source(), filename, null);
@@ -172,13 +178,11 @@ class TransactionImportService {
     }
 
     @Transactional
-    public ImportResult resume(String portfolioId, UUID id) {
+    public ImportResult resume(String portfolioId, UUID id, boolean allowPartial) {
         return repository.withConnection(c -> {
             ledger.requirePortfolio(c, portfolioId, true);
             var input = pending.load(c, portfolioId, id);
-            var result = importBatch(c, portfolioId, input, false, null);
-            if (result.pending() > 0) throw ApiProblem.conflict("Die Instrumentenzuordnung ist noch offen.");
-            return importBatch(c, portfolioId, input, true, id);
+            return importBatch(c, portfolioId, input, true, new Resume(id, allowPartial));
         });
     }
 }

@@ -168,7 +168,7 @@ mvn -f core/pom.xml -Dtest=MarketDataClientTest test
 | Core | [Flyway](../core/src/main/resources/db/migration/) mit `V<Nummer>__<beschreibung>.sql` | Beim Start von Quarkus |
 | Market Data | [Goose](../market-data/internal/postgres/migrations/) mit `<Nummer>_<beschreibung>.sql` | Bei `serve` und `sync` |
 
-Core startet mit [V1__init.sql](../core/src/main/resources/db/migration/V1__init.sql). Verwende für die Ersteinrichtung eine leere Datenbank. Datenbanken aus früheren Entwicklungsständen mit anderer Flyway-Historie lassen sich damit nicht aktualisieren. Die nächste Migration heißt `V2__<beschreibung>.sql` und liegt im selben Verzeichnis.
+Core startet mit [V1__init.sql](../core/src/main/resources/db/migration/V1__init.sql). Verwende für die Ersteinrichtung eine leere Datenbank. Datenbanken aus früheren Entwicklungsständen mit anderer Flyway-Historie lassen sich damit nicht aktualisieren. Flyway ergänzt mit [V2__pending_instrument_matches.sql](../core/src/main/resources/db/migration/V2__pending_instrument_matches.sql) den Katalogabgleich für vorgemerkte Importe. Lege weitere Migrationen mit fortlaufender Versionsnummer im selben Verzeichnis ab.
 
 Lege für Änderungen an einem veröffentlichten Schema die nächste freie Migration im jeweiligen Dienst an. Prüfe sowohl eine leere Datenbank als auch ein Upgrade mit synthetischen Bestandsdaten. Wenn sich das Schema auf [Backups](backup.md) oder den Austausch von Daten auswirkt, aktualisiere die zugehörigen Prüfungen. Änderungen der Go-Startdateien wirken nur beim [Erstimport](../market-data/README.md#einmalige-initialisierung).
 

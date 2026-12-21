@@ -48,7 +48,7 @@ Die [Startdaten von Market Data](../market-data/README.md#bitcoin-und-ether) ent
 | --- | --- |
 | Bereits erfasst | Stockify hat dieselbe Buchung schon im Depot gefunden. Überlappende Exporte lassen sich so erneut einlesen. |
 | Konflikte | Dieselbe Referenz hat abweichende Werte. Vergleiche die angezeigte Zeile mit der bestehenden Buchung. Stockify überspringt den Konflikt und zugehörige Steuerzeilen. |
-| Buchungen werden vorgemerkt | Ein Instrument aus dem Brokerexport fehlt. Wähle **Import und Vormerkung speichern**. Bekannte Vorgänge werden gebucht. Nach der [Zuordnung durch einen Admin](administration.md#offene-zuordnungen) kannst du unter **Transaktionen → Vorgemerkte Importe** fortfahren. |
+| Buchungen werden vorgemerkt | Ein Instrument aus dem Brokerexport fehlt. Wähle **Import und Vormerkung speichern**. Bekannte Vorgänge werden gebucht. Unter **Transaktionen → Vorgemerkte Importe** siehst du, wie viele Kennungen inzwischen zum Katalog passen. Stockify erkennt gleiche ISINs automatisch. Wähle **Import fortsetzen** oder bei [offenen Zuordnungen](administration.md#offene-zuordnungen) **Zugeordnete Vorgänge buchen**. Ungeklärte Vorgänge bleiben mit ihren Steuerbuchungen vorgemerkt. Du brauchst die Datei kein zweites Mal hochzuladen. |
 | Übersprungene Zeilen | Prüfe die genannte Zeile, Währung und Kennung. Ein Teilimport lässt fehlerhafte Zeilen aus. |
 
 Falls die Bestätigung nach dem Speichern der Originaldatei ausbleibt, wähle im offenen Dialog **Buchungsstand prüfen**. Ist die Datei nur archiviert, erscheint die aktualisierte Vorschau. **Fehlende Buchungen übernehmen** verwendet dasselbe Original. Bei einem bereits abgeschlossenen oder vorgemerkten Import siehst du das Ergebnis.
@@ -116,6 +116,8 @@ Stockify berücksichtigt bekannte Splits ab dem Ex-Tag automatisch. Bei einem Sp
 Unter **Transaktionen** siehst du die automatisch berücksichtigten Splits. Bei fehlendem Vorbestand oder nicht exakt darstellbaren Bruchstücken prüfe den Hinweis und importiere die tatsächliche Stückzahländerung des Brokers. Weicht das Buchungsdatum vom Ex-Tag ab, prüfe beide Daten vor dem Import. Ein Admin kann [fehlende Katalogsplits ergänzen](administration.md#splits-und-wechselkurse).
 
 ## Dividendenzahlungen
+
+Bei Aktien mit eigenen Buchungen öffnet Research zuerst **Depot & Ergebnis**. Solange für die ISIN noch Buchungen vorgemerkt sind, führt **Zu den Importen** zur Bestätigung im aktiven Depot. Erst nach der Buchung fließen diese Vorgänge in Bestand und Dividenden ein.
 
 Unter **Research → Wertpapier → Dividenden** zeigt das Diagramm die gebuchten Bruttobeträge. Die Tabelle darunter führt die einzelnen Zahlungen in Depotwährung auf.
 

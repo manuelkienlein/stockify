@@ -273,9 +273,10 @@ async function commit() {
             </div>
           </div>
           <p v-if="pendingRows" role="status">
-            Die Verwaltung muss noch Instrumente zuordnen. {{ pendingRows }} Buchungen werden vorgemerkt. Zugehörige
-            Steuerbuchungen bleiben beim Vorgang. Nach der Zuordnung kannst du den Import unter Transaktionen
-            fortsetzen.
+            {{ pendingRows }} {{ pendingRows === 1 ? 'Buchung wird' : 'Buchungen werden' }} vorgemerkt. Zugehörige
+            Steuerbuchungen bleiben beim Vorgang. Sobald die ISIN im Katalog vorhanden ist, ordnet Stockify das
+            Wertpapier automatisch zu. Unter „Vorgemerkte Importe“ kannst du zugeordnete Vorgänge buchen, auch wenn
+            andere noch offen sind.
           </p>
           <p v-else-if="!newRows && plan.duplicates && !plan.conflicts && !preview.issues.length" class="import-status">
             <UIcon name="i-lucide-circle-check" /> Alle Buchungen aus dieser Datei sind bereits erfasst.

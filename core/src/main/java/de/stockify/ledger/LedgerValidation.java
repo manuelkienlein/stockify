@@ -39,18 +39,22 @@ final class LedgerValidation {
         return text(name, 160, "Portfolio name", true);
     }
 
-    static InstrumentInput instrument(InstrumentInput input) {
-        if (input == null || input.kind() == null) {
-            throw ApiProblem.badRequest("Every instrument needs a kind.");
-        }
-        String isin = text(input.isin(), 12, "ISIN", false);
+    static String isin(String value) {
+        String isin = text(value, 12, "ISIN", false);
         if (isin != null) {
             isin = isin.toUpperCase(Locale.ROOT);
             if (!ISIN.matcher(isin).matches()) {
                 throw ApiProblem.badRequest("Invalid ISIN.");
             }
         }
-        return new InstrumentInput(identifier(input.id(), 96, "Instrument ID"), isin,
+        return isin;
+    }
+
+    static InstrumentInput instrument(InstrumentInput input) {
+        if (input == null || input.kind() == null) {
+            throw ApiProblem.badRequest("Every instrument needs a kind.");
+        }
+        return new InstrumentInput(identifier(input.id(), 96, "Instrument ID"), isin(input.isin()),
             text(input.symbol(), 40, "Symbol", true), text(input.name(), 200, "Instrument name", true),
             input.kind(), currency(input.currency()), text(input.sector(), 100, "Sector", false),
             text(input.country(), 80, "Country", false));

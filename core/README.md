@@ -86,8 +86,8 @@ Pro Kursreihe sperrt der Worker aktive Alarme mit `FOR UPDATE SKIP LOCKED`. Die 
 | `POST /portfolios/{portfolioId}/uploads` | Originaldatei mit dem Abfrageparameter `filename` speichern und Upload-ID erhalten |
 | `POST /portfolios/{portfolioId}/import-previews` | Normalisierte Buchungen prüfen |
 | `GET`, `POST /portfolios/{portfolioId}/imports` | Importläufe abrufen oder einen Import speichern |
-| `GET /portfolios/{portfolioId}/imports/{id}`, `POST /portfolios/{portfolioId}/imports/{id}/attempts` | Status prüfen oder nach einer Zuordnung ausstehende Buchungen übernehmen |
-| `GET /portfolios/{portfolioId}/pending-imports` | Vorgemerkte Buchungen und offene Zuordnungen je Datei prüfen |
+| `GET /portfolios/{portfolioId}/imports/{id}`, `POST /portfolios/{portfolioId}/imports/{id}/attempts` | Status prüfen oder ausstehende Buchungen übernehmen. Mit `?allowPartial=true` bleiben offene Vorgänge vorgemerkt. |
+| `GET /portfolios/{portfolioId}/pending-imports` | Vorgemerkte Buchungen und offene Zuordnungen je Datei prüfen, optional gefiltert nach ISIN |
 | `GET /portfolios/{portfolioId}/summary` | Cash, Positionen, FIFO-Ergebnisse und Bewertung zum Stichtag |
 | `GET /portfolios/{portfolioId}/stock-comparison` | Depotpositionen und gemeinsame Bewertungsdaten vergleichen |
 | `GET /portfolios/{portfolioId}/history?from=2025-12-31&to=2026-03-31` | Tägliche Depotwerte mit Rendite, Drawdown und Kennzeichnung von Datenlücken |
@@ -165,7 +165,8 @@ Beim ersten Start legt Flyway mit [V1__init.sql](src/main/resources/db/migration
 | `"user"`, `sessions` | Konto, aktives Depot und Anmeldesitzungen |
 | `access_token` | Persönliche API-Zugänge mit Name, Inhaber, Rolle, Hash und optionaler Ablaufzeit |
 | `import_batch` | Ein Datensatz je Depot-Upload mit Eingangszeit, Originaldatei (`bytea`), Status und Ergebniszählern. Offene Buchungen bleiben bis zum Fortsetzen in `pending_payload`. Reine JSON-Importe haben keine Originaldatei. |
-| `import_instrument_match` | Zuordnung eines im konkreten Import fehlenden Wertpapiers. Die Import-ID bindet sie an das Depot. |
+| `import_instrument_match` | Beim Import fehlende Kennungen und manuelle Zuordnungen. Die Import-ID bindet sie an das Depot. |
+| `pending_instrument_match` | Die Sicht prüft für vorgemerkte Importe den aktuellen Katalog und bestätigte Zuordnungen. Beim Fortsetzen prüft Core die Eingaben erneut. |
 | `instrument_broker_alias` | Dauerhafte Übersetzung einer Brokerkennung ohne ISIN in ein Kataloginstrument. Weitere Importe verwenden die bereits bestätigte Zuordnung. |
 | `currency`, `country`, `sector`, `industry` | Lokale numerische Primärschlüssel. Währungen haben Code, Namen und Symbol. Länder haben Namen und Ländercode. Sektoren und Branchen haben eigene Codes, die Branche verweist über `sector_id` auf ihren Sektor. |
 | `organization`, `organization_identifier` | Interne ID, öffentliche UUID und eindeutige externe Kennungen wie SEC-CIK. Die Sicht `organization_profile` ergänzt die CIK zum Profil. |

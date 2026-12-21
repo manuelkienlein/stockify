@@ -177,13 +177,15 @@ public class LedgerResource {
     }
 
     @GET @Path("/{portfolioId}/pending-imports")
-    public List<PendingImports.PendingSummary> pending(@PathParam("portfolioId") String portfolio) {
-        return pending.list(portfolio);
+    public List<PendingImports.PendingSummary> pending(@PathParam("portfolioId") String portfolio,
+                                                       @QueryParam("isin") String isin) {
+        return pending.list(portfolio, LedgerValidation.isin(isin));
     }
 
     @POST @Path("/{portfolioId}/imports/{id}/attempts")
-    public ImportResult resume(@PathParam("portfolioId") String portfolio, @PathParam("id") UUID id) {
-        return imports.resume(portfolio,id);
+    public ImportResult resume(@PathParam("portfolioId") String portfolio, @PathParam("id") UUID id,
+                               @QueryParam("allowPartial") @DefaultValue("false") boolean allowPartial) {
+        return imports.resume(portfolio, id, allowPartial);
     }
 
     private static BookingType bookingType(String value) {

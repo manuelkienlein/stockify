@@ -99,7 +99,7 @@ function signedMoney(value: number | null) {
     <UTabs
       :key="asset.id"
       :items="tabs"
-      :default-value="financialInstrument ? 'fundamentals' : 'portfolio'"
+      :default-value="financialInstrument && !performance ? 'fundamentals' : 'portfolio'"
       variant="link"
       :ui="{ list: 'w-full overflow-x-auto', trigger: 'shrink-0 flex-none whitespace-nowrap', content: 'min-w-0 pt-3' }"
     >

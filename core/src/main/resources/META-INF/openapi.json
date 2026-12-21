@@ -2289,6 +2289,7 @@
         "summary": "Process pending entries after assigning instrument identifiers",
         "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
         "parameters": [
+          {"name": "allowPartial", "in": "query", "description": "Book resolved groups and keep unresolved groups pending. Defaults to requiring all mappings.", "schema": {"type": "boolean", "default": false}},
           {"name": "id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/UUID"}},
           {
             "name": "portfolioId",
@@ -2315,9 +2316,10 @@
       "get": {
         "operationId": "listPendingImports",
         "tags": ["Imports"],
-        "summary": "List imports awaiting instrument mappings",
+        "summary": "List pending imports with current catalog matches",
         "security": [{"session": []}, {"accessToken": []}],
         "parameters": [
+          {"name": "isin", "in": "query", "description": "Only files with a pending identifier for this ISIN. Counts refer to the whole file.", "schema": {"type": "string", "maxLength": 12}},
           {
             "name": "portfolioId",
             "in": "path",
@@ -4399,9 +4401,10 @@
           "id": {"$ref": "#/components/schemas/UUID"},
           "filename": {"type": "string"},
           "bookings": {"type": "integer"},
-          "unresolved": {"type": "integer"}
+          "matched": {"type": "integer", "description": "Initially missing identifiers now matched by the catalog or an administrator."},
+          "unresolved": {"type": "integer", "description": "Identifiers that still need a catalog entry or manual assignment."}
         },
-        "required": ["id", "filename", "bookings", "unresolved"]
+        "required": ["id", "filename", "bookings", "matched", "unresolved"]
       },
       "PeriodKey": {
         "type": "object",

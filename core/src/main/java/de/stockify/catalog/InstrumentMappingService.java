@@ -26,7 +26,10 @@ public class InstrumentMappingService {
     }
 
     public List<Identifier> pending() {
-        return rows(db, "SELECT DISTINCT broker_id,isin,name,source FROM import_instrument_match n JOIN import_batch p ON p.id=n.import_id WHERE p.status='PENDING' AND resolved_id IS NULL ORDER BY name,broker_id",
+        return rows(db, """
+                SELECT DISTINCT broker_id,isin,name,source FROM pending_instrument_match
+                WHERE NOT matched ORDER BY name,broker_id
+                """,
             row -> new Identifier(row.getString(1), row.getString(2), row.getString(3), row.getString(4)));
     }
 

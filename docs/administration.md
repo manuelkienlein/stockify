@@ -31,12 +31,12 @@ Der Typ **Kursalarm** kennzeichnet eine manuelle Nachricht. Für eine automatisc
 
 ## Offene Zuordnungen
 
-Wenn bei einem Trade-Republic-Import ein Wertpapier fehlt, kann der Nutzer die zugehörigen Buchungen vormerken. Für die Zuordnung brauchst du die Kennung des Instruments. Der Nutzer muss dir dafür keine Kopie der Brokerdatei schicken.
+Du kannst den Trade-Republic-Export schon vor dem ersten Katalogabgleich importieren. Stockify merkt Buchungen für fehlende Instrumente vor. Sobald der Katalog ein Wertpapier mit derselben ISIN enthält, erkennt Stockify es auch bei abweichendem Namen, Kürzel oder anderer Handelswährung.
 
-1. Öffne **Admin → Zuordnungen**. Vergleiche die ISIN oder die Brokerkennung mit dem gesuchten Instrument. Verlasse dich bei ähnlichen Namen und mehreren Aktienklassen auf die Kennung.
-2. Prüfe, ob ein passender Katalogeintrag vorhanden ist. Fehlt er, wähle **Instrument anlegen**, prüfe die übernommenen Angaben und ergänze die Pflichtfelder. **Stammdaten speichern** führt wieder zu den Zuordnungen.
-3. Wähle das Instrument und bestätige mit **Zuordnen**.
-4. Der Nutzer öffnet im betroffenen Depot **Transaktionen → Vorgemerkte Importe**, prüft den Status und wählt **Import fortsetzen**. Die ursprüngliche Datei genügt.
+1. Synchronisiere unter **Datenabrufe** den Katalog mit Market Data. Öffne anschließend **Zuordnungen**. War die Liste schon geöffnet, wähle **Erneut abgleichen**. Die Liste zeigt nur noch offene Fälle.
+2. Fehlt eine ISIN weiterhin, prüfe die Kennung und wähle bei Bedarf **Instrument anlegen**. Nach **Stammdaten speichern** erkennt Stockify die passende ISIN automatisch.
+3. Bei Coins ohne ISIN genügt ein eindeutiges Kürzel. Gibt es mehrere Treffer, prüfe die Brokerangaben, wähle das passende Instrument und bestätige mit **Zuordnen**.
+4. Unter **Transaktionen → Vorgemerkte Importe** wählt der Nutzer **Import fortsetzen**. Falls einzelne Kennungen noch offen sind, kann er mit **Zugeordnete Vorgänge buchen** bereits die übrigen Vorgänge übernehmen. Stockify behält ungeklärte Vorgänge einschließlich der zugehörigen Steuern für später. Ein erneuter Upload entfällt.
 
 Bei einer gewöhnlichen Stockify-CSV kann die Vorschau ein fehlendes Wertpapier als fehlerhafte Zeile melden. In diesem Fall den Katalog ergänzen und die Datei erneut prüfen.
 

@@ -124,6 +124,9 @@ const quoteMoney = (value: number, decimals = 2) => money(value, decimals, quote
       @saved="alertOpen = false"
     />
 
+    <div v-if="asset.isin" class="import-notice">
+      <PendingImports notice :isin="asset.isin" />
+    </div>
     <div class="asset-details-grid">
       <ResearchPriceChart
         v-model:period="period"
@@ -209,7 +212,7 @@ const quoteMoney = (value: number, decimals = 2) => money(value, decimals, quote
             </dl>
             <UButton size="sm" color="neutral" variant="outline" :to="pagePaths.positions">Portfolio ansehen</UButton>
           </template>
-          <p v-else class="info-empty">Dieses Wertpapier ist aktuell nicht im Portfolio.</p>
+          <p v-else class="info-empty">Im gewählten Depot ist aktuell kein offener Bestand gebucht.</p>
         </section>
       </div>
     </div>
@@ -281,6 +284,9 @@ const quoteMoney = (value: number, decimals = 2) => money(value, decimals, quote
   color: color-mix(in srgb, var(--asset-color), #1b2038 28%);
   font-size: 0.91rem;
   font-weight: 750;
+}
+.import-notice:not(:empty) {
+  margin-bottom: 18px;
 }
 .asset-details-grid {
   display: grid;

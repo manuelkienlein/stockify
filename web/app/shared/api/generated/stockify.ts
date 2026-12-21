@@ -633,6 +633,7 @@ export type PendingSummary = {
   bookings: number
   filename: string
   id: UUID
+  matched: number
   unresolved: number
 }
 
@@ -1298,8 +1299,8 @@ export interface ApiRequests {
   listImports: { path: { portfolioId: string }; query?: { limit?: number; offset?: number }; body?: never }
   createImport: { path: { portfolioId: string }; query?: never; body: ImportInput }
   getImport: { path: { portfolioId: string; id: UUID }; query?: never; body?: never }
-  retryImport: { path: { id: UUID; portfolioId: string }; query?: never; body?: never }
-  listPendingImports: { path: { portfolioId: string }; query?: never; body?: never }
+  retryImport: { path: { id: UUID; portfolioId: string }; query?: { allowPartial?: boolean }; body?: never }
+  listPendingImports: { path: { portfolioId: string }; query?: { isin?: string }; body?: never }
   listAnnualReports: { path: { portfolioId: string }; query?: never; body?: never }
   getAnnualReport: { path: { portfolioId: string; year: string }; query?: never; body?: never }
   compareStocks: { path: { portfolioId: string }; query: { adjusted?: boolean; from: string; source: string; to: string }; body?: never }

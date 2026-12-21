@@ -43,7 +43,18 @@ export async function checkImportMappings(request) {
     return ours
   }
 
+  const matchPath = '/api/v1/catalog/import-matches'
+  async function matches() {
+    const all = await request(matchPath)
+    return all.filter(m => instruments.some(i => i.id === m.identifier.brokerId))
+  }
+  const assign = body => request(matchPath, { method: 'POST', body })
+
   await checkPending(stock, coin)
+  const open = await matches()
+  assert.equal(open.length, 2)
+  assert.ok(open.every(m => !m.instrumentId && !m.confirmed))
+  await request(matchPath, { method: 'POST', body: open, status: 400 })
   const partial = resume + '?allowPartial=true'
   const stockPending = path + '/pending-imports?isin=' + isin
   await request(partial, { method: 'POST', status: 409 })
@@ -57,9 +68,21 @@ export async function checkImportMappings(request) {
   const catalogCoin = { ...coin, id: 'coin-' + suffix, name: 'First ' + suffix, currency: 'USD' }
   await create(catalogCoin)
   await checkPending()
+  const recognized = await matches()
+  assert.equal(recognized.find(m => m.identifier.isin === isin).instrumentId, catalogStock.id)
+  assert.equal(recognized.find(m => !m.identifier.isin).instrumentId, catalogCoin.id)
+  assert.ok(recognized.every(m => !m.confirmed))
+  assert.equal(await assign(recognized.map(m => ({ ...m, instrumentId: 'wrong-target' }))), 0)
   // A later catalog update can make the ticker ambiguous again.
   await create({ ...catalogCoin, id: 'other-' + suffix, name: 'Other ' + suffix })
   const [unresolved] = await checkPending(coin)
+  // The stale bulk action must skip the now ambiguous coin, even when submitted twice.
+  assert.equal(await assign(recognized), 1)
+  assert.equal(await assign(recognized), 0)
+  const after = await matches()
+  assert.equal(after.find(m => m.identifier.isin === isin).confirmed, true)
+  assert.ok(!after.find(m => !m.identifier.isin).instrumentId)
+  await checkPending(coin)
   // Research must see the stock as soon as the owner books the matched groups.
   const booked = await request(partial, { method: 'POST' })
   assert.equal(booked.added, 4)
@@ -78,11 +101,13 @@ export async function checkImportMappings(request) {
 
   await request(catalog + '/' + catalogCoin.id + '/identifier-mappings', { method: 'POST', status: 204, body: unresolved })
   assert.equal((await request(path + '/pending-imports'))[0].matched, 1)
+  assert.equal((await matches())[0].confirmed, true)
   assert.equal((await request(resume, { method: 'POST' })).added, 1)
   assert.equal((await request(path + '/imports/' + staged.pendingId)).added, 5)
   const ledger = await request(path + '/transactions')
   assert.equal(ledger.total, 5)
   assert.equal(ledger.items.filter(item => item.instrumentId === catalogCoin.id).length, 1)
   assert.deepEqual(await request(path + '/pending-imports'), [])
+  assert.deepEqual(await matches(), [])
   console.log('Partial import exposes stock holdings and dividends, preserves unresolved coins and avoids duplicate bookings')
 }

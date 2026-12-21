@@ -127,8 +127,11 @@ async function resume({ id, unresolved }: PendingSummary) {
         {{ item.unresolved ? 'Zugeordnete Vorgänge buchen' : 'Import fortsetzen' }}
       </UButton>
     </div>
-    <div v-if="hasOpen" class="flex flex-wrap gap-2 items-center">
-      <p class="text-sm text-muted grow">
+    <div
+      v-if="hasOpen || (items.length && user?.role === 'ADMIN')"
+      class="flex flex-wrap gap-2 items-center justify-end"
+    >
+      <p v-if="hasOpen" class="text-sm text-muted grow">
         Stockify ordnet passende ISINs automatisch zu. Offene Vorgänge bleiben beim Buchen vorgemerkt.
         <template v-if="user?.role !== 'ADMIN'">Die Verwaltung kann fehlende Instrumente ergänzen.</template>
       </p>
@@ -138,7 +141,7 @@ async function resume({ id, unresolved }: PendingSummary) {
         variant="outline"
         trailing-icon="i-lucide-arrow-right"
       >
-        Offene Zuordnungen
+        Zuordnungen prüfen
       </UButton>
     </div>
   </section>

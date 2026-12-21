@@ -370,6 +370,12 @@ export type ImportInput = {
   uploadId?: UUID | null
 }
 
+export type ImportMatch = {
+  confirmed: boolean
+  identifier: Identifier
+  instrumentId?: string | null
+}
+
 export type ImportPreview = {
   issuer: string
   periods: Array<FundamentalsInput>
@@ -1106,6 +1112,8 @@ export const operations = {
   replaceExchange: { method: 'PUT', path: '/api/v1/catalog/exchanges/{code}' },
   listFxRates: { method: 'GET', path: '/api/v1/catalog/fx-rates' },
   upsertFxRates: { method: 'POST', path: '/api/v1/catalog/fx-rates' },
+  listImportMatches: { method: 'GET', path: '/api/v1/catalog/import-matches' },
+  assignImportMatches: { method: 'POST', path: '/api/v1/catalog/import-matches' },
   listIndustries: { method: 'GET', path: '/api/v1/catalog/industries' },
   createIndustry: { method: 'POST', path: '/api/v1/catalog/industries' },
   deleteIndustry: { method: 'DELETE', path: '/api/v1/catalog/industries/{code}' },
@@ -1241,6 +1249,8 @@ export interface ApiRequests {
   replaceExchange: { path: { code: string }; query?: never; body: Exchange }
   listFxRates: { path?: never; query?: { baseCurrency?: string; quoteCurrency?: string; to?: string }; body?: never }
   upsertFxRates: { path?: never; query?: never; body: RatesInput }
+  listImportMatches: { path?: never; query?: never; body?: never }
+  assignImportMatches: { path?: never; query?: never; body: Array<ImportMatch> }
   listIndustries: { path?: never; query?: never; body?: never }
   createIndustry: { path?: never; query?: never; body: Industry }
   deleteIndustry: { path: { code: string }; query?: never; body?: never }
@@ -1376,6 +1386,8 @@ export interface ApiResponses {
   replaceExchange: Exchange
   listFxRates: Array<Rate>
   upsertFxRates: Changes
+  listImportMatches: Array<ImportMatch>
+  assignImportMatches: number
   listIndustries: Array<Industry>
   createIndustry: Industry
   deleteIndustry: void

@@ -58,6 +58,9 @@ export async function checkApi(request, { adminSession, memberSession, member, p
     if (status === 401) assert.equal(headers.get('www-authenticate'), 'Bearer')
   }
 
+  await problem('/api/v1/catalog/import-matches', 403, { session: memberSession })
+  await problem('/api/v1/catalog/import-matches', 403, { session: memberSession, method: 'POST', body: [] })
+
   const invalid = { method: 'POST', session: memberSession, body: { name: 'CI' } }
   await problem(tokens, 403, { ...invalid, csrf: false })
   await problem(tokens, 400, { ...invalid, body: { name: 'CI', expiresInDays: 45 } })

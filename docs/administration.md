@@ -33,7 +33,10 @@ Der Typ **Kursalarm** kennzeichnet eine manuelle Nachricht. Für eine automatisc
 
 Du kannst den Trade-Republic-Export schon vor dem ersten Katalogabgleich importieren. Stockify merkt Buchungen für fehlende Instrumente vor. Sobald der Katalog ein Wertpapier mit derselben ISIN enthält, erkennt Stockify es auch bei abweichendem Namen, Kürzel oder anderer Handelswährung.
 
-1. Synchronisiere unter **Datenabrufe** den Katalog mit Market Data. Öffne anschließend **Zuordnungen**. War die Liste schon geöffnet, wähle **Erneut abgleichen**. Die Liste zeigt nur noch offene Fälle.
+1. Synchronisiere unter **Datenabrufe** den Katalog mit Market Data. Öffne anschließend **Zuordnungen**. War die Liste schon geöffnet, wähle **Erneut abgleichen**. Die Tabelle enthält die vorgemerkten Instrumente aller Depots. Suche nach Name, ISIN oder Kürzel und filtere nach Status.
+   - **Erkannt** zeigt einen eindeutigen Treffer. Du kannst ihn direkt buchen oder mit **Zuordnen** für die laufenden Vormerkungen festlegen. **Automatisch zuordnen** speichert alle sichtbaren erkannten Treffer auf einmal. Hat sich ein Treffer inzwischen geändert, überspringt Stockify ihn.
+   - **Zugeordnet** zeigt bereits bestätigte Treffer.
+   - **Offen** bedeutet, dass ein Instrument fehlt oder die Kennung geprüft werden muss.
 2. Fehlt eine ISIN weiterhin, prüfe die Kennung und wähle bei Bedarf **Instrument anlegen**. Nach **Stammdaten speichern** erkennt Stockify die passende ISIN automatisch.
 3. Bei Coins ohne ISIN genügt ein eindeutiges Kürzel. Gibt es mehrere Treffer, prüfe die Brokerangaben, wähle das passende Instrument und bestätige mit **Zuordnen**.
 4. Unter **Transaktionen → Vorgemerkte Importe** wählt der Nutzer **Import fortsetzen**. Falls einzelne Kennungen noch offen sind, kann er mit **Zugeordnete Vorgänge buchen** bereits die übrigen Vorgänge übernehmen. Stockify behält ungeklärte Vorgänge einschließlich der zugehörigen Steuern für später. Ein erneuter Upload entfällt.

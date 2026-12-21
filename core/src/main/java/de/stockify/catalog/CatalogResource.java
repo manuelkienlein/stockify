@@ -123,6 +123,18 @@ public class CatalogResource {
         return references.references();
     }
 
+    @GET @Path("import-matches")
+    public List<ImportMatch> matches() {
+        account.requireAdmin();
+        return mappings.matches();
+    }
+
+    @POST @Path("import-matches")
+    public int assignMatches(List<ImportMatch> matches) {
+        account.requireAdmin();
+        return mappings.assignMatches(matches);
+    }
+
     @GET
     @Path("pending-identifiers")
     public List<Identifier> pending() {

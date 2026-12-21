@@ -1281,6 +1281,44 @@
         }
       }
     },
+    "/api/v1/catalog/import-matches": {
+      "get": {
+        "operationId": "listImportMatches",
+        "tags": ["Catalog"],
+        "summary": "List unresolved, recognized and confirmed identifiers of pending imports",
+        "description": "Administrator access required.",
+        "security": [{"session": []}, {"accessToken": []}],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/ImportMatch"}}}}
+          },
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      },
+      "post": {
+        "operationId": "assignImportMatches",
+        "tags": ["Catalog"],
+        "summary": "Confirm selected automatic matches for pending imports",
+        "description": "Administrator access required. Skips changed or ambiguous targets. Does not book transactions.",
+        "security": [{"session": [], "requestHeader": []}, {"accessToken": []}],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/ImportMatch"}}}}, "required": true},
+        "responses": {
+          "200": {
+            "description": "Number of distinct matches confirmed",
+            "content": {"application/json": {"schema": {"type": "integer"}}}
+          },
+          "400": {"$ref": "#/components/responses/Problem400"},
+          "401": {"$ref": "#/components/responses/Problem401"},
+          "403": {"$ref": "#/components/responses/Problem403"},
+          "413": {"$ref": "#/components/responses/Problem413"},
+          "415": {"$ref": "#/components/responses/Problem415"},
+          "default": {"$ref": "#/components/responses/UnexpectedProblem"}
+        }
+      }
+    },
     "/api/v1/catalog/pending-identifiers": {
       "get": {
         "operationId": "listPendingIdentifiers",
@@ -3980,6 +4018,15 @@
           "volatilityMonths",
           "profit"
         ]
+      },
+      "ImportMatch": {
+        "type": "object",
+        "properties": {
+          "identifier": {"$ref": "#/components/schemas/Identifier"},
+          "instrumentId": {"type": ["string", "null"], "description": "Current catalog target, absent for unresolved identifiers."},
+          "confirmed": {"type": "boolean", "description": "Already fixed by an administrator or a saved broker alias."}
+        },
+        "required": ["identifier", "confirmed"]
       },
       "Identifier": {
         "type": "object",

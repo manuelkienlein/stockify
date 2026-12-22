@@ -26,6 +26,59 @@ class MarketDataBatchTest {
     };
 
     @Test
+    void addingEntriesOnlyImportsNewKeysAndRemovingThemNeverStartsAPull() {
+        var paused = MarketDataSelection.paused();
+        var first = new MarketDataSelection(false, MarketDataSelection.Dataset.ALL,
+                List.of("US0231351067"), List.of("EUR/USD"), List.of("EUR"));
+        var both = new MarketDataSelection(false, MarketDataSelection.Dataset.ALL,
+                List.of("US0231351067", "crypto:BTC"), List.of("EUR/USD", "EUR/GBP"), List.of("EUR", "GBP"));
+        var all = new MarketDataSelection(true, MarketDataSelection.Dataset.ALL, List.of(), List.of(), List.of());
+        assertEquals(first, first.additionsSince(paused));
+        assertEquals(new MarketDataSelection(false, MarketDataSelection.Dataset.ALL,
+                List.of("crypto:BTC"), List.of("EUR/GBP"), List.of("GBP")), both.additionsSince(first));
+        assertEquals(all, all.additionsSince(both));
+        assertTrue(first.additionsSince(all).empty());
+        assertTrue(first.additionsSince(both).empty());
+        assertTrue(first.additionsSince(first).empty());
+        assertTrue(paused.additionsSince(both).empty());
+        assertEquals(first, first.additionsSince(new MarketDataSelection(false, MarketDataSelection.Dataset.PRICES,
+                first.instruments(), List.of(), List.of())));
+    }
+
+    @Test
+    void automaticDirectPricesRequireAnExplicitMappingAndNeverReplaceAnActiveMarketDataConnection() {
+        var feeds = new FeedRepository(null) {
+            boolean scheduled;
+            @Override public boolean schedulePrices(String id, boolean enabled) {
+                if (!id.equals("test")) return false;
+                scheduled = enabled;
+                return true;
+            }
+        };
+        var sync = new MarketSync(null, null, null, null, null, null, null, null) {
+            boolean enabled;
+            @Override boolean directEnabled() { return enabled; }
+        };
+        var batch = new MarketDataBatch(feeds, sync, null, null, jobs, direct);
+        var enable = new EodhdSchedule("test", true);
+        assertThrows(de.stockify.shared.ApiProblem.class, () -> batch.scheduleEodhd(enable));
+        sync.enabled = true;
+        assertThrows(de.stockify.shared.ApiProblem.class, () -> batch.scheduleEodhd(new EodhdSchedule("missing", true)));
+        batch.scheduleEodhd(enable);
+        assertTrue(feeds.scheduled);
+        sync.enabled = false;
+        batch.scheduleEodhd(new EodhdSchedule("test", false));
+        assertFalse(feeds.scheduled);
+        sync.enabled = true;
+        var remote = new MarketDataPull(null, null, null, null, true) {
+            @Override boolean enabled() { return true; }
+        };
+        var connected = new MarketDataBatch(feeds, sync, null, null, jobs, remote);
+        assertThrows(de.stockify.shared.ApiProblem.class, () -> connected.scheduleEodhd(enable));
+        assertFalse(feeds.scheduled);
+    }
+
+    @Test
     void bothSchedulesUseTheCatalogQueueWhenMarketDataIsEnabled() {
         var remote = new MarketDataPull(null, null, null, null, true) {
             int scheduled;

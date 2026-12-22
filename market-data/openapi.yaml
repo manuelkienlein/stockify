@@ -151,6 +151,22 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+  /api/instruments/{id}/with-feeds:
+    delete:
+      operationId: deleteInstrumentWithFeeds
+      description: Atomically remove an unused instrument, its listings and feeds. Existing history or run references block deletion.
+      tags: [Catalog]
+      x-admin-required: true
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        default: {$ref: '#/components/responses/Failure'}
+        '204': {description: Success}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /api/organizations:
     get:
       operationId: listOrganizations
@@ -875,7 +891,86 @@ paths:
         '200': {$ref: '#/components/responses/Rates'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /api/sync-catalog:
+    get:
+      operationId: syncCatalog
+      tags: [Catalog]
+      responses:
+        default: {$ref: '#/components/responses/Failure'}
+        '200':
+          description: Portable keys, latest rates per pair and source, and currencies. Empty trading currency indicates an instrument without listing or report.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [instruments, currencies, pairs]
+                properties:
+                  instruments:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, key, name, kind, symbol, currency]
+                      properties:
+                        id: {type: integer, format: int64}
+                        key: {type: string}
+                        name: {type: string}
+                        kind: {type: string}
+                        symbol: {type: string}
+                        currency: {type: string}
+                  currencies:
+                    type: array
+                    items: {$ref: '#/components/schemas/Currency'}
+                  pairs:
+                    type: array
+                    items:
+                      type: object
+                      required: [pair, rate, date, source]
+                      properties:
+                        pair: {type: string}
+                        rate: {type: string}
+                        date: {type: string, description: ISO date. Date and rate are empty before the first ECB observation.}
+                        source: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
   /api/exports/market-data.zip:
+    post:
+      operationId: exportSelection
+      description: Read-only filtered snapshot. Provide all=true or portable keys. Includes referenced master data and splits with prices.
+      tags: [Exchange]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [all, dataset]
+              properties:
+                all: {type: boolean}
+                dataset: {type: string, enum: [ALL, CATALOG, PRICES, SPLITS, REPORTS, FX]}
+                instruments:
+                  type: array
+                  items: {type: string, pattern: '^([A-Z]{2}[A-Z0-9]{9}[0-9]|crypto:[A-Z0-9][A-Z0-9.-]{0,15})$'}
+                pairs:
+                  type: array
+                  items: {type: string, pattern: '^[A-Z]{3}/[A-Z]{3}$'}
+                currencies:
+                  type: array
+                  items: {type: string, pattern: '^[A-Z]{3}$'}
+                updatedSince: {type: string, format: date-time}
+      responses:
+        default: {$ref: '#/components/responses/Failure'}
+        '200':
+          description: Selected Stockify datasets
+          content:
+            application/zip:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '413': {$ref: '#/components/responses/JSONTooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '422': {$ref: '#/components/responses/ExportTooLarge'}
+        '429': {$ref: '#/components/responses/BusyExport'}
     get:
       operationId: downloadMarketData
       tags: [Exchange]

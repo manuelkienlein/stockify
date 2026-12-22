@@ -77,7 +77,7 @@ func TestOpenAPIRoutes(t *testing.T) {
 				if !reflect.DeepEqual(rules, security{{"bearer": {}}}) {
 					t.Errorf("%s must use the shared bearer scheme", pattern)
 				}
-				if op.Admin != (method != "get" && method != "head") {
+				if op.Admin != (method != "get" && method != "head" && pattern != "POST /api/exports/market-data.zip") {
 					t.Errorf("incorrect admin requirement for %s", pattern)
 				}
 			}
@@ -105,7 +105,7 @@ func TestProtectedRoutesRejectUnauthorizedRequests(t *testing.T) {
 		if w.Code != http.StatusUnauthorized {
 			t.Errorf("%s without credentials: got %d, want 401", pattern, w.Code)
 		}
-		if method == http.MethodGet || method == http.MethodHead {
+		if method == http.MethodGet || method == http.MethodHead || pattern == "POST /api/exports/market-data.zip" {
 			continue
 		}
 		req = httptest.NewRequest(method, path, nil)

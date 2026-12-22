@@ -3,7 +3,7 @@ import { operations, type ApiRequests, type ApiResponses, type ProblemDetail } f
 type Operation = keyof ApiRequests
 
 export function apiPath<K extends Operation>(key: K, path: ApiRequests[K]['path']) {
-  const values: Record<string, string> = path ?? {}
+  const values: Record<string, string | number> = path ?? {}
   return operations[key].path.replace(/\{(\w+)\}/g, (_, name: string) => {
     const value = values[name]
     if (!value || value === '.' || value === '..') throw new Error('Invalid API path parameter ' + name)

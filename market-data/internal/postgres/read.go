@@ -163,6 +163,14 @@ const revisedPrices = `(
 // Core can use the ISIN and the most recent report denomination until a
 // listing exists. Never invent a trading currency or an external symbol.
 func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.Subscription) error) error {
+	scope := f.Scope("CATALOG")
+	if scope == "" {
+		return nil
+	}
+	dataset := ""
+	if f.Selection != nil {
+		dataset = f.Selection.Dataset
+	}
 	rows, err := s.db.QueryContext(ctx, `
  SELECT DISTINCT ON (instrument_key(i.isin,i.asset_code)) coalesce(i.isin,''),coalesce(nullif(i.name,''),i.asset_code,l.symbol,i.isin),i.kind,coalesce(i.asset_code,l.symbol,i.isin),coalesce(l.currency,report.currency),
  CASE WHEN f.enabled AND f.provider='EODHD' THEN f.provider_symbol ELSE '' END,`+profileColumns+`
@@ -176,6 +184,9 @@ func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.
  ) report ON true
  JOIN currency c ON c.code=coalesce(l.currency,report.currency)
  WHERE ($1='' OR instrument_key(i.isin,i.asset_code)=$1) AND ($5::bigint=0 OR l.id=$5)
+ AND ($6::text IS NULL OR instrument_key(i.isin,i.asset_code)=ANY(string_to_array($6,',')))
+ AND ($7<>'SPLITS' OR EXISTS (SELECT FROM corporate_action WHERE instrument_id=i.id))
+ AND ($7<>'REPORTS' OR EXISTS (SELECT FROM financial_report WHERE instrument_id=i.id))
  AND (($2='' AND $3=''
          AND ($4::timestamptz IS NULL OR greatest(i.catalog_updated_at,o.catalog_updated_at,c.catalog_updated_at)>=$4
            OR EXISTS (SELECT FROM listing other JOIN currency oc ON oc.code=other.currency
@@ -184,7 +195,7 @@ func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.
                  JOIN daily_price p ON p.feed_id=cf.id WHERE changed.instrument_id=i.id AND `+priceWindow+`)
       OR EXISTS (SELECT FROM corporate_action a WHERE a.instrument_id=i.id AND `+splitWindow+`)
       OR EXISTS (SELECT FROM financial_report r WHERE r.instrument_id=i.id AND `+reportWindow+`))
- ORDER BY instrument_key(i.isin,i.asset_code),f.enabled DESC NULLS LAST,(f.provider='EODHD') DESC,l.id,f.id`, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.ListingID)
+ ORDER BY instrument_key(i.isin,i.asset_code),f.enabled DESC NULLS LAST,(f.provider='EODHD') DESC,l.id,f.id`, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.ListingID, scope, dataset)
 	if err != nil {
 		return err
 	}
@@ -203,6 +214,10 @@ func (s reader) Catalog(ctx context.Context, f market.Filter, visit func(market.
 
 // Quotes reads one consistent result set without buffering a full export in RAM.
 func (s reader) Quotes(ctx context.Context, f market.Filter, visit func(market.Quote) error) error {
+	scope := f.Scope("PRICES")
+	if scope == "" {
+		return nil
+	}
 	source, window := "daily_price", priceWindow
 	if !f.RawOnly && f.UpdatedSince != nil {
 		source, window = revisedPrices, priceDates
@@ -233,10 +248,11 @@ func (s reader) Quotes(ctx context.Context, f market.Filter, visit func(market.Q
  FROM price_feed f JOIN listing l ON f.listing_id=l.id JOIN instrument i ON l.instrument_id=i.id
  ` + prices + adjustment + `
  WHERE ($1='' OR instrument_key(i.isin,i.asset_code)=$1) AND ($5::bigint=0 OR l.id=$5)
+ AND ($11::text IS NULL OR instrument_key(i.isin,i.asset_code)=ANY(string_to_array($11,',')))
  AND ($7='' OR f.provider=$7) AND ($8='' OR f.provider_symbol=$8)
  AND (p.feed_id,p.trading_date)>($9::bigint,coalesce(nullif($10,'')::date,'-infinity'::date))
  ` + order + " LIMIT nullif($6::bigint,0)"
-	rows, err := s.db.QueryContext(ctx, query, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.ListingID, f.Limit, f.Provider, f.ProviderSymbol, f.After.FeedID, f.After.Date)
+	rows, err := s.db.QueryContext(ctx, query, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.ListingID, f.Limit, f.Provider, f.ProviderSymbol, f.After.FeedID, f.After.Date, scope)
 	if err != nil {
 		return err
 	}

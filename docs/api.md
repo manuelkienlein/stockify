@@ -149,15 +149,29 @@ Bei Einzelabrufen, Sammelabrufen und Berichtsvorschauen ist `source` optional. B
 
 `GET /admin/market-data/runs?limit=10` liefert die jüngsten Sammelabrufe mit Auslöser (`scheduled`), Fortschritt und Fehlerzahl. Das Limit reicht von 1 bis 100 und beträgt standardmäßig 10. Die Übersicht unter `GET /admin/market-data` enthält den aktuellen Stand. `GET /admin/metrics` liefert [Betriebsmetriken](../core/README.md#betriebsmetriken) im Prometheus-Textformat. Alle diese Endpunkte benötigen Adminrechte.
 
+Im Direktbetrieb schaltet `PUT /admin/market-data/eodhd-schedule` mit `{"instrumentId":"amazon","enabled":true}` den vorhandenen EODHD-Feed für geplante Abrufe ein. Mit `false` deaktivierst du ihn. Die Übersicht enthält den nächsten Kurstermin als `nextPriceAt`. Bei angebundenem Market Data ist der direkte Zeitplan gesperrt.
+
 ### Katalogabgleich mit Market Data
 
 Diese Core-Endpunkte benötigen eine Admin-Sitzung oder ein persönliches Admin-Token. Sie setzen eine aktive Verbindung zum Go-Dienst voraus.
 
 | Aufruf | Bedeutung |
 | --- | --- |
+| `GET /admin/market-data/catalog` | Angebot des Dienstes, lokale und offene Kennungen, gespeicherte Auswahl und Freigabe der Verwaltung |
+| `PUT /admin/market-data/catalog/subscription` | Auswahl für automatische Abrufe dieser Instanz ersetzen. Leere Listen mit `all: false` pausieren den Abgleich. |
+| `POST /admin/market-data/catalog/subscription` | Übergib die bisherige Auswahl als `previous` und die neue als `selection`. Core speichert die Änderung und beauftragt den Erstabruf neuer Einträge in einer Transaktion. Bei einer veralteten Auswahl oder belegter Warteschlange meldet Core 409. Entfernte Einträge bleiben lokal erhalten. |
+| `POST /admin/market-data/catalog/pull` | Einmalig einen Umfang samt Historie anfordern. Eine leere Auswahl ist ungültig. |
 | `GET /admin/market-data/status` | Anbieterstatus des verbundenen Dienstes, z. B. Kontingent und fällige Abrufe |
 | `POST /admin/market-data/pull` | Abgleich mit den bereits gespeicherten Daten anfordern. Bei `202` ist der Auftrag angenommen. Mit `?full=true` die gesamte Historie einlesen. |
 | `GET /admin/market-data/pull` | Status und Fortschritt abfragen. Bei `QUEUED` oder `RUNNING` später erneut prüfen. Bei `SUCCEEDED` den Datenstand `watermark`, bei `FAILED` das Feld `error` auswerten. |
+
+Jede Auswahl hat denselben JSON-Aufbau. Das Beispiel lädt eine Aktie, einen Coin und den Kurs EUR/CHF. Mit `all: true` und drei leeren Listen gilt die Datenart für den ganzen Dienst. `dataset` erlaubt `ALL`, `CATALOG` (Instrumente und Währungen), `PRICES` (Kurse mit Splits), `SPLITS`, `REPORTS` oder `FX` (Währungspaare). Der `watermark` in der Statusantwort gehört zum Gesamtabgleich und kann nach einer Teilauswahl weiterhin leer sein.
+
+```json
+{"dataset":"ALL","all":false,"instruments":["US0231351067","crypto:BTC"],"pairs":["EUR/CHF"],"currencies":[]}
+```
+
+Die Endpunkte unter `/admin/market-data/management` erfordern eine Admin-Sitzung und den [separaten Admin-Schlüssel](configuration.md#market-data) in Core. Sie verwalten globale Unternehmen, Instrumente, Notierungen, Feeds und Anbieteraufträge. Die verfügbaren Operationen stehen im [Core-Vertrag](../core/src/main/resources/META-INF/openapi.json).
 
 Für einen neuen Abruf bei den externen Anbietern dient die [Auftrags-API von Market Data](../market-data/README.md#synchronisierungen-starten-und-prüfen). Sie benötigt den dortigen Admin-Schlüssel. Der Core-Abgleich löst diesen Schritt nicht aus.
 

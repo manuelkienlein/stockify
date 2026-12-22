@@ -79,8 +79,8 @@ docker compose -f compose.yaml -f compose.dev.yaml exec -T db psql -X -U stockif
 ### Der Dienst läuft, aber der Katalog ist leer
 
 1. Prüfe, ob du den Katalog in **Stockify** oder in **Market Data** meinst. Beide haben eigene Datenbanken. Das Compose-Profil allein startet nur den Go-Dienst.
-2. Prüfe lokal `curl -fsS http://127.0.0.1:8081/health`. Der Dienst sollte `{"status":"ready"}` melden. Fehlt bei der gemeinsamen Installation der Abschnitt **Gesamter Katalog** unter **Admin → Datenabrufe**, prüfe [URL und Leseschlüssel in Core](installation.md#core-mit-market-data-verbinden).
-3. Sind Instrumente in Market Data vorhanden, wähle **Mit Market Data synchronisieren**. Das lädt den gespeicherten Stand. Prüfe das Datum neben **Importierter Datenstand** und suche in Research nach der ISIN.
+2. Prüfe lokal `curl -fsS http://127.0.0.1:8081/health`. Der Dienst sollte `{"status":"ready"}` melden. Ist der Tab **Market Data** unter **Admin → Datenabrufe** deaktiviert, prüfe [URL und Leseschlüssel in Core](installation.md#core-mit-market-data-verbinden).
+3. Öffne **Datenabrufe → Market Data** und prüfe, ob das gesuchte Instrument im Dienst eine Notierung oder Berichtswährung hat. Wähle **Abrufen** für diese Zeile und prüfe **Letzter Abgleich**. Suche danach in Research nach der ISIN.
 4. Fehlen Instrumente schon in Market Data, prüfe den [Erstimport](../market-data/README.md#einmalige-initialisierung). Nach seiner erfolgreichen Ausführung wirken spätere Änderungen an `init/` nur auf neue Installationen. Ergänze vorhandene Kataloge per [CSV-Import](../market-data/README.md#csv-import-in-market-data) oder [API](../market-data/README.md#stammdaten-per-api-verwalten).
 
 ### Ein Kurs oder Bericht fehlt
@@ -92,7 +92,7 @@ Bei angebundenem Market Data kannst du mit dem Leseschlüssel [das Instrument, d
 | **Keine Änderung** beim Einzelabruf | Vergleiche den letzten gelieferten Kurstag mit dem gespeicherten Kurs. Ist schon der gelieferte Stand alt, prüfe den Anbieterabruf in Market Data oder wähle bewusst **EODHD direkt**. |
 | **EODHD direkt** ist nicht verfügbar | Prüfe den Core-Token `STOCKIFY_MARKET_EODHD_API_TOKEN` und speichere Symbol und Kurswährung unter **EODHD-Zuordnung**. Der Token des Go-Dienstes gilt nur dort. |
 | **Keine passenden Daten in Market Data** | Prüfe Zeitraum, ISIN oder Coin-Kürzel, Quelle und Anbietersymbol. Erst in Market Data den [Anbieterabruf](../market-data/README.md#synchronisierungen-starten-und-prüfen) prüfen, danach in Core erneut übernehmen. |
-| Mehrere Kursreihen passen | Synchronisiere den gesamten Katalog. Prüfe anschließend [Notierung und Kurspräferenz](administration.md#bevorzugte-kursquelle). |
+| Mehrere Kursreihen passen | Lade das Instrument unter **Datenabrufe → Market Data** mit **Alle Daten**. Prüfe anschließend [Notierung und Kurspräferenz](administration.md#bevorzugte-kursquelle). |
 | Nur manche Instrumente werden aktualisiert | Prüfe [Abrufintervall](../market-data/README.md#abrufintervall-pro-kursquelle), letzte Versuche und [Tagesbudget](../market-data/README.md#eodhd-kontingent). Splits, Wiederholungen und Berichte können zusätzliche Einheiten verbrauchen. |
 | **SEC EDGAR direkt** ist nicht verfügbar | Für den Direktabruf braucht Core eine Kontakt-E-Mail in `STOCKIFY_MARKET_SEC_CONTACT`. Die Einstellung im Go-Dienst gilt nur dort. |
 | SEC-Berichte fehlen | Prüfe die CIK der Gesellschaft, die [Kontaktvariable für die Startart](configuration.md#welche-zugangsdaten-gehören-wohin) und den Zeitplan. In der Go-Vorlage ist der Berichtszeitplan deaktiviert. |

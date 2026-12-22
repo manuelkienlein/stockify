@@ -27,6 +27,8 @@ type Store interface {
 	Runs(context.Context, int64, int, int) ([]market.Run, error)
 	Status(context.Context) (market.Status, error)
 	export.Source
+	SyncCatalog(context.Context) (market.SyncCatalog, error)
+	DeleteInstrumentWithFeeds(context.Context, int64) error
 	PingContext(context.Context) error
 	Organizations(context.Context, market.CatalogFilter) ([]market.Organization, error)
 	Instruments(context.Context, market.CatalogFilter) ([]market.Instrument, error)
@@ -75,7 +77,9 @@ func New(store Store, key, adminKey string, opts Options) http.Handler {
 			problem(w, "unauthorized", 401)
 			return
 		}
-		if !admin && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		// This POST is a read-only export with a potentially large filter body.
+		selection := r.Method == http.MethodPost && r.URL.Path == "/api/exports/market-data.zip"
+		if !admin && !selection && r.Method != http.MethodGet && r.Method != http.MethodHead {
 			problem(w, "admin key required", http.StatusForbidden)
 			return
 		}
@@ -156,6 +160,9 @@ func (h handler) registerRoutes(mux, api routeRegistrar) {
 	api.HandleFunc("GET /api/fx-rates", h.marketData)
 	api.HandleFunc("GET /api/exports/fx-rates.csv", h.marketData)
 	api.HandleFunc("GET /api/exports/market-data.zip", h.marketData)
+	api.HandleFunc("POST /api/exports/market-data.zip", h.exportSelection)
+	api.HandleFunc("GET /api/sync-catalog", h.syncCatalog)
+	api.HandleFunc("DELETE /api/instruments/{id}/with-feeds", h.writeCatalog)
 	api.HandleFunc("GET /api/exports/instruments.csv", h.marketData)
 	api.HandleFunc("GET /api/exports/organizations.csv", h.marketData)
 	api.HandleFunc("GET /api/exports/prices.zip", h.marketData)

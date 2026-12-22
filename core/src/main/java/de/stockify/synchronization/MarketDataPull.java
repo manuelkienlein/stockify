@@ -8,6 +8,7 @@ import io.quarkus.scheduler.Scheduler;
 import io.quarkus.scheduler.Trigger;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.transaction.Transactional;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.sql.Timestamp;
@@ -43,9 +44,14 @@ class MarketDataPull {
     enum PullStage { DOWNLOADING, IMPORTING }
     record PullStatus(PullState state, PullStage stage, boolean full, Instant startedAt, Instant finishedAt,
                       Instant watermark, long changed, String error, Instant nextScheduledAt, boolean scheduledFull) {}
-    private record Claim(UUID lease, Instant watermark, boolean full) {}
+    private record Claim(UUID lease, Instant watermark, boolean full, String selection) {}
 
     boolean enabled() { return client.enabled(); }
+
+    Instant nextPriceAt() {
+        var trigger = scheduler.isRunning() ? scheduler.getScheduledJob(MarketDataBatch.PRICE_SCHEDULE) : null;
+        return trigger == null ? null : trigger.getNextFireTime();
+    }
 
     private Instant nextScheduledAt() {
         if (!scheduler.isRunning()) return null;
@@ -72,25 +78,77 @@ class MarketDataPull {
         return value == null ? null : value.toInstant();
     }
 
-    void schedule() {
-        enqueue(true, scheduledFull);
+    MarketDataSelection subscription() {
+        return Jdbc.rows(db, "SELECT selection FROM market_data_subscription WHERE endpoint=?",
+                row -> client.selection(row.getString(1)), client.endpoint()).stream().findFirst()
+                .orElseGet(MarketDataSelection::paused);
     }
 
-    PullStatus start(boolean full) {
-        enqueue(false, full);
+    void subscribe(MarketDataSelection request) {
+        var selection = MarketDataSelection.validate(request, true);
+        Jdbc.rows(db, """
+                INSERT INTO market_data_subscription AS s(endpoint,selection) VALUES (?,?::jsonb)
+                ON CONFLICT(endpoint) DO UPDATE SET selection=excluded.selection,
+                  watermark=CASE WHEN s.selection=excluded.selection THEN s.watermark END
+                RETURNING endpoint
+                """, row -> row.getString(1), client.endpoint(), client.encode(selection));
+    }
+
+    @Transactional
+    PullStatus changeSubscription(MarketDataSelection previous, MarketDataSelection requested) {
+        var expected = MarketDataSelection.validate(previous, true);
+        var next = MarketDataSelection.validate(requested, true);
+        var additions = next.additionsSince(expected);
+        // Keep the worker's lock order (pull before subscription). A stale tab or
+        // a busy queue must roll back both the change and the initial import.
+        if (!additions.empty()) enqueue(false, true, additions);
+        if (expected.equals(MarketDataSelection.paused())) {
+            Jdbc.rows(db, """
+                    INSERT INTO market_data_subscription(endpoint,selection) VALUES (?,?::jsonb)
+                    ON CONFLICT DO NOTHING RETURNING endpoint
+                    """, row -> row.getString(1), client.endpoint(), client.encode(expected));
+        }
+        var changed = Jdbc.rows(db, """
+                UPDATE market_data_subscription SET selection=?::jsonb,
+                  watermark=CASE WHEN selection=?::jsonb THEN watermark END
+                WHERE endpoint=? AND selection=?::jsonb RETURNING endpoint
+                """, row -> row.getString(1), client.encode(next), client.encode(next), client.endpoint(), client.encode(expected));
+        if (changed.isEmpty()) throw ApiProblem.conflict("Die automatische Auswahl hat sich geändert. Bitte erneut prüfen.");
         return status();
     }
 
-    private void enqueue(boolean scheduled, boolean full) {
+    void schedule() {
+        var selection = subscription();
+        if (!selection.empty()) enqueue(true, scheduledFull, selection);
+    }
+
+    PullStatus start(boolean full) {
+        enqueue(false, full, null);
+        return status();
+    }
+
+    PullStatus start(MarketDataSelection selection) {
+        enqueue(false, true, MarketDataSelection.validate(selection, false));
+        return status();
+    }
+
+    private void enqueue(boolean scheduled, boolean full, MarketDataSelection selection) {
         if (!enabled()) throw ApiProblem.conflict("Market Data ist nicht konfiguriert.");
+        // The global checkpoint is valid only for the complete catalog. Manual
+        // subsets always fetch history, even after an unrelated successful pull.
+        String scope = selection == null || selection.all() && selection.dataset() == MarketDataSelection.Dataset.ALL
+                ? null : client.encode(selection);
         var queued = Jdbc.rows(db, """
-                INSERT INTO market_data_pull AS p (endpoint,state,full_sync) VALUES (?,'QUEUED',true)
+                INSERT INTO market_data_pull AS p (endpoint,state,full_sync,selection) VALUES (?,'QUEUED',true,?::jsonb)
                 ON CONFLICT (endpoint) DO UPDATE SET state='QUEUED',requested_at=now(),
-                    full_sync=(? OR p.watermark IS NULL),stage=NULL,
+                    selection=excluded.selection,full_sync=(? OR CASE WHEN excluded.selection IS NULL
+                      THEN p.watermark IS NULL ELSE NOT EXISTS (
+                        SELECT FROM market_data_subscription s WHERE s.endpoint=p.endpoint
+                        AND s.selection=excluded.selection AND s.watermark IS NOT NULL) END),stage=NULL,
                     started_at=NULL,finished_at=NULL,error=NULL,changed=0
                 WHERE p.state IN ('SUCCEEDED','FAILED') AND (NOT ? OR p.requested_at<now()-interval '30 seconds')
                 RETURNING endpoint
-                """, row -> row.getString(1), client.endpoint(), full, scheduled);
+                """, row -> row.getString(1), client.endpoint(), scope, full, scheduled);
         if (!scheduled && queued.isEmpty()) throw ApiProblem.conflict("Ein Market-Data-Abgleich ist bereits aktiv.");
     }
 
@@ -102,15 +160,17 @@ class MarketDataPull {
                     lease_until=now()+interval '7 minutes'
                 WHERE endpoint=? AND (state='QUEUED' OR (state='RUNNING' AND lease_until<now()))
                   AND NOT EXISTS (SELECT FROM market_sync_run WHERE state='RUNNING')
-                RETURNING lease,watermark,full_sync
-                """, row -> new Claim(row.getObject(1, UUID.class), instant(row.getTimestamp(2)), row.getBoolean(3)),
+                RETURNING lease,CASE WHEN selection IS NULL THEN watermark ELSE (
+                    SELECT s.watermark FROM market_data_subscription s WHERE s.endpoint=market_data_pull.endpoint
+                    AND s.selection=market_data_pull.selection) END,full_sync,selection
+                """, row -> new Claim(row.getObject(1, UUID.class), instant(row.getTimestamp(2)), row.getBoolean(3), row.getString(4)),
                 client.endpoint());
         if (claims.isEmpty()) return;
         var claim = claims.getFirst();
         try {
             var file = Files.createTempFile("stockify-market-data-", ".zip");
             try {
-                var through = client.download(file, claim.watermark(), claim.full(), CatalogExchange.MAX_UPLOAD_BYTES);
+                var through = client.download(file, claim.watermark(), claim.full(), CatalogExchange.MAX_UPLOAD_BYTES, claim.selection());
                 // Cover the import's 30-minute transaction timeout without delaying
                 // recovery that long if the process dies during the download.
                 var renewed = Jdbc.rows(db, """

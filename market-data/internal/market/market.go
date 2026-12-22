@@ -161,6 +161,7 @@ type Position struct {
 }
 
 type Filter struct {
+	Selection                *ExportSelection `json:"-"`
 	AssetCode, BaseCurrency  string
 	QuoteCurrency            string
 	ISIN                     string

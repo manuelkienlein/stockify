@@ -156,6 +156,13 @@ class Configuration(unittest.TestCase):
         self.env["STOCKIFY_MARKET_DATA_API_KEY"] = SECRET + "-wrong"
         self.assertIn("MARKET_DATA_API_KEY", self.check(1))
 
+        self.env.update(STOCKIFY_MARKET_DATA_API_KEY=SECRET + "-read", MARKET_DATA_ADMIN_KEY=SECRET + "-write")
+        self.assertFalse(self.services()["core"]["environment"]["STOCKIFY_MARKET_DATA_ADMIN_KEY"])
+        self.env["STOCKIFY_MARKET_DATA_ADMIN_KEY"] = SECRET + "-read"
+        self.assertIn("STOCKIFY_MARKET_DATA_ADMIN_KEY", self.check(1))
+        self.env["STOCKIFY_MARKET_DATA_ADMIN_KEY"] = SECRET + "-write"
+        self.check()
+
     def test_standalone(self):
         self.example(MARKET, POSTGRES_PASSWORD=SECRET, MARKET_DATA_API_KEY=SECRET + "-read")
         market = self.services()["market-data"]["environment"]

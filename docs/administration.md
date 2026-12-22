@@ -33,7 +33,7 @@ Der Typ **Kursalarm** kennzeichnet eine manuelle Nachricht. Für eine automatisc
 
 Du kannst den Trade-Republic-Export schon vor dem ersten Katalogabgleich importieren. Stockify merkt Buchungen für fehlende Instrumente vor. Sobald der Katalog ein Wertpapier mit derselben ISIN enthält, erkennt Stockify es auch bei abweichendem Namen, Kürzel oder anderer Handelswährung.
 
-1. Synchronisiere unter **Datenabrufe** den Katalog mit Market Data. Öffne anschließend **Zuordnungen**. War die Liste schon geöffnet, wähle **Erneut abgleichen**. Die Tabelle enthält die vorgemerkten Instrumente aller Depots. Suche nach Name, ISIN oder Kürzel und filtere nach Status.
+1. Wähle unter **Zuordnungen** die Aktion **Aus Market Data laden**. Bei einer [aktiven Verbindung](installation.md#core-mit-market-data-verbinden) markiert Stockify die dort verfügbaren offenen ISINs und Trade-Republic-Kryptokürzel aller Depots. Prüfe die Häkchen und wähle **Auswahl hinzufügen** für regelmäßige Aktualisierungen oder **Auswahl abrufen** für einen einmaligen Import. Über **Zuordnungen prüfen** kommst du zurück. Suche nach Name, ISIN oder Kürzel und filtere nach Status.
    - **Erkannt** zeigt einen eindeutigen Treffer. Du kannst ihn direkt buchen oder mit **Zuordnen** für die laufenden Vormerkungen festlegen. **Automatisch zuordnen** speichert alle sichtbaren erkannten Treffer auf einmal. Hat sich ein Treffer inzwischen geändert, überspringt Stockify ihn.
    - **Zugeordnet** zeigt bereits bestätigte Treffer.
    - **Offen** bedeutet, dass ein Instrument fehlt oder die Kennung geprüft werden muss.
@@ -88,7 +88,7 @@ Unter **Einstellungen → Admin → Datenabrufe** siehst du die zuletzt gespeich
 
 ### Welche Quelle wird abgefragt?
 
-**Direktbetrieb.** Hinterlege die [Anbieterzugänge in Core](configuration.md#direkte-anbieter-in-core). Für den manuellen Kursabruf braucht das Instrument ein EODHD-Symbol und die richtige Handelswährung. Für automatische Aktualisierungen wähle unter **EODHD-Zuordnung** zusätzlich **Kurse regelmäßig abrufen** und speichere die Stammdaten. Ein Kursabruf für ein Wertpapier umfasst auch die Split-Historie. Für Berichte wählst du den Anbieter und prüfst die Zuordnung zur Gesellschaft.
+**Direktbetrieb.** Hinterlege die [Anbieterzugänge in Core](configuration.md#direkte-anbieter-in-core). Für den manuellen Kursabruf braucht das Instrument ein EODHD-Symbol und die richtige Handelswährung. Mit dem Wolkensymbol unter **Lokaler Katalog** schaltest du den regelmäßigen Abruf über EODHD ein oder aus. Das entspricht **Kurse regelmäßig abrufen** unter **EODHD-Zuordnung**. Geplante Direktabrufe verbrauchen eigene Credits. Ein Kursabruf für ein Wertpapier umfasst auch die Split-Historie. Für Berichte wählst du den Anbieter und prüfst die Zuordnung zur Gesellschaft.
 
 **Mit Market Data.** Bei [aktiver Verbindung](installation.md#core-mit-market-data-verbinden) ist **Market Data** für Einzelabrufe, Sammelabrufe und Berichtsvorschauen vorausgewählt. Core liest den gespeicherten Stand des Dienstes. Wenn Werte fehlen, kannst du neue Anbieterabfragen [in Market Data](../market-data/README.md#synchronisierungen-starten-und-prüfen) starten.
 
@@ -100,13 +100,36 @@ Im Instrumentenkatalog findest du dieselbe Wahl im Tab **Kurse & Splits**. Speic
 
 Der automatische Abgleich übernimmt auch manuell erfasste Splits. Für Kurse, Wechselkurse und Berichte aus der Quelle `MANUAL` verwende den [ZIP-Import mit Vorschau](../market-data/README.md#manueller-import-in-stockify). Löschungen werden nicht übertragen.
 
-Unter **Anbieterabrufe in Market Data** siehst du die verbleibenden EODHD-Einheiten, fällige Kurse und Split-Prüfungen sowie die letzten erfolgreichen Abrufe, Fehler und nächsten Startzeiten. Ein teilweise abgeschlossener Lauf kann etwa bedeuten, dass das Tageslimit nach einigen erfolgreichen Abrufen erreicht wurde. Der Abschnitt **Gesamter Katalog** zeigt separat, wann Core die Daten übernommen hat. Das Lesen des Status verbraucht keine Anbietereinheiten.
+Öffne **Anbieterstatus und Kontingent**. Dort siehst du die verbleibenden EODHD-Einheiten, fällige Kurse und Split-Prüfungen sowie die letzten erfolgreichen Abrufe, Fehler und nächsten Startzeiten. Ein teilweise abgeschlossener Lauf kann etwa bedeuten, dass das Tageslimit nach einigen erfolgreichen Abrufen erreicht wurde. Der Abschnitt **Letzter Abgleich** zeigt separat den Stand der Übernahme in Core. Das Lesen des Status verbraucht keine Anbietereinheiten.
 
-### Umfang wählen
+### Market Data
 
-- **Mit Market Data synchronisieren** (nur bei aktiver Verbindung) übernimmt Stammdaten, Kurse, Splits, Wechselkurse und Berichte des gesamten Katalogs. Der erste Lauf liest die volle Historie ein. Später kannst du **Gesamte Historie erneut einlesen** wählen, um auch ältere Lücken zu schließen. Andernfalls übernimmt Core die Änderungen seit dem letzten erfolgreichen Abgleich. Manuelle Korrekturen bleiben erhalten. Die Seite zeigt den Fortschritt und den nächsten [geplanten Abgleich](configuration.md#zeitpläne-in-core) in deiner lokalen Zeitzone.
+Der Tab **Market Data** unter **Datenabrufe** ist ohne Verbindung deaktiviert. Dein lokaler Instrumentenkatalog bleibt unabhängig. Eigene Instrumente und Korrekturen bleiben in Stockify. Eine Änderung der Auswahl entfernt keine Daten.
+
+Klicke in der Spalte **Sync** auf die Wolke. Stockify lädt den Eintrag mit seiner Historie und aktualisiert ihn fortan zu den [geplanten Terminen](configuration.md#zeitpläne-in-core). Die Wolke mit Häkchen und der Filter **Automatisch** zeigen die gespeicherte Auswahl. Oben siehst du den nächsten Termin oder den Hinweis auf einen deaktivierten Zeitplan.
+
+- **Auswahl hinzufügen** ergänzt die bisherige Auswahl um die markierten Einträge. Das Häkchen im Tabellenkopf gilt für alle Seiten des aktuellen Filters. **Aktives Depot auswählen** und **Offene Zuordnungen auswählen** markieren die aktuellen Treffer.
+- **Alle hinzufügen** erfasst den gesamten Dienst einschließlich künftiger Instrumente, Wechselkurse und Währungen. Klicke bei Bedarf vorher auf **Auswahl leeren**.
+- Klicke erneut auf die Wolke, um einen einzelnen Abgleich zu beenden. Bei einer Gesamtauswahl fragt Stockify vor dem Wechsel zu einer festen Liste der übrigen Einträge nach. **Alle stoppen** leert die automatische Auswahl.
+- **Abrufen**, **Auswahl abrufen** und **Alle abrufen** starten einmalige Importe. Die Datenart gilt nur für diese Abrufe. Du kannst zum Beispiel nur Splits, Finanzberichte oder Wechselkurse nachladen. **Alle abrufen** gilt für den gesamten Dienst, auch bei aktiver Suche. Bei einem Fehler kannst du den Abruf wiederholen.
+
+### Dienst verwalten
+
+Mit einem [separaten Admin-Schlüssel](configuration.md#market-data) siehst du **Dienst verwalten**. Änderungen gelten für alle an diesen Dienst angeschlossenen Instanzen.
+
+- **Instrumente** zeigt den gesamten Bestand. Suche nach Name, ISIN oder Symbol und grenze die Treffer nach Typ ein. Über den Namen oder **Bearbeiten** öffnest du die Stammdaten. Typ und Kennung bleiben nach dem Anlegen fest. Bei Fonds findest du weitere Angaben im aufklappbaren Abschnitt.
+- **Neues Instrument** öffnet einen leeren Dialog. Nach dem Anlegen wechselst du direkt zu **Notierungen & Feeds**. Ergänze eine Notierung mit Handelsplatz und Währung und füge bei Bedarf einen EODHD-Feed mit Abrufintervall hinzu. Ohne Notierung oder Berichtswährung bleibt das Instrument sichtbar, kann aber noch nicht übernommen werden.
+- Unter **Unternehmen** kannst du eine Gesellschaft suchen, bearbeiten oder neu anlegen. Ordne sie anschließend im Instrument unter **Stammdaten** zu.
+- **Sync-Jobs** zeigt die letzten Aufträge. Über **Neuer Auftrag** startest du einen Anbieterabruf. Das kann Anbieterkontingent verbrauchen. Übernimm die Ergebnisse anschließend mit einem manuellen oder geplanten Abgleich.
+
+Über **Entfernen** im Bearbeitungsdialog kannst du unbenutzte Einträge nach Bestätigung löschen. Bei Instrumenten kannst du die Notierungen und Feeds einschließen. Bei vorhandener Historie kannst du stattdessen den Feed pausieren.
+
+### Lokaler Katalog
+
+Im Tab **Lokaler Katalog** kannst du bereits angelegte Instrumente aktualisieren. Die Wolke zeigt dieselbe Auswahl wie im Tab **Market Data**. Bei einer durchgestrichenen Wolke fehlt eine passende Datenquelle. Im Direktbetrieb verwaltest du hier die regelmäßigen EODHD-Abrufe.
+
 - **Abrufen** in einer Zeile startet den gewählten Abruf für dieses Instrument. Beim Kursabruf prüft Stockify auch die Splits. Andere gesetzte Häkchen spielen dabei keine Rolle. Market Data liefert für Wertpapiere die EODHD-Kursreihen der ISIN aus den letzten 365 Tagen. Core speichert eindeutig unterscheidbare Reihen getrennt. Bei Coins sucht Stockify nach dem Kürzel. Ist etwa nur BTC in USD verfügbar, ergänzt der Abruf die USD-Reihe und behält bisherige EUR-Kurse und die bevorzugte Notierung bei. Bei mehrdeutigen Notierungen hilft der Katalogabgleich.
-- Für den ganzen Bestand lösche Suchtext und Filter, wähle **Alle abrufbaren Instrumente auswählen** und starte den Abruf. Mit aktivem Filter markiert **Alle im Filter auswählen** nur die sichtbaren Treffer. Liegen einzelne davon außerhalb des Filters, kannst du nur die sichtbare Auswahl abrufen. Der Fortschrittsbalken zählt die bearbeiteten Instrumente.
+- Ohne Auswahl startet **Alle abrufen** den Abruf für alle geeigneten lokalen Instrumente. Mit aktivem Filter berücksichtigt **Alle im Filter abrufen** nur die sichtbaren Treffer. Mit den Häkchen kannst du einzelne Instrumente auswählen. Liegen einzelne davon außerhalb des Filters, kannst du nur die sichtbare Auswahl abrufen. Der Fortschrittsbalken zählt die bearbeiteten Instrumente.
 
 **Keine Änderung** bedeutet, dass keine neuen Werte gespeichert wurden. Prüfe den letzten gelieferten Kurstag. Auch ein älterer Kurs kann der jüngste Stand der Quelle sein. **Keine passenden Daten in Market Data** bedeutet, dass für die Datenart und den abgefragten Zeitraum keine passenden Anbieterwerte vorliegen. Vorhandene Werte bleiben erhalten. Nach Abschluss aktualisiert sich die Tabelle automatisch.
 

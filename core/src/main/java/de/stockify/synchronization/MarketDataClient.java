@@ -1,6 +1,8 @@
 package de.stockify.synchronization;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import de.stockify.shared.ApiProblem;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
@@ -27,7 +29,7 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
-/** Read-only access to the configured service. Never forward the key on redirects. */
+/** Server-side access to the configured service. Never forward the key on redirects. */
 @Startup
 @ApplicationScoped
 class MarketDataClient {
@@ -38,11 +40,15 @@ class MarketDataClient {
     private final ObjectReader json;
     private final URI base;
     private final String key;
+    private final String adminKey;
+    private final ObjectMapper mapper;
 
     @Inject
     MarketDataClient(ProviderHttp http, ObjectMapper mapper,
             @ConfigProperty(name = "stockify.market.data-url") Optional<String> url,
-            @ConfigProperty(name = "stockify.market.data-api-key") Optional<String> token) {
+            @ConfigProperty(name = "stockify.market.data-api-key") Optional<String> token,
+            @ConfigProperty(name = "stockify.market.data-admin-key") Optional<String> adminToken) {
+        this.mapper = mapper;
         this.http = http;
         this.json = mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         String address = url.orElse("").strip();
@@ -50,6 +56,9 @@ class MarketDataClient {
         if (address.isEmpty() != key.isEmpty() || (!key.isEmpty() && !key.matches("[!-~]+"))) {
             throw new IllegalArgumentException("Configure STOCKIFY_MARKET_DATA_URL and STOCKIFY_MARKET_DATA_API_KEY together, without a Bearer prefix.");
         }
+        adminKey = adminToken.orElse("").strip();
+        if (!adminKey.isEmpty() && (key.isEmpty() || key.equals(adminKey) || !adminKey.matches("[!-~]+")))
+            throw new IllegalArgumentException("Configure a separate STOCKIFY_MARKET_DATA_ADMIN_KEY with the read connection.");
         base = address.isEmpty() ? null : apiBase(address);
     }
 
@@ -73,6 +82,8 @@ class MarketDataClient {
 
     boolean enabled() { return base != null; }
 
+    boolean canManage() { return !adminKey.isEmpty(); }
+
     String endpoint() { return base.toString(); }
 
     private record Body<T>(T value, String problem) {}
@@ -80,8 +91,15 @@ class MarketDataClient {
 
     private <T> HttpResponse<Body<T>> get(String path, String media,
             Supplier<HttpResponse.BodySubscriber<T>> body, Duration timeout) {
-        var request = HttpRequest.newBuilder(base.resolve(path)).timeout(timeout)
-                .header("Accept", media + ", application/problem+json").header("Authorization", "Bearer " + key).GET().build();
+        return read(path, media, body, timeout, null);
+    }
+
+    private <T> HttpResponse<Body<T>> read(String path, String media,
+            Supplier<HttpResponse.BodySubscriber<T>> body, Duration timeout, String selection) {
+        var builder = HttpRequest.newBuilder(base.resolve(path)).timeout(timeout)
+                .header("Accept", media + ", application/problem+json").header("Authorization", "Bearer " + key);
+        if (selection != null) builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(selection));
+        var request = builder.build();
         try {
             for (int attempt = 0; ; attempt++) {
                 HttpResponse<Body<T>> response = http.sendMarketData(request, info -> {
@@ -158,6 +176,68 @@ class MarketDataClient {
         }
     }
 
+    String encode(Object value) {
+        try {
+            return mapper.writeValueAsString(value);
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot encode Market Data request", e);
+        }
+    }
+
+    MarketDataSelection selection(String data) {
+        try {
+            return mapper.readValue(data, MarketDataSelection.class);
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot read Market Data selection", e);
+        }
+    }
+
+    <T> T fetch(String path, Class<T> type) {
+        try {
+            var result = mapper.treeToValue(json(path), type);
+            if (result == null) throw invalid();
+            return result;
+        } catch (IOException e) {
+            throw ApiProblem.badGateway(invalid().getMessage());
+        } catch (ProviderError error) {
+            throw ApiProblem.badGateway(error.getMessage());
+        }
+    }
+
+    // Only the management resource constructs these paths. Writes are never retried.
+    long write(String method, String path, Object input) {
+        if (!canManage()) throw ApiProblem.forbidden("Market-Data-Verwaltung ist nicht konfiguriert.");
+        var builder = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(20))
+                .header("Authorization", "Bearer " + adminKey).header("Accept", "application/json, application/problem+json");
+        if (input != null) builder.header("Content-Type", "application/json");
+        var request = builder.method(method, input == null ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofString(encode(input))).build();
+        try {
+            var response = http.sendMarketData(request, _ -> HttpResponse.BodySubscribers.limiting(
+                    HttpResponse.BodySubscribers.ofByteArray(), 64 * 1024));
+            return switch (response.statusCode()) {
+                case 201, 202 -> {
+                    if (!method.equals("POST")) yield 0;
+                    var result = json.readTree(response.body());
+                    if (result == null || !result.path("id").canConvertToLong() || result.path("id").asLong() < 1)
+                        throw ApiProblem.badGateway("Antwort unklar. Prüfe den Dienst vor einem erneuten Versuch.");
+                    yield result.path("id").longValue();
+                }
+                case 204 -> 0;
+                case 400, 422 -> throw ApiProblem.badRequest("Market Data lehnt die Eingaben ab. Bitte Kennungen und Felder prüfen.");
+                case 401, 403 -> throw ApiProblem.badGateway("Market Data akzeptiert den Admin-Schlüssel nicht.");
+                case 404 -> throw ApiProblem.notFound("Eintrag in Market Data nicht gefunden.");
+                case 409 -> throw ApiProblem.conflict("Konflikt in Market Data. Kennung, abhängige Daten oder laufende Aufträge prüfen.");
+                default -> throw ApiProblem.badGateway("Market Data antwortet mit HTTP " + response.statusCode() + ".");
+            };
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw ApiProblem.badGateway("Market-Data-Anfrage unterbrochen.");
+        } catch (IOException e) {
+            throw ApiProblem.badGateway("Antwort fehlt. Prüfe den Dienst vor einem erneuten Versuch.");
+        }
+    }
+
     private JsonNode json(String path) {
         return page(path).rows();
     }
@@ -228,6 +308,10 @@ class MarketDataClient {
     // Use the source clock before opening the export snapshot. Replay an overlap
     // on the next pull so writes in flight are read again.
     Instant download(Path file, Instant watermark, boolean full, long maxBytes) {
+        return download(file, watermark, full, maxBytes, null);
+    }
+
+    Instant download(Path file, Instant watermark, boolean full, long maxBytes, String selection) {
         Instant start;
         try {
             start = Instant.parse(json("status").path("asOf").asText());
@@ -235,10 +319,17 @@ class MarketDataClient {
             throw invalid();
         }
         if (watermark != null && start.isBefore(watermark)) throw invalid();
-        String query = full || watermark == null ? "" : "?updatedSince=" + URLEncoder.encode(
-                watermark.minus(Duration.ofHours(1)).toString(), StandardCharsets.UTF_8);
-        get("exports/market-data.zip" + query, "application/zip", () -> HttpResponse.BodySubscribers.limiting(
-                HttpResponse.BodySubscribers.ofFile(file), maxBytes), Duration.ofMinutes(5));
+        String since = full || watermark == null ? null : watermark.minus(Duration.ofHours(1)).toString();
+        String query = "";
+        if (since != null) {
+            if (selection == null) query = "?updatedSince=" + URLEncoder.encode(since, StandardCharsets.UTF_8);
+            else {
+                ObjectNode body = mapper.valueToTree(selection(selection));
+                selection = encode(body.put("updatedSince", since));
+            }
+        }
+        read("exports/market-data.zip" + query, "application/zip", () -> HttpResponse.BodySubscribers.limiting(
+                HttpResponse.BodySubscribers.ofFile(file), maxBytes), Duration.ofMinutes(5), selection);
         return start;
     }
 

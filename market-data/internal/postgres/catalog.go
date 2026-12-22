@@ -263,6 +263,20 @@ func (s *Store) DeleteInstrument(ctx context.Context, id int64) error {
 	}, "prices", "sec", "eodhd")
 }
 
+// Deleting the unused configuration is atomic. Existing history and job
+// references still block the operation through their foreign keys.
+func (s *Store) DeleteInstrumentWithFeeds(ctx context.Context, id int64) error {
+	return s.edit(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM price_feed USING listing l WHERE listing_id=l.id AND l.instrument_id=$1", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM listing WHERE instrument_id=$1", id); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, "DELETE FROM instrument WHERE id=$1 RETURNING id", id).Scan(&id)
+	}, "prices", "sec", "eodhd")
+}
+
 func (s *Store) DeleteListing(ctx context.Context, id int64) error {
 	return s.edit(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM price_feed WHERE listing_id=$1", id); err != nil {

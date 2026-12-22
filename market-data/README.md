@@ -22,7 +22,7 @@ Der eigenständige Go-Dienst speichert Kurse, [Aktiensplits](#aktiensplits-und-r
 
 ## Betrieb mit Stockify
 
-Das [Compose-Profil `market-data`](../docs/installation.md#market-data-aktivieren) startet den Dienst aus dem Stockify-Hauptverzeichnis. Es verwendet den vorhandenen PostgreSQL-Container mit der eigenen Datenbank `marketdata`. In der [Entwicklung](../docs/development.md#lokaler-stack) gilt derselbe Login wie für Core (`stockify`). Beim Self-Hosting gilt die separate Rolle `marketdata`. Zugangsdaten und Dateipfade stehen in der [Stockify-Konfiguration](../docs/configuration.md#market-data). Die [Anbindung von Core](../docs/installation.md#core-mit-market-data-verbinden) ist optional. Core benötigt dafür nur Lesezugriff.
+Das [Compose-Profil `market-data`](../docs/installation.md#market-data-aktivieren) startet den Dienst aus dem Stockify-Hauptverzeichnis. Es verwendet den vorhandenen PostgreSQL-Container mit der eigenen Datenbank `marketdata`. In der [Entwicklung](../docs/development.md#lokaler-stack) gilt derselbe Login wie für Core (`stockify`). Beim Self-Hosting gilt die separate Rolle `marketdata`. Zugangsdaten und Dateipfade stehen in der [Stockify-Konfiguration](../docs/configuration.md#market-data). Die [Anbindung von Core](../docs/installation.md#core-mit-market-data-verbinden) ist optional. Für die Synchronisation genügt Lesezugriff. Nur für die [globale Verwaltung](../docs/administration.md#dienst-verwalten) benötigt Core zusätzlich den Admin-Schlüssel.
 
 ## Eigenständiger Betrieb
 
@@ -90,7 +90,7 @@ docker compose -f compose.yaml -f compose.dev.yaml --profile market-data exec -T
 
 Der Import lässt vorhandene Aktivierungen unverändert. Eine deaktivierte Zuordnung kannst du mit `PUT /api/listings/{id}/feeds/eodhd/BTC-USD.CC` und `{"interval":"DAILY"}` aktivieren. Verwende für Ether `ETH-USD.CC`. Mit `GET /api/prices?assetCode=BTC` kannst du die gespeicherten Werte prüfen.
 
-In Stockify übernimmt **Mit Market Data synchronisieren** die Instrumente und verfügbare Anbieterkurse. Der Einzelabruf im verbundenen Core liest standardmäßig gespeicherte Anbieterdaten aus Market Data und startet dort keinen Anbieterauftrag. Bei **EODHD direkt** oder **SEC EDGAR direkt** verwendet Core seine eigenen Anbieterzugänge. Für manuell importierte Werte verwende den [ZIP-Import mit Vorschau](#manueller-import-in-stockify). Automatische Abgleiche überspringen manuelle Kurse, Wechselkurse und Berichte. Manuelle Splits werden übernommen.
+In Stockify übernimmst du unter **Datenabrufe → Market Data** die ausgewählten Instrumente und verfügbaren Anbieterkurse. Der Einzelabruf im verbundenen Core liest standardmäßig gespeicherte Anbieterdaten aus Market Data und startet dort keinen Anbieterauftrag. Bei **EODHD direkt** oder **SEC EDGAR direkt** verwendet Core seine eigenen Anbieterzugänge. Für manuell importierte Werte verwende den [ZIP-Import mit Vorschau](#manueller-import-in-stockify). Automatische Abgleiche überspringen manuelle Kurse, Wechselkurse und Berichte. Manuelle Splits werden übernommen.
 
 ### Instrumente in der Startdatei
 
@@ -474,6 +474,20 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/exports/market-d
 | `/api/exports/prices.csv`, `/api/exports/prices.zip` | Nur Wertpapierkurse |
 | `/api/exports/fx-rates.csv` | Wechselkurse mit Basis- und Zielwährung |
 
+### Gezielte Synchronisation mit Stockify
+
+`GET /api/sync-catalog` liefert die Instrumente mit ISIN oder `crypto:<Kürzel>`, Währungen und den letzten Kurs je Paar und Quelle. Für aktivierte EZB-Paare bleiben Datum und Kurs bis zum ersten Datenpunkt leer.
+
+`POST /api/exports/market-data.zip` akzeptiert mit dem Leseschlüssel einen JSON-Filter. Der Dienst erzeugt den gefilterten Datenstand in einem konsistenten Datenbank-Snapshot. Die übergebenen Kennungen werden für diesen Abruf verwendet. Die Auswahl für automatische Abrufe speichert jede Stockify-Instanz selbst.
+
+```sh
+curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" \
+  --json '{"dataset":"ALL","all":false,"instruments":["US0231351067","crypto:BTC"],"pairs":["EUR/CHF"]}' \
+  "$api/exports/market-data.zip" -o auswahl.zip
+```
+
+Für den ganzen Bestand einer Datenart verwende z. B. `{"dataset":"SPLITS","all":true}`. Unterstützt werden `ALL`, `CATALOG`, `PRICES` einschließlich Splits, `SPLITS`, `REPORTS` und `FX`. `updatedSince` begrenzt den Abruf auf Änderungen. Weitere Details stehen im [API-Vertrag](openapi.yaml).
+
 ### Anbieter und Kennungen
 
 `GET /api/instruments/{id}` erwartet die positive, numerische ID aus dieser Market-Data-Instanz. Beim Anlegen liefert die API den direkten Pfad im Header `Location`. Eine ungültige ID ergibt `400`, eine unbekannte numerische ID `404`. Ein vorhandenes Instrument ohne passende Splits liefert `200` mit `[]`.
@@ -612,6 +626,8 @@ Jede HTTP-Antwort enthält eine vom Dienst erzeugte `X-Request-ID`. Suche in den
 Für einen Sync findest du unter `job` die ID aus `/api/sync-jobs`. Beim Einreihen verbindet das Log diese ID mit der `request_id`. Für Einzelabrufe und die Laufzeiten der Anbieteranfragen aktiviere `debug`. Start und Ende nennen auch Bereich und Ursprung, bei Cron-Aufträgen zusätzlich den vorgesehenen Zeitpunkt `scheduled_for`. Bei einem Abbruch nach Beginn eines Downloads beendet der Dienst die Verbindung, damit ein unvollständiges Archiv erkennbar bleibt.
 
 ### Stammdaten per API verwalten
+
+Diese Aktionen sind auch in [Stockify unter Dienst verwalten](../docs/administration.md#dienst-verwalten) verfügbar. `DELETE /api/instruments/{id}/with-feeds` entfernt ein unbenutztes Instrument zusammen mit seinen Notierungen und Preisfeeds in einer Transaktion. Bei abhängigen Daten bleibt die Konfiguration erhalten und der Dienst antwortet mit HTTP 409.
 
 Setze für Schreibzugriffe `MARKET_DATA_ADMIN_KEY` in der jeweiligen `.env` und erstelle den Container neu. Erzeuge dafür einen eigenen Wert mit `openssl rand -hex 32`. Der Admin-Schlüssel erlaubt Lesen und Schreiben. `MARKET_DATA_API_KEY` erlaubt weiterhin nur Lesen. Verwende den Admin-Schlüssel für die folgenden Beispiele auch in der aufrufenden Shell.
 

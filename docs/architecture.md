@@ -14,7 +14,7 @@ flowchart TD
     web --> core["Core · Quarkus"]
     core --> db[("PostgreSQL · stockify")]
     core -. "Direktabruf" .-> providers["EODHD und SEC EDGAR"]
-    core -. "Leseschlüssel" .-> md["Market Data · Go"]
+    core -. "Lesezugriff, optional Verwaltung" .-> md["Market Data · Go"]
     md --> marketdb[("PostgreSQL · marketdata")]
     md --> providers
     md --> ecb["EZB"]
@@ -61,12 +61,12 @@ Im gemeinsamen [Compose-Projekt](../compose.yaml) laufen beide Datenbanken auf d
 
 ### Zwei Zeitpläne, zwei Datenstände
 
-Mit den Standardzeiten startet Market Data den Kursabruf um **22:30 UTC**. Um **23:30 UTC** beginnt im verbundenen Core der Katalogabgleich. Das ist ein eigener Termin. Läuft ein Anbieterabruf noch, können spätere Änderungen erst beim nächsten Abgleich erscheinen.
+Mit den Standardzeiten startet Market Data den Kursabruf um **22:30 UTC**. Um **23:30 UTC** übernimmt Core die für den automatischen Abgleich freigegebenen Daten. Das ist ein eigener Termin. Läuft ein Anbieterabruf noch, können spätere Änderungen erst beim nächsten Abgleich erscheinen.
 
 | Aktion | Was passiert? |
 | --- | --- |
 | Anbieterabruf in Market Data | Der Dienst lädt Daten gemäß [Intervallen und Kontingent](../market-data/README.md#eodhd-kontingent). Ein Eintrag im Katalog allein garantiert keinen aktuellen Kurs. |
-| **Mit Market Data synchronisieren** in Core | [MarketDataPull](../core/src/main/java/de/stockify/synchronization/MarketDataPull.java) lädt ein gemeinsames ZIP. Beim ersten Mal pro Dienstadresse umfasst es die gesamte verfügbare Historie. Später gilt der letzte erfolgreiche Stand mit einer Stunde Überlappung. |
+| **Market Data** unter **Datenabrufe** | [MarketDataPull](../core/src/main/java/de/stockify/synchronization/MarketDataPull.java) fordert per REST eine Auswahl oder den gesamten Katalog an. Der Dienst filtert vor dem Versand. Das ZIP enthält die Daten samt benötigter Stammdaten. Der automatische Abgleich verwendet nach der ersten Übernahme Änderungen mit einer Stunde Überlappung. |
 | **Abrufen** für ein Instrument in Core | Der [Leser](../core/src/main/java/de/stockify/synchronization/MarketDataReader.java) sucht standardmäßig nach ISIN oder Krypto-Kürzel. Für Direktabrufe nutzt Core bei EODHD das gespeicherte Symbol und bei SEC EDGAR die CIK oder die US-Tickersuche. Der Zeitstempel des gesamten Katalogs bleibt gleich. |
 
 [MarketDataImport](../core/src/main/java/de/stockify/synchronization/MarketDataImport.java) speichert Katalogänderungen und den neuen Datenstand in derselben Transaktion. Bei einem Fehler bleibt der vorige Stand gültig. Beim automatischen Import werden Löschungen ausgelassen. Manuelle Splits kommen mit, manuelle Kurse, Wechselkurse und Berichte lassen sich über die [ZIP-Vorschau](../market-data/README.md#manueller-import-in-stockify) übernehmen.

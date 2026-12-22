@@ -51,7 +51,18 @@ class MarketDataBatch {
                     : Arrays.stream(Mode.values()).filter(mode -> available(source, mode, instrument)).toList();
             return new InstrumentStatus(instrument, defaults, direct);
         }).toList();
-        return new Overview(instruments, sync.directEnabled(), fundamentals.secEnabled(), quota.snapshot(), jobs.latest(), pull.status());
+        return new Overview(instruments, sync.directEnabled(), fundamentals.secEnabled(), quota.snapshot(), jobs.latest(),
+                pull.status(), pull.nextPriceAt());
+    }
+
+    record EodhdSchedule(String instrumentId, Boolean enabled) {}
+
+    void scheduleEodhd(EodhdSchedule request) {
+        if (request == null || request.enabled() == null) throw ApiProblem.badRequest("Zeitplaneinstellung fehlt.");
+        if (pull.enabled()) throw ApiProblem.conflict("Automatische Abrufe laufen über Market Data.");
+        if (request.enabled() && !sync.directEnabled()) throw ApiProblem.conflict("Für EODHD fehlt der API-Token im Backend.");
+        if (!catalog.schedulePrices(MarketValidation.instrumentId(request.instrumentId()), request.enabled()))
+            throw ApiProblem.conflict("Bitte zuerst EODHD-Symbol und Kurswährung speichern.");
     }
 
     @Scheduled(identity = PRICE_SCHEDULE, cron = "${stockify.market.sync-cron}", timeZone = "UTC", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
@@ -240,7 +251,8 @@ class MarketDataBatch {
             boolean secConfigured,
             EodhdQuota.Snapshot eodhd,
             Run latest,
-            MarketDataPull.PullStatus marketData) {}
+            MarketDataPull.PullStatus marketData,
+            Instant nextPriceAt) {}
     record Outcome(String instrumentId, ItemState state, int saved, String message, LocalDate latestPriceDate) {}
     record Run(
             UUID id,

@@ -28,7 +28,7 @@ def compose_services():
     return json.loads(result.stdout)["services"]
 
 
-def check_connection(address, token, market):
+def check_connection(address, token, market, writer=""):
     if not address or not token:
         yield "STOCKIFY_MARKET_DATA_URL und STOCKIFY_MARKET_DATA_API_KEY gemeinsam setzen."
         return
@@ -50,6 +50,8 @@ def check_connection(address, token, market):
             yield "Für die interne Adresse das Compose-Profil market-data aktivieren."
         elif token != market["MARKET_DATA_API_KEY"].strip():
             yield "Für den internen Dienst STOCKIFY_MARKET_DATA_API_KEY=${MARKET_DATA_API_KEY} setzen."
+        if writer and writer != market.get("MARKET_DATA_ADMIN_KEY", "").strip():
+            yield "STOCKIFY_MARKET_DATA_ADMIN_KEY muss dem Admin-Schlüssel des internen Dienstes entsprechen."
         if url.scheme != "http" or port != 8080:
             yield "Im Compose-Netz STOCKIFY_MARKET_DATA_URL=http://market-data:8080 verwenden."
 
@@ -64,9 +66,12 @@ def check(services):
         print("Stockify ·", "lokaler Build" if "build" in services["core"] else "Release-Images")
         address = core.get("STOCKIFY_MARKET_DATA_URL", "").strip()
         token = core.get("STOCKIFY_MARKET_DATA_API_KEY", "").strip()
+        writer = core.get("STOCKIFY_MARKET_DATA_ADMIN_KEY", "").strip()
+        if writer and (not token or writer == token or not writer.isascii() or not writer.isprintable() or " " in writer):
+            yield "STOCKIFY_MARKET_DATA_ADMIN_KEY benötigt eine Leseverbindung und einen separaten Schlüssel."
         if address or token:
             print("Core · Datenquelle Market Data")
-            yield from check_connection(address, token, market)
+            yield from check_connection(address, token, market, writer)
         elif core.get("STOCKIFY_MARKET_EODHD_API_TOKEN") or core.get("STOCKIFY_MARKET_SEC_CONTACT"):
             print("Core · direkter Anbieterzugriff konfiguriert")
         else:

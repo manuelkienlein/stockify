@@ -37,6 +37,12 @@ func (contractStore) DeletePriceSource(context.Context, int64, string, string) e
 
 func (contractStore) DeleteFundamentalsSource(context.Context, int64, string) error { return nil }
 
+func (contractStore) SyncCatalog(context.Context) (market.SyncCatalog, error) {
+	return market.SyncCatalog{Instruments: []market.SyncInstrument{{ID: 1, Key: "crypto:BTC", Kind: "CRYPTO", Name: "Bitcoin", Symbol: "BTC", Currency: "USD"}}, Pairs: []market.SyncPair{}, Currencies: []market.Currency{}}, nil
+}
+
+func (contractStore) DeleteInstrumentWithFeeds(context.Context, int64) error { return nil }
+
 func (contractStore) DeleteInstrument(context.Context, int64) error { return nil }
 
 func (contractStore) DeleteListing(context.Context, int64) error { return nil }
@@ -71,6 +77,7 @@ func TestOpenAPIResponses(t *testing.T) {
 		"Currency":              `{"code":"USD"}`,
 		"setPriceSource":        `{"interval":"WEEKLY"}`,
 		"setFundamentalsSource": `{"providerSymbol":"AAPL.US"}`,
+		"exportSelection":       `{"all":false,"dataset":"ALL","instruments":["US0378331005"]}`,
 		"enqueueSync":           `{"dataset":"prices"}`,
 		"importCSV":             csvFixtures["fx_rates"],
 	}
@@ -92,7 +99,7 @@ func TestOpenAPIResponses(t *testing.T) {
 				}
 				target := resolve(path)
 				var store Store = contractStore{}
-				if method == "POST" || method == "PUT" {
+				if (method == "POST" || method == "PUT") && op.OperationID != "exportSelection" {
 					store = new(catalogStub)
 				}
 				if strings.Contains(path, "/sync-jobs") || strings.Contains(path, "/imports/") || path == "/api/status" || path == "/api/metrics" {
@@ -176,7 +183,7 @@ func TestOpenAPIResponses(t *testing.T) {
 				}
 				if strings.HasPrefix(path, "/api/") {
 					check(target, "", body, mediaType, 401)
-					if method != "GET" {
+					if method != "GET" && op.OperationID != "exportSelection" {
 						check(target, "read", body, mediaType, 403)
 					}
 				}
@@ -214,7 +221,7 @@ func TestOpenAPIResponses(t *testing.T) {
 				if method == "PUT" && strings.HasSuffix(op.OperationID, "Source") {
 					check(target, "admin", body, mediaType, 201)
 					check(target, "admin", body, mediaType, 204)
-				} else if method == "GET" {
+				} else if method == "GET" || op.OperationID == "exportSelection" {
 					check(target, "read", body, mediaType, 200)
 				} else {
 					check(target, "admin", body, mediaType, 0)

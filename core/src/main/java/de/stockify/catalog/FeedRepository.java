@@ -150,6 +150,13 @@ public class FeedRepository {
         }, id, id);
     }
 
+    public boolean schedulePrices(String id, boolean enabled) {
+        return !rows(db, """
+                UPDATE api_eodhd_feed SET enabled=? WHERE instrument_id=? AND feed_id IS NOT NULL
+                RETURNING instrument_id
+                """, row -> row.getString(1), enabled, id).isEmpty();
+    }
+
     public FeedMapping mapping(String id, boolean scheduledOnly) {
         var mappings = rows(db, """
             SELECT series.external_key, currency_code(l.currency_id), s.fundamentals

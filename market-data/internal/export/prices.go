@@ -133,6 +133,18 @@ func write(ctx context.Context, w io.Writer, db Source, f market.Filter, filenam
 			if err != nil {
 				return err
 			}
+			allCurrencies := f.InstrumentKey() == "" && f.ListingID == 0 && f.From == "" && f.To == ""
+			if selection := f.Selection; selection != nil {
+				for _, code := range selection.Currencies {
+					refs.currencies[code] = true
+				}
+				allCurrencies = selection.All && (selection.Dataset == "ALL" || selection.Dataset == "CATALOG")
+			}
+			if allCurrencies {
+				for _, c := range currencies {
+					refs.currencies[c.Code] = true
+				}
+			}
 			if err := refs.writeZip(archive, expanded, currencies); err != nil {
 				return err
 			}

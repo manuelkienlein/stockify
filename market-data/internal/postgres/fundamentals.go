@@ -130,6 +130,10 @@ const reportWindow = `
  AND ($4::timestamptz IS NULL OR r.updated_at >= $4)`
 
 func (s reader) Reports(ctx context.Context, f market.Filter, visit func(market.Report) error) error {
+	scope := f.Scope("REPORTS")
+	if scope == "" {
+		return nil
+	}
 	rows, err := s.db.QueryContext(ctx, `
  SELECT i.isin,r.source,r.fiscal_year,r.fiscal_period,r.currency,coalesce(r.period_start::text,''),r.period_end::text,
     coalesce(r.published_on::text,''),coalesce(trim_scale(r.revenue)::text,''),coalesce(trim_scale(r.operating_income)::text,''),
@@ -137,13 +141,14 @@ func (s reader) Reports(ctx context.Context, f market.Filter, visit func(market.
     coalesce(trim_scale(r.free_cash_flow)::text,''),coalesce(trim_scale(r.eps)::text,''),r.updated_at
  FROM financial_report r JOIN instrument i ON i.id=r.instrument_id
  WHERE ($1='' OR i.isin=$1) AND `+reportWindow+`
+ AND ($15::text IS NULL OR (i.isin)=ANY(string_to_array($15,',')))
  AND ($6::bigint=0 OR i.id=$6)
  AND ($7='' OR split_part(r.source,'.',1)=$7) AND ($8='' OR r.source=$7||'.'||$8)
  AND ($9='' OR r.period_end<nullif($9,'')::date OR
       (r.period_end=nullif($9,'')::date AND (i.isin,r.fiscal_year,r.fiscal_period,r.source,r.currency)>($10,$11,$12,$13,$14)))
  ORDER BY r.period_end DESC,i.isin,r.fiscal_year,r.fiscal_period,r.source,r.currency
  LIMIT nullif($5::bigint,0)`, f.InstrumentKey(), f.From, f.To, f.UpdatedSince, f.Limit, f.InstrumentID,
-		f.Provider, f.ProviderSymbol, f.After.Date, f.After.ISIN, f.After.Year, f.After.Period, f.After.Source, f.After.Currency)
+		f.Provider, f.ProviderSymbol, f.After.Date, f.After.ISIN, f.After.Year, f.After.Period, f.After.Source, f.After.Currency, scope)
 	if err != nil {
 		return err
 	}

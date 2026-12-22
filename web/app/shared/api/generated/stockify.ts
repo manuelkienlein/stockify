@@ -109,6 +109,14 @@ export type BookingType = "BUY" | "SELL" | "DIVIDEND" | "INTEREST" | "DEPOSIT" |
 
 export type CatalogExchangeData = "COUNTRIES" | "CURRENCIES" | "SECTORS" | "INDUSTRIES" | "EXCHANGES" | "PROVIDERS" | "ORGANIZATIONS" | "INSTRUMENTS" | "PRICES" | "REPORTS" | "VALUATIONS" | "SPLITS" | "FX_RATES"
 
+export type CatalogSelection = {
+  catalog: RemoteCatalog
+  local: Array<string>
+  management: boolean
+  pending: Array<string>
+  subscription: MarketDataSelection
+}
+
 export type CatalogValuation = {
   date: LocalDate
   peTtm: Decimal
@@ -208,6 +216,11 @@ export type EntryPage = {
   total: number
 }
 
+export type EodhdSchedule = {
+  enabled: boolean
+  instrumentId: string
+}
+
 export type Exchange = {
   code: string
   mic?: string | null
@@ -218,6 +231,10 @@ export type Failure = {
   code: string
   dataset: string
   message: string
+}
+
+export type FeedInterval = {
+  interval: string
 }
 
 export type FiscalPeriod = "FY" | "Q1" | "Q2" | "Q3" | "Q4"
@@ -518,6 +535,14 @@ export type MarketDataSchedule = {
   running: number
 }
 
+export type MarketDataSelection = {
+  all: boolean
+  currencies: Array<string>
+  dataset: MarketDataset
+  instruments: Array<string>
+  pairs: Array<string>
+}
+
 export type MarketDataStatus = {
   activePriceFeeds: number
   asOf: string
@@ -528,11 +553,46 @@ export type MarketDataStatus = {
   sync: Array<MarketDataSchedule>
 }
 
+export type MarketDataset = "ALL" | "CATALOG" | "PRICES" | "SPLITS" | "REPORTS" | "FX"
+
 export type Mode = "PRICES" | "SEC_REPORTS" | "EODHD_REPORTS"
 
 export type Month = {
   month: number
   totals: Totals
+}
+
+export type NewListing = {
+  currency: string
+  exchange: string
+  instrumentId: number
+  symbol: string
+}
+
+export type NewOrganization = {
+  countryCode?: string
+  description?: string
+  industryName?: string
+  name: string
+  secCik?: string
+  website?: string
+}
+
+export type NewSecurity = {
+  assetCode?: string
+  benchmark?: string
+  countryCode?: string
+  description?: string
+  distribution?: string
+  expenseRatioPct?: string
+  isin?: string
+  kind: string
+  name: string
+  organizationId?: number
+  replication?: string
+  sectorCode?: string
+  ticker?: string
+  wkn?: string
 }
 
 export type Notification = {
@@ -599,6 +659,7 @@ export type Overview = {
   instruments: Array<InstrumentStatus>
   latest: BatchRun | null
   marketData: PullStatus | null
+  nextPriceAt: string | null
   secConfigured: boolean
 }
 
@@ -803,6 +864,15 @@ export type Profile = {
 
 export type Provider = "SEC" | "EODHD"
 
+export type ProviderRequest = {
+  dataset: string
+  from?: string
+  isin?: string
+  provider?: string
+  symbol?: string
+  to?: string
+}
+
 export type PullStage = "DOWNLOADING" | "IMPORTING"
 
 export type PullState = "IDLE" | "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED"
@@ -867,6 +937,66 @@ export type References = {
   currencies: Array<CurrencyOption>
   industries: Array<IndustryOption>
   sectors: Array<Reference>
+}
+
+export type RemoteCatalog = {
+  currencies: Array<RemoteCurrency>
+  instruments: Array<RemoteInstrument>
+  pairs: Array<RemotePair>
+}
+
+export type RemoteCurrency = {
+  code: string
+  fxEnabled: boolean
+  name?: string
+}
+
+export type RemoteFeed = {
+  interval?: string
+  provider: string
+  providerSymbol?: string
+}
+
+export type RemoteInstrument = {
+  currency: string
+  id: number
+  key: string
+  kind: string
+  name: string
+  symbol: string
+}
+
+export type RemoteJob = {
+  createdAt: string
+  id: number
+  request: ProviderRequest
+  rowsWritten: number
+  status: string
+}
+
+export type RemoteListing = {
+  currency: string
+  exchange: string
+  feeds: Array<RemoteFeed>
+  id: number
+  symbol: string
+}
+
+export type RemoteOrganization = {
+  countryCode?: string
+  description?: string
+  id: number
+  industryName?: string
+  name: string
+  secCik?: string
+  website?: string
+}
+
+export type RemotePair = {
+  date: string
+  pair: string
+  rate: string
+  source: string
 }
 
 export type ReportScope = "COMPANY" | "SHARE"
@@ -972,6 +1102,11 @@ export type Status = {
   secConfigured: boolean
   source: string | null
   symbol: string | null
+}
+
+export type SubscriptionChange = {
+  previous: MarketDataSelection
+  selection: MarketDataSelection
 }
 
 export type Summary = {
@@ -1082,6 +1217,26 @@ export type Warning = {
 
 export const operations = {
   getMarketDataOverview: { method: 'GET', path: '/api/v1/admin/market-data' },
+  getRemoteCatalog: { method: 'GET', path: '/api/v1/admin/market-data/catalog' },
+  pullMarketSelection: { method: 'POST', path: '/api/v1/admin/market-data/catalog/pull' },
+  changeMarketSubscription: { method: 'POST', path: '/api/v1/admin/market-data/catalog/subscription' },
+  saveMarketSubscription: { method: 'PUT', path: '/api/v1/admin/market-data/catalog/subscription' },
+  setEodhdSchedule: { method: 'PUT', path: '/api/v1/admin/market-data/eodhd-schedule' },
+  createRemoteInstrument: { method: 'POST', path: '/api/v1/admin/market-data/management/instruments' },
+  deleteRemoteInstrument: { method: 'DELETE', path: '/api/v1/admin/market-data/management/instruments/{id}' },
+  getRemoteInstrument: { method: 'GET', path: '/api/v1/admin/market-data/management/instruments/{id}' },
+  updateRemoteInstrument: { method: 'PUT', path: '/api/v1/admin/market-data/management/instruments/{id}' },
+  listRemoteListings: { method: 'GET', path: '/api/v1/admin/market-data/management/instruments/{id}/listings' },
+  listRemoteJobs: { method: 'GET', path: '/api/v1/admin/market-data/management/jobs' },
+  startRemoteJob: { method: 'POST', path: '/api/v1/admin/market-data/management/jobs' },
+  createRemoteListing: { method: 'POST', path: '/api/v1/admin/market-data/management/listings' },
+  deleteRemoteListing: { method: 'DELETE', path: '/api/v1/admin/market-data/management/listings/{id}' },
+  deleteRemoteFeed: { method: 'DELETE', path: '/api/v1/admin/market-data/management/listings/{id}/feeds/{symbol}' },
+  saveRemoteFeed: { method: 'PUT', path: '/api/v1/admin/market-data/management/listings/{id}/feeds/{symbol}' },
+  listRemoteOrganizations: { method: 'GET', path: '/api/v1/admin/market-data/management/organizations' },
+  createRemoteOrganization: { method: 'POST', path: '/api/v1/admin/market-data/management/organizations' },
+  deleteRemoteOrganization: { method: 'DELETE', path: '/api/v1/admin/market-data/management/organizations/{id}' },
+  updateRemoteOrganization: { method: 'PUT', path: '/api/v1/admin/market-data/management/organizations/{id}' },
   getMarketDataPull: { method: 'GET', path: '/api/v1/admin/market-data/pull' },
   pullMarketData: { method: 'POST', path: '/api/v1/admin/market-data/pull' },
   listMarketDataRuns: { method: 'GET', path: '/api/v1/admin/market-data/runs' },
@@ -1219,6 +1374,26 @@ export const operations = {
 
 export interface ApiRequests {
   getMarketDataOverview: { path?: never; query?: never; body?: never }
+  getRemoteCatalog: { path?: never; query?: never; body?: never }
+  pullMarketSelection: { path?: never; query?: never; body: MarketDataSelection }
+  changeMarketSubscription: { path?: never; query?: never; body: SubscriptionChange }
+  saveMarketSubscription: { path?: never; query?: never; body: MarketDataSelection }
+  setEodhdSchedule: { path?: never; query?: never; body: EodhdSchedule }
+  createRemoteInstrument: { path?: never; query?: never; body: NewSecurity }
+  deleteRemoteInstrument: { path: { id: number }; query?: { includeFeeds?: boolean }; body?: never }
+  getRemoteInstrument: { path: { id: number }; query?: never; body?: never }
+  updateRemoteInstrument: { path: { id: number }; query?: never; body: NewSecurity }
+  listRemoteListings: { path: { id: number }; query?: never; body?: never }
+  listRemoteJobs: { path?: never; query?: never; body?: never }
+  startRemoteJob: { path?: never; query?: never; body: ProviderRequest }
+  createRemoteListing: { path?: never; query?: never; body: NewListing }
+  deleteRemoteListing: { path: { id: number }; query?: never; body?: never }
+  deleteRemoteFeed: { path: { id: number; symbol: string }; query?: never; body?: never }
+  saveRemoteFeed: { path: { id: number; symbol: string }; query?: never; body: FeedInterval }
+  listRemoteOrganizations: { path?: never; query?: never; body?: never }
+  createRemoteOrganization: { path?: never; query?: never; body: NewOrganization }
+  deleteRemoteOrganization: { path: { id: number }; query?: never; body?: never }
+  updateRemoteOrganization: { path: { id: number }; query?: never; body: NewOrganization }
   getMarketDataPull: { path?: never; query?: never; body?: never }
   pullMarketData: { path?: never; query?: { full?: boolean }; body?: never }
   listMarketDataRuns: { path?: never; query?: { limit?: number }; body?: never }
@@ -1356,6 +1531,26 @@ export interface ApiRequests {
 
 export interface ApiResponses {
   getMarketDataOverview: Overview
+  getRemoteCatalog: CatalogSelection
+  pullMarketSelection: PullStatus
+  changeMarketSubscription: PullStatus
+  saveMarketSubscription: void
+  setEodhdSchedule: void
+  createRemoteInstrument: number
+  deleteRemoteInstrument: void
+  getRemoteInstrument: NewSecurity
+  updateRemoteInstrument: void
+  listRemoteListings: Array<RemoteListing>
+  listRemoteJobs: Array<RemoteJob>
+  startRemoteJob: number
+  createRemoteListing: number
+  deleteRemoteListing: void
+  deleteRemoteFeed: void
+  saveRemoteFeed: void
+  listRemoteOrganizations: Array<RemoteOrganization>
+  createRemoteOrganization: number
+  deleteRemoteOrganization: void
+  updateRemoteOrganization: void
   getMarketDataPull: PullStatus
   pullMarketData: PullStatus
   listMarketDataRuns: Array<SyncJobSummary>

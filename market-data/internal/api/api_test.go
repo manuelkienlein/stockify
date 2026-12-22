@@ -274,7 +274,7 @@ func TestCryptoAndPairZIP(t *testing.T) {
 	if len(rates) != 1 || rates[0][0] != "GBP" || rates[0][1] != "USD" || rates[0][3] != "1.234567890123456789" || rates[0][5] != "" {
 		t.Fatal(rates)
 	}
-	if currencies := read("currencies"); len(currencies) != 2 || currencies[0][0] != "GBP" || currencies[1][0] != "USD" {
+	if currencies := read("currencies"); len(currencies) != 4 || currencies[1][0] != "GBP" || currencies[3][0] != "USD" {
 		t.Fatal(currencies)
 	}
 }
@@ -323,7 +323,7 @@ func TestFXEndpoints(t *testing.T) {
 		"splits.csv":        "isin,ex_date,new_units,old_units,source\nUS0378331005,2020-08-31,4,1,EODHD\n",
 		"reports.csv":       "isin,fiscal_year,fiscal_period,period_start,period_end,published_on,currency,source,revenue,operating_income,net_income,total_assets,free_cash_flow,eps\nUS0378331005,2025,FY,,2025-09-27,,CAD,SEC.0000320193,,,-123.4,,,\n",
 		"organizations.csv": "organization_name,sec_cik,country_code,industry_name,description\nApple Inc.,0000320193,US,,\n",
-		"currencies.csv":    "currency_code,currency_name,symbol\nCAD,CAD,\nUSD,US dollar,\n",
+		"currencies.csv":    "currency_code,currency_name,symbol\nCAD,CAD,\nGBP,GBP,\nJPY,Yen,\nUSD,US dollar,\n",
 		"prices.csv":        "isin,symbol,quote_date,currency,close_price,source,venue,listing_symbol,open_price,high_price,low_price,adjusted_close,volume,recorded_at,source_updated_at\nUS0378331005,AAPL,2026-01-02,USD,93.233456789012345678,EODHD.AAPL.US,XNAS,AAPL,,,,,0,,2026-01-02T10:00:00.123Z\n",
 		"exchanges.csv":     "venue,venue_name,mic\nXNAS,,XNAS\n",
 	} {

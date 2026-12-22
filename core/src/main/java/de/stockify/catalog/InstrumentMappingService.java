@@ -37,6 +37,19 @@ public class InstrumentMappingService {
             row -> new Identifier(row.getString(1), row.getString(2), row.getString(3), row.getString(4)));
     }
 
+    public List<String> pendingKeys() {
+        return rows(db, """
+                SELECT DISTINCT coalesce(isin,'crypto:'||upper(substr(broker_id,4))) FROM pending_instrument_match
+                WHERE NOT matched AND (isin IS NOT NULL OR source='TRADE_REPUBLIC' AND broker_id LIKE 'tr-%')
+                """, row -> row.getString(1));
+    }
+
+    public List<String> localKeys() {
+        return rows(db, """
+                SELECT coalesce(isin,'crypto:'||upper(symbol)) FROM instrument WHERE isin IS NOT NULL OR kind='CRYPTO'
+                """, row -> row.getString(1));
+    }
+
     public record ImportMatch(Identifier identifier, String instrumentId, boolean confirmed) {}
 
     public List<ImportMatch> matches() {

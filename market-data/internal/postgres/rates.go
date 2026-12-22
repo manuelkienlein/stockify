@@ -57,16 +57,21 @@ func saveRates(ctx context.Context, s executor, rates []market.Rate) (int, error
 }
 
 func (s reader) Rates(ctx context.Context, f market.Filter, visit func(market.Rate) error) error {
+	scope := f.Scope("FX")
+	if scope == "" {
+		return nil
+	}
 	rows, err := s.db.QueryContext(ctx, `
  SELECT base_currency,quote_currency,to_char(rate_date,'YYYY-MM-DD'),source,rate::text,updated_at
  FROM exchange_rate WHERE ($7='' OR base_currency=$7) AND ($1='' OR quote_currency=$1)
+ AND ($12::text IS NULL OR (base_currency||'/'||quote_currency)=ANY(string_to_array($12,',')))
  AND rate_date>=coalesce(nullif($2,'')::date,'-infinity'::date)
  AND rate_date<=coalesce(nullif($3,'')::date,'infinity'::date)
  AND ($4::timestamptz IS NULL OR updated_at >= $4)
  AND ($6='' OR source=$6)
  AND ($8='' OR (base_currency,quote_currency,rate_date,source)>($8,$9,nullif($10,'')::date,$11))
  ORDER BY base_currency,quote_currency,rate_date,source LIMIT nullif($5::bigint,0)`,
-		f.QuoteCurrency, f.From, f.To, f.UpdatedSince, f.Limit, f.Provider, f.BaseCurrency, f.After.Base, f.After.Quote, f.After.Date, f.After.Source)
+		f.QuoteCurrency, f.From, f.To, f.UpdatedSince, f.Limit, f.Provider, f.BaseCurrency, f.After.Base, f.After.Quote, f.After.Date, f.After.Source, scope)
 	if err != nil {
 		return err
 	}

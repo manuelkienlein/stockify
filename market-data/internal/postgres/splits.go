@@ -101,6 +101,10 @@ const splitWindow = `
  AND ($4::timestamptz IS NULL OR a.updated_at>=$4)`
 
 func (s reader) Splits(ctx context.Context, f market.Filter, visit func(market.Split) error) error {
+	scope := f.Scope("SPLITS")
+	if scope == "" {
+		return nil
+	}
 	if f.AssetCode != "" {
 		return nil
 	}
@@ -108,12 +112,13 @@ func (s reader) Splits(ctx context.Context, f market.Filter, visit func(market.S
  SELECT i.isin,to_char(a.ex_date,'YYYY-MM-DD'),a.new_units,a.old_units,a.source,a.updated_at
  FROM corporate_action a JOIN instrument i ON i.id=a.instrument_id
  WHERE ($1='' OR i.isin=$1) AND `+splitWindow+`
+ AND ($11::text IS NULL OR (i.isin)=ANY(string_to_array($11,',')))
  AND (NOT $7::boolean OR EXISTS (SELECT FROM listing l WHERE l.instrument_id=i.id)
       OR EXISTS (SELECT FROM financial_report r WHERE r.instrument_id=i.id))
  AND ($6::bigint=0 OR i.id=$6) AND ($8='' OR a.source=$8)
  AND ($9='' OR (i.isin,a.ex_date)>($9,nullif($10,'')::date))
  ORDER BY i.isin,a.ex_date LIMIT nullif($5::bigint,0)`, f.ISIN, f.From, f.To, f.UpdatedSince,
-		f.Limit, f.InstrumentID, f.CatalogOnly, f.Provider, f.After.ISIN, f.After.Date)
+		f.Limit, f.InstrumentID, f.CatalogOnly, f.Provider, f.After.ISIN, f.After.Date, scope)
 	if err != nil {
 		return err
 	}

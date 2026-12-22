@@ -51,6 +51,7 @@ services:
       # Core reads from Market Data only when both values are set.
       STOCKIFY_MARKET_DATA_URL: ${STOCKIFY_MARKET_DATA_URL:-}
       STOCKIFY_MARKET_DATA_API_KEY: ${STOCKIFY_MARKET_DATA_API_KEY:-}
+      STOCKIFY_MARKET_DATA_ADMIN_KEY: ${STOCKIFY_MARKET_DATA_ADMIN_KEY:-}
       STOCKIFY_MARKET_DATA_FULL_SYNC: ${STOCKIFY_MARKET_DATA_FULL_SYNC:-false}
 
       # UTC schedules. When connected, each schedule imports the catalog.

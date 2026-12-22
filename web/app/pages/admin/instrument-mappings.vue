@@ -11,6 +11,15 @@ const apiBase = useApiBase()
 const api = catalogClient(apiBase)
 const catalog = instrumentApi(apiBase)
 const toast = useToast()
+const connected = ref(false)
+onMounted(async () => {
+  try {
+    await api('getMarketDataPull', {})
+    connected.value = true
+  } catch {
+    // Mappings remain usable without the optional service.
+  }
+})
 const rows = shallowRef<ReturnType<typeof importRows>>([])
 const issue = ref('')
 const loading = ref(true)
@@ -88,7 +97,14 @@ onMounted(refresh)
         <p class="view-subtitle">Vergleiche vorgemerkte Importe aller Depots mit dem Instrumentenkatalog.</p>
       </div>
       <div class="flex flex-wrap gap-2">
-        <UButton :to="pagePaths.dataSync" icon="i-lucide-cloud-download" color="neutral" variant="outline"
+        <UButton
+          v-if="connected && rows.some((r) => r.status === 'open')"
+          :to="{ path: pagePaths.dataSync, query: { tab: 'market-data', pending: '1' } }"
+          icon="i-lucide-cloud-download"
+          variant="soft"
+          >Aus Market Data laden</UButton
+        >
+        <UButton v-else :to="pagePaths.dataSync" icon="i-lucide-cloud-download" color="neutral" variant="outline"
           >Datenabrufe</UButton
         >
         <UButton

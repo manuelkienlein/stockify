@@ -276,6 +276,8 @@ class Development(StockifyChecks, unittest.TestCase):
                     body={"email": os.environ["STOCKIFY_SMOKE_EMAIL"], "password": os.environ["STOCKIFY_SMOKE_PASSWORD"]})
         self.assertIsNone(api.request("/admin/market-data")["marketData"])
         api.request("/admin/market-data/status", status=409)
+        api.request("/admin/market-data/catalog", status=409)
+        api.request("/admin/market-data/management/organizations", status=403)
         api.request("/admin/market-data/pull", status=409)
         api.request("/admin/market-data/pull", method="POST", status=409)
         preview = api.request("/catalog/exchange/import/zip?preview=true", method="POST",
@@ -314,6 +316,7 @@ class Installation(StockifyChecks, unittest.TestCase):
         cls.stack.options += ("--profile", "market-data")
         cls.stack.env["STOCKIFY_MARKET_DATA_URL"] = "http://market-data:8080"
         cls.stack.env["STOCKIFY_MARKET_DATA_API_KEY"] = cls.stack.env["MARKET_DATA_API_KEY"]
+        cls.stack.env["STOCKIFY_MARKET_DATA_ADMIN_KEY"] = cls.stack.env["MARKET_DATA_ADMIN_KEY"]
         cls.stack.run(*up, "market-data", "core")
 
     def test_release_configuration_and_first_account(self):
@@ -347,9 +350,14 @@ class Installation(StockifyChecks, unittest.TestCase):
             self.assertIs(entry["enabled"], False)
             self.assertIsNone(entry["nextScheduledAt"])
 
-        def pull(expected="SUCCEEDED", *, full=False):
+        def pull(expected="SUCCEEDED", *, full=False, selection=None, previous=None):
             path = route + "/pull"
-            accepted = self.web.request(path + ("?full=true" if full else ""), method="POST", status=202)
+            if previous is not None:
+                accepted = self.web.request(route + "/catalog/subscription", method="POST",
+                                            body={"previous": previous, "selection": selection})
+            else:
+                target = route + "/catalog/pull" if selection else path + ("?full=true" if full else "")
+                accepted = self.web.request(target, method="POST", body=selection, status=202)
             self.assertIsNone(accepted["nextScheduledAt"])
             deadline = time.monotonic() + 45
             while time.monotonic() < deadline:
@@ -358,7 +366,8 @@ class Installation(StockifyChecks, unittest.TestCase):
                     self.assertEqual(status["state"], expected, status)
                     self.assertIsNone(status["stage"])
                     self.assertEqual(status["full"], accepted["full"])
-                    self.assertIsNotNone(status["watermark"])
+                    if selection is None:
+                        self.assertIsNotNone(status["watermark"])
                     return status
                 if status["state"] == "RUNNING":
                     self.assertIn(status["stage"], ("DOWNLOADING", "IMPORTING"))
@@ -404,7 +413,78 @@ class Installation(StockifyChecks, unittest.TestCase):
                 SELECT instrument_id,feed_id FROM api_eodhd_feed WHERE instrument_id='tr-btc';
             INSERT INTO market_price(feed_id,quote_date,close_price)
                 SELECT feed_id,CURRENT_DATE-2,87000 FROM api_eodhd_feed WHERE instrument_id='tr-btc'""")
+        # Import before the remote catalog exists. Matching must not book trades.
+        portfolios = "/backend/api/v1/portfolios"
+        book = self.web.request(portfolios, method="POST", status=201,
+                                body={"id": "test-mapping", "name": "Mapping", "baseCurrency": "EUR"})
+        path = portfolios + "/" + book["id"]
+        instruments = [
+            {"id": "tr-us0231351067", "isin": "US0231351067", "kind": "STOCK", "symbol": "US0231351067",
+             "name": "Amazon", "currency": "EUR"},
+            {"id": "tr-eth", "kind": "CRYPTO", "symbol": "ETH", "name": "Ether", "currency": "EUR"},
+        ]
+        trades = [{"instrumentId": i["id"], "type": "BUY", "date": "2024-01-05", "currency": "EUR",
+                   "quantity": "1", "unitPrice": "10", "amount": "10", "externalReference": "tr:" + i["id"]}
+                  for i in instruments]
+        staged = self.web.request(path + "/imports", method="POST", body={"source": "TRADE_REPUBLIC",
+                                  "filename": "test.csv", "instruments": instruments, "transactions": trades})
+        self.assertEqual(staged["pending"], 2)
+        catalog = route + "/catalog"
+        management = route + "/management"
+        info = self.web.request(catalog)
+        self.assertTrue(info["management"])
+        self.assertCountEqual(info["pending"], ["US0231351067", "crypto:ETH"])
+        self.assertFalse(info["subscription"]["all"])
+        self.assertIn("EUR/USD", [item["pair"] for item in info["catalog"]["pairs"]])
+        self.assertIn("crypto:BTC", info["local"])
+        self.web.request(catalog + "/pull", method="POST", status=400, body=info["subscription"])
+        selected = {**info["subscription"], "instruments": ["US0231351067"], "dataset": "SPLITS"}
+        self.assertIsNone(pull(selection=selected, previous=info["subscription"])["watermark"])
+        self.assertEqual(sql("stockify", "SELECT count(*) FROM corporate_action WHERE ex_date='2025-01-06'"), b"1")
+        self.assertEqual(sql("stockify", "SELECT count(*) FROM market_price WHERE quote_date='2025-01-03'"), b"0")
+        self.assertEqual(sql("stockify", "SELECT count(*) FROM company_figures WHERE revenue=1000"), b"0")
+        self.assertEqual(sql("stockify", "SELECT count(*) FROM fx_rate WHERE rate_date='2025-01-03'"), b"0")
+        partial = self.web.request(catalog)
+        self.assertNotIn("US0378331005", partial["local"])
+        self.assertEqual(partial["pending"], ["crypto:ETH"])
+        self.assertEqual(sql("stockify", "SELECT watermark IS NOT NULL FROM market_data_subscription"), b"t")
+
+        self.assertEqual(partial["subscription"], selected)
+        # A stale tab must not commit a new pull. Removing a selection keeps the imported instrument.
+        self.web.request(catalog + "/subscription", method="POST", status=409,
+                         body={"previous": info["subscription"], "selection": {**selected, "dataset": "ALL"}})
+        stopped = self.web.request(catalog + "/subscription", method="POST",
+                                   body={"previous": selected, "selection": info["subscription"]})
+        self.assertEqual(stopped["state"], "SUCCEEDED")
+        self.assertIn("US0231351067", self.web.request(catalog)["local"])
+        self.web.request(catalog + "/subscription", method="PUT", body=selected, status=204)
+        self.web.request(route + "/eodhd-schedule", method="PUT", status=409,
+                         body={"instrumentId": "tr-btc", "enabled": True})
+
+        company = self.web.request(management + "/organizations", method="POST", body={"name": "Temporary company"})
+        security = self.web.request(management + "/instruments", method="POST",
+                                    body={"organizationId": company, "isin": "DE0000000011", "kind": "STOCK", "name": "Test"})
+        self.web.request(f"{management}/organizations/{company}", method="PUT", status=204,
+                         body={"name": "Renamed company", "countryCode": "DE"})
+        details = self.web.request(f"{management}/instruments/{security}")
+        self.assertEqual(details["organizationId"], company)
+        self.web.request(f"{management}/instruments/{security}", method="PUT", status=204,
+                         body={**details, "name": "Renamed stock"})
+        updated = self.web.request(f"{management}/instruments/{security}")
+        self.assertEqual(updated["name"], "Renamed stock")
+        self.assertEqual(updated["organizationId"], company)
+        listing = self.web.request(management + "/listings", method="POST",
+                                   body={"instrumentId": security, "symbol": "TEST", "exchange": "XNAS", "currency": "USD"})
+        self.web.request(f"{management}/listings/{listing}/feeds/TEST.US", method="PUT",
+                         body={"interval": "MANUAL"}, status=204)
+        self.web.request(f"{management}/instruments/{security}", method="DELETE", status=409)
+        self.web.request(f"{management}/instruments/{security}?includeFeeds=true", method="DELETE", status=204)
+        self.web.request(f"{management}/organizations/{company}", method="DELETE", status=204)
         first = pull()
+        complete = self.web.request(catalog)
+        self.assertEqual(complete["subscription"], selected)
+        self.assertEqual(complete["pending"], [])
+        self.assertEqual(self.web.request(path + "/transactions")["total"], 0)
         self.assertTrue(first["full"])
         self.assertGreater(first["changed"], 0)
         price = "SELECT trim_scale(close_price) FROM market_price WHERE quote_date='2025-01-03'"

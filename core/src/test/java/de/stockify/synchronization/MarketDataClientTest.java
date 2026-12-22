@@ -53,11 +53,11 @@ class MarketDataClientTest {
     private final MarketDataClient client = configured(ENDPOINT, "test-key");
 
     static MarketDataClient direct() {
-        return new MarketDataClient(null,new ObjectMapper(),Optional.empty(),Optional.empty());
+        return new MarketDataClient(null,new ObjectMapper(),Optional.empty(),Optional.empty(),Optional.empty());
     }
 
     private MarketDataClient configured(String base, String key) {
-        return new MarketDataClient(http, new ObjectMapper(), Optional.of(base), Optional.of(key));
+        return new MarketDataClient(http, new ObjectMapper(), Optional.of(base), Optional.of(key), Optional.empty());
     }
 
     @AfterEach
@@ -577,6 +577,92 @@ class MarketDataClientTest {
                 "/api/exports/market-data.zip"), http.paths);
     }
 
+    @Test
+    void selectionIsCanonicalAndEmptyMeansPauseOnly() {
+        var scope = new MarketDataSelection(false, MarketDataSelection.Dataset.ALL,
+                List.of("crypto:BTC", ISIN, ISIN), List.of("EUR/CHF"), List.of("USD"));
+        var normalized = MarketDataSelection.validate(scope, false);
+        assertEquals(List.of(ISIN, "crypto:BTC"), normalized.instruments());
+        assertEquals(normalized, client.selection(client.encode(normalized)));
+        assertTrue(MarketDataSelection.validate(MarketDataSelection.paused(), true).empty());
+        assertThrows(ApiProblem.class, () -> MarketDataSelection.validate(MarketDataSelection.paused(), false));
+        for (var invalid : List.of(
+                new MarketDataSelection(true, MarketDataSelection.Dataset.ALL, List.of(ISIN), List.of(), List.of()),
+                new MarketDataSelection(false, MarketDataSelection.Dataset.FX, List.of(ISIN), List.of(), List.of()),
+                new MarketDataSelection(false, MarketDataSelection.Dataset.ALL, List.of("crypto:BTC,crypto:ETH"), List.of(), List.of()),
+                new MarketDataSelection(false, MarketDataSelection.Dataset.ALL, List.of(), List.of("EUR/EUR"), List.of())))
+            assertThrows(ApiProblem.class, () -> MarketDataSelection.validate(invalid, true));
+    }
+
+    @Test
+    void managementCredentialIsExplicitAndOnlyUsedForGlobalWrites(@TempDir Path temp) throws Exception {
+        assertFalse(client.canManage());
+        assertThrows(ApiProblem.class, () -> client.write("DELETE", "organizations/1", null));
+        assertThrows(IllegalArgumentException.class, () -> new MarketDataClient(http, new ObjectMapper(),
+                Optional.of(ENDPOINT), Optional.of("test-key"), Optional.of("test-key")));
+        var admin = new MarketDataClient(http, new ObjectMapper(), Optional.of(ENDPOINT),
+                Optional.of("test-key"), Optional.of("write-key"));
+        assertTrue(admin.canManage());
+        http.json("{\"asOf\":\"2026-01-03T18:00:00Z\"}");
+        http.replies.add(new Reply(200, "application/zip", "archive"));
+        var scope = new MarketDataSelection(false, MarketDataSelection.Dataset.SPLITS, List.of(ISIN), List.of(), List.of());
+        admin.download(temp.resolve("selection.zip"), Instant.parse("2026-01-01T10:00:00Z"), false, 100, admin.encode(scope));
+        var request = http.requests.getLast();
+        assertEquals("POST", request.method());
+        assertEquals("/api/exports/market-data.zip", request.uri().getPath());
+        var body = HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8);
+        request.bodyPublisher().orElseThrow().subscribe(new Flow.Subscriber<ByteBuffer>() {
+            public void onSubscribe(Flow.Subscription s) { body.onSubscribe(s); }
+            public void onNext(ByteBuffer buf) { body.onNext(List.of(buf)); }
+            public void onError(Throwable error) { body.onError(error); }
+            public void onComplete() { body.onComplete(); }
+        });
+        var json = new ObjectMapper().readTree(body.getBody().toCompletableFuture().join());
+        assertEquals("2026-01-01T09:00:00Z", json.path("updatedSince").asText());
+        assertEquals(ISIN, json.path("instruments").get(0).asText());
+        http.replies.add(new Reply(201, "application/json", "{\"id\":7}"));
+        assertEquals(7, admin.write("POST", "organizations", Map.of("name", "Example")));
+        http.replies.add(new Reply(429, "text/plain", "private", "Retry-After", "0"));
+        var problem = assertThrows(ApiProblem.class, () -> admin.write("POST", "organizations", Map.of("name", "Example")));
+        assertFalse(problem.getMessage().contains("private"));
+        assertEquals(4, http.requests.size());
+    }
+
+    @Test
+    void editingAnInstrumentPreservesIssuerAndFundDetailsWithoutCopyingReadOnlyFields() throws Exception {
+        var mapper = new ObjectMapper();
+        var admin = new MarketDataClient(http, mapper, Optional.of(ENDPOINT),
+                Optional.of("test-key"), Optional.of("write-key"));
+        var session = new de.stockify.auth.AccountContext() {
+            @Override public void requireAdmin() {}
+        };
+        var resource = new MarketDataManagementResource(session, admin);
+        http.json("""
+            {"id":12,"name":"Test Fund","kind":"ETF","isin":"US0231351067","ticker":"FUND",
+             "organization":{"id":7,"name":"Issuer"},"benchmark":"Example","expenseRatioPct":"0.23",
+             "distribution":"ACCUMULATING","replication":"Physical","fundamentals":[]}
+            """);
+        var details = resource.instrument(12);
+        var editable = mapper.readTree(admin.encode(details));
+        assertEquals(7, editable.path("organizationId").intValue());
+        assertEquals("0.23", editable.path("expenseRatioPct").textValue());
+        assertEquals("ACCUMULATING", editable.path("distribution").textValue());
+        assertEquals("Example", editable.path("benchmark").textValue());
+        assertEquals("Physical", editable.path("replication").textValue());
+        assertFalse(editable.has("organization") || editable.has("fundamentals") || editable.has("id"));
+        http.replies.add(new Reply(204, "application/json", ""));
+        resource.updateInstrument(12, details);
+        assertEquals(List.of("/api/instruments/12", "/api/instruments/12"), http.paths);
+        assertEquals("PUT", http.requests.getLast().method());
+        http.json("""
+            {"id":13,"name":"Bitcoin","kind":"CRYPTO","assetCode":"BTC","fundamentals":[]}
+            """);
+        var coin = resource.instrument(13);
+        assertNull(coin.organizationId());
+        assertEquals("BTC", coin.assetCode());
+        assertThrows(ApiProblem.class, () -> new MarketDataManagementResource(session, client).updateInstrument(12, details));
+    }
+
     private record Reply(int statusCode, String type, String payload, String header, String value) implements HttpResponse.ResponseInfo {
         Reply(int status, String type, String payload) { this(status, type, payload, null, null); }
         public HttpClient.Version version() { return HttpClient.Version.HTTP_1_1; }
@@ -587,6 +673,7 @@ class MarketDataClientTest {
     }
 
     private static class Transport extends ProviderHttp {
+        final List<HttpRequest> requests = new ArrayList<>();
         final ArrayDeque<Reply> replies = new ArrayDeque<>();
         final List<String> paths = new ArrayList<>();
         Transport() { super(null); }
@@ -594,8 +681,11 @@ class MarketDataClientTest {
 
         @Override
         <T> HttpResponse<T> sendMarketData(HttpRequest request, HttpResponse.BodyHandler<T> handler) {
-            assertEquals("GET",request.method());
-            assertEquals(List.of("Bearer test-key"),request.headers().allValues("Authorization"));
+            requests.add(request);
+            boolean write = request.method().equals("POST") && request.uri().getPath().equals("/api/organizations")
+                    || request.method().equals("PUT") && request.uri().getPath().equals("/api/instruments/12");
+            assertEquals(List.of(write ? "Bearer write-key" : "Bearer test-key"), request.headers().allValues("Authorization"));
+            if (!write && !request.uri().getPath().endsWith("/market-data.zip")) assertEquals("GET", request.method());
             assertTrue(request.uri().toString().startsWith(ENDPOINT + "/api/"));
             assertFalse(request.uri().toString().contains("test-key"));
             paths.add(request.uri().toString().substring(ENDPOINT.length()));

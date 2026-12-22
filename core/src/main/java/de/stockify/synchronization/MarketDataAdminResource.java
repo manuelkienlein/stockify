@@ -8,6 +8,7 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -43,6 +44,13 @@ public class MarketDataAdminResource {
     public MarketDataBatch.Overview overview() {
         account.requireAdmin();
         return batches.overview();
+    }
+
+    @PUT @Path("/eodhd-schedule")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public void scheduleEodhd(MarketDataBatch.EodhdSchedule request) {
+        account.requireAdmin();
+        batches.scheduleEodhd(request);
     }
 
     @GET @Path("/status")

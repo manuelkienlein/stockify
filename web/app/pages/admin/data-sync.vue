@@ -1,14 +1,22 @@
 <script setup lang="ts">
-import MarketDataStatusPanel from '~/features/catalog/components/MarketDataStatusPanel.vue'
 import SyncHistory from '~/features/catalog/components/SyncHistory.vue'
 import { sourceLabel, syncSource } from '~/features/catalog/utils/sync-source'
+import { datasets, instrumentKey } from '~/features/catalog/utils/market-selection'
+import { useMarketCatalog } from '~/features/catalog/composables/useMarketCatalog'
 import { selectedInstruments } from '~/features/catalog/utils/sync-selection'
 import { catalogProgress, syncProgress } from '~/features/catalog/utils/sync-progress'
 import { pagePaths } from '~/shared/utils/page-paths'
 import { catalogClient } from '~/features/catalog/api/catalog'
 import { apiError } from '~/shared/api/http'
 import { longDate, money } from '~/shared/utils/format'
-import type { Mode, MarketData as Instrument, BatchRun as Run, Overview } from '~/shared/api/generated/stockify'
+import type {
+  MarketDataSelection,
+  Mode,
+  MarketData as Instrument,
+  BatchRun as Run,
+  Overview,
+  PullStatus,
+} from '~/shared/api/generated/stockify'
 
 const modeLabel: Record<Mode, string> = {
   PRICES: 'Tageskurse und Splits',
@@ -34,7 +42,12 @@ const refresh = ref<'manual' | 'background' | null>('manual')
 const toast = useToast()
 const starting = ref<'catalog' | 'selection' | 'filtered' | 'row' | null>(null)
 const startingRow = ref<string>()
-const full = ref(false)
+const tab = ref(useRoute().query.tab === 'market-data' ? 'market-data' : 'local')
+const showRemote = computed(() => !!remote.value && tab.value === 'market-data')
+const tabs = computed(() => [
+  { value: 'local', label: 'Lokaler Katalog', icon: 'i-lucide-library' },
+  { value: 'market-data', label: 'Market Data', icon: 'i-lucide-cloud-download', disabled: !remote.value },
+])
 const mode = ref<Mode>('PRICES')
 const search = ref('')
 const filter = ref('all')
@@ -46,15 +59,30 @@ let timer: number | undefined
 useSeoMeta({ title: 'Datenabrufe | Stockify' })
 
 const remote = computed(() => overview.value?.marketData)
+const market = reactive(useMarketCatalog(acceptPull, () => load(true)))
+const savingDirect = ref(false)
+const nextAt = computed(() => (remote.value ? remote.value.nextScheduledAt : overview.value?.nextPriceAt))
 const direct = ref(false)
 const source = computed(() => syncSource(!!remote.value, direct.value))
 const viaService = computed(() => source.value === 'MARKET_DATA')
 const items = computed(() =>
   (overview.value?.instruments ?? []).map(({ instrument, availableModes, directModes }) => ({
     ...instrument,
+    remoteRow: market.instruments.get(instrumentKey(instrument)),
+    automatic: remote.value ? market.active.has(instrumentKey(instrument)) : instrument.scheduled,
     availableModes: viaService.value ? availableModes : directModes,
   })),
 )
+const automaticLabel = computed(() => {
+  if (!remote.value) {
+    if (!overview.value?.eodhdConfigured) return 'Kein EODHD-Token hinterlegt'
+    return 'EODHD · ' + items.value.filter((row) => row.scheduled).length + ' automatisch'
+  }
+  if (!market.data) return market.loading ? 'Market Data wird geladen …' : 'Automatische Auswahl nicht verfügbar'
+  const { all, dataset } = market.data.subscription
+  const scope = all ? 'Alle automatisch' : market.active.size + ' automatisch'
+  return 'Market Data · ' + scope + (dataset === 'ALL' ? '' : ' · ' + datasets[dataset])
+})
 const eligible = computed(() => items.value.filter((row) => row.availableModes.includes(mode.value)))
 const configured = computed(
   () =>
@@ -65,6 +93,7 @@ const visible = computed(() => {
   const term = search.value.trim().toLocaleLowerCase('de')
   const staleDate = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10)
   return items.value.filter((row) => {
+    if (filter.value === 'automatic' && !row.automatic) return false
     if (filter.value === 'eligible' && !row.availableModes.includes(mode.value)) return false
     if (filter.value === 'unavailable' && row.availableModes.includes(mode.value)) return false
     if (filter.value === 'annual' && (row.kind !== 'STOCK' || row.latestAnnualReport)) return false
@@ -82,9 +111,14 @@ const order = computed(() => scope.value.all)
 const visibleOrder = computed(() => scope.value.visible)
 const visibleSelected = computed(() => visibleOrder.value.length)
 const pulling = computed(() => remote.value?.state === 'QUEUED' || remote.value?.state === 'RUNNING')
-const catalogBusy = computed(() => starting.value === 'catalog' || pulling.value)
 const busy = computed(
-  () => refresh.value !== null || starting.value !== null || pulling.value || run.value?.state === 'RUNNING',
+  () =>
+    savingDirect.value ||
+    market.saving ||
+    refresh.value !== null ||
+    starting.value !== null ||
+    pulling.value ||
+    run.value?.state === 'RUNNING',
 )
 const activeRow = computed(() => {
   if (startingRow.value) return startingRow.value
@@ -123,15 +157,11 @@ const currentName = computed(() => items.value.find((row) => row.id === run.valu
 
 watch(remote, (current, previous) => {
   if (!current) return
-  if (!previous) {
-    full.value = current.state === 'FAILED' && current.full
-    return
-  }
+  if (!previous) return
   if (!['QUEUED', 'RUNNING'].includes(previous.state)) return
   if (current.state === 'SUCCEEDED' || current.state === 'FAILED') {
     if (current.state === 'SUCCEEDED') void refreshBackend()
     toast.add({ title: catalogProgress(current), color: current.state === 'FAILED' ? 'error' : 'success' })
-    full.value = current.state === 'FAILED' && current.full
   }
 })
 
@@ -183,8 +213,10 @@ async function load(silent = false) {
     if (!overview.value && data.latest?.state === 'RUNNING') {
       mode.value = data.latest.mode
     }
+    if (!data.marketData) tab.value = 'local'
     overview.value = data
     statusRevision.value++
+    if (data.marketData) void market.load()
     run.value = data.latest
     pollingIssue.value = ''
     schedulePoll()
@@ -202,8 +234,8 @@ function schedulePoll() {
   if (controller.signal.aborted) return
   if (pulling.value || run.value?.state === 'RUNNING') {
     timer = window.setTimeout(poll, 1800)
-  } else if (remote.value?.nextScheduledAt) {
-    const delay = Date.parse(remote.value.nextScheduledAt) - Date.now() + 2000
+  } else if (nextAt.value) {
+    const delay = Date.parse(nextAt.value) - Date.now() + 2000
     timer = window.setTimeout(() => load(true), Math.max(5000, Math.min(delay, 2_147_483_647)))
   }
 }
@@ -232,21 +264,72 @@ async function poll() {
   schedulePoll()
 }
 
-async function pullMarketData() {
+async function pullMarketData(scope: MarketDataSelection, full: boolean) {
   if (busy.value || !overview.value?.marketData) return
   window.clearTimeout(timer)
   starting.value = 'catalog'
   issue.value = ''
   try {
-    const marketData = await api('pullMarketData', { query: { full: full.value }, signal: controller.signal })
-    overview.value = { ...overview.value, marketData }
-    schedulePoll()
+    const marketData =
+      scope.all && scope.dataset === 'ALL'
+        ? await api('pullMarketData', { query: { full }, signal: controller.signal })
+        : await api('pullMarketSelection', { body: scope, signal: controller.signal })
+    acceptPull(marketData)
   } catch (e) {
     if (controller.signal.aborted) return
     await load(true)
     issue.value = apiError(e)
   } finally {
     starting.value = null
+  }
+}
+
+function acceptPull(marketData: PullStatus) {
+  if (!overview.value) return
+  overview.value = { ...overview.value, marketData }
+  schedulePoll()
+}
+
+type LocalRow = (typeof items.value)[number]
+function unavailable(row: LocalRow) {
+  if (remote.value) {
+    if (market.issue) return 'Market Data ist nicht erreichbar'
+    if (market.loading && !market.data) return 'Katalog wird geladen'
+    if (row.automatic) return
+    return row.remoteRow ? row.remoteRow.disabled : 'Bei Market Data nicht verfügbar'
+  }
+  if (!row.providerSymbol) return 'Zuerst EODHD-Symbol und Kurswährung hinterlegen'
+  if (!overview.value?.eodhdConfigured && !row.scheduled) return 'EODHD-Token fehlt'
+}
+
+async function toggleAutomatic(row: LocalRow) {
+  if (busy.value || unavailable(row)) return
+  if (remote.value) {
+    // A selected instrument can disappear from the service. It must still be possible to stop it.
+    const entry = row.remoteRow ?? { category: 'instruments', name: row.name, detail: '', key: instrumentKey(row) }
+    await market.change([entry], !row.automatic)
+    return
+  }
+  if (
+    !row.scheduled &&
+    !window.confirm(
+      'Regelmäßig Kurse für „' +
+        row.name +
+        '“ über EODHD laden? Kurse und ggf. aktivierte Jahresberichte verbrauchen eigene Credits.',
+    )
+  )
+    return
+  savingDirect.value = true
+  try {
+    await api('setEodhdSchedule', {
+      body: { instrumentId: row.id, enabled: !row.scheduled },
+      signal: controller.signal,
+    })
+    await load(true)
+  } catch (e) {
+    if (!controller.signal.aborted) toast.add({ title: apiError(e), color: 'error' })
+  } finally {
+    savingDirect.value = false
   }
 }
 
@@ -258,7 +341,7 @@ async function start(ids: string[], origin: 'row' | 'selection' | 'filtered') {
   const hidden = ids.filter((id) => !scope.value.visibleIds.has(id)).length
   const total = creditCost(ids)
   const available = quota.value?.callsRemaining ?? 0
-  if (hidden || total > available) {
+  if (hidden || total > available || (total && origin === 'filtered' && !order.value.length)) {
     const parts = [`${ids.length} ${ids.length === 1 ? 'Instrument' : 'Instrumente'} abrufen?`]
     if (hidden) parts.push(`${hidden} davon außerhalb des Filters.`)
     if (total) parts.push(`Bedarf: ${calls(total)}. Verfügbar: ${available}.`)
@@ -315,11 +398,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="grid gap-5">
-    <header class="view-heading">
+  <div class="grid min-w-0 gap-4">
+    <header class="view-heading mb-0!">
       <div>
         <h1>Datenabrufe</h1>
-        <p>Letzte gespeicherte Kurse und Berichte ansehen und für ausgewählte Instrumente aktualisieren.</p>
+        <p>Aktualisiere lokale Instrumente oder übernimm Daten aus Market Data.</p>
       </div>
       <UTooltip text="Ansicht aktualisieren">
         <UButton
@@ -339,63 +422,84 @@ onBeforeUnmount(() => {
     <p v-if="refresh && !overview" class="surface empty-state" role="status">Datenstand wird geladen …</p>
 
     <template v-if="overview">
-      <section v-if="remote" class="surface run-panel" aria-label="Gesamter Katalog">
-        <div class="run-head">
-          <div>
-            <h2>Gesamter Katalog</h2>
-            <p class="text-muted">
-              Stammdaten, Kurse, Splits, Wechselkurse und Berichte aus Market Data. Manuelle Werte bleiben erhalten.
-            </p>
-          </div>
-          <div class="catalog-action">
-            <label v-if="remote.watermark && !catalogBusy">
-              <input v-model="full" type="checkbox" :disabled="busy" />
-              Gesamte Historie erneut einlesen
-            </label>
-            <UButton icon="i-lucide-cloud-download" :loading="catalogBusy" :disabled="busy" @click="pullMarketData">
-              {{ catalogBusy ? 'Synchronisierung läuft' : 'Mit Market Data synchronisieren' }}
-            </UButton>
-          </div>
+      <div class="flex flex-wrap gap-3 items-center">
+        <UTabs v-model="tab" :items="tabs" :content="false" :unmount-on-hide="false" class="max-w-full" />
+        <span v-if="!remote" class="text-sm text-muted">Market Data ist nicht verbunden.</span>
+        <UButton v-else-if="!showRemote && pulling" size="sm" variant="link" @click="tab = 'market-data'">{{
+          catalogProgress(remote)
+        }}</UButton>
+        <div
+          v-if="remote || overview.eodhdConfigured"
+          class="inline-flex items-center gap-x-2 gap-y-1 flex-wrap text-sm text-muted md:ml-auto"
+          role="status"
+        >
+          <UIcon name="i-lucide-calendar-clock" class="size-4" />
+          <span>{{ automaticLabel }}</span>
+          <span v-if="!nextAt">· Zeitplan deaktiviert</span>
+          <span
+            v-else-if="
+              remote ? market.active.size || market.data?.subscription.all : items.some((row) => row.scheduled)
+            "
+            >· Nächster Abruf am {{ dateTime.format(new Date(nextAt)) }}</span
+          >
         </div>
-        <div class="catalog-info text-muted">
-          <span>{{
-            remote.watermark
-              ? 'Importierter Datenstand ' + dateTime.format(new Date(remote.watermark))
-              : 'Erster Import mit vollständiger Historie'
-          }}</span>
-          <span v-if="remote.state === 'SUCCEEDED' && remote.finishedAt"
-            >Letzter Core-Import {{ dateTime.format(new Date(remote.finishedAt)) }}</span
-          >
-          <span v-if="remote.nextScheduledAt"
-            >Nächster Core-Import {{ dateTime.format(new Date(remote.nextScheduledAt)) }} ·
-            {{ remote.scheduledFull || !remote.watermark ? 'gesamte Historie' : 'Änderungen' }}</span
-          >
-          <span v-else>Zeitplan deaktiviert</span>
-        </div>
-        <ol v-if="pulling" class="catalog-steps" aria-label="Fortschritt der Katalogsynchronisierung">
-          <li
-            :aria-current="remote.state === 'QUEUED' ? 'step' : undefined"
-            :class="{ complete: remote.state === 'RUNNING' }"
-          >
-            Vorgemerkt
-          </li>
-          <li
-            :aria-current="remote.stage === 'DOWNLOADING' ? 'step' : undefined"
-            :class="{ complete: remote.stage === 'IMPORTING' }"
-          >
-            Download
-          </li>
-          <li :aria-current="remote.stage === 'IMPORTING' ? 'step' : undefined">Import</li>
-        </ol>
-        <p role="status" :class="{ 'text-error': remote.state === 'FAILED' }">
-          {{ starting === 'catalog' ? 'Abgleich wird gestartet …' : catalogProgress(remote) }}
-          <span v-if="pulling"> · {{ remote.full ? 'Gesamte Historie' : 'Änderungen seit dem letzten Abgleich' }}</span>
-        </p>
-        <PendingImports v-if="remote.state === 'SUCCEEDED'" notice />
-        <p v-if="remote.error" role="alert" class="text-error">{{ remote.error }}</p>
-      </section>
-      <MarketDataStatusPanel v-if="remote" :revision="statusRevision" />
-      <section v-if="run && progress" class="surface run-panel" aria-label="Letzter Instrumentenabruf">
+      </div>
+      <UAlert
+        v-if="remote && market.issue"
+        color="error"
+        variant="subtle"
+        :description="market.issue"
+        :actions="[{ label: 'Erneut laden', onClick: market.load }]"
+      />
+      <MarketDataCatalog
+        v-if="showRemote && remote"
+        :busy="busy || market.loading || !!market.issue"
+        :data="market.data"
+        :rows="market.rows"
+        :active="market.active"
+        :remote="remote"
+        :revision="statusRevision"
+        @change="market.change"
+        @reload="market.load"
+        @pull="pullMarketData"
+      >
+        <section
+          v-if="remote && remote.state !== 'IDLE'"
+          class="flex flex-wrap gap-x-3 gap-y-2 items-center text-sm"
+          aria-label="Market-Data-Abgleich"
+        >
+          <h2 class="font-semibold">
+            Letzter Abgleich
+            <span v-if="remote.finishedAt" class="font-normal text-muted">
+              · {{ dateTime.format(new Date(remote.finishedAt)) }}</span
+            >
+          </h2>
+          <ol v-if="pulling" class="catalog-steps" aria-label="Fortschritt der Katalogsynchronisierung">
+            <li
+              :aria-current="remote.state === 'QUEUED' ? 'step' : undefined"
+              :class="{ complete: remote.state === 'RUNNING' }"
+            >
+              Vorgemerkt
+            </li>
+            <li
+              :aria-current="remote.stage === 'DOWNLOADING' ? 'step' : undefined"
+              :class="{ complete: remote.stage === 'IMPORTING' }"
+            >
+              Download
+            </li>
+            <li :aria-current="remote.stage === 'IMPORTING' ? 'step' : undefined">Import</li>
+          </ol>
+          <p role="status" :class="{ 'text-error': remote.state === 'FAILED' }">
+            {{ starting === 'catalog' ? 'Abgleich wird gestartet …' : catalogProgress(remote) }}
+            <span v-if="pulling">
+              · {{ remote.full ? 'Gesamte Historie' : 'Änderungen seit dem letzten Abgleich' }}</span
+            >
+          </p>
+          <PendingImports v-if="remote.state === 'SUCCEEDED'" notice />
+          <p v-if="remote.error" role="alert" class="text-error">{{ remote.error }}</p>
+        </section>
+      </MarketDataCatalog>
+      <section v-if="!showRemote && run && progress" class="surface run-panel" aria-label="Letzter Instrumentenabruf">
         <div class="run-head">
           <div>
             <h2>
@@ -446,9 +550,9 @@ onBeforeUnmount(() => {
         </p>
       </section>
 
-      <SyncHistory v-if="run" :latest="run" :labels="modeLabel" />
+      <SyncHistory v-if="!showRemote && run" :latest="run" :labels="modeLabel" />
 
-      <section class="surface data-panel" aria-label="Marktdaten je Instrument">
+      <section v-if="!showRemote" class="surface data-panel" aria-label="Marktdaten je Instrument">
         <h2 class="px-4 pt-4">Instrumente aktualisieren</h2>
         <div class="panel-controls">
           <label
@@ -458,7 +562,7 @@ onBeforeUnmount(() => {
             </select>
           </label>
           <label v-if="remote"
-            >Abrufquelle
+            >Quelle für manuelle Abrufe
             <select v-model="direct" :disabled="busy">
               <option :value="false">Market Data (Standard)</option>
               <option :value="true">{{ sourceLabel('DIRECT', mode) }}</option>
@@ -468,6 +572,9 @@ onBeforeUnmount(() => {
             >Instrumente filtern
             <select v-model="filter">
               <option value="all">Alle Instrumente</option>
+              <option v-if="remote || overview.eodhdConfigured" value="automatic">
+                {{ remote ? 'Automatisch über Market Data' : 'Automatisch über EODHD' }}
+              </option>
               <option value="eligible">Abrufbar</option>
               <option value="unavailable">Nicht abrufbar</option>
               <template v-if="mode === 'PRICES'"
@@ -487,7 +594,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="selection-bar">
           <div>
-            <p role="status">
+            <p v-if="order.length" role="status">
               <strong>{{ order.length }} ausgewählt</strong> · {{ visibleSelected }} im Filter
               <strong v-if="order.length > visibleSelected" class="text-amber-800">
                 · {{ order.length - visibleSelected }} außerhalb des Filters</strong
@@ -502,10 +609,7 @@ onBeforeUnmount(() => {
             <p v-if="cost && quota" class="text-muted">
               Tageskontingent erneuert sich {{ dateTime.format(new Date(quota.resetsAt)) }}.
             </p>
-            <p v-if="viaService" class="text-muted">
-              Übernimmt den gespeicherten Stand aus Market Data. Es wird kein Anbieterabruf gestartet.
-            </p>
-            <p v-else-if="!configured" class="text-muted">
+            <p v-if="!configured" class="text-muted">
               {{ mode === 'SEC_REPORTS' ? 'Kontakt-E-Mail in STOCKIFY_MARKET_SEC_CONTACT' : 'EODHD-API-Token' }} in Core
               hinterlegen.
             </p>
@@ -518,29 +622,28 @@ onBeforeUnmount(() => {
             <p v-else-if="cost && quota && estimate > quota.callsRemaining" class="text-muted">
               Das Kontingent reicht für einen Teil der Auswahl. Der Abruf stoppt am Limit.
             </p>
-            <p v-else-if="mode === 'SEC_REPORTS'" class="text-muted">
+            <p v-else-if="!viaService && mode === 'SEC_REPORTS'" class="text-muted">
               Stockify verwendet die bisherige SEC-CIK oder sucht beim US-Ticker nach der CIK.
             </p>
-            <p v-else-if="mode === 'EODHD_REPORTS'" class="text-muted">
+            <p v-else-if="!viaService && mode === 'EODHD_REPORTS'" class="text-muted">
               Der EODHD-Token benötigt Zugriff auf Fundamentaldaten.
             </p>
           </div>
           <div class="flex flex-wrap items-center justify-end gap-2">
             <UButton
-              v-if="visibleEligible.length > visibleSelected"
-              color="neutral"
-              variant="outline"
-              :disabled="busy || !configured"
+              v-if="!order.length"
+              icon="i-lucide-download"
+              :disabled="busy || !configured || insufficient || !visibleEligible.length"
+              :loading="starting === 'filtered'"
               @click="
-                selectIds(
+                start(
                   visibleEligible.map((row) => row.id),
-                  true,
+                  'filtered',
                 )
               "
-              >{{
-                search || filter !== 'all' ? 'Alle im Filter auswählen' : 'Alle abrufbaren Instrumente auswählen'
-              }}
-              ({{ visibleEligible.length }})</UButton
+              >{{ search || filter !== 'all' ? 'Alle im Filter abrufen' : 'Alle abrufen' }} ({{
+                visibleEligible.length
+              }})</UButton
             >
             <UButton
               v-if="order.length"
@@ -561,16 +664,13 @@ onBeforeUnmount(() => {
               }}</UButton
             >
             <UButton
+              v-if="order.length"
               icon="i-lucide-download"
               :variant="order.length > visibleSelected ? 'outline' : 'solid'"
               :loading="starting === 'selection'"
-              :disabled="busy || !configured || insufficient || !order.length"
+              :disabled="busy || !configured || insufficient"
               @click="start(order, 'selection')"
-              >{{
-                order.length
-                  ? order.length + (order.length === 1 ? ' Instrument' : ' Instrumente') + ' abrufen'
-                  : 'Auswahl abrufen'
-              }}</UButton
+              >{{ order.length }} {{ order.length === 1 ? 'Instrument' : 'Instrumente' }} abrufen</UButton
             >
           </div>
         </div>
@@ -599,8 +699,16 @@ onBeforeUnmount(() => {
                     "
                   />
                 </th>
+                <th
+                  v-if="remote || overview.eodhdConfigured"
+                  class="sync-cell"
+                  scope="col"
+                  aria-label="Automatische Synchronisierung"
+                >
+                  Sync
+                </th>
                 <th scope="col">Instrument</th>
-                <th scope="col">Letzter gespeicherter Kurs</th>
+                <th scope="col">Letzter Kurs</th>
                 <th scope="col">
                   {{ viaService ? 'Zuordnung' : mode === 'SEC_REPORTS' ? 'SEC-Zuordnung' : 'EODHD-Anschluss' }}
                 </th>
@@ -619,9 +727,26 @@ onBeforeUnmount(() => {
                     @change="selectIds([row.id], ($event.target as HTMLInputElement).checked)"
                   />
                 </td>
+                <td v-if="remote || overview.eodhdConfigured" class="sync-cell">
+                  <MarketDataSyncButton
+                    :name="row.name"
+                    :active="row.automatic"
+                    :direct="!remote"
+                    :disabled="busy || market.loading"
+                    :unavailable="unavailable(row)"
+                    :paused="!nextAt"
+                    local
+                    @toggle="toggleAutomatic(row)"
+                  />
+                </td>
                 <th scope="row">
                   <NuxtLink :to="pagePaths.editInstrument(row.id)" class="instrument-link">{{ row.name }}</NuxtLink>
-                  <small>{{ row.symbol }} · {{ typeLabel[row.kind] ?? row.kind }}</small>
+                  <small
+                    >{{ row.symbol }} · {{ typeLabel[row.kind] ?? row.kind
+                    }}<span v-if="row.automatic && (remote || overview.eodhdConfigured)" class="text-primary">
+                      · {{ remote ? 'Market Data' : 'EODHD' }}</span
+                    ></small
+                  >
                 </th>
                 <td>
                   <template v-if="row.latestQuote">
@@ -635,7 +760,6 @@ onBeforeUnmount(() => {
                   <template v-if="viaService">
                     {{ row.isin || (row.kind === 'CRYPTO' ? row.symbol : 'ISIN fehlt') }}
                     <small v-if="row.kind === 'CRYPTO' && !row.isin">Kryptokürzel</small>
-                    <small v-if="mode === 'PRICES' && row.isin">Suche per ISIN</small>
                   </template>
                   <template v-else-if="mode === 'SEC_REPORTS'">
                     {{
@@ -650,7 +774,7 @@ onBeforeUnmount(() => {
                     {{ row.providerSymbol }} · {{ row.providerCurrency }}
                     <small
                       >{{ row.latestProviderQuote ? longDate(row.latestProviderQuote) : 'Kein Anbieterkurs' }} ·
-                      {{ row.scheduled && !remote ? 'Mit Zeitplan' : 'Manuell' }}</small
+                      {{ row.scheduled && !remote && nextAt ? 'Mit Zeitplan' : 'Manuell' }}</small
                     >
                   </template>
                   <span v-else class="text-muted">Kein Symbol hinterlegt</span>
@@ -785,17 +909,6 @@ onBeforeUnmount(() => {
 .run-head {
   justify-content: space-between;
 }
-.catalog-action,
-.catalog-info,
-.catalog-action label {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-}
-.catalog-action label {
-  gap: 0.4rem;
-}
 .catalog-steps {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -846,6 +959,11 @@ h2 {
 }
 .instrument-link:hover {
   text-decoration: underline;
+}
+.data-table .sync-cell {
+  width: 2.5rem;
+  padding-inline: 0.25rem;
+  text-align: center;
 }
 .checkbox-cell {
   width: 2rem;

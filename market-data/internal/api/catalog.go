@@ -44,6 +44,8 @@ func (h handler) writeCatalog(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	del := r.Method == http.MethodDelete
 	switch {
+	case del && strings.HasSuffix(r.URL.Path, "/with-feeds"):
+		err = h.store.DeleteInstrumentWithFeeds(ctx, id)
 	case strings.HasPrefix(r.URL.Path, "/api/instruments"):
 		if del {
 			err = h.store.DeleteInstrument(ctx, id)

@@ -66,6 +66,14 @@ STOCKIFY_MARKET_DATA_API_KEY=${MARKET_DATA_API_KEY}
 
 Die URL darf auf `/api` enden. Entferne beim Update einen alten Versionszusatz in der URL, sonst lehnt Core die Konfiguration beim Start ab. Trage den Schlüssel ohne `Bearer` ein. Ist nur einer der beiden Werte gesetzt, startet Core nicht. Mit aktiver Verbindung liest Core standardmäßig gespeicherte Daten aus Market Data. Bei Ausfällen erfolgt kein automatischer Wechsel zu einem direkten Anbieter.
 
+Für die [globale Verwaltung](administration.md#dienst-verwalten) vergib in Market Data einen separaten `MARKET_DATA_ADMIN_KEY`. Gib ihn nur einer vertrauenswürdigen Stockify-Instanz mit. Im gemeinsamen Stack ergänze in der `.env` unterhalb der Schlüsseldefinitionen die folgende Zeile und erstelle die betroffenen Container neu.
+
+```dotenv
+STOCKIFY_MARKET_DATA_ADMIN_KEY=${MARKET_DATA_ADMIN_KEY}
+```
+
+Der Schlüssel bleibt im Core. Alle dort angemeldeten Stockify-Admins können dann über **Dienst verwalten** den gemeinsamen Dienst ändern. Persönliche API-Tokens haben darauf keinen Zugriff. Ohne diese zusätzliche Variable bleibt die Anbindung lesend.
+
 ### Welche Zugangsdaten gehören wohin?
 
 Die ähnlich benannten Variablen gelten für verschiedene Prozesse. Verwende nur die Spalte deiner Startart.
@@ -89,7 +97,7 @@ Die Zeitpläne verwenden **sechs Felder mit Sekunden in UTC**. In der YAML-Datei
 
 Für ausschließlich manuelle Starts in Core setze beide Werte auf `off`. Die Zeitpläne des Go-Dienstes laufen unabhängig. Die Vorlage lädt Kurse um 22:30 UTC, eine Stunde vor dem regulären Abgleich in Core.
 
-Der erste Abgleich übernimmt die gesamte Historie, danach nur Änderungen seit dem letzten Erfolg mit einer Stunde Überlappung. Mit `STOCKIFY_MARKET_DATA_FULL_SYNC=true` führt jeder Termin einen Vollimport aus (Standard `false`). Einmalig geht das unter [Datenabrufe](administration.md#datenabrufe).
+Für eine neue Dienstadresse ist die automatische Übernahme zunächst pausiert. Unter [Datenabrufe → Market Data](administration.md#market-data) aktiviert ein Klick auf die Wolke den regelmäßigen Abruf eines Eintrags. **Alle hinzufügen** aktiviert ihn für den gesamten Katalog. Bei einem Update behalten bereits verwendete Verbindungen ihren bisherigen Gesamtabgleich. Der erste Lauf für eine neue Auswahl übernimmt die gesamte Historie, danach nur Änderungen seit dem letzten Erfolg mit einer Stunde Überlappung. Mit `STOCKIFY_MARKET_DATA_FULL_SYNC=true` lädt jeder Termin die volle Historie des gespeicherten Umfangs (Standard `false`).
 
 ### Zugänge und Dateien des Go-Dienstes
 

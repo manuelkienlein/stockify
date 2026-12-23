@@ -478,6 +478,8 @@ curl -fsS -H "Authorization: Bearer $MARKET_DATA_API_KEY" "$api/exports/market-d
 
 `GET /api/sync-catalog` liefert die Instrumente mit ISIN oder `crypto:<Kürzel>`, Währungen und den letzten Kurs je Paar und Quelle. Für aktivierte EZB-Paare bleiben Datum und Kurs bis zum ersten Datenpunkt leer.
 
+Bei Instrumenten enthält `latestQuote` den jüngsten gespeicherten Schlusskurs ohne nachträgliche Splitbereinigung. Zu diesem Kurs gehören ein eigener Handelsplatz, Währung, Quelle, Handelstag und Speicherzeitpunkt. Bei gleichem Handelstag hat ein manueller Kurs Vorrang. `lastPriceSync` bezeichnet den letzten erfolgreichen EODHD-Kursabruf über alle Notierungen des Instruments. Beide Felder können unabhängig voneinander fehlen. `activeFeeds` zählt alle aktivierten EODHD-Kursquellen einschließlich solcher mit manuellem Intervall.
+
 `POST /api/exports/market-data.zip` akzeptiert mit dem Leseschlüssel einen JSON-Filter. Der Dienst erzeugt den gefilterten Datenstand in einem konsistenten Datenbank-Snapshot. Die übergebenen Kennungen werden für diesen Abruf verwendet. Die Auswahl für automatische Abrufe speichert jede Stockify-Instanz selbst.
 
 ```sh

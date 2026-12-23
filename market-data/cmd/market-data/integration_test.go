@@ -336,6 +336,57 @@ func TestSeveralListings(t *testing.T) {
 	}
 }
 
+func TestSyncCatalogQuotes(t *testing.T) {
+	db := isolated(t)
+	ctx := t.Context()
+	items := testInstruments()
+	items[0].Metadata = market.Metadata{InstrumentFields: market.InstrumentFields{WKN: "865985"}, Organization: market.Organization{Name: "Test issuer"}}
+	extra := items[0]
+	extra.Exchange, extra.Currency, extra.Symbol, extra.ProviderSymbol = "XETR", "EUR", "APC", "APC.XETRA"
+	initialize(t, db, append(items, extra))
+	if _, err := db.ExecContext(ctx, `
+        UPDATE price_feed SET last_success_at='2025-01-05T13:00:00Z' WHERE provider_symbol='AAPL.US';
+        INSERT INTO daily_price(feed_id,trading_date,close,updated_at)
+        SELECT id,DATE '2025-01-02',230,timestamptz '2025-01-02T22:00:00Z' FROM price_feed WHERE provider_symbol='AAPL.US'
+        UNION ALL SELECT id,'2025-01-03',219.12,'2025-01-03T19:00:00Z' FROM price_feed WHERE provider_symbol='APC.XETRA';
+    `); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := db.SyncCatalog(ctx)
+	if err != nil || len(catalog.Instruments) != 2 {
+		t.Fatal(catalog, err)
+	}
+	amazon, apple := catalog.Instruments[0], catalog.Instruments[1]
+	if amazon.LatestQuote != nil || amazon.LastPriceSync != nil || amazon.ActiveFeeds != 1 {
+		t.Fatal(amazon)
+	}
+	q := apple.LatestQuote
+	if apple.OrganizationID == nil || apple.WKN != "865985" || apple.Currency != "USD" || apple.Exchange != "XNAS" || apple.ActiveFeeds != 2 ||
+		apple.LastPriceSync == nil || apple.LastPriceSync.UTC().Format(time.RFC3339) != "2025-01-05T13:00:00Z" ||
+		q == nil || q.Date != "2025-01-03" || q.Close != "219.12" || q.Currency != "EUR" || q.Exchange != "XETR" ||
+		q.Source != "EODHD.APC.XETRA" || q.UpdatedAt.UTC().Format(time.RFC3339) != "2025-01-03T19:00:00Z" {
+		t.Fatal(apple, q)
+	}
+	// An equally recent manual quote takes precedence but is not a target for provider jobs.
+	if _, err := db.ExecContext(ctx, `
+        WITH manual AS (
+            INSERT INTO price_feed(listing_id,provider,provider_symbol)
+            SELECT id,'MANUAL',id::text FROM listing WHERE symbol='AAPL' RETURNING id
+        )
+        INSERT INTO daily_price(feed_id,trading_date,close) SELECT id,'2025-01-03',233 FROM manual;
+        UPDATE price_feed SET enabled=false WHERE provider_symbol='APC.XETRA'`); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err = db.SyncCatalog(ctx)
+	if err != nil || len(catalog.Instruments) != 2 {
+		t.Fatal(catalog, err)
+	}
+	apple = catalog.Instruments[1]
+	if apple.ActiveFeeds != 1 || apple.LatestQuote == nil || apple.LatestQuote.Source != "MANUAL" || apple.LatestQuote.Close != "233" {
+		t.Fatal(apple, apple.LatestQuote)
+	}
+}
+
 func TestStoredProfiles(t *testing.T) {
 	ctx := t.Context()
 	db := isolated(t)

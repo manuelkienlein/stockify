@@ -595,6 +595,27 @@ class MarketDataClientTest {
     }
 
     @Test
+    void catalogKeepsQuoteCurrencyAndTradingDaySeparateFromLastSuccessfulFetch() {
+        var reader = new MarketDataClient(http, new ObjectMapper().findAndRegisterModules(),
+                Optional.of(ENDPOINT), Optional.of("test-key"), Optional.empty());
+        http.json("""
+            {"instruments":[{"id":1,"key":"US0378331005","name":"Apple","kind":"STOCK","currency":"USD",
+                "symbol":"AAPL","organizationId":42,"wkn":"865985","exchange":"XNAS","activeFeeds":2,
+                "lastPriceSync":"2026-01-05T22:00:00Z","latestQuote":{"currency":"EUR","exchange":"XETR",
+                    "source":"EODHD.APC.XETRA","close":"185.20","date":"2026-01-02","updatedAt":"2026-01-02T18:15:00Z"}},
+                {"id":2,"key":"crypto:BTC","name":"Bitcoin","kind":"CRYPTO","currency":"","symbol":"BTC"}],
+             "pairs":[],"currencies":[]}
+            """);
+        var rows = reader.fetch("sync-catalog", MarketDataCatalogResource.RemoteCatalog.class).instruments();
+        assertEquals(42L, rows.getFirst().organizationId());
+        assertEquals("EUR", rows.getFirst().latestQuote().currency());
+        assertEquals(DATE, rows.getFirst().latestQuote().date());
+        assertEquals(Instant.parse("2026-01-05T22:00:00Z"), rows.getFirst().lastPriceSync());
+        assertNull(rows.getLast().latestQuote());
+        assertNull(rows.getLast().activeFeeds());
+    }
+
+    @Test
     void managementCredentialIsExplicitAndOnlyUsedForGlobalWrites(@TempDir Path temp) throws Exception {
         assertFalse(client.canManage());
         assertThrows(ApiProblem.class, () -> client.write("DELETE", "organizations/1", null));

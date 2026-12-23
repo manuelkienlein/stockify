@@ -4783,6 +4783,18 @@
           "nextScheduledAt": {"type": ["string", "null"], "format": "date-time"}
         }
       },
+      "RemoteQuote": {
+        "type": "object",
+        "properties": {
+          "close": {"type": "string"},
+          "date": {"type": "string", "format": "date"},
+          "currency": {"type": "string"},
+          "exchange": {"type": "string"},
+          "source": {"type": "string"},
+          "updatedAt": {"type": "string", "format": "date-time"}
+        },
+        "required": ["close", "date", "currency", "exchange", "source", "updatedAt"]
+      },
       "RemoteInstrument": {
         "type": "object",
         "properties": {
@@ -4791,7 +4803,13 @@
           "name": {"type": "string"},
           "kind": {"type": "string"},
           "symbol": {"type": "string"},
-          "currency": {"type": "string"}
+          "currency": {"type": "string"},
+          "wkn": {"type": "string"},
+          "organizationId": {"type": "integer", "format": "int64"},
+          "exchange": {"type": "string"},
+          "activeFeeds": {"type": "integer"},
+          "lastPriceSync": {"type": "string", "format": "date-time"},
+          "latestQuote": {"$ref": "#/components/schemas/RemoteQuote"}
         },
         "required": ["id", "key", "name", "kind", "symbol", "currency"]
       },

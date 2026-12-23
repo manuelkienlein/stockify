@@ -1,5 +1,6 @@
 package de.stockify.synchronization;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import de.stockify.auth.AccountContext;
 import de.stockify.auth.TokenAccess;
 import de.stockify.shared.ApiProblem;
@@ -7,6 +8,8 @@ import de.stockify.catalog.InstrumentMappingService;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import org.jboss.resteasy.reactive.RestResponse;
 
@@ -28,7 +31,11 @@ public class MarketDataCatalogResource {
         this.client = client;
     }
 
-    public record RemoteInstrument(long id, String key, String name, String kind, String symbol, String currency) {}
+    public record RemoteQuote(String close, LocalDate date, String currency, String exchange, String source, Instant updatedAt) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record RemoteInstrument(long id, String key, String name, String kind, String symbol, String currency,
+                                   String wkn, Long organizationId, String exchange, Integer activeFeeds,
+                                   Instant lastPriceSync, RemoteQuote latestQuote) {}
     public record RemotePair(String pair, String date, String rate, String source) {}
     public record RemoteCurrency(String code, String name, boolean fxEnabled) {}
     public record RemoteCatalog(List<RemoteInstrument> instruments, List<RemotePair> pairs, List<RemoteCurrency> currencies) {}

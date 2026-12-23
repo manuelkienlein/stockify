@@ -165,8 +165,10 @@ class MarketDataClient {
     }
 
     private Page page(String path) {
+        // The unpaged catalog includes a quote per instrument. Keep room for 30,000 selections.
+        long maxBytes = path.equals("sync-catalog") ? 32L << 20 : 8L << 20;
         var response = get(path, "application/json", () -> HttpResponse.BodySubscribers.limiting(
-                HttpResponse.BodySubscribers.ofByteArray(), 8L << 20), Duration.ofSeconds(15));
+                HttpResponse.BodySubscribers.ofByteArray(), maxBytes), Duration.ofSeconds(15));
         try {
             JsonNode result = json.readTree(response.body().value());
             if (result == null || result.isMissingNode()) throw invalid();

@@ -76,14 +76,32 @@ func (f Filter) Scope(dataset string) any {
 	return strings.Join(s.Instruments, ",")
 }
 
-type SyncInstrument struct {
-	ID       int64  `json:"id"`
-	Key      string `json:"key"`
-	Name     string `json:"name"`
-	Kind     string `json:"kind"`
-	Symbol   string `json:"symbol"`
-	Currency string `json:"currency"`
+// SyncQuote describes the stored close, which may be on a different listing
+// than the one used for the instrument's reference currency.
+type SyncQuote struct {
+	Close     string    `json:"close"`
+	Date      string    `json:"date"`
+	Currency  string    `json:"currency"`
+	Exchange  string    `json:"exchange"`
+	Source    string    `json:"source"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
+
+type SyncInstrument struct {
+	ID             int64      `json:"id"`
+	Key            string     `json:"key"`
+	Name           string     `json:"name"`
+	Kind           string     `json:"kind"`
+	Symbol         string     `json:"symbol"`
+	Currency       string     `json:"currency"`
+	WKN            string     `json:"wkn,omitempty"`
+	OrganizationID *int64     `json:"organizationId,omitempty"`
+	Exchange       string     `json:"exchange,omitempty"`
+	ActiveFeeds    int        `json:"activeFeeds"`
+	LastPriceSync  *time.Time `json:"lastPriceSync,omitempty"`
+	LatestQuote    *SyncQuote `json:"latestQuote,omitempty"`
+}
+
 type SyncPair struct {
 	Pair   string `json:"pair"`
 	Date   string `json:"date"`

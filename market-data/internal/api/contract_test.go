@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 
@@ -38,7 +39,11 @@ func (contractStore) DeletePriceSource(context.Context, int64, string, string) e
 func (contractStore) DeleteFundamentalsSource(context.Context, int64, string) error { return nil }
 
 func (contractStore) SyncCatalog(context.Context) (market.SyncCatalog, error) {
-	return market.SyncCatalog{Instruments: []market.SyncInstrument{{ID: 1, Key: "crypto:BTC", Kind: "CRYPTO", Name: "Bitcoin", Symbol: "BTC", Currency: "USD"}}, Pairs: []market.SyncPair{}, Currencies: []market.Currency{}}, nil
+	at := time.Date(2026, 1, 2, 22, 0, 0, 0, time.UTC)
+	btc := market.SyncInstrument{ID: 1, Key: "crypto:BTC", Kind: "CRYPTO", Name: "Bitcoin", Symbol: "BTC", Currency: "USD",
+		ActiveFeeds: 1, Exchange: "XOFF", LastPriceSync: &at, LatestQuote: &market.SyncQuote{Date: "2026-01-02",
+			Close: "91234.56", Currency: "USD", Exchange: "XOFF", Source: "EODHD.BTC-USD.CC", UpdatedAt: at}}
+	return market.SyncCatalog{Instruments: []market.SyncInstrument{btc}, Pairs: []market.SyncPair{}, Currencies: []market.Currency{}}, nil
 }
 
 func (contractStore) DeleteInstrumentWithFeeds(context.Context, int64) error { return nil }

@@ -958,12 +958,18 @@ export type RemoteFeed = {
 }
 
 export type RemoteInstrument = {
+  activeFeeds?: number
   currency: string
+  exchange?: string
   id: number
   key: string
   kind: string
+  lastPriceSync?: string
+  latestQuote?: RemoteQuote
   name: string
+  organizationId?: number
   symbol: string
+  wkn?: string
 }
 
 export type RemoteJob = {
@@ -997,6 +1003,15 @@ export type RemotePair = {
   pair: string
   rate: string
   source: string
+}
+
+export type RemoteQuote = {
+  close: string
+  currency: string
+  date: string
+  exchange: string
+  source: string
+  updatedAt: string
 }
 
 export type ReportScope = "COMPANY" | "SHARE"

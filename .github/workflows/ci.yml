@@ -148,7 +148,7 @@ jobs:
           echo "STOCKIFY_SMOKE_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
           echo "MARKET_DATA_API_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Retrieve verified Core package
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: stockify-core-app
           path: core/target/quarkus-app
